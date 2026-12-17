@@ -4,8 +4,8 @@ import type { PostSummary, SocialAccount, SocialNetwork } from '@builtiz/contrac
 import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
-import { usablePicture, whenPictureFails } from './account-picture';
-import { listSocialAccounts, readPictureAgain } from './social-accounts-api';
+import { forgetFailedPictures, photoRefreshSettled, pictureKnownToFail, usablePicture, whenPictureFails } from './account-picture';
+import { listSocialAccounts, readPictureAgain, refreshAccountPicture } from './social-accounts-api';
 
 /**
  * The one list of social accounts in the browser, for the Builtiz account signed in: the Social accounts
@@ -78,9 +78,22 @@ export function needsReading(accounts: readonly Pick<SocialAccount, 'id' | 'stat
   return fresh;
 }
 
+/** A quiet read can return fresh objects without changing any row. Preserve those rows' identity. */
+function keepUnchangedAccounts(current: SocialAccount[], incoming: SocialAccount[]): SocialAccount[] {
+  const byId = new Map(current.map((row) => [row.id, row]));
+  return incoming.map((row) => {
+    const before = byId.get(row.id);
+    if (!before) return row;
+    const fields = Object.keys(row) as (keyof SocialAccount)[];
+    return Object.keys(before).length === fields.length &&
+      fields.every((field) => Object.hasOwn(before, field) && before[field] === row[field]) ? before : row;
+  });
+}
+
 /** Reads the list. `quiet` keeps what is on screen until the answer is here, and keeps it when nothing answers. */
 export function loadSocialAccounts(quiet = false): void {
   const owner = currentAccount();
+  if (state.owner !== null && state.owner !== owner) clearPhotoWork();
   const mine = ++asked;
   const keep = quiet && state.status === 'ready' && state.owner === owner;
   if (!keep) set({ ...start(), owner, status: 'loading' });
@@ -88,7 +101,8 @@ export function loadSocialAccounts(quiet = false): void {
     (answer) => {
       // An answer for an account that is no longer the one signed in here is not theirs to see.
       if (mine !== asked || currentAccount() !== owner) return;
-      set({ owner, status: 'ready', accounts: answer.accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted, privateOnly: answer.privateOnly ?? [] });
+      const accounts = keep ? keepUnchangedAccounts(state.accounts, answer.accounts) : answer.accounts;
+      set({ owner, status: 'ready', accounts, turnedOn: answer.turnedOn, images: answer.images === true, videos: answer.videos === true, offered: answer.offered, onTestNetwork: answer.onTestNetwork, counted: answer.counted, privateOnly: answer.privateOnly ?? [] });
       askAboutPictures();
     },
     () => {
@@ -152,7 +166,7 @@ export function testNetworkPostsMoved(): void {
 export function resetSocialAccountsStore(): void {
   asked += 1;
   askedAbout.clear();
-  picturesWaiting.clear();
+  clearPhotoWork();
   state = start();
   for (const listener of listeners) listener();
 }
@@ -162,6 +176,74 @@ whenPostsSeen((posts) => {
   if (state.status !== 'ready' || state.owner !== currentAccount()) return;
   if (needsReading(state.accounts, posts, askedAbout)) loadSocialAccounts(true);
 });
+
+/** Networks that can read a connected account's photo without reconnecting. */
+const photoNetworks = new Set<SocialNetwork>(['bluesky', 'instagram', 'linkedin', 'mastodon', 'threads', 'tiktok']);
+
+export function canRefreshPhoto(account: Pick<SocialAccount, 'state' | 'network'>): boolean {
+  return account.state === 'connected' && photoNetworks.has(account.network);
+}
+
+const photoRefreshes = new Map<string, symbol>();
+
+function isCurrentRow(row: SocialAccount, owner: string | null): boolean {
+  return owner !== null && state.owner === owner && currentAccount() === owner && state.status === 'ready' &&
+    state.accounts.includes(row);
+}
+
+type PhotoRefresh = { kind: 'updated' | 'retry_image'; address: string; row: SocialAccount } | { kind: 'unchanged' | 'missing' | 'failed' | 'discarded' };
+
+/** Only a click starts this request. Use the row that was shown, and never put a result onto a replaced row. */
+export async function refreshSocialAccountPhoto(row: SocialAccount, owner: string | null): Promise<PhotoRefresh> {
+  if (!owner || !isCurrentRow(row, owner) || !canRefreshPhoto(row)) return { kind: 'discarded' };
+  const key = JSON.stringify([owner, row.id]);
+  if (photoRefreshes.has(key)) return { kind: 'discarded' };
+  const attempt = Symbol();
+  photoRefreshes.set(key, attempt);
+  try {
+    const { socialAccount } = await refreshAccountPicture(row.id, owner);
+    if (photoRefreshes.get(key) !== attempt || state.owner !== owner || currentAccount() !== owner) return { kind: 'discarded' };
+    if (!isCurrentRow(row, owner)) {
+      // The save may have landed, but the row has changed. Let a fresh read report the current connection.
+      if (socialAccount?.id === row.id && state.status === 'ready' &&
+        state.accounts.some((one) => one.id === row.id && one.state === 'connected')) loadSocialAccounts(true);
+      return { kind: 'discarded' };
+    }
+    const oldAddress = usablePicture(row.avatarUrl);
+    if (!socialAccount) {
+      // Automatic repair may have used the provider attempt. The person can still retry the saved image once.
+      return oldAddress && pictureKnownToFail(oldAddress) ? { kind: 'retry_image', address: oldAddress, row } : { kind: 'failed' };
+    }
+    if (socialAccount.id !== row.id) return { kind: 'failed' };
+    const address = usablePicture(socialAccount.avatarUrl);
+    if (socialAccount.avatarUrl !== null && !address) return { kind: 'failed' };
+    const saved = row.avatarUrl === socialAccount.avatarUrl ? row : { ...row, avatarUrl: socialAccount.avatarUrl };
+    if (saved !== row) {
+      // A list answer requested before the save must not restore the old photo.
+      asked += 1;
+      set({ ...state, accounts: state.accounts.map((one) => one === row ? saved : one) });
+    }
+    if (!address) return { kind: 'missing' };
+    if (pictureKnownToFail(address)) return { kind: 'retry_image', address, row: saved };
+    return address === oldAddress ? { kind: 'unchanged' } : { kind: 'updated', address, row: saved };
+  } catch {
+    return { kind: isCurrentRow(row, owner) && photoRefreshes.get(key) === attempt ? 'failed' : 'discarded' };
+  } finally {
+    if (photoRefreshes.get(key) === attempt) photoRefreshes.delete(key);
+  }
+}
+
+export function settleSocialAccountPhoto(row: SocialAccount, owner: string | null, address: string, loaded: boolean): boolean {
+  if (!isCurrentRow(row, owner) || usablePicture(row.avatarUrl) !== address) return false;
+  photoRefreshSettled(address, loaded);
+  return true;
+}
+
+function clearPhotoWork(): void {
+  picturesWaiting.clear();
+  photoRefreshes.clear();
+  forgetFailedPictures();
+}
 
 /**
  * Pictures that did not load here, as shown (`usablePicture`), not yet matched to an account of this list: one that
@@ -181,9 +263,10 @@ function askAboutPictures(): void {
     if (!account?.avatarUrl) continue;
     picturesWaiting.delete(address);
     const saved = account.avatarUrl;
-    readPictureAgain(saved).then(
+    const owner = state.owner;
+    readPictureAgain(saved, owner).then(
       ({ socialAccount: read }) => {
-        if (read && read.avatarUrl !== saved) changedHere((now) => ({ ...now, accounts: now.accounts.map((one) => (one.id === read.id ? { ...one, avatarUrl: read.avatarUrl } : one)) }));
+        if (read?.id === account.id && read.avatarUrl !== saved && isCurrentRow(account, owner)) changedHere((now) => ({ ...now, accounts: now.accounts.map((one) => (one.id === read.id ? { ...one, avatarUrl: read.avatarUrl } : one)) }));
       },
       // Nothing to tell: the network's mark stays, as it was.
       () => undefined,

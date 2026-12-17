@@ -61,3 +61,9 @@ export function whenPictureFails(listener: (address: string) => void): () => voi
 }
 export const pictureKnownToFail = (address: string): boolean => failed.has(address);
 export const forgetFailedPictures = (): void => failed.clear();
+
+/** Remember the result of an explicit image check without initiating another connector request. */
+export function photoRefreshSettled(address: string, loaded: boolean): void {
+  if (loaded) failed.delete(address);
+  else failed.add(address);
+}

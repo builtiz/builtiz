@@ -2,7 +2,7 @@ import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@
 import { callLimits, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -170,6 +170,193 @@ describe('a picture that stopped loading', () => {
       const answer = await person.agent.post('/api/social-accounts/picture').send(body);
       expect(answer.status, JSON.stringify(body)).toBe(400);
       expect(answer.body.message).toMatch(/Nothing was changed\./);
+    }
+  });
+});
+
+
+const refresh = (person: TestPerson, id: string) => person.agent.post(`/api/social-accounts/${id}/picture/refresh`);
+
+describe('refreshing a selected photo', () => {
+  it.each([FIRST, null])('reads a connected account even with a cached address of %s', async (avatarUrl) => {
+    const person = await api.person();
+    const id = await connected(person);
+    await handle.db.update(socialAccounts).set({ avatarUrl }).where(eq(socialAccounts.id, id));
+    const original = await saved(id);
+    builder.avatar = CHANGED;
+    expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: CHANGED } });
+    expect(await saved(id)).toMatchObject({ avatarUrl: CHANGED, profileReadAt: original.profileReadAt, status: 'connected' });
+  });
+
+  it('does not read an account for another owner, a broken id, a disconnected row or an unsupported network', async () => {
+    const owner = await api.person();
+    const stranger = await api.person();
+    const id = await connected(owner);
+    const active = await saved(id);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture');
+    const xRead = vi.fn(async () => CHANGED);
+    const x = networks.connectors.x;
+    const oldXRead = x.readPicture;
+    x.readPicture = xRead;
+    try {
+      const cases: Array<[TestPerson, string]> = [[stranger, id], [owner, 'not-a-row'], [owner, 'bfa3e122-1b4b-40c3-8a1a-bbb287622893']];
+      for (const [person, rowId] of cases) {
+        expect((await refresh(person, rowId).expect(200)).body).toEqual({ socialAccount: null });
+      }
+      await owner.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      expect((await refresh(owner, id).expect(200)).body).toEqual({ socialAccount: null });
+      await handle.db.update(socialAccounts).set({ status: 'connected', network: 'x' }).where(eq(socialAccounts.id, id));
+      expect((await refresh(owner, id).expect(200)).body).toEqual({ socialAccount: null });
+      expect(read).not.toHaveBeenCalled();
+      expect(xRead).not.toHaveBeenCalled();
+      expect((await handle.db.select().from(callLimits)).some(({ key }) => key === `picture:${id}`)).toBe(false);
+      expect((await saved(id)).avatarUrl).toBe(active.avatarUrl);
+    } finally {
+      if (oldXRead) x.readPicture = oldXRead;
+      else delete x.readPicture;
+      read.mockRestore();
+    }
+  });
+
+  it.each([true, false])('shares one account limit with failed-address repairs in either order (%s)', async (requestFirst) => {
+    const person = await api.person();
+    const id = await connected(person);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(FIRST);
+    try {
+      const first = requestFirst ? refresh(person, id) : failed(person, FIRST);
+      const second = requestFirst ? () => failed(person, FIRST) : () => refresh(person, id);
+      expect((await first.expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: FIRST } });
+      expect((await second().expect(200)).body).toEqual({ socialAccount: null });
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('limits concurrent tabs to one provider call', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(CHANGED);
+    try {
+      const results = await Promise.all([refresh(person, id).expect(200), refresh(person, id).expect(200)]);
+      expect(results.map(({ body }) => body.socialAccount).filter(Boolean)).toEqual([{ id, avatarUrl: CHANGED }]);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('preserves the photo when a read fails and omits provider error details from replies and logging', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    const secret = 'sample-private-provider-token-792741';
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockRejectedValue(new Error(secret));
+    try {
+      expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: null });
+      expect((await saved(id)).avatarUrl).toBe(FIRST);
+      expect(error.mock.calls).toContainEqual(['[pictures] a bluesky picture could not be read again']);
+      expect(JSON.stringify(error.mock.calls)).not.toContain(secret);
+    } finally {
+      read.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it.each([true, false])('discards both requested and repair results when a reconnect saved the same URL (%s)', async (requested) => {
+    const person = await api.person();
+    const id = await connected(person);
+    // Force the transaction clock behind the stored profile time, so assigning now() alone would go backward.
+    await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() + interval '1 day'` }).where(eq(socialAccounts.id, id));
+    const before = await saved(id);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockImplementationOnce(async () => {
+      expect(await connected(person)).toBe(id);
+      return CHANGED;
+    });
+    try {
+      const request = requested ? refresh(person, id) : failed(person, FIRST);
+      expect((await request.expect(200)).body).toEqual({ socialAccount: null });
+      const after = await saved(id);
+      expect(after.avatarUrl).toBe(FIRST);
+      expect(after.profileReadAt.getTime()).toBe(before.profileReadAt.getTime() + 1);
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('discards an in-flight requested photo when the account is disconnected', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockImplementationOnce(async () => {
+      await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      return CHANGED;
+    });
+    try {
+      expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: null });
+      expect(await saved(id)).toMatchObject({ status: 'disconnected', avatarUrl: FIRST });
+    } finally {
+      read.mockRestore();
+    }
+  });
+});
+
+describe('photo refresh responses from the provider', () => {
+  it.each([true, false])('keeps the last photo after an invalid HTTP 200 (%s)', async (requested) => {
+    const person = await api.person();
+    const id = await connected(person);
+    const body = requested
+      ? Buffer.from(JSON.stringify({ did: 'did:plc:different', handle: 'someone-else.test', avatar: CHANGED }))
+      : Buffer.from('<html>temporarily unavailable</html>');
+    const http = networks.base.http;
+    const original = http.request.bind(http);
+    const request = vi.spyOn(http, 'request').mockImplementation((incoming) => incoming.url.includes('/app.bsky.actor.getProfile')
+      ? Promise.resolve({ status: 200, headers: {}, body })
+      : original(incoming));
+    try {
+      const result = requested ? refresh(person, id) : failed(person, FIRST);
+      expect((await result.expect(200)).body).toEqual({ socialAccount: null });
+      expect(request).toHaveBeenCalledTimes(1);
+      expect((await saved(id)).avatarUrl).toBe(FIRST);
+    } finally {
+      request.mockRestore();
+    }
+  });
+});
+
+
+describe('picture addresses the web app can display', () => {
+  it.each([
+    ['manual', 'https://192.0.2.1/photo.png'],
+    ['manual', 'https://[2001:db8::1]/photo.png'],
+    ['manual', 'https://cdn.example.test:8443/photo.png'],
+    ['repair', 'https://0x7f.1/photo.png'],
+    ['repair', 'https://[2001:db8::1]/photo.png'],
+    ['repair', 'https://cdn.example.test:8443/photo.png'],
+  ])('keeps the cached photo when %s gets %s', async (kind, url) => {
+    const person = await api.person();
+    const id = await connected(person);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(url);
+    try {
+      const request = kind === 'manual' ? refresh(person, id) : failed(person, FIRST);
+      expect((await request.expect(200)).body).toEqual({ socialAccount: null });
+      expect(read).toHaveBeenCalledOnce();
+      expect((await saved(id)).avatarUrl).toBe(FIRST);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('accepts a named HTTPS host on the default port', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    const url = 'https://cdn.example.test:443/updated.png';
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(url);
+    try {
+      expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: url } });
+      expect((await saved(id)).avatarUrl).toBe(url);
+    } finally {
+      read.mockRestore();
     }
   });
 });

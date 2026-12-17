@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
+import { answerNotKnown, connectAndSettle, connectBluesky, connectedMeanwhile, ConnectRefused, connectTelegram, disconnectSocialAccount, findTelegramChats, listSocialAccounts, moveTestNetworkPosts, refreshAccountPicture, refusalOf, SocialAccountsProblem, undoTestNetworkPostsMove } from './social-accounts-api';
 
 const ID = '11111111-2222-4333-8444-555555555555';
 const account = { id: ID, network: 'bluesky', networkAccountId: 'did:plc:demo', handle: 'demo.bsky.social', name: 'Demo', senderName: null, avatarUrl: null, state: 'connected', problem: null, signInEndsAt: null, textMax: null,
@@ -133,6 +133,20 @@ describe('the other calls', () => {
     await expect(listSocialAccounts('acc-1')).rejects.toMatchObject({ status: 0 });
   });
 
+  it('accepts older lists and restricts recent post links to the two supported networks', async () => {
+    const list = { turnedOn: true, offered: ['linkedin'], onTestNetwork: 0, counted: [] };
+    const linkedin = { ...account, network: 'linkedin', handle: '', networkAccountId: 'member_1' };
+    const recentPostUrl = 'https://www.linkedin.com/feed/update/urn:li:share:12/';
+    for (const item of [linkedin, { ...linkedin, recentPostUrl }]) {
+      answerWith(json(200, { ...list, accounts: [item] }));
+      expect((await listSocialAccounts('acc-1')).accounts[0]).toEqual(item);
+    }
+    for (const item of [{ ...linkedin, recentPostUrl: 12 }, { ...account, recentPostUrl }]) {
+      answerWith(json(200, { ...list, accounts: [item] }));
+      await expect(listSocialAccounts('acc-1')).rejects.toBeInstanceOf(SocialAccountsProblem);
+    }
+  });
+
   it('disconnect by DELETE, and set the test network posts by POST, both from this app’s own page', async () => {
     let fetched = answerWith(json(200, { onHold: 4 }));
     expect(await disconnectSocialAccount(ID, 'acc-1')).toEqual({ onHold: 4 });
@@ -228,5 +242,24 @@ describe('a connect that got no answer', () => {
     expect(await connectAndSettle({ connect: async () => worked, list }, input, [], isIt)).toBe(worked);
     await expect(connectAndSettle({ connect: async () => Promise.reject(new ConnectRefused('app_password_refused')), list }, input, [], isIt)).rejects.toMatchObject({ problem: 'app_password_refused' });
     expect(list).not.toHaveBeenCalled();
+  });
+});
+
+describe('Refresh photo', () => {
+  it('sends a bodyless POST for the owner that opened the screen', async () => {
+    const fetched = answerWith(json(200, { socialAccount: { id: ID, avatarUrl: null } }));
+    await expect(refreshAccountPicture(ID, 'acc-1')).resolves.toEqual({ socialAccount: { id: ID, avatarUrl: null } });
+    expect(fetched).toHaveBeenCalledExactlyOnceWith(`/api/social-accounts/${ID}/picture/refresh`, {
+      method: 'POST',
+      headers: { 'x-builtiz-client': 'web', 'x-builtiz-account': 'acc-1' },
+      cache: 'no-store',
+    });
+  });
+
+  it('rejects malformed replies and preserves the no-result reply', async () => {
+    answerWith(json(200, { socialAccount: null }));
+    await expect(refreshAccountPicture(ID, 'acc-1')).resolves.toEqual({ socialAccount: null });
+    answerWith(json(200, { socialAccount: { id: ID, avatarUrl: false } }));
+    await expect(refreshAccountPicture(ID, 'acc-1')).rejects.toMatchObject({ status: 502 });
   });
 });

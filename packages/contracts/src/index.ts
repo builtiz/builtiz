@@ -435,6 +435,10 @@ export interface SocialAccount {
    * Absent from an API older than the web app (the two deploy apart).
    */
   networkAccountId?: string;
+  /** A connected Discord channel identified by a delivery receipt. */
+  channelUrl?: string;
+  /** A confirmed LinkedIn post or private Telegram message, when available on the account list. */
+  recentPostUrl?: string;
   handle: string;
   /** The name the person shows on the network. May be empty. */
   name: string;
@@ -465,8 +469,8 @@ export function isAccountName(value: unknown): value is AccountName {
 }
 
 /**
- * What reading a social account's picture again changed (`POST /social-accounts/picture`): the account and its picture
- * now (null: it shows none), or null when nothing was read.
+ * What reading a social account's picture again changed: the account and its picture now (null: it shows none),
+ * or null when nothing was read. The failed-address and requested-refresh routes return the same shape.
  */
 export interface PictureRead {
   socialAccount: { id: string; avatarUrl: string | null } | null;
@@ -745,6 +749,8 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isText(value.id) &&
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
+    (value.channelUrl === undefined || (value.network === 'discord' && isText(value.channelUrl))) &&
+    (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&
     (value.senderName === undefined || value.senderName === null || isText(value.senderName)) &&

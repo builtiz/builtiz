@@ -216,8 +216,11 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'social-accounts') {
     const [first, action, step, ...more] = rest;
     if (more.length > 0) return SOCIAL_ACCOUNT_NOT_FOUND;
-    // The one address three parts deep: the Undo of "Move them to Bluesky", for exactly the posts that move answered.
+    // Account actions three parts deep require a row id and the exact action.
     if (step !== undefined) {
+      if (UUID.test(first ?? '') && action === 'picture' && step === 'refresh' && method === 'POST') {
+        return { kind: 'forward', path: `/api/social-accounts/${first}/picture/refresh`, hasBody: false, search: 'none' };
+      }
       const undoing = UUID.test(first ?? '') && action === 'test-network-posts' && step === 'undo' && method === 'POST';
       return undoing ? { kind: 'forward', path: `/api/social-accounts/${first}/test-network-posts/undo`, hasBody: true, search: 'none' } : SOCIAL_ACCOUNT_NOT_FOUND;
     }

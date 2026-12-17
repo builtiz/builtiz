@@ -1,11 +1,15 @@
-import type { PictureRead, PostSummary, SocialAccount, SocialAccounts } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, type PictureRead, type PostSummary, type SocialAccount, type SocialAccounts } from '@builtiz/contracts';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const calls: Array<{ account: string | null | undefined; answer: (list: SocialAccounts) => void; fail: () => void }> = [];
 let signedIn: string | null = 'acc-1';
 
 const pictureReads: Array<{ avatarUrl: string; answer: (read: PictureRead) => void }> = [];
+const refreshes: Array<{ id: string; owner: string; answer: (read: PictureRead) => void; fail: () => void }> = [];
 vi.mock('./social-accounts-api', () => ({
+  refreshAccountPicture: (id: string, owner: string) => new Promise<PictureRead>((resolve, reject) => {
+    refreshes.push({ id, owner, answer: resolve, fail: () => reject(new Error('offline')) });
+  }),
   readPictureAgain: (avatarUrl: string) => new Promise<PictureRead>((resolve) => pictureReads.push({ avatarUrl, answer: resolve })),
   listSocialAccounts: (account?: string | null) =>
     new Promise<SocialAccounts>((resolve, reject) => {
@@ -16,7 +20,7 @@ vi.mock('./current-account', () => ({ currentAccount: () => signedIn }));
 
 const store = await import('./social-accounts-store');
 const { postsSeen } = await import('./posts-seen');
-const { forgetFailedPictures, pictureFailed, usablePicture } = await import('./account-picture');
+const { forgetFailedPictures, pictureFailed, pictureKnownToFail, usablePicture } = await import('./account-picture');
 
 const account = (more: Partial<SocialAccount> = {}): SocialAccount => ({
   id: 'sa-1',
@@ -321,6 +325,189 @@ describe('a picture that did not load', () => {
     pictureReads[0]!.answer({ socialAccount: null });
     await tick();
     expect(store.readForTest().accounts[0]!.avatarUrl).toBe(OLD);
+    stop();
+  });
+});
+
+describe('a photo refresh chosen from the row menu', () => {
+  const OLD = 'https://cdn.example.test/old.png';
+  const NEW = 'https://cdn.example.test/new.png';
+  beforeEach(() => {
+    refreshes.length = 0;
+    pictureReads.length = 0;
+    forgetFailedPictures();
+  });
+
+  it('offers refresh only on six connected networks, even when no photo was saved', () => {
+    expect(SOCIAL_NETWORKS.filter((network) => store.canRefreshPhoto(account({ network })))).toEqual(
+      expect.arrayContaining(['bluesky', 'instagram', 'linkedin', 'mastodon', 'threads', 'tiktok']),
+    );
+    expect(SOCIAL_NETWORKS.filter((network) => store.canRefreshPhoto(account({ network })))).toHaveLength(6);
+    expect(store.canRefreshPhoto(account({ state: 'needs_reconnecting' }))).toBe(false);
+    expect(store.canRefreshPhoto(account({ state: 'disconnected' }))).toBe(false);
+  });
+
+  it('makes no photo request on list load and updates a missing photo after one click', async () => {
+    const row = account();
+    const stop = await open(answerOf([row]));
+    expect(refreshes).toHaveLength(0);
+    expect(pictureReads).toHaveLength(0);
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    await expect(store.refreshSocialAccountPhoto(row, 'acc-1')).resolves.toEqual({ kind: 'discarded' });
+    expect(refreshes).toHaveLength(1);
+    expect(refreshes[0]).toMatchObject({ id: row.id, owner: 'acc-1' });
+    store.loadSocialAccounts(true);
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(click).resolves.toMatchObject({ kind: 'updated', address: NEW });
+    calls.at(-1)!.answer(answerOf([row]));
+    await tick();
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(NEW);
+    expect(calls).toHaveLength(2);
+    stop();
+  });
+
+  it('accepts a successful refresh after a quiet GET first returns an identical cloned row', async () => {
+    const row = account();
+    const stop = await open(answerOf([row]));
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    store.loadSocialAccounts(true);
+    calls.at(-1)!.answer(answerOf([{ ...row }]));
+    await tick();
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(click).resolves.toMatchObject({ kind: 'updated', address: NEW });
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(NEW);
+    expect(calls).toHaveLength(2);
+    stop();
+  });
+
+  it('discards a refresh after a materially changed GET row and rereads for the same owner', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    store.loadSocialAccounts(true);
+    const latest = { ...row, connectedAt: '2026-11-21T12:00:00Z' };
+    calls.at(-1)!.answer(answerOf([latest]));
+    await tick();
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(click).resolves.toEqual({ kind: 'discarded' });
+    expect(store.readForTest().accounts[0]).toBe(latest);
+    expect(calls.map((call) => call.account)).toEqual(['acc-1', 'acc-1', 'acc-1']);
+    stop();
+  });
+
+  it('distinguishes an unchanged photo, a confirmed missing photo and an unsuccessful read', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    const failed = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: null });
+    await expect(failed).resolves.toEqual({ kind: 'failed' });
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(OLD);
+
+    const unchanged = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[1]!.answer({ socialAccount: { id: row.id, avatarUrl: OLD } });
+    await expect(unchanged).resolves.toEqual({ kind: 'unchanged' });
+    const missing = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[2]!.answer({ socialAccount: { id: row.id, avatarUrl: null } });
+    await expect(missing).resolves.toEqual({ kind: 'missing' });
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBeNull();
+    stop();
+  });
+
+  it('lets the image itself retry a known failing address returned unchanged', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    pictureFailed(OLD);
+    pictureReads[0]!.answer({ socialAccount: null });
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: OLD } });
+    await expect(click).resolves.toEqual({ kind: 'retry_image', address: OLD, row });
+    expect(store.readForTest().accounts[0]).toBe(row);
+    expect(pictureReads).toHaveLength(1);
+    stop();
+  });
+
+  it('allows an image-only retry after automatic repair uses the shared provider attempt', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    pictureFailed(OLD);
+    pictureReads[0]!.answer({ socialAccount: null });
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: null });
+    await expect(click).resolves.toEqual({ kind: 'retry_image', address: OLD, row });
+    expect(store.settleSocialAccountPhoto(row, 'acc-1', OLD, false)).toBe(true);
+    expect(pictureKnownToFail(OLD)).toBe(true);
+    expect(pictureReads).toHaveLength(1);
+    expect(refreshes).toHaveLength(1);
+    stop();
+  });
+
+  it('ignores a delayed image result after a same-id, same-photo reconnect or owner switch', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    const result = await click;
+    expect(result).toMatchObject({ kind: 'updated', address: NEW });
+    const saved = store.readForTest().accounts[0]!;
+    expect('row' in result && result.row).toBe(saved);
+    // Even recycling the same account id and photo address creates a different row.
+    store.socialAccountConnected({ ...saved });
+    expect(store.settleSocialAccountPhoto(saved, 'acc-1', NEW, false)).toBe(false);
+    expect(pictureKnownToFail(NEW)).toBe(false);
+    const current = store.readForTest().accounts[0]!;
+    expect(store.settleSocialAccountPhoto(current, 'acc-1', NEW, false)).toBe(true);
+    expect(pictureKnownToFail(NEW)).toBe(true);
+
+    signedIn = 'acc-2';
+    store.loadSocialAccounts();
+    calls.at(-1)!.answer(answerOf([{ ...current }]));
+    await tick();
+    expect(pictureKnownToFail(NEW)).toBe(false);
+    expect(store.settleSocialAccountPhoto(current, 'acc-1', NEW, false)).toBe(false);
+    pictureFailed(OLD);
+    store.resetSocialAccountsStore();
+    expect(pictureKnownToFail(OLD)).toBe(false);
+    stop();
+  });
+
+  it('rejects a stale row and ignores a response after disconnect or owner change', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    await expect(store.refreshSocialAccountPhoto(row, 'acc-2')).resolves.toEqual({ kind: 'discarded' });
+    const closing = store.refreshSocialAccountPhoto(row, 'acc-1');
+    store.socialAccountDisconnected(row.id, 0);
+    refreshes[0]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(closing).resolves.toEqual({ kind: 'discarded' });
+    expect(store.readForTest().accounts).toHaveLength(0);
+
+    const reopened = account({ avatarUrl: OLD });
+    calls.at(-1)!.answer(answerOf([reopened]));
+    await tick();
+    await expect(store.refreshSocialAccountPhoto(row, 'acc-1')).resolves.toEqual({ kind: 'discarded' });
+    const changingOwner = store.refreshSocialAccountPhoto(reopened, 'acc-1');
+    signedIn = 'acc-2';
+    store.resetSocialAccountsStore();
+    const other = await open(answerOf([account()]));
+    refreshes[1]!.answer({ socialAccount: { id: row.id, avatarUrl: NEW } });
+    await expect(changingOwner).resolves.toEqual({ kind: 'discarded' });
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBeNull();
+    stop();
+    other();
+  });
+
+  it('keeps the old photo for replies naming another row, unsafe URLs and failed requests', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    const wrongRow = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: { id: 'another-row', avatarUrl: NEW } });
+    await expect(wrongRow).resolves.toEqual({ kind: 'failed' });
+    const unsafe = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[1]!.answer({ socialAccount: { id: row.id, avatarUrl: 'javascript:alert(1)' } });
+    await expect(unsafe).resolves.toEqual({ kind: 'failed' });
+    const offline = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[2]!.fail();
+    await expect(offline).resolves.toEqual({ kind: 'failed' });
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(OLD);
     stop();
   });
 });

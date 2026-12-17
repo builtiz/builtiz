@@ -119,6 +119,7 @@ export function discordConnector(config: DiscordConfig): Connector {
         // webhook Discord made. Discord names neither the server nor the channel here: the person names it in Builtiz.
         account: { networkAccountId: channelId, handle: '', name: '', serverUrl: '', avatarUrl: null },
         secrets: { ...secrets },
+        discordGuildId: guildId,
         signInEndsAt: null,
       };
     },

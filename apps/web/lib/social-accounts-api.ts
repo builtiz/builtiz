@@ -78,6 +78,10 @@ export const listSocialAccounts = async (account?: string | null): Promise<Socia
 export const readPictureAgain = async (avatarUrl: string, account?: string | null): Promise<PictureRead> =>
   readAs(await send('/picture', { method: 'POST', body: { avatarUrl } }, account), isPictureRead);
 
+/** Read the picture after the person chooses Refresh photo. The account is the one that opened the screen. */
+export const refreshAccountPicture = async (id: string, owner: string): Promise<PictureRead> =>
+  readAs(await send(`/${encodeURIComponent(id)}/picture/refresh`, { method: 'POST' }, owner), isPictureRead);
+
 /** What one social account may choose for a post now, read from its network (TikTok's tab). */
 export const readAccountChoices = async (socialAccountId: string, account?: string | null): Promise<AccountChoices> =>
   readAs(await send(`/${encodeURIComponent(socialAccountId)}/choices`, {}, account), isAccountChoices);

@@ -213,10 +213,17 @@ describe('connecting Discord', () => {
     const id = landed.searchParams.get('connected')!;
     expect(landed.searchParams.get('network')).toBe('discord');
 
+    const checks = stand.checks;
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
     expect(listed.accounts[0]).toMatchObject({ id, network: 'discord', handle: '', name: '', state: 'connected', signInEndsAt: null, avatarUrl: null });
+    expect(stand.sends).toBe(0);
+    expect(stand.checks).toBe(checks);
+    expect(listed.accounts[0].channelUrl).toBe(`https://discord.com/channels/${releases.guildId}/${releases.channelId}`);
+    expect(listed.accounts[0]).not.toHaveProperty('discordGuildId');
+    const other = await api.person();
+    expect(expectStatus(await other.agent.get('/api/social-accounts'), 200).body.accounts).toEqual([]);
     const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
-    expect(row!.networkAccountId).toBe(releases.channelId);
+    expect(row).toMatchObject({ networkAccountId: releases.channelId, discordGuildId: releases.guildId });
 
     // The webhook is stored encrypted, with nothing else of Discord's, and is in no answer and no log line.
     const hook = await storedHook(id);
@@ -224,6 +231,7 @@ describe('connecting Discord', () => {
     const written = [...logs.mock.calls, ...errors.mock.calls].flat().map(String).join('\n');
     for (const text of [written, JSON.stringify(listed)]) {
       expect(text).not.toContain(hook.webhookToken);
+      expect(text).not.toContain(hook.webhookId);
       expect(text).not.toContain(stand.clientSecret);
     }
     logs.mockRestore();
@@ -246,10 +254,19 @@ describe('connecting Discord', () => {
 
     // A reconnect of the same channel makes a new webhook and keeps the name.
     const before = await storedHook(id);
+    // An older connection with no route metadata and no sent post gains its link on reconnect.
+    await handle.db.update(socialAccounts).set({ discordGuildId: null }).where(eq(socialAccounts.id, id));
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).not.toHaveProperty('channelUrl');
     const again = await connectDiscord(person, { socialAccountId: id });
     expect(again.landed.searchParams.get('connected')).toBe(id);
     expect((await storedHook(id)).webhookId).not.toBe(before.webhookId);
-    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ id, name: '#releases on Acme' });
+    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({
+      id, name: '#releases on Acme', channelUrl: `https://discord.com/channels/${releases.guildId}/${releases.channelId}`,
+    });
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    const [disconnected] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+    expect(disconnected).toMatchObject({ status: 'disconnected', discordGuildId: null });
+    expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
   });
 
   it('a network that names its accounts cannot be renamed', async () => {
@@ -314,6 +331,9 @@ describe('posting to Discord', () => {
     expect(await publishPost(deps, postId)).toBe('posted');
     const post = expectStatus(await person.agent.get(`/api/posts/${postId}`), 200).body;
     expect(post.url).toMatch(new RegExp(`^https://discord\\.com/channels/${releases.guildId}/${releases.channelId}/[0-9]+$`));
+    const listed = (await person.agent.get('/api/social-accounts').expect(200)).body;
+    expect(listed.accounts[0].channelUrl).toBe(`https://discord.com/channels/${releases.guildId}/${releases.channelId}`);
+    expect(JSON.stringify(listed)).not.toContain((await storedHook(id)).webhookToken);
     expect(stand.messages).toHaveLength(1);
     expect(stand.messages[0]!.body).toMatchObject({ content: 'Shipped v2 @everyone', allowed_mentions: { parse: [] } });
   });

@@ -11,7 +11,7 @@ import {
 } from '../contract.js';
 import { findMarks } from '../bluesky/text.js';
 import { buildLinkPreview } from '../link-preview.js';
-import { pictureOf } from '../picture.js';
+import { pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit, RULES } from '../rules.js';
 import { toLittleText } from './text.js';
 
@@ -177,7 +177,12 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
     async readPicture(ctx) {
       const who = await ctx.http.request({ method: 'GET', url: api('/v2/userinfo'), headers: { authorization: `Bearer ${ctx.secrets.accessToken ?? ''}` }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
       if (who.status !== 200) throw new Error(`userinfo ${detail(who)}`);
-      return pictureOf(body(who).picture);
+      const person = body(who);
+      if (Object.hasOwn(person, 'error') || person.sub !== ctx.account.networkAccountId) {
+        throw new Error('userinfo did not confirm the connected LinkedIn account');
+      }
+      if (!Object.hasOwn(person, 'picture') && typeof person.name === 'string' && person.name.trim()) return null;
+      return refreshedPicture(person.picture);
     },
 
     // LinkedIn offers a self-serve app no call to end a person's sign-in. Disconnect deletes Builtiz's copy;

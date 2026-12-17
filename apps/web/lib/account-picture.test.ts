@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { forgetFailedPictures, pictureFailed, pictureKnownToFail, usableLink, usablePicture, whenPictureFails } from './account-picture';
+import { forgetFailedPictures, photoRefreshSettled, pictureFailed, pictureKnownToFail, usableLink, usablePicture, whenPictureFails } from './account-picture';
 
 afterEach(() => forgetFailedPictures());
 
@@ -65,6 +65,26 @@ describe('a picture that did not load', () => {
     expect(pictureKnownToFail('https://cdn.example.test/a.png')).toBe(true);
     expect(pictureKnownToFail('https://cdn.example.test/b.png')).toBe(false);
   });
+});
+
+it('clears just the successfully retried address from the failed pictures', () => {
+  const first = 'https://cdn.example.test/first.png';
+  const second = 'https://cdn.example.test/second.png';
+  pictureFailed(first);
+  pictureFailed(second);
+  photoRefreshSettled(first, true);
+  expect(pictureKnownToFail(first)).toBe(false);
+  expect(pictureKnownToFail(second)).toBe(true);
+});
+
+it('records an explicit image failure without asking the connector again', () => {
+  const address = 'https://cdn.example.test/manual.png';
+  const heard: string[] = [];
+  const stop = whenPictureFails((failed) => heard.push(failed));
+  photoRefreshSettled(address, false);
+  expect(pictureKnownToFail(address)).toBe(true);
+  expect(heard).toEqual([]);
+  stop();
 });
 
 describe('who hears that a picture did not load', () => {

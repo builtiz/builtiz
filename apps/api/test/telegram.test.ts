@@ -272,7 +272,7 @@ describe('a Telegram group that became a supergroup', () => {
   }
 
   it('follows the new id when the bot may post there, and the post goes once, at its next try', async () => {
-    const { small, big, social, post } = await connectedGroup();
+    const { person, small, big, social, post } = await connectedGroup();
     expect(await publishPost(deps(), post.id)).toBe('not_sent');
     expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
     expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
@@ -281,6 +281,9 @@ describe('a Telegram group that became a supergroup', () => {
     expect(await publishPost(deps(), post.id)).toBe('posted');
     expect(stand.messagesIn(big.id, 'Shipped the new release')).toBe(1);
     expect(stand.messagesIn(small.id)).toBe(0);
+    const listed = (await person.agent.get('/api/social-accounts').expect(200)).body;
+    expect(listed.accounts[0].recentPostUrl).toBe((await row(post.id)).url);
+    expect(listed.accounts[0].recentPostUrl).toContain('https://t.me/c/' + String(big.id).slice(4) + '/');
   });
 
   it('asks for a reconnect when the bot was left out of the supergroup, with nothing posted', async () => {

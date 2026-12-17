@@ -15,7 +15,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
-import { pictureOf } from '../picture.js';
+import { pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { THREADS_LINK_MAX, THREADS_RULES, threadsLinks } from './rules.js';
 
@@ -417,12 +417,17 @@ export function threadsConnector(config: ThreadsConfig): Connector {
     async readPicture(ctx) {
       const who = await ctx.http.request({
         method: 'GET',
-        url: api('/v1.0/me', { fields: 'id,threads_profile_picture_url', access_token: ctx.secrets.accessToken ?? '' }),
+        url: api('/v1.0/me', { fields: 'id,username,threads_profile_picture_url', access_token: ctx.secrets.accessToken ?? '' }),
         timeoutMs: CALL_TIMEOUT_MS,
         maxBytes: 100_000,
       });
       if (who.status !== 200) throw new Error(`profile ${detail(who)}`);
-      return pictureOf(json(who).threads_profile_picture_url);
+      const person = json(who);
+      if (Object.hasOwn(person, 'error') || person.id !== ctx.account.networkAccountId) {
+        throw new Error('the profile did not confirm the connected Threads account');
+      }
+      if (!Object.hasOwn(person, 'threads_profile_picture_url') && typeof person.username === 'string' && /^[A-Za-z0-9._]{1,30}$/.test(person.username)) return null;
+      return refreshedPicture(person.threads_profile_picture_url);
     },
 
     // Threads documents no call to end a sign-in. Disconnect deletes Builtiz's copy; the person can remove Builtiz on

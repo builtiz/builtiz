@@ -587,6 +587,8 @@ export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signIn
 export interface Connection {
   account: NetworkAccount;
   secrets: Secrets;
+  /** The Discord server that contains the channel selected at sign-in. */
+  discordGuildId?: string;
   /** When the sign-in ends unless the person signs in again. Null when Builtiz renews it (`renewal: 'builtiz'`), unless a renewal names an end (`Renewal`). */
   signInEndsAt: Date | null;
   /**

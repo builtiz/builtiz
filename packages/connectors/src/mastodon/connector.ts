@@ -14,6 +14,7 @@ import {
   type SavedUpload,
   type Secrets,
 } from '../contract.js';
+import { refreshedPicture } from '../picture.js';
 import { MASTODON_RULES } from './rules.js';
 
 /**
@@ -387,7 +388,13 @@ export function mastodonConnector(config: MastodonConfig): Connector {
     async readPicture(ctx) {
       const me = await whoAmI(ctx, ctx.account.serverUrl, ctx.secrets.token ?? '');
       if (me.status !== 200) throw new Error(`verify_credentials ${said(me)}`);
-      return usableAvatar(body(me).avatar);
+      const person = body(me);
+      if (Object.hasOwn(person, 'error') || person.id !== localId(ctx.account.networkAccountId) || !usableUsername(person.username)) {
+        throw new Error('verify_credentials did not confirm the connected Mastodon account');
+      }
+      if (!Object.hasOwn(person, 'avatar')) return null;
+      const picture = refreshedPicture(person.avatar, 2048);
+      return picture === null || picture.endsWith('/missing.png') ? null : new URL(picture).href;
     },
 
     async signOut(account, secrets, ctx) {

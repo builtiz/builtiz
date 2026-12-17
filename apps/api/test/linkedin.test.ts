@@ -348,6 +348,8 @@ describe('posting to LinkedIn', () => {
     const read = expectStatus(await person.agent.get(`/api/posts/${postId}`), 200).body;
     expect(read).toMatchObject({ state: 'posted', network: 'linkedin', socialAccount: { id, name: 'Maya Chen', handle: '' } });
     expect(read.url).toMatch(/^https:\/\/www\.linkedin\.com\/feed\/update\/urn:li:share:\d+\/$/);
+    const listed = (await person.agent.get('/api/social-accounts').expect(200)).body;
+    expect(listed.accounts[0].recentPostUrl).toBe(read.url);
   });
 
   it('a lost reply asks the person, and their answer settles it either way, never by sending again', async () => {

@@ -17,7 +17,7 @@ import {
   type Renewal,
   type Secrets,
 } from '../contract.js';
-import { pictureOf } from '../picture.js';
+import { pictureOf, refreshedPicture } from '../picture.js';
 import { overLimit } from '../rules.js';
 import { isPublicAccount, readTikTokDetails, tiktokChoiceProblem, visibilitiesOffered, TIKTOK_VISIBILITIES, type TikTokCreator, type TikTokVisibility } from './details.js';
 import { TIKTOK_PHOTOS_MAX, TIKTOK_RULES, TIKTOK_VIDEO } from './rules.js';
@@ -156,9 +156,12 @@ export function tiktokConnector(config: TikTokConfig): Connector {
   const bearer = (secrets: Secrets) => ({ authorization: `Bearer ${secrets.accessToken ?? ''}`, 'content-type': 'application/json; charset=UTF-8' });
   const profileOf = (handle: string) => `https://www.tiktok.com/@${handle}`;
 
+  const askCreatorInfo = (ctx: BaseContext, secrets: Secrets) =>
+    ctx.http.request({ method: 'POST', url: api('/v2/post/publish/creator_info/query/'), headers: bearer(secrets), json: {}, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+
   /** The account as TikTok describes it now: its options, what it turned off, its longest video. */
   async function creatorInfo(ctx: BaseContext, secrets: Secrets): Promise<{ creator: TikTokCreator } | { answer: HttpAnswer }> {
-    const answer = await ctx.http.request({ method: 'POST', url: api('/v2/post/publish/creator_info/query/'), headers: bearer(secrets), json: {}, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 100_000 });
+    const answer = await askCreatorInfo(ctx, secrets);
     const data = object(json(answer).data);
     if (answer.status !== 200 || (codeOf(answer) !== 'ok' && codeOf(answer) !== '')) return { answer };
     const visibilities = (Array.isArray(data.privacy_level_options) ? data.privacy_level_options : []).filter((one): one is TikTokVisibility => (TIKTOK_VISIBILITIES as readonly unknown[]).includes(one));
@@ -342,9 +345,20 @@ export function tiktokConnector(config: TikTokConfig): Connector {
     },
 
     async readPicture(ctx) {
-      const read = await creatorInfo(ctx, ctx.secrets);
-      if ('answer' in read) throw new Error(`creator info ${detail(read.answer)}`);
-      return read.creator.avatarUrl;
+      const handle = ctx.account.handle;
+      if (!/^[\w.]{1,40}$/.test(handle) || ctx.secrets.openId !== ctx.account.networkAccountId) {
+        throw new Error('the sign-in did not confirm the connected TikTok account');
+      }
+      const answer = await askCreatorInfo(ctx, ctx.secrets);
+      if (answer.status !== 200 || codeOf(answer) !== 'ok') throw new Error(`creator info ${detail(answer)}`);
+      // Creator info returns a username but no open_id. The stored grant binds it to the account, and the username
+      // must still agree. A renamed creator can reconnect to confirm the new handle.
+      const person = object(json(answer).data);
+      if (typeof person.creator_username !== 'string' || person.creator_username.toLowerCase() !== handle.toLowerCase()) {
+        throw new Error('creator info did not confirm the connected TikTok account');
+      }
+      if (!Object.hasOwn(person, 'creator_avatar_url') && typeof person.creator_nickname === 'string' && Array.isArray(person.privacy_level_options)) return null;
+      return refreshedPicture(person.creator_avatar_url);
     },
 
     async signOut(_account, secrets, ctx) {

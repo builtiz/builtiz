@@ -344,6 +344,8 @@ export const socialAccounts = pgTable(
     network: text('network').$type<SocialNetwork>().notNull(),
     /** The account's permanent id at the network. A handle can change; this cannot. */
     networkAccountId: text('network_account_id').notNull(),
+    /** The server ID for opening a Discord channel. The channel's ID is networkAccountId. */
+    discordGuildId: text('discord_guild_id'),
     /** The @name people know the account by, without the @. */
     handle: text('handle').notNull(),
     /** The name the person shows on the network. May be empty. */

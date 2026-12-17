@@ -21,27 +21,45 @@ import { NetworkIcon } from './network-mark';
  * address the person's own server on the network gives, which may be any host, so it is a plain `<img>` that
  * sends no referrer.
  */
-export function AccountPicture({ network, avatarUrl, size }: { network: PostNetwork; avatarUrl: string | null | undefined; size: 'row' | 'chip' | 'avatar' }) {
+export function AccountPicture({ network, avatarUrl, size, onRetrySettled }: {
+  network: PostNetwork;
+  avatarUrl: string | null | undefined;
+  size: 'row' | 'chip' | 'avatar';
+  /** Set on a keyed instance after the person requests a photo refresh. */
+  onRetrySettled?: (loaded: boolean) => void;
+}) {
   const address = usablePicture(avatarUrl);
   // The address that failed here; with the ones that failed before in this tab, the mark shows at once.
   const [failed, setFailed] = useState<string | null>(null);
-  const shown = address && failed !== address && !pictureKnownToFail(address) ? address : null;
+  const shown = address && failed !== address && (onRetrySettled || !pictureKnownToFail(address)) ? address : null;
+  const retried = useRef(false);
+  const settleRetry = useCallback((loaded: boolean) => {
+    if (!address || !onRetrySettled || retried.current) return;
+    retried.current = true;
+    onRetrySettled(loaded);
+  }, [address, onRetrySettled]);
   const onError = useCallback(() => {
     if (!address) return;
-    pictureFailed(address);
+    // Clicking Refresh photo gets one image retry. Its failure does not queue another connector read.
+    if (onRetrySettled) settleRetry(false);
+    else pictureFailed(address);
     setFailed(address);
-  }, [address]);
+  }, [address, onRetrySettled, settleRetry]);
   // A picture that failed before this page's code ran never fires onError: look once it is on the page.
   const picture = useRef<HTMLImageElement>(null);
   /** The picture that has drawn: until then the mark underneath shows, with no badge, so the mark is never doubled. */
   const [loaded, setLoaded] = useState<string | null>(null);
+  const onLoad = useCallback(() => {
+    if (!shown) return;
+    setLoaded(shown);
+    settleRetry(true);
+  }, [shown, settleRetry]);
   useEffect(() => {
     const img = picture.current;
     if (!img || !img.complete) return;
     if (img.naturalWidth === 0 && img.naturalHeight === 0) onError();
-    else if (shown && loaded !== shown) setLoaded(shown);
-    // Once per picture shown, not after every draw of the screen around it.
-  }, [shown, loaded, onError]);
+    else if (shown && loaded !== shown) onLoad();
+  }, [shown, loaded, onError, onLoad]);
 
   if (size === 'chip') {
     return (
@@ -63,7 +81,7 @@ export function AccountPicture({ network, avatarUrl, size }: { network: PostNetw
       </span>
       {shown ? (
         <>
-          <img src={shown} alt="" width={size === 'avatar' ? 24 : 36} height={size === 'avatar' ? 24 : 36} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onLoad={() => setLoaded(shown)} onError={onError} className={`absolute inset-0 rounded-full bg-card object-cover ${box} ${loaded === shown ? '' : 'opacity-0'}`} />
+          <img src={shown} alt="" width={size === 'avatar' ? 24 : 36} height={size === 'avatar' ? 24 : 36} loading="lazy" decoding="async" referrerPolicy="no-referrer" ref={picture} data-account-picture onLoad={onLoad} onError={onError} className={`absolute inset-0 rounded-full bg-card object-cover ${box} ${loaded === shown ? '' : 'opacity-0'}`} />
           <span className={`${loaded === shown ? 'flex' : 'hidden'} absolute -right-1 -bottom-1 items-center justify-center rounded-full bg-card ring-1 ring-border ${size === 'avatar' ? 'size-4' : 'size-[18px]'}`}>
             <NetworkIcon network={network} className={size === 'avatar' ? 'size-2.5' : 'size-3'} />
           </span>

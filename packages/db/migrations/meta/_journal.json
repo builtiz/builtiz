@@ -281,6 +281,13 @@
       "when": 1797406959551,
       "tag": "0039_media_small_key",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797536089793,
+      "tag": "0040_discord_guild_id",
+      "breakpoints": true
     }
   ]
 }
