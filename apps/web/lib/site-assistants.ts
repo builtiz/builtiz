@@ -354,7 +354,7 @@ export const ASSISTANTS_WORDS = {
     intro: 'You need a Builtiz account to save drafts. No social account needed.',
     allow: 'Choose "Drafts only" before you press Allow.',
     existing: 'Already connected? To turn off scheduling, open Settings, then AI assistants. Choose Change, Drafts only and Save changes.',
-    send: 'Copy the sample message and paste it into your assistant.',
+    send: 'Open “See what to ask your assistant” and copy the message into your chat.',
   },
   asks: {
     q: 'Can my assistant post for me?',

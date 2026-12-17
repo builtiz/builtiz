@@ -187,7 +187,7 @@ Taken on 20 Nov 2026 from a study of 18 screens in the best writing and scheduli
 
 ## Public pages
 
-**Assistant example.** A pale blue writing surface (#e4ecff) with a faint dot grid separates a sample conversation from setup. A single ink message branches to paper examples labeled by network. Use the site's display face for headings, text face for samples, ink for selected topics and the existing Copy control. Keep the prompt selectable. Each topic changes both sample versions locally. No network action, live result or simulated app screen.
+**Assistant example.** A pale blue writing surface (#e4ecff) with a faint dot grid separates a sample conversation from setup. A short update in ink branches to two finished posts labeled by network. Keep the optional message to the assistant below both posts, collapsed until requested. Use the site's display face for headings, text face for samples, ink for selected topics and the existing Copy control. Keep the prompt selectable. Each topic changes both sample versions locally. No network action, live result or simulated app screen.
 
 Decided 25 Nov 2026 (the public pages slice). builtiz.com holds the public pages, app.builtiz.com the app: one Next.js app, split by host (`apps/web/proxy.ts`, rules in `lib/site-host.ts`). The pages live in `app/(site)` at the inner address `/site`, and the site host reads every address inside it, because the app already answers `/`. A self-hosted copy has no `SITE_HOST`, so no pages. The pages are the same Airy look, built from the same tokens and components; they are static and carry no session code.
 

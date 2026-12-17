@@ -41,7 +41,7 @@ describe('the first private draft', () => {
     expect(html).toContain('You need a Builtiz account to save drafts.');
     expect(html).toContain('Choose your assistant');
     expect(html).toContain(CLOSED_WORDS);
-    expect(html).toContain('These are examples. Nothing is saved or posted here.');
+    expect(html).toContain('Example only. Nothing is saved or posted.');
     expect(html).not.toContain('Choose Create account');
     expect(html).not.toContain('href="https://app.builtiz.test/approvals"');
     for (const assistant of shownAssistants(walked)) {
@@ -55,10 +55,19 @@ describe('the first private draft', () => {
     expect(html).not.toContain(CLOSED_WORDS);
     expect(html).toContain('No social account needed.');
     expect(html).toContain('One draft, two versions');
-    expect(html).toContain('Save two versions in one Builtiz draft');
-    expect(html).toContain('a short Bluesky post and a friendly Discord message. Show me both.');
-    expect(html).toContain('Don’t schedule or post.');
-    expect(html).toContain('the sample message');
+    const demo = html.split('id="draft-example"')[1]!.split('</section>')[0]!;
+    const [visible, optional] = demo.split(/<details(?![^>]*\bopen\b)[^>]*>/);
+    const release = sampleTopics(liveNetworkNames())[0]!;
+    expect(visible).toContain('Your update');
+    expect(visible).toContain(release.news);
+    expect(visible).toContain(release.bluesky);
+    expect(visible).toContain(release.discord);
+    expect(visible).not.toMatch(/Save both|Don’t schedule|<button/);
+    expect(optional).toContain('See what to ask your assistant');
+    expect(optional).toContain('Write a Bluesky post and a Discord message');
+    expect(optional).toContain('Save both in one Builtiz draft and show me each version.');
+    expect(optional).toContain('Don’t schedule or post.');
+    expect(optional).toContain('the message for your assistant');
     expect(html).toContain('href="https://app.builtiz.test/approvals"');
     expect(html).toContain('Read both versions in your chat.');
     expect(html).toContain('Choose &quot;Drafts only&quot; before you press Allow.');
@@ -67,8 +76,6 @@ describe('the first private draft', () => {
     expect(html).toContain('Choose Create account');
     expect(html).toContain('can’t see your chat');
     expect(html).toContain('Choose a sample topic');
-    expect(html).toContain('Builtiz now posts to Telegram and Discord channels. Which network should we add next?');
-    expect(html).toContain('Builtiz can now post to Discord and Telegram channels.');
     expect(html).toContain('id="draft-example"');
   });
 
@@ -82,9 +89,12 @@ describe('the first private draft', () => {
   it('gives both audiences the same news as Home, with a different voice', () => {
     const examples = sampleTopics(liveNetworkNames());
     expect(examples.map((sample) => sample.name)).toEqual(DEMO_MOMENTS.map((moment) => moment.label));
-    const facts = [[/Telegram/, /Discord/], [/approval/i], [/Mastodon/, /free/i], [/Builtiz/, /Discord/, /Bluesky/]];
+    const facts = [[/Telegram/, /Discord/], [/twice/i, /schedule posts/], [/Mastodon/, /free/i], [/Builtiz/, new RegExp(`${liveNetworkNames().length} networks`)]];
     for (const [index, sample] of examples.entries()) {
-      expect(sample.bluesky).not.toBe(sample.discord);
+      expect(new Set([sample.news, sample.bluesky, sample.discord]).size).toBe(3);
+      for (const words of [sample.news, sample.bluesky, sample.discord]) {
+        expect(words).not.toMatch(/save .*draft|show me both|don’t schedule|write a .*post/i);
+      }
       for (const fact of facts[index]!) {
         expect(sample.bluesky).toMatch(fact);
         expect(sample.discord).toMatch(fact);

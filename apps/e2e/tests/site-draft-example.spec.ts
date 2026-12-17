@@ -28,28 +28,37 @@ test('keyboard users can change both draft previews, recover from a blocked copy
 
   const demo = page.locator('#draft-example');
   const topic = (name: string) => demo.getByRole('radio', { name, exact: true });
-  const prompt = demo.locator('p').filter({ hasText: /draft.*Bluesky.*Discord/i });
+  const update = demo.locator('span + p');
+  const reveal = demo.locator('summary');
+  const prompt = demo.locator('details p');
   const versions = demo.locator('h3 + p');
   const copy = demo.getByRole('button');
   await expect(topic('A release')).toBeEnabled();
   await expect(topic('A release')).toBeChecked();
   await expect(versions).toHaveCount(2);
-  await expect(prompt).toBeVisible();
+  await expect(prompt).toBeHidden();
+  await expect(update).toBeVisible();
   await topic('A release').focus();
   const messages: string[] = [];
   for (const name of ['A fix', 'Launch day', 'A milestone']) {
-    const previous = await prompt.innerText();
+    const previous = await update.innerText();
     const cards = await versions.allInnerTexts();
     await page.keyboard.press('ArrowRight');
     await expect(topic(name)).toBeFocused();
     await expect(topic(name)).toBeChecked();
     await expect(demo.getByRole('status').filter({ hasText: name })).toHaveCount(1);
-    await expect(prompt).not.toHaveText(previous);
+    await expect(update).not.toHaveText(previous);
+    await expect(prompt).toBeHidden();
     await expect(versions).toHaveCount(2);
     for (const [index, words] of cards.entries()) await expect(versions.nth(index)).not.toHaveText(words);
+    await page.keyboard.press('Tab');
+    await expect(reveal).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(prompt).toBeVisible();
     const text = await prompt.innerText();
+    expect(text).toContain(await update.innerText());
     expect(text).toMatch(/(?:do not|don['’]t) (?:schedule or )?post/i);
-    expect(text).toContain('Save two versions in one Builtiz draft');
+    expect(text).toContain('Save both in one Builtiz draft');
 
     await page.keyboard.press('Tab');
     await expect(copy).toBeFocused();
@@ -66,6 +75,8 @@ test('keyboard users can change both draft previews, recover from a blocked copy
     await expect(copy).toHaveAccessibleName(/^Copied\b/);
     messages.push(text);
     expect(await attempts.jsonValue()).toEqual(messages);
+    await page.keyboard.press('Shift+Tab');
+    await expect(reveal).toBeFocused();
     await page.keyboard.press('Shift+Tab');
     await expect(topic(name)).toBeFocused();
   }
