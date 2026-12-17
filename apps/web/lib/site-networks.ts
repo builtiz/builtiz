@@ -295,7 +295,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     faq: [
       {
         q: 'How many posts can I schedule on X?',
-        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, including up to ${PLANS.builder.xLinkPostsPerMonth} with links. Pro includes ${PLANS.pro.xPostsPerMonth}, including up to ${PLANS.pro.xLinkPostsPerMonth} with links. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
+        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images. Pro includes ${PLANS.pro.xPostsPerMonth}, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images. A post with both counts once. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
       },
       {
         q: 'Why does a short link count as 23 characters?',

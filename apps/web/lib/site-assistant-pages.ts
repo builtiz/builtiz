@@ -44,8 +44,8 @@ export type ConnectStep = { title: string; line: string; see?: string; prints?: 
 /**
  * The assistant's own screen, a real capture from a walk (Register 10 Dec, 10), never drawn: dated, and retaken at each
  * re-check. Not the capture job's (lib/site-captures.json), which draws only Builtiz's screens on the sample account:
- * these are taken by hand in the assistant, so check:captures does not hold them. The page imports each by its file
- * name (app/(site)/site/assistants/[assistant]/pictures.ts) and does not build without it.
+ * these are taken by hand in the assistant, so check:captures does not hold them. Only setup forms are imported by
+ * pictures.ts. Chat captures remain verification records outside the published assets.
  */
 export interface AssistantScreen {
   /** Everything the picture says that matters, since on a phone its text is too small to read. */

@@ -67,7 +67,7 @@ export const SITE_SEO = {
   // leads with Builtiz, as people search for it, and so is set whole: after the template it read as a list of four.
   '/pricing': {
     title: `${SITE_NAME} pricing: ${planNames()} plans`,
-    description: 'Builtiz plans and prices: a free plan with no card, and two paid plans that add posting on X. Paid monthly or yearly.',
+    description: 'Compare Free, Builder and Pro. See monthly and yearly prices, how many accounts you can connect and which plans include X.',
   },
   // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
   '/assistants': {

@@ -40,8 +40,9 @@ describe('network guides', () => {
     const answer = x.faq.find(({ q }) => q === 'How many posts can I schedule on X?')!.a;
     for (const plan of [PLANS.builder, PLANS.pro]) {
       expect(answer).toContain(String(plan.xPostsPerMonth));
-      expect(answer).toContain(`up to ${plan.xLinkPostsPerMonth} with links`);
+      expect(answer).toContain(`up to ${plan.xLinkPostsPerMonth} with links or images`);
     }
+    expect(answer).toContain('A post with both counts once.');
     expect(answer).toContain(`${X_FIRST_WEEK.postsPerDay} posts a day during its first week`);
   });
 

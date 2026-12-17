@@ -223,7 +223,7 @@ Before adding another guide, review the whole flow on a phone and desktop in bot
 
 **Built 11 Dec 2026** (`app/(site)/site/pricing/page.tsx`), before plans can be paid for: `FEATURES.plansShown` is true and `FEATURES.billing` false, so the page shows the plans and says nothing is charged yet. **Purpose:** the plans, their prices in US dollars, what each number counts, and what happens at a limit. A price in the person's own money comes with checkout, from Paddle's price preview on the server.
 
-**Sections, in order:** `h1`; one sentence on what every plan has and where plans differ; the notice (`pricingNotice`: while sign-ups are closed, "Plans start when Builtiz opens." with a link to the email form; once they are open, "Plans cannot be paid for yet."); Monthly or Yearly (`ChoiceOfTwo`); one table of the three plans (`PlanTable`, the free plan first), each cell saying what its number counts; why X has its own limit; the price promise with its condition and the refund; questions (`Questions`, two columns); the email form while the list is open. No button to buy until checkout exists.
+**Sections.** Use the guide introduction to explain the monthly Free allowance, which changes require a paid plan and whether registration is open. Put Monthly and Yearly above one comparison table. Show the total outside X, accounts per network, the X total and the allowance for X posts with links or images. A post with both counts once toward that allowance and once toward the total. Keep the first-week limit separate. Name the supported Free networks and explain AI fees. Keep refunds visible beside expandable questions. Show the launch form only when registration is closed and the email list is open.
 
 **Monthly or Yearly works without JavaScript:** two native radios, and every word that depends on the choice is drawn twice and shown by CSS, so the server's HTML holds both prices and nothing moves when the choice changes.
 
@@ -231,7 +231,7 @@ Before adding another guide, review the whole flow on a phone and desktop in bot
 
 **Search:** title "Builtiz pricing: Free, Builder and Pro plans" (set whole; the plans' names from their list, never a price: 13 Dec audit); WebPage and BreadcrumbList (`pricingStructuredData`), with no offers until `FEATURES.billing`, since a price in structured data says it can be bought; linked from the bar, the footer, the home page's last question and the app's sign-in page.
 
-**Tests (`site-pricing.test.ts`):** the page's numbers equal the limits the API enforces; yearly savings are worked out from the prices; the notice for each phase; every sentence 20 words or fewer; an even number of questions; the founding-member line only while `FEATURES.foundingOpen`.
+**Tests (`site-pricing.test.ts`):** the page's numbers equal the limits the API enforces; yearly savings are worked out from the prices; the notice for each phase; every sentence 20 words or fewer; both registration states and the shared X allowance for links and images; the founding-member line only while `FEATURES.foundingOpen`.
 
 **With three places the row under the bar fits at 320 px** (checked 11 Dec); the fourth place rechecks it.
 

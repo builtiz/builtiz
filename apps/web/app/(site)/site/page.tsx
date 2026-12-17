@@ -2,7 +2,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
-import { NetworkIcon } from '@/components/network-mark';
+import { NetworkIcon } from '@/components/site/network-icon';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';

@@ -424,6 +424,8 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.assistant, assistant.id).toBe(assistant.name);
       expect(capture?.phone, assistant.id).toBe(true);
       expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
+      expect(capture?.alt, assistant.id).toContain('Show all');
+      expect(capture?.alt, assistant.id).not.toMatch(/\bApprove\b/i);
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       expect(existsSync(join(__dirname, '..', '..', '..', capture!.file)), capture!.file).toBe(true);
       expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
@@ -432,22 +434,26 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     }
   });
 
-  it('shows the assistant\'s own screens only as real captures taken by hand, dated, imported and kept out of public/', () => {
+  it('retains dated manual captures for verification and only imports the setup forms', () => {
     const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
+    // Next emits static media even for unused imports. Keep real chat links out of the page bundle.
+    expect(pictures).not.toMatch(/chat-[\w-]+\.webp/);
     const captureIds = (captureList.captures as { id: string }[]).map((one) => one.id);
     for (const assistant of ASSISTANTS) {
       const connect = ASSISTANT_PAGES[assistant.id]!.connect;
       if (!connect) continue;
       const shots = [
-        ...(connect.chat ? [{ file: `chat-${assistant.id}`, list: 'CHAT_PICTURES', shot: connect.chat }] : []),
-        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, list: 'FORM_PICTURES', shot: step.picture }] : [])),
+        ...(connect.chat ? [{ file: `chat-${assistant.id}`, shot: connect.chat }] : []),
+        ...connect.steps.flatMap((step) => (step.kind === 'path' && step.picture ? [{ file: `form-${assistant.id}`, shot: step.picture }] : [])),
       ];
-      for (const { file, list, shot } of shots) {
+      for (const { file, shot } of shots) {
         // Not the capture job's: it draws Builtiz's screens on the sample account, and check:captures would want its .json.
         expect(captureIds, file).not.toContain(file);
         expect(existsSync(join(__dirname, '..', 'site-pictures/assistants', `${file}.webp`)), file).toBe(true);
-        expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
-        expect(mapIn(pictures, list), file).toMatch(new RegExp(`['"]${assistant.id}['"]: \\w+`));
+        if (file.startsWith('form-')) {
+          expect(pictures, file).toContain(`'@/site-pictures/assistants/${file}.webp'`);
+          expect(mapIn(pictures, 'FORM_PICTURES'), file).toMatch(new RegExp(`['"]${assistant.id}['"]: ${importName(pictures, `${file}.webp`)},`));
+        }
         // Taken on a walk: on or before the day the page says it was last tested, and never in the future.
         expect(shot.takenOn, file).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(shot.takenOn <= assistant.lastTested!, file).toBe(true);

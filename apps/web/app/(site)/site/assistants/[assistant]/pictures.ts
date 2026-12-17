@@ -20,9 +20,6 @@ import allowChatgpt from '@/site-pictures/assistants/allow-chatgpt.webp';
 import allowClaude from '@/site-pictures/assistants/allow-claude.webp';
 import allowClaudeCode from '@/site-pictures/assistants/allow-claude-code.webp';
 import allowCodex from '@/site-pictures/assistants/allow-codex.webp';
-import chatChatgpt from '@/site-pictures/assistants/chat-chatgpt.webp';
-import chatClaude from '@/site-pictures/assistants/chat-claude.webp';
-import chatClaudeCode from '@/site-pictures/assistants/chat-claude-code.webp';
 import formChatgpt from '@/site-pictures/assistants/form-chatgpt.webp';
 
 /**
@@ -74,16 +71,9 @@ export const ALLOW_PICTURES: Record<string, StaticImageData> = {
 };
 
 /**
- * The assistant's own screens (Register 10 Dec, 10), taken by hand in a walk, not by the capture job: its form with the
- * fields to fill marked (`form-{id}`, for the `path` step's `picture`), and a real chat (`chat-{id}`, for `connect.chat`).
- * Their words and dates are in lib/site-assistant-pages.ts. Kept outside public/ like the pictures above.
+ * Only the setup form is shown. Keep the real chats as dated verification records
+ * (connect.chat in lib/site-assistant-pages.ts). Importing them here would publish their draft links.
  */
 export const FORM_PICTURES: Record<string, StaticImageData> = {
   'chatgpt': formChatgpt,
-};
-
-export const CHAT_PICTURES: Record<string, StaticImageData> = {
-  'claude': chatClaude,
-  'claude-code': chatClaudeCode,
-  'chatgpt': chatChatgpt,
 };

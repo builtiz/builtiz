@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
-import { NetworkIcon } from '@/components/network-mark';
+import { NetworkIcon } from '@/components/site/network-icon';
 import { ClosedLine } from '@/components/site/closed-line';
 import { FEATURES, reviewLabel, soonAnswer } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';

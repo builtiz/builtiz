@@ -8,7 +8,7 @@ vi.mock('@/public/site/calendar-week-phone.webp', () => ({ default: { src: '/sit
 // Next supplies dimensions when importing a picture. Vitest normally returns only a URL.
 vi.mock('../app/(site)/site/assistants/[assistant]/pictures', () => {
   const pictures = Object.fromEntries(['claude', 'claude-code', 'codex', 'chatgpt'].map((id) => [id, { src: '/' + id + '.webp', width: 800, height: 600 }]));
-  return { ASSISTANT_PICTURES: pictures, APPROVALS_PHONE_PICTURES: pictures, CHAT_PICTURES: pictures, ALLOW_PICTURES: pictures, FORM_PICTURES: pictures };
+  return { ASSISTANT_PICTURES: pictures, APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: pictures, FORM_PICTURES: pictures };
 });
 
 beforeEach(() => {

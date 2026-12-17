@@ -7,7 +7,7 @@ import { TextLink } from '@/components/site/text-link';
 import styles from '@/components/site/draft-example.module.css';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { NetworkIcon } from '@/components/network-mark';
+import { NetworkIcon } from '@/components/site/network-icon';
 import { ClosedLine } from '@/components/site/closed-line';
 import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
 import { FEATURES, phaseFrom, reviewLabel } from '@/lib/site-claims';
