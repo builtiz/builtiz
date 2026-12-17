@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { createNetworks } from '../src/networks/networks.js';
 import { renewQuietSignIns, type Networks } from '../src/networks/social-accounts.js';
 import { randomUUID } from 'node:crypto';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 const DAY = 86_400_000;
 
@@ -65,6 +65,19 @@ const storedSecrets = async (id: string) => {
 };
 
 describe('connecting TikTok', () => {
+  it('leaves missed TikTok posts for the composer where the person can confirm consent', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const post = await seedPost(handle, {
+      accountId: person.accountId, socialAccountId: id, network: 'tiktok', text: 'One photo',
+      publishAt: new Date(Date.now() - DAY), status: 'on_hold', problem: 'needs_reconnecting',
+    });
+    const again = (await startAndPress(person, 'Allow', { socialAccountId: id })).landed;
+    expect(again.searchParams.get('connected')).toBe(id);
+    expect(again.searchParams.get('held')).toBe('0');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post.id)))[0]).toMatchObject({ status: 'on_hold' });
+  });
+
   it('is offered only with its two app values and TIKTOK_OFFERED on; an account already connected can still reconnect', async () => {
     const person = await api.person();
     expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).toContain('tiktok');
