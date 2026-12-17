@@ -306,7 +306,7 @@ describe('Schedule sends only what fits', () => {
     const { deps } = setUp(schedule);
     const result = await scheduleWhatFits(deps, saver({}), at, { chosen: [SKY], connected: 1 });
     expect(schedule).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Check Calendar before trying again." });
+    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Reload Calendar to check before trying again." });
   });
 
   it("shows the API's sentence when it refuses", async () => {

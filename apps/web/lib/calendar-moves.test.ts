@@ -240,7 +240,7 @@ describe('a draft dropped on the Calendar', () => {
     });
     const result = await scheduleDropped(deps({ schedule }), shown(), NEW);
     expect(schedule).toHaveBeenCalledTimes(1);
-    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Check Calendar before trying again." });
+    expect(result).toEqual({ ok: false, message: "Builtiz didn't confirm your request. Reload Calendar to check before trying again." });
   });
 
   it('a refusal reads the social accounts again, so the dialog names where the draft goes now', async () => {

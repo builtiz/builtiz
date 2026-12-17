@@ -69,7 +69,7 @@ const NOTHING_POSTED = 'Nothing was posted.';
 const NOTHING_CHANGED = 'Nothing was changed.';
 
 // A lost reply can follow a successful write, even for Post now.
-export const SCHEDULE_UNCONFIRMED = "Builtiz didn't confirm your request. Check Calendar before trying again.";
+export const SCHEDULE_UNCONFIRMED = "Builtiz didn't confirm your request. Reload Calendar to check before trying again.";
 
 /**
  * Why words cannot be posted, in the API's words, or null when they can. Counted by the rules of the network the
