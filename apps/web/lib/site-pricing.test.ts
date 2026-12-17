@@ -119,7 +119,7 @@ describe('the pricing page', () => {
   });
 
   it('says under the table what the other period costs, and what yearly saves', () => {
-    expect(periodNote('month')).toBe(`Or pay yearly: Builder $${PLAN_PRICES_USD.builder.year}, Pro $${PLAN_PRICES_USD.pro.year}.`);
+    expect(periodNote('month')).toBe(`Yearly prices: Builder $${PLAN_PRICES_USD.builder.year}, Pro $${PLAN_PRICES_USD.pro.year}.`);
     expect(periodNote('year')).toBe(`One payment a year. Builder costs $${yearlySaving('builder')} less than monthly, Pro $${yearlySaving('pro')} less.`);
     expect(periodAnnouncement('year')).toBe(`Yearly: Builder $${PLAN_PRICES_USD.builder.year} a year, Pro $${PLAN_PRICES_USD.pro.year} a year.`);
     expect(periodAnnouncement('month')).toBe(`Monthly: Builder $${PLAN_PRICES_USD.builder.month} a month, Pro $${PLAN_PRICES_USD.pro.month} a month.`);

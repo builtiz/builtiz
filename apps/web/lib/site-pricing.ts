@@ -138,7 +138,7 @@ function eachPaid(figure: (plan: PaidPlan) => string): string {
  * period's prices while Monthly is chosen, and the saving while Yearly is.
  */
 export function periodNote(period: BillingPeriod): string {
-  if (period === 'month') return `Or pay yearly: ${eachPaid((plan) => dollars(PLAN_PRICES_USD[plan].year))}.`;
+  if (period === 'month') return `Yearly prices: ${eachPaid((plan) => dollars(PLAN_PRICES_USD[plan].year))}.`;
   const [first, ...rest] = PAID;
   if (!first) return '';
   const others = rest.map((plan) => `, ${LABELS[plan]} ${dollars(yearlySaving(plan))} less`).join('');
