@@ -10,8 +10,9 @@ import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
 import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
+import { signUpLinkProblem } from '@/lib/sign-up-link-problem';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
-import { afterAccountMade, CANNOT_CREATE, emailRefused, NEVER_CONFIRMED, neverConfirmed, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, SETUP_CODE_GONE, UNREACHABLE } from '@/lib/sign-in-words';
+import { afterAccountMade, CANNOT_CREATE, NEVER_CONFIRMED, neverConfirmed, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, SETUP_CODE_GONE, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
 
 const PASSWORD_MIN = 10;
@@ -171,8 +172,7 @@ export function CreateAccountScreen() {
       const sent = await startSignUp(email);
       if (sent.kind !== 'ok') {
         setWaiting(false);
-        if (sent.kind === 'refused' && sent.needsSetupCode) return setProblem(SETUP_CODE_GONE);
-        return setProblem(problemOf(sent, emailRefused(email)));
+        return setProblem(signUpLinkProblem(sent, email));
       }
       keepSignUpPlace(browserStorage(), email, next, Date.now());
       return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
@@ -224,7 +224,7 @@ export function CreateAccountScreen() {
       ) : null}
       <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} />
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email" hint={options.email ? 'We email you a link to choose your password.' : undefined}>
+        <Field label="Email" hint={options.email ? 'New to Builtiz? Look for a link to choose your password.' : undefined}>
           {(field) => <Input {...field} name="email" type="email" autoComplete={options.email ? 'email' : 'username'} inputMode="email" placeholder="name@company.com" data-first-field required />}
         </Field>
         {options.email ? null : (
@@ -233,7 +233,7 @@ export function CreateAccountScreen() {
           </Field>
         )}
         {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
-        <MainButton waiting={waiting} waitingWords={options.email ? 'Sending the link…' : 'Creating your account…'}>
+        <MainButton waiting={waiting} waitingWords={options.email ? 'Checking…' : 'Creating your account…'}>
           {options.email ? 'Continue with email' : 'Create account'}
         </MainButton>
       </form>
@@ -264,21 +264,44 @@ export function CheckEmailScreen() {
     const outcome = await startSignUp(email);
     if (outcome.kind === 'ok') renewSignUpPlace(browserStorage(), email, Date.now());
     setState(outcome.kind === 'ok' ? 'sent' : 'idle');
-    setProblem(problemOf(outcome, UNREACHABLE));
+    setProblem(signUpLinkProblem(outcome, email));
   };
+
+  // The API also accepts requests that send no link. A stale tab can outlive open sign-ups.
+  if (options === undefined) {
+    return (
+      <SignInCard title="Check your email">
+        <CardLoading />
+      </SignInCard>
+    );
+  }
+  if (!options || options.signUps === 'closed' || !options.email) {
+    const message = !options
+      ? 'Builtiz could not check whether sign-ups are open. Reload this page to try again.'
+      : options.signUps === 'closed'
+        ? 'Builtiz is not taking new accounts right now.'
+        : 'This copy of Builtiz sends no email. Sign in with your password.';
+    return (
+      <SignInCard title="Sign in">
+        <CardMessage tone="problem">{message}</CardMessage>
+        <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
+      </SignInCard>
+    );
+  }
 
   return (
     <SignInCard title="Check your email">
       {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
-      {state === 'sent' ? <CardMessage tone="note">We sent the email again.</CardMessage> : null}
+      {state === 'sent' ? <CardMessage tone="note">Check your inbox again.</CardMessage> : null}
       <p className="text-body text-ink-secondary">
-        We sent a link to <strong className="font-semibold break-all text-foreground">{email || 'your email'}</strong>. Open it to choose your password and finish creating your account. It works for 24 hours.
+        Check <strong className="font-semibold break-all text-foreground">{email || 'your inbox'}</strong> for a message from Builtiz. If it includes a link to choose your password, open it within 24 hours.
       </p>
       <p className="text-body text-ink-secondary">The email can take about 1 minute. Look in your spam folder too.</p>
-      {options?.email === false ? <CardMessage tone="problem">This copy of Builtiz sends no email, so no link is coming. Sign in with your password.</CardMessage> : null}
-      {options?.signUps === 'set_up' ? (
+      {options.signUps === 'set_up' || problem === SETUP_CODE_GONE ? (
         <p className="text-body text-ink-secondary">
-          No email after a few minutes? The set-up code may have run out.{' '}
+          {problem === SETUP_CODE_GONE ? null : 'No email after a few minutes? The set-up code may have run out. '}
           <Link href={withNext('/set-up', next)} className={quietLink} data-slot="quiet-link">
             Enter the newest code
           </Link>
