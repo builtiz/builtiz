@@ -10,12 +10,12 @@ const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium tex
  * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
  * while the page scrolls. The mark and name lead home; at the right, from 768 px, the bar's places (`barLinks` in lib/site-map.ts:
  * Networks, AI assistants once one is shown, then the site's own pages), a quiet "Sign in" to the app, and before
- * launch "Email me at launch", which leads to the form on the home page (docs/design-system.md, "Public pages").
+ * launch "Email me at launch", which leads to the form on the home page. Once open, "Start free" goes to the app.
  * Narrower, the bar keeps the mark and the button, or "Sign in" while there is no button ("Sign in" beside the button
- * from 640 px), and the places go in a row under it that scrolls away with the page (Register 10 Dec, 2). The place
+ * from 640 px before launch and 320 px when open), and the places go in a row under it that scrolls away with the page (Register 10 Dec, 2). The place
  * the visitor is in is marked `aria-current` at every width (lib/site-bar.ts), and underlined in the row.
  */
-export function SiteBar({ signInHref, launch }: { signInHref: string; launch: boolean }) {
+export function SiteBar({ signInHref, launch, startHref }: { signInHref: string; launch: boolean; startHref: string | null }) {
   const places = barLinks();
   return (
     <>
@@ -32,15 +32,15 @@ export function SiteBar({ signInHref, launch }: { signInHref: string; launch: bo
                 <BarLink href={place.href} label={place.label} className={linkClass} />
               </li>
             ))}
-            <li className={launch ? 'hidden sm:block' : undefined}>
+            <li className={launch ? 'hidden sm:block' : startHref ? 'max-[20rem]:hidden' : undefined}>
               {/* Another host: a plain link, so the browser loads the app, not the site's next page. */}
-              <a href={signInHref} className={linkClass}>
+              <a href={signInHref} className={startHref ? `${linkClass} max-sm:px-1.5` : linkClass}>
                 Sign in
               </a>
             </li>
-            {launch ? (
+            {launch || startHref ? (
               <li className="ml-1 max-[20rem]:ml-0 sm:ml-2">
-                <LaunchButton />
+                <LaunchButton startHref={startHref} />
               </li>
             ) : null}
           </ul>

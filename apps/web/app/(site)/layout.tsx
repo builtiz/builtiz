@@ -48,13 +48,16 @@ const signInHref = `${site.appUrl ?? ''}/sign-in`;
 /**
  * Before launch the bar holds "Email me at launch", which leads to the form on the home page: only once that form
  * takes addresses, which is once the privacy page exists (lib/site-pages.ts `emailListOpen`).
+ * With open registration, send visitors to the configured app directly. A standalone install has no public site.
  */
-const launch = phaseFrom(process.env.SIGNUPS) === 'prelaunch' && emailListOpen();
+const phase = phaseFrom(process.env.SIGNUPS);
+const launch = phase === 'prelaunch' && emailListOpen();
+const startHref = phase === 'open' && site.appUrl ? `${site.appUrl}/create-account` : null;
 
 export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div data-site="" className={`${display.variable} ${text.variable} flex min-h-dvh flex-col font-site`}>
-      <SiteBar signInHref={signInHref} launch={launch} />
+      <SiteBar signInHref={signInHref} launch={launch} startHref={startHref} />
       <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
         {children}
       </main>
