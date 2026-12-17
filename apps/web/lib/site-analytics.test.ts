@@ -77,6 +77,15 @@ describe('analytics is off until the key is set', () => {
     expect(sent).toEqual(['site_launch_joined']);
   });
 
+  it('can count repeated launch form successes without a bar click or any form data', async () => {
+    const { client } = fakeClient();
+    await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
+    siteEvent(SITE_EVENTS.launchJoined);
+    siteEvent(SITE_EVENTS.launchJoined);
+    await Promise.resolve();
+    expect(vi.mocked(client.capture).mock.calls).toEqual([['site_launch_joined'], ['site_launch_joined']]);
+  });
+
   it('sends an event counted before it started once it starts, and drops it when off', async () => {
     siteEvent(SITE_EVENTS.demoTyped);
     siteEvent(SITE_EVENTS.demoTyped);
@@ -134,6 +143,23 @@ describe('what leaves the page', () => {
     expect(JSON.stringify(out)).not.toContain('MARKER');
     expect(JSON.stringify(out)).not.toContain('maya@');
     expect(Object.keys(out!.properties)).toEqual(['$pathname']);
+  });
+
+  it.each(['utm_source', 'utm_medium', 'utm_campaign'])('drops free text in %s even when the page URL is clean', (field) => {
+    for (const value of ['maya@example.com', 'maya%40example.com', MARKER, '1234567890', 'visitor-42', ['social'], { email: MARKER }, null]) {
+      for (const event of ['$pageview', ...Object.values(SITE_EVENTS)]) {
+        const out = keepOnly({ event, properties: { $pathname: '/', [field]: value } }, PAGES);
+        expect(out?.properties).toEqual({ $pathname: '/' });
+      }
+    }
+  });
+
+  it('keeps known public campaign labels only in the field they belong to', () => {
+    const tags = { utm_source: 'github', utm_medium: 'referral', utm_campaign: 'profile-kit' };
+    const properties = { $pathname: '/', ...tags };
+    expect(keepOnly({ event: '$pageview', properties }, PAGES)?.properties).toEqual(properties);
+    const mixed = { ...properties, utm_source: 'profile-kit', utm_campaign: 'github' };
+    expect(keepOnly({ event: '$pageview', properties: mixed }, PAGES)?.properties).toEqual({ $pathname: '/', utm_medium: 'referral' });
   });
 
   it('cuts the page address to its path and the referrer to its host', () => {

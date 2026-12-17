@@ -31,7 +31,7 @@ export const SITE_EVENTS = {
   demoTyped: 'site_demo_typed',
   /** "Email me at launch" pressed in the bar. */
   launchClicked: 'site_launch_clicked',
-  /** An address saved on the launch list. Never the address. */
+  /** The launch form reported success, including a repeat submission. Never the address. */
   launchJoined: 'site_launch_joined',
 } as const;
 
@@ -39,6 +39,18 @@ export type SiteEvent = (typeof SITE_EVENTS)[keyof typeof SITE_EVENTS];
 
 /** The events that may leave the page: the page view and the three above. */
 export const SENT_EVENTS: ReadonlySet<string> = new Set(['$pageview', ...Object.values(SITE_EVENTS)]);
+
+// Campaign tags come from arbitrary links. Keep only public labels, never a visitor-specific value.
+// Add the label here before sharing a new link. Unknown tags do not prevent counting the visit.
+const CAMPAIGN_LABELS = new Map<string, ReadonlySet<string>>([
+  ['utm_source', new Set([
+    'bluesky', 'bsky', 'discord', 'linkedin', 'mastodon', 'telegram', 'x', 'twitter',
+    'github', 'hackernews', 'hn', 'producthunt', 'reddit', 'newsletter',
+    'claude', 'chatgpt', 'codex', 'mcp', 'google', 'bing', 'duckduckgo',
+  ])],
+  ['utm_medium', new Set(['social', 'organic', 'referral', 'email', 'directory', 'community', 'profile', 'docs'])],
+  ['utm_campaign', new Set(['launch', 'early-access', 'profile-kit', 'build-in-public', 'release', 'free-tools', 'assistants'])],
+]);
 
 /**
  * Every field an event may carry, each named in the privacy policy and the pull request. Any other field is dropped.
@@ -59,9 +71,7 @@ export const SENT_FIELDS: ReadonlySet<string> = new Set([
   '$pathname',
   '$referrer',
   '$referring_domain',
-  'utm_source',
-  'utm_medium',
-  'utm_campaign',
+  ...CAMPAIGN_LABELS.keys(),
   // The browser's own description of itself: PostHog's servers need it, with the IP address, to make the daily code
   // that counts visitors without cookies, and drop a cookieless event without it. PostHog does not keep it.
   '$raw_user_agent',
@@ -183,7 +193,10 @@ export function keepOnly<T extends OutgoingEvent>(event: T | null, pages: Readon
   if (typeof path !== 'string' || !pages.has(path.length > 1 ? path.replace(/\/$/, '') : path)) return null;
   const properties: Record<string, unknown> = {};
   for (const [field, value] of Object.entries(event.properties ?? {})) {
-    if (SENT_FIELDS.has(field)) properties[field] = value;
+    if (!SENT_FIELDS.has(field)) continue;
+    const labels = CAMPAIGN_LABELS.get(field);
+    if (labels && (typeof value !== 'string' || !labels.has(value))) continue;
+    properties[field] = value;
   }
   if ('$current_url' in properties) properties.$current_url = pagePath(properties.$current_url);
   if ('$referrer' in properties) properties.$referrer = referrerHost(properties.$referrer);
