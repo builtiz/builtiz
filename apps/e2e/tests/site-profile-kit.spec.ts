@@ -34,10 +34,17 @@ test('a phone visitor can reach a bio, choose another network and reopen an edit
   const description = editor.getByRole('textbox', { name: 'Your description' });
   const bio = editor.getByRole('textbox', { name: 'Bluesky · Bio' });
   await description.fill('Alder book club.');
-  await editor.getByRole('link', { name: 'See my bios' }).click();
+  await description.press('Tab');
+  const shortcut = editor.getByRole('link', { name: 'See my bios' });
+  await expect(shortcut).toBeFocused();
+  await shortcut.press('Enter');
+  await expect(editor.getByRole('heading', { name: 'Your bios' })).toBeFocused();
   await expect(bio).toBeInViewport();
   await expect(bio).toHaveValue('Alder book club.');
+  const hint = editor.getByText('These bios match.', { exact: false });
+  await expect(hint).toBeVisible();
   await bio.fill('Alder book club meets on Fridays.');
+  await expect(hint).toHaveCount(0);
 
   await editor.locator('summary').filter({ hasText: 'Choose networks' }).click();
   await editor.getByRole('group', { name: 'Choose networks' }).getByRole('button', { name: 'Mastodon' }).click();

@@ -26,7 +26,7 @@ export default function ProfileKitPage() {
         <header>
           <p className="text-lead font-semibold text-ink-secondary">Free Profile Kit</p>
           <h1 className="mt-2 text-hero-phone font-extrabold sm:text-hero">Social media bio generator</h1>
-          <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Builtiz formats your own words as you type. Short bios may look the same across networks. No sign-up needed.</p>
+          <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Describe what you do. Builtiz formats your own words as you type. No sign-up needed.</p>
           <nav aria-label="Profile Kit" className="mt-1 flex flex-wrap gap-x-4 text-lead">
             <a className={STANDALONE_LINK} href="#pictures">Crop pictures</a>
             <a className={STANDALONE_LINK} href="#skills">Free AI skills</a>

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, Check, Copy, Download, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
@@ -56,7 +56,13 @@ function CopyAction({ text, label, primary = false }: { text: string; label: str
   );
 }
 
+const subscribe = () => () => {};
+const ready = () => true;
+const loading = () => false;
+
 export function ProfileKit() {
+  // A paste before hydration would leave the sample showing next to the visitor's own words.
+  const interactive = useSyncExternalStore(subscribe, ready, loading);
   const [kit, setKit] = useState(start);
   const [active, setActive] = useState<Id>('bluesky');
   const [pending, setPending] = useState<Kit | null>(null);
@@ -70,6 +76,7 @@ export function ProfileKit() {
   const text = sample ? d.example : currentBio(kit, d);
   const count = Array.from(text).length;
   const custom = kit.edits[d.id] !== undefined;
+  const sameText = !sample && !custom && !!text && selected.length > 1 && selected.every(item => currentBio(kit, item) === text);
   const prompt = sample ? '' : promptFor(kit.brief, selected, kit.tone, kit.language);
   function change(key: keyof Brief, value: string) {
     setKit({ ...kit, brief: { ...kit.brief, [key]: value } });
@@ -107,20 +114,20 @@ export function ProfileKit() {
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">
           <h2 className="text-step font-semibold"><label htmlFor="description">Your description</label></h2>
-          <textarea id="description" className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
-          <div data-main="" className="my-3 lg:hidden">
-            <Button asChild className={`${quiet} w-full`}>
+          <textarea id="description" disabled={!interactive} className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
+          <div className="my-3 lg:hidden">
+            <Button asChild variant="outline" className={`${quiet} w-full`}>
               <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
             </Button>
           </div>
           <details className="border-t border-input-edge/40 lg:mt-4">
             <summary className={disclosure}>{kit.brief.name || kit.brief.audience || kit.brief.action || kit.brief.link ? 'Edit your details' : 'Add details (optional)'}</summary>
             <label className="block text-lead font-semibold">Name or brand
-              <input className={field} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
+              <input disabled={!interactive} className={field} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
             </label>
             {([['audience', 'Who it’s for', EXAMPLE.audience], ['action', 'What to do next', EXAMPLE.action], ['link', 'Link', 'https://example.com']] as const).map(([key, label, placeholder]) => (
               <label key={key} className="mt-3 block text-lead font-semibold">{label}
-                <input className={field} maxLength={200} value={kit.brief[key]} placeholder={placeholder} onChange={e => change(key, e.target.value)} />
+                <input disabled={!interactive} className={field} maxLength={200} value={kit.brief[key]} placeholder={placeholder} onChange={e => change(key, e.target.value)} />
               </label>
             ))}
           </details>
@@ -167,6 +174,7 @@ export function ProfileKit() {
               {sample ? <Button asChild className={quiet}><a href="#description">Write my own bio</a></Button> :
                 <CopyAction key={d.id + ':' + text} primary text={text} label={`Copy ${d.name} text`} />}
             </div>
+            {sameText && <p className={note}>These bios match. Edit this one to give {d.name} its own version.</p>}
             <details className="border-t border-input-edge/40">
               <summary className={disclosure}>Tips for {d.name}</summary>
               <p className={note}>{d.voice}</p>
@@ -180,7 +188,7 @@ export function ProfileKit() {
         <p className={`mt-3 ${note}`}>This prompt uses your details, including any link. It leaves out edits to individual bios. To use your edits, copy the bio itself. Review before pasting into your AI chat.</p>
         <div className="my-4 grid gap-4 sm:grid-cols-2">
           {(['tone', 'language'] as const).map(key => <label key={key} className="text-lead font-semibold">{key === 'tone' ? 'Tone' : 'Language by network'}
-            <input className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'X in French, rest in English'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
+            <input disabled={!interactive} className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'X in French, rest in English'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
           </label>)}
         </div>
         {sample ? <p className={note}>Enter a description first to create your prompt.</p> : <><textarea aria-label="Prompt for your assistant" className={`${field} mb-4`} readOnly value={prompt} rows={5} />
@@ -189,7 +197,7 @@ export function ProfileKit() {
       <div className="flex flex-wrap items-center gap-3">
         <Button className={quiet} variant="outline" disabled={sample} onClick={() => download('bios.txt', textFile(kit))}><Download aria-hidden />Download bios</Button>
         <Button className={quiet} variant="outline" disabled={!hasWork} onClick={() => download('profile-kit.json', saveKit(kit))}><Download aria-hidden />Save kit</Button>
-        <Button className={quiet} variant="outline" onClick={() => input.current?.click()}><FolderOpen aria-hidden />Open kit</Button>
+        <Button className={quiet} variant="outline" disabled={!interactive} onClick={() => input.current?.click()}><FolderOpen aria-hidden />Open kit</Button>
         <input ref={input} type="file" hidden accept=".json" aria-label="Choose a saved kit" onChange={e => {
           const file = e.target.files?.[0];
           e.target.value = '';

@@ -10,8 +10,10 @@ const text = renderedText(html);
 it('starts with a description, a shortcut to the examples and three visible versions', () => {
   const editor = html.split('id="bios"')[1]!.split('</section>')[0]!;
   expect(text).toContain('formats your own words as you type');
-  expect(text).toContain('Short bios may look the same across networks.');
+  expect(editor.match(/data-main=/g)).toHaveLength(1);
   expect(editor).toContain('ph-no-capture');
+  // Before the editor is interactive, a paste must never leave the sample beside a real description.
+  expect(editor).toMatch(/<textarea id="description"[^>]*disabled/);
   expect(editor).toMatch(/id="description"[\s\S]*?href="#versions"[\s\S]*?id="versions"/);
   expect(editor).toContain('See example bios');
   const versions = editor.split('aria-label="Choose a version to edit"')[1]!.split('</div>')[0]!;
