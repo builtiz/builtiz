@@ -14,6 +14,7 @@ import { FEATURES, phaseFrom, reviewLabel } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
+import { pricingNotice, pricingStatus } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networkPageStructuredData } from '@/lib/site-structured-data';
 import { NETWORK_PICTURES } from './pictures';
@@ -43,6 +44,8 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   const others = networkPages().filter((other) => other.slug !== page.slug && !other.inReview);
 
   const accounts = !page.inReview && appUrl && phaseFrom(process.env.SIGNUPS) !== 'prelaunch' ? `${appUrl}/social-accounts` : null;
+  // The public checkout flag tells us whether someone can buy a plan, not who already has X access.
+  const xNotice = accounts && page.slug === 'x' && pricingStatus() === 'before' ? pricingNotice({ prelaunch: false, emailList: false }).strong : null;
   const setup = (
     <div className="grid items-stretch lg:grid-cols-[1.5fr_1fr]">
       <ol role="list" className="min-w-0 divide-y divide-input-edge/30 p-5 sm:p-8">
@@ -74,7 +77,13 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           {page.inReview ? <p className="mt-3 text-title leading-7 font-semibold">{reviewLabel(page.slug)} Only Builtiz test accounts can connect.</p> : null}
           <p className={`mt-2 ${LEAD}`}>{page.line}</p>
           {page.inReview ? null : <ClosedLine />}
-          {accounts ? <p className="mt-3 text-lead"><TextLink href={accounts}>Open Social accounts in Builtiz</TextLink></p> : null}
+          {accounts ? (
+            <p className="mt-3 text-lead">
+              {xNotice ? (
+                <>{xNotice} If you already have access to X in Builtiz, <TextLink href={accounts}>open Social accounts</TextLink>.</>
+              ) : <TextLink href={accounts}>Open Social accounts in Builtiz</TextLink>}
+            </p>
+          ) : null}
         </GuideIntro>
 
         <section id="steps" aria-label="Setup" className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
+import { CLOSED_WORDS, FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
@@ -119,7 +119,7 @@ describe('the pricing page', () => {
   });
 
   it('says under the table what the other period costs, and what yearly saves', () => {
-    expect(periodNote('month')).toBe(`Or pay yearly: Builder $${PLAN_PRICES_USD.builder.year}, Pro $${PLAN_PRICES_USD.pro.year}.`);
+    expect(periodNote('month')).toBe(`Yearly prices: Builder $${PLAN_PRICES_USD.builder.year}, Pro $${PLAN_PRICES_USD.pro.year}.`);
     expect(periodNote('year')).toBe(`One payment a year. Builder costs $${yearlySaving('builder')} less than monthly, Pro $${yearlySaving('pro')} less.`);
     expect(periodAnnouncement('year')).toBe(`Yearly: Builder $${PLAN_PRICES_USD.builder.year} a year, Pro $${PLAN_PRICES_USD.pro.year} a year.`);
     expect(periodAnnouncement('month')).toBe(`Monthly: Builder $${PLAN_PRICES_USD.builder.month} a month, Pro $${PLAN_PRICES_USD.pro.month} a month.`);
@@ -134,7 +134,7 @@ describe('the pricing page', () => {
   it('sells nothing while plans cannot be paid for', () => {
     expect(FEATURES.billing).toBe(false);
     expect(pricingStatus()).toBe('before');
-    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Plans start at launch.', rest: 'No charges yet.', email: true });
+    expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: CLOSED_WORDS, email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
     expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false });
@@ -166,8 +166,11 @@ describe('the pricing page', () => {
     expect(answer).toContain('may still have room for plain text');
   });
 
-  it("answers the home page's question from the lowest paid price", () => {
-    expect(pricingAnswer()).toBe(`Free to start, with no card. Paid plans add posting on X, from $${PLAN_PRICES_USD.builder.month} a month.`);
+  it('keeps the home price and the availability of X posting in sync with Pricing', () => {
+    const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at $${PLAN_PRICES_USD.builder.month} a month.`;
+    expect(pricingAnswer('open')).toBe(answer);
+    expect(pricingAnswer('before')).toBe(`${answer} Paid plans aren’t available yet.`);
+    expect(pricingAnswer()).toBe(FEATURES.billing ? answer : `${answer} Paid plans aren’t available yet.`);
   });
 
   it('is a page of the site: in the bar, the footer and the sitemap', () => {
@@ -185,8 +188,8 @@ describe('the pricing page', () => {
 
 describe('the lead', () => {
   it('states the Free allowance and makes the paid X requirement clear', () => {
-    expect(PRICING_WORDS.lead).toContain(`Start with ${PLANS.free.postsPerMonth} free posts a month.`);
-    expect(PRICING_WORDS.lead).toContain('Upgrade to post on X');
+    expect(PRICING_WORDS.lead).toContain(`Free includes ${PLANS.free.postsPerMonth} posts a month.`);
+    expect(PRICING_WORDS.lead).toContain('Paid plans add posting on X');
     expect(freeNetworks()).toBe(networksSentence(liveNetworks().filter((one) => one.network !== 'x').map(({ name }) => name)));
     expect(freeNetworks()).not.toMatch(/\bX\b|Instagram|YouTube/);
   });

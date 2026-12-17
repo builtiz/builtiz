@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { networkPages } from './site-networks';
 import { PLANS } from './site-prices';
+import * as pricing from './site-pricing';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { CLOSED_WORDS } from './site-claims';
 
@@ -19,6 +20,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllEnvs();
 });
@@ -47,10 +49,27 @@ describe('network guides', () => {
     expect(answer).toContain(`${X_FIRST_WEEK.postsPerDay} posts a day during its first week`);
   });
 
+  it.each([
+    ['closed', 'before', false],
+    ['first-person', 'before', false],
+    ['open', 'before', true],
+    ['open', 'open', false],
+  ] as const)('qualifies X setup with sign-ups %s and checkout %s', async (signUps, checkout, showNotice) => {
+    vi.stubEnv('SIGNUPS', signUps);
+    vi.spyOn(pricing, 'pricingStatus').mockReturnValue(checkout);
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const intro = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'x' }) })).split('id="steps"')[0]!;
+    expect(intro.includes(pricing.pricingNotice({ prelaunch: false, emailList: false }).strong)).toBe(showNotice);
+    expect(intro.includes('If you already have access to X in Builtiz')).toBe(showNotice);
+    expect(intro.includes('href="https://app.builtiz.test/social-accounts"')).toBe(signUps === 'open');
+    expect(intro.includes(CLOSED_WORDS)).toBe(signUps !== 'open');
+  });
+
   it.each(networkPages())('links to Social accounts for $name only when supported after launch', async (page) => {
     vi.stubEnv('SIGNUPS', 'open');
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: page.slug }) }));
+    if (page.slug !== 'x') expect(html).not.toContain('If you already have access to X in Builtiz');
     expect(html.includes('href="https://app.builtiz.test/social-accounts"')).toBe(!page.inReview);
   });
 

@@ -1,6 +1,6 @@
 # The regression walk: a prompt for Claude in Chrome
 
-As of 13 Dec 2026. Rule 4 of `docs/testing.md`. Paste everything under "The prompt" into Claude in Chrome, in the founder's Chrome, with the founder watching. It names no account: the founder's copy fills in the list under "Accounts" from his platform steps. Run it weekly, in the week before Show HN (week of 11 Jan 2027) and in the week before sign-ups open (week of 1 Feb 2027).
+As of 17 Dec 2026. Rule 4 of `docs/testing.md`. Paste everything under "The prompt" into Claude in Chrome, in the founder's Chrome, with the founder watching. It names no account: the founder's copy fills in the list under "Accounts" from his platform steps. Run it weekly, in the week before Show HN (week of 11 Jan 2027) and in the week before sign-ups open (week of 1 Feb 2027).
 
 When a screen changes the words this walk looks for, change them here in the same pull request.
 
@@ -27,7 +27,7 @@ You are walking Builtiz's main paths on the live app so the founder can watch, i
 
 ### Paths
 
-1. **Public pages.** Open builtiz.com, /networks, one network's page, /pricing, /assistants, /tools/mastodon-character-limit, /privacy and /terms. Each opens with its title, no error, and the top bar's links work. On /pricing the plans show with "Plans start when Builtiz opens." (before sign-ups open), "Plans cannot be paid for yet." (after), or, once checkout ships, the way to pay.
+1. **Public pages.** Open builtiz.com, /networks, one network's page, /pricing, /assistants, /tools/mastodon-character-limit, /privacy and /terms. Each opens with its title, no error, and the top bar's links work. While checkout is closed, /pricing says “Paid plans aren’t available yet.” It also says when new accounts are closed. Check that no upgrade is offered until checkout opens.
 2. **Sign in.** Open the app. The sign-in page shows. The founder signs in himself. Pass when Write opens, with Write, Approvals, Calendar and Social accounts in the menu.
 3. **Social accounts.** Open Social accounts. Each test account shows as connected. If one says "Needs reconnecting", press "Reconnect"; if one says "Disconnected", press "Connect again". The founder pastes its key; ask yes before the final step. Pass when each test account shows "Connected".
 4. **Write and schedule.** On Write, start a new draft with the words "Regression walk <today's date>, please ignore." Choose the test accounts only, never the founder's real ones. Pick a time 3 days ahead at 9:00. Press "Schedule on <where>": a check opens, "Schedule on <where>?". Ask yes, naming each account and the time, then press its "Schedule on <where>". Pass when the post says "Scheduled for" that day and time, and it shows under "Scheduled".

@@ -258,7 +258,7 @@ The first screen is two columns from 1024px. The left is the headline, one sente
 
 Sections on the canvas are split by a thin rule in the field-edge grey at low strength. Lists of steps and questions use the same rule between rows.
 
-The bar stays on top as the page scrolls, on the canvas colour, 64px tall and 72px from 640px. A link to a place on the page stops 80px below the top, clear of the bar. Under 768px the bar holds the mark and the launch button, with "Sign in" beside it from 640px; with no launch button, "Sign in" alone. Its places sit in a row under it, in the bar's order, and the row scrolls away with the page. The footer holds every page as well.
+The bar stays on top as the page scrolls, on the canvas colour, 64px tall and 72px from 640px. A link to a place on the page stops 80px below the top, clear of the bar. Under 768px the mark and "Sign in" stay visible. When available, "Start free" or "Email me at launch" sits beside "Sign in". Up to 23rem, the email button shows "Email me" and keeps its full accessible name. Its places sit in a row under it, in the bar's order, and the row scrolls away with the page. The footer holds every page as well.
 
 Controls are at least 44px tall on a touch screen.
 
