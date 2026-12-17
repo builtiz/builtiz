@@ -211,6 +211,18 @@ describe('Mastodon profile identity', () => {
     }
   });
 
+  it('matches internal punctuation and refuses incomplete account addresses', async () => {
+    const profile = { id: '1', username: 'maya.-art', avatar: NEW };
+    const read = (handle: string) => {
+      const { ctx } = serving(answer(200, profile), { ...mastodon.account, handle }, mastodon.secrets);
+      return mastodon.connector.readPicture!(ctx);
+    };
+    await expect(read('@Maya.-Art@alias.example')).resolves.toBe(NEW);
+    for (const handle of ['maya.-art.@alias.example', 'maya.-art@', 'a'.repeat(100_000)]) {
+      await expect(read(handle)).rejects.toThrow('did not confirm');
+    }
+  });
+
   it('accepts a matching username on a custom domain served at another host', async () => {
     const account = { ...mastodon.account, handle: 'Maya.Art-1@alias.example' };
     const { ctx } = serving(answer(200, { id: '1', username: 'maya.art-1', avatar: NEW }), account, mastodon.secrets);

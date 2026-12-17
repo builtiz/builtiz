@@ -63,8 +63,8 @@ const CHECK_SOURCES = 10;
 const DEFAULT_WAIT_MS = 5 * 60_000;
 
 /** `@name@server`, `name@server`, or a profile address `https://server/@name`. */
-const ADDRESS = /^@?([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/;
-const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[A-Za-z0-9_.-]*[A-Za-z0-9_])?)\/?$/;
+const ADDRESS = /^@?([A-Za-z0-9_]+(?:[.-]+[A-Za-z0-9_]+)*)@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)$/;
+const PROFILE = /^https:\/\/([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)\/@([A-Za-z0-9_]+(?:[.-]+[A-Za-z0-9_]+)*)\/?$/;
 /** A host name, never an address in numbers: its last part starts with a letter. */
 const HOST = /^(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*$/;
 /**
