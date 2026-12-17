@@ -128,6 +128,10 @@ export default function AssistantsPage() {
               No. You can edit each network’s version yourself in Builtiz. If you ask your assistant to write or translate, your usual AI plan limits apply.
             </Question>
             <Question q={asks.q}>{asks.a}</Question>
+            <Question q="Can I try it without a Builtiz account?">
+              For bios and social posts, try the <TextLink href="/tools/social-media-bio-generator#skills">free AI writing skills</TextLink> in your own chat.
+              Connecting an assistant to Builtiz requires an account.
+            </Question>
           </Questions>
         </section>
       </article>

@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-As of 16 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Checked on the hosted copy on 16 Dec: Approvals with drafts a real assistant wrote (the counts, what each row needs, Delete then Undo, one row approved, Approve all leaving out rows that need something); an image's small copy made by the worker and shown on its tile; migrations over the direct database address, with every service live after #204. Video stays off there (`VIDEO_OFFERED`), so a video's upload in parts is not yet checked on real storage. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
+As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Checked on the hosted copy on 16 Dec: Approvals with drafts a real assistant wrote (the counts, what each row needs, Delete then Undo, one row approved, Approve all leaving out rows that need something); an image's small copy made by the worker and shown on its tile; migrations over the direct database address, with every service live after #204. Video stays off there (`VIDEO_OFFERED`), so a video's upload in parts is not yet checked on real storage. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
 
 - **Live** (a merge into `dev` deploys here within minutes):
   - **The app** at app.builtiz.com, with sign-ups off: Draft, Sign-in, Schedule and approve with the Calendar, one post to several accounts with a version per network.
@@ -36,6 +36,8 @@ As of 16 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 - **Hosting:** API, worker and video worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
 ## Done
+
+- **Free Profile Kit.** Write and edit profile text for ten networks, crop pictures and banners, save a local kit and download two AI writing skills. No sign-up or account access is required. Updating a public profile remains manual.
 
 - **Public guides and pricing.** Browse network and assistant guides separately. Compare two versions of one update, choose how your assistant can help and see the allowance for X on each plan. Networks in preview stay separate.
 

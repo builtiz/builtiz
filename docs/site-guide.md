@@ -49,7 +49,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | AI assistants | `/assistants` | One card per assistant tested within 90 days |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for thirteen assistants (ten on 8 Dec, Muse Code, Grok Bot and Grok on 14 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec, Codex 11 Dec, Claude Code and Claude 12 Dec), the nine others hidden until tested |
 | Assistant x network | `/assistants/{assistant}/{network}` | Not built: replaced by answers on the pages that exist (Register 10 Dec, 17) |
-| Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit`, then `/tools/post-preview` | Mastodon limit built 9 Dec; post preview to build |
+| Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit` and `/tools/social-media-bio-generator` | Mastodon lookup and Profile Kit |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
 | Pricing | `/pricing` | Built 11 Dec 2026: the plans are shown before they can be paid for |
 | Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
@@ -187,6 +187,14 @@ Before adding another guide, review the whole flow on a phone and desktop in bot
 **Search:** title "Post to {network} from {assistant}, Builtiz"; BreadcrumbList; linked only from its two parent pages.
 
 **Tests:** a pair is drawn only when the assistant is shown, the network is `live`, and the pair is in `testedNetworks`; the overlap check, which matters most here.
+
+### Profile Kit (`/tools/social-media-bio-generator`)
+
+The free page works without a Builtiz account. Reach it from Home, Free tools, network guides, the assistant directory or Social accounts on the hosted copy. It offers profile text for ten destinations, including networks where posting is unavailable. The writing targets are editorial suggestions. A Discord topic and a Telegram channel description belong to their channels.
+
+The browser formats complete phrases and sentences. An optional prompt lets the person use their own assistant for rewrites or translations. No model call, account connection or profile write occurs. Text and image inputs stay local. Save kit exports the brief, choices, edits, tone and language as JSON. Open kit checks the file and asks before replacing anything. Pictures are downloaded separately.
+
+Regenerate the two text-only skill downloads with `python3 apps/web/scripts/build-bio-skill.py` after editing either skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
 
 ### Free tool (`/tools/{tool}`)
 
