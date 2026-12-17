@@ -20,15 +20,14 @@ const skills = [
 export default function ProfileKitPage() {
   const pages = siteMap();
   return (
-    <article className="space-y-12 pt-8 pb-20 sm:space-y-16 sm:pt-12">
+    <article className="space-y-12 pt-4 pb-20 sm:space-y-16 sm:pt-8">
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(toolStructuredData(siteOrigin(siteHost), href)) }} /> : null}
       <div>
         <header>
           <p className="text-lead font-semibold text-ink-secondary">Free Profile Kit</p>
           <h1 className="mt-2 text-hero-phone font-extrabold sm:text-hero">Social media bio generator</h1>
-          <p className={`mt-4 max-w-[42rem] ${LEAD}`}>Turn your details into a bio for each network. Edit, copy and paste it yourself. No sign-up needed.</p>
-          <nav aria-label="Profile Kit" className="mt-3 flex flex-wrap gap-x-6 text-lead">
-            <a className={STANDALONE_LINK} href="#bios">Write bios</a>
+          <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Describe what you do. Builtiz formats your own words as you type. No sign-up needed.</p>
+          <nav aria-label="Profile Kit" className="mt-1 flex flex-wrap gap-x-4 text-lead">
             <a className={STANDALONE_LINK} href="#pictures">Crop pictures</a>
             <a className={STANDALONE_LINK} href="#skills">Free AI skills</a>
           </nav>
