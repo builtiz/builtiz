@@ -5,11 +5,10 @@ import { useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import { refreshCalendar } from './calendar-store';
 import { readDraft } from './drafts-api';
-import { giveNewTimes, givenWords, type MissedDeps, type MissedScope } from './missed-posts';
+import { giveNewTimes, givenWords, type MissedDeps, type MissedScope, type RecoverMissedInput } from './missed-posts';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { listPostRange, listPosts, schedulePost, sentenceOf } from './posts-api';
+import { ApiRefusal, listPostRange, listPosts, recoverMissedPost, sentenceOf } from './posts-api';
 import { loadCounts, postScheduledAgain, refreshPostLists } from './posts-store';
-import type { ScheduleInput } from './schedule-actions';
 import { theSession } from './session-store';
 import { testPostsMovedWords } from './social-accounts';
 import { undoTestNetworkPostsMove, type MovedPosts } from './social-accounts-api';
@@ -108,13 +107,18 @@ export async function giveNewTimesNow(owner: string | null, zone: string, scope:
     readPage: (after: string | null) => listPosts('scheduled', after, owner),
     readUpcoming: async (from: number, to: number) => (await listPostRange(from, to, owner)).posts,
     readDraft: (draftId: string) => readDraft(draftId, owner),
-    schedule: (draftId: string, input: ScheduleInput) => schedulePost(draftId, input, owner),
+    schedule: (draftId: string, input: RecoverMissedInput) => recoverMissedPost(draftId, input, owner),
   });
   const deps: MissedDeps = {
     ...api,
     now: Date.now,
     zone,
     stillTheirs: () => stillTheirs(owner),
+    reviewAfter: (problem) => {
+      if (!(problem instanceof ApiRefusal)) return;
+      if (problem.status === 404) return 'reload';
+      if (problem.status === 409 && problem.code === 'missed_post_changed') return 'changed';
+    },
     sentenceOf: (problem, otherwise) => (problem instanceof NotThisAccount ? NOT_YOURS : sentenceOf(problem, otherwise)),
     placed: (held: PostSummary, post: Post) => {
       postScheduledAgain(held.id, post, owner);

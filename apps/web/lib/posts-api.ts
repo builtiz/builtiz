@@ -20,6 +20,7 @@ import {
   type UpdatedPosts,
 } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
+import type { RecoverMissedInput } from './missed-posts';
 import type { ScheduleInput } from './schedule-actions';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -35,6 +36,7 @@ export class ApiRefusal extends ApiProblem {
   constructor(
     status: number,
     readonly sentence: string | null,
+    readonly code?: string,
   ) {
     super(status);
   }
@@ -62,10 +64,10 @@ async function send(path: string, init: { method?: 'POST' | 'PATCH'; body?: obje
   }
   if (response.status === 401) refusedForNotSignedIn();
   if (!response.ok) {
-    const answer = (await response.json().catch(() => null)) as { message?: unknown } | null;
+    const answer = (await response.json().catch(() => null)) as { message?: unknown; code?: unknown } | null;
     // Only the proxy's and the API's own sentences are shown; a 5xx may carry a library's words, which are not.
     const sentence = response.status < 500 && typeof answer?.message === 'string' ? answer.message : null;
-    throw new ApiRefusal(response.status, sentence);
+    throw new ApiRefusal(response.status, sentence, typeof answer?.code === 'string' ? answer.code : undefined);
   }
   return response;
 }
@@ -99,6 +101,18 @@ export async function schedulePost(draftId: string, input: ScheduleInput, accoun
   const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
   const answer = noted(await readAs(response, isScheduled), account);
   return { posts: answer.posts, existed: response.status === 200, leftOut: answer.leftOut ?? [] };
+}
+
+/** A missed post must replace the exact hold the person saw. Never retry through ordinary Schedule. */
+export async function recoverMissedPost(draftId: string, input: RecoverMissedInput, account?: string | null): Promise<{ posts: Post[] }> {
+  const response = await send(`drafts/${draftId}/recover-missed`, { method: 'POST', body: input }, account);
+  if (response.status !== 201) throw new ApiRefusal(502, null);
+  const answer = await readAs(response, isScheduled);
+  const matches = answer.posts.filter(post => post.socialAccount?.id === input.socialAccountId);
+  const post = matches[0];
+  if (matches.length !== 1 || !post || post.draftId !== draftId || post.id === input.heldPostId ||
+      Date.parse(post.publishAt) !== Date.parse(input.publishAt)) throw new ApiRefusal(502, null);
+  return noted(answer, account);
 }
 
 /** Move to drafts for the whole post: every account still waiting. Those that started or posted stay, in `kept`. Undo restores each id in `canceled`. */

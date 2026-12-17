@@ -53,6 +53,7 @@ function setUp(rows: PostSummary[], more: Partial<MissedDeps> & { clock?: { now:
       const post: Post = { ...row(`new-${draftId}`, 0, { state: 'scheduled', problem: null, publishAt: input.publishAt, draftId, socialAccount: 'socialAccountId' in input && input.socialAccountId ? { ...account, id: input.socialAccountId } : null }), text: 'Words' };
       return { posts: [post], existed: false };
     }),
+    reviewAfter: () => undefined,
     sentenceOf: (problem, otherwise) => (problem instanceof Refused ? problem.sentence : otherwise),
     placed: (held, post) => void placed.push(`${held.id}>${post.id}`),
     ...more,
@@ -83,10 +84,29 @@ describe('which posts missed their time', () => {
     // Nor one Builtiz paused after a restore: the person looks for each on its network first, so it gets no time in a batch.
     expect(missedPosts([row('a', 60), row('paused', 30, { problem: 'posting_paused' })]).map((post) => post.id)).toEqual(['a']);
     // Nor a TikTok post held until the person changes something (its choices, its video, the account's privacy): a new
-    // time alone would hold it again. One held for TikTok's posts for now does get a time.
+    // time alone would hold it again. A temporary TikTok limit also needs individual review.
     const tiktok = { ...account, network: 'tiktok' as const };
     const held = (id: string, problem: PostSummary['problem']) => row(id, 30, { network: 'tiktok', socialAccount: tiktok, problem });
-    expect(missedPosts([row('a', 60), held('choice', 'network_choice_changed'), held('long', 'video_too_long'), held('public', 'account_not_private'), held('later', 'cannot_post_now')]).map((post) => post.id)).toEqual(['a', 'later']);
+    expect(missedPosts([row('a', 60), held('choice', 'network_choice_changed'), held('long', 'video_too_long'), held('public', 'account_not_private'), held('later', 'cannot_post_now')]).map((post) => post.id)).toEqual(['a']);
+  });
+
+  it('leaves future holds and TikTok consent to individual review, including after reconnect', async () => {
+    const posts = [
+      row('later', -1),
+      row('consent', 10, { network: 'tiktok', socialAccount: { ...account, network: 'tiktok' } }),
+      row('due', 0),
+    ];
+    expect(missedPosts(posts, NOW).map(post => post.id)).toEqual(['due']);
+    const { deps, sent } = setUp(posts, { readPage: vi.fn(async () => ({ posts, next: null })) });
+    await giveNewTimes(deps, { accountId: account.id });
+    expect(sent.map(call => call.draftId)).toEqual(['d-due']);
+  });
+
+  it('only counts known connection holds, even when a newer server adds a reason', () => {
+    const posts = ['needs_reconnecting', 'disconnected', 'account_cannot_post', null, 'new_reason'].map((problem, i) =>
+      row(String(i), 60, { problem: problem as PostSummary['problem'] }),
+    );
+    expect(missedNotice(posts, false)?.posts.map(post => post.id)).toEqual(['0', '1', '2']);
   });
 });
 

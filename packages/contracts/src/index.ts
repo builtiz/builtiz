@@ -422,6 +422,13 @@ export interface PostSocialAccount {
 export const POST_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post', 'too_long', 'refused', 'limited', 'not_found_after_check', 'unclear', 'not_on_network', 'held_by_builtiz', 'duplicate', 'needs_plan', 'posting_paused', 'too_late', 'limited_too_late', 'network_unreachable', 'image_changed', 'image_too_large', 'images_not_taken', 'image_refused', 'network_choice_changed', 'video_too_long', 'account_not_private', 'cannot_post_now', 'video_refused', 'fetch_failed'] as const;
 export type PostProblem = (typeof POST_PROBLEMS)[number];
 
+/** Only connection holds can be given new times together. Other holds need individual review. */
+export const MISSED_HOLD_PROBLEMS = ['needs_reconnecting', 'disconnected', 'account_cannot_post'] as const satisfies readonly PostProblem[];
+export type MissedHold = (typeof MISSED_HOLD_PROBLEMS)[number];
+export function isMissedHold(problem: unknown): problem is MissedHold {
+  return MISSED_HOLD_PROBLEMS.some((value) => value === problem);
+}
+
 /** Connected: Builtiz can post. Needs reconnecting: the network no longer accepts our sign-in. Disconnected: the person disconnected it. */
 export const SOCIAL_ACCOUNT_STATES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
 export type SocialAccountState = (typeof SOCIAL_ACCOUNT_STATES)[number];
