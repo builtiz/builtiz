@@ -1,11 +1,13 @@
 'use client';
 
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowDown, Check, Copy, Download, FolderOpen } from 'lucide-react';
+import { ArrowDown, Check, Copy, Download, Eye, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
+import { lengthNote } from '@/lib/profile-length';
 import { EXAMPLE, promptFor, type Brief } from '@/lib/profile-copy';
 import { BLANK, MAX_FILE, currentBio, readKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
+import { ProfileImages } from './profile-images';
 import { NetworkIcon } from './network-icon';
 import { STANDALONE_LINK } from './site-pieces';
 import styles from './draft-example.module.css';
@@ -68,13 +70,17 @@ export function ProfileKit() {
   const [pending, setPending] = useState<Kit | null>(null);
   const [error, setError] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const details = useRef<HTMLDetailsElement>(null);
+  const nameInput = useRef<HTMLInputElement>(null);
+  const [hasPicture, setHasPicture] = useState(false);
+  const [pictureSession, setPictureSession] = useState(0);
   const readId = useRef(0);
   const sample = !Object.values(kit.brief).some(value => value.trim()) && !Object.keys(kit.edits).length;
   const hasWork = !sample || !!kit.tone || !!kit.language || kit.selected.join() !== start.selected.join();
   const selected = choices.filter(d => kit.selected.includes(d.id));
   const d = selected.find(item => item.id === active) ?? selected[0]!;
   const text = sample ? d.example : currentBio(kit, d);
-  const count = Array.from(text).length;
+  const link = kit.brief.link.trim();
   const custom = kit.edits[d.id] !== undefined;
   const sameText = !sample && !custom && !!text && selected.length > 1 && selected.every(item => currentBio(kit, item) === text);
   const prompt = sample ? '' : promptFor(kit.brief, selected, kit.tone, kit.language);
@@ -90,6 +96,9 @@ export function ProfileKit() {
   }
   function replace(next: Kit) {
     readId.current++;
+    // Remounting the picker releases the previous bitmap and cancels any decode in progress.
+    setPictureSession(value => value + 1);
+    setHasPicture(false);
     setKit(next);
     setActive(next.selected[0]!);
     setPending(null);
@@ -110,6 +119,7 @@ export function ProfileKit() {
     else setPending(value);
   }
   return (
+    <div className="space-y-12 sm:space-y-16">
     <section id="bios" aria-label="Write bios" className="ph-no-capture mt-2 min-w-0 scroll-mt-24 space-y-5">
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">
@@ -120,10 +130,10 @@ export function ProfileKit() {
               <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
             </Button>
           </div>
-          <details className="border-t border-input-edge/40 lg:mt-4">
+          <details ref={details} className="border-t border-input-edge/40 lg:mt-4">
             <summary className={disclosure}>{kit.brief.name || kit.brief.audience || kit.brief.action || kit.brief.link ? 'Edit your details' : 'Add details (optional)'}</summary>
             <label className="block text-lead font-semibold">Name or brand
-              <input disabled={!interactive} className={field} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
+              <input ref={nameInput} disabled={!interactive} className={`${field} scroll-mt-28`} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
             </label>
             {([['audience', 'Who it’s for', EXAMPLE.audience], ['action', 'What to do next', EXAMPLE.action], ['link', 'Link', 'https://example.com']] as const).map(([key, label, placeholder]) => (
               <label key={key} className="mt-3 block text-lead font-semibold">{label}
@@ -164,16 +174,28 @@ export function ProfileKit() {
               <label className="text-step font-semibold" htmlFor="version">{d.name} · {d.field}</label>
             </div>
             <textarea id="version" key={d.id} className={field} value={text} readOnly={sample} rows={4} maxLength={2500} aria-describedby="count" onChange={e => setKit({ ...kit, edits: { ...kit.edits, [d.id]: e.target.value } })} />
-            <p className={note} id="count">{count} characters · Aim for {d.target} or fewer. {count > d.target && 'Try a shorter version.'}</p>
-            {custom && <p className={note}>This edit stays when you change your description. <button type="button" className="font-semibold underline" onClick={() => {
+            <p className={note} id="count">{lengthNote(d.id, text)}</p>
+            {custom && <p className={note}>This edit stays when you change your description. <button type="button" className="min-h-11 font-semibold underline" onClick={() => {
               const edits = { ...kit.edits };
               delete edits[d.id];
               setKit({ ...kit, edits });
             }}>Use the suggested version</button></p>}
-            <div data-main="">
+            <div data-main="" className="flex flex-wrap items-center gap-2">
               {sample ? <Button asChild className={quiet}><a href="#description">Write my own bio</a></Button> :
                 <CopyAction key={d.id + ':' + text} primary text={text} label={`Copy ${d.name} text`} />}
+              <Button asChild variant="outline" className={quiet}>
+                <a href="#pictures"><Eye aria-hidden />Preview profile</a>
+              </Button>
             </div>
+            {link && ['x', 'bluesky', 'mastodon', 'instagram', 'threads', 'linkedin'].includes(d.id) && (
+              <div className="grid gap-2 border-t border-input-edge/40 pt-3">
+                <p className={note}>{d.id === 'mastodon' ? 'Add a Website field to your profile.' :
+                  d.id === 'linkedin' ? 'Add this website under Contact info.' :
+                  d.id === 'x' ? 'Paste this into Website.' : 'Add this under Links if your profile has it.'}</p>
+                <p className="break-all text-body">{link}</p>
+                <CopyAction key={d.id + ':' + link} text={link} label="Copy link" />
+              </div>
+            )}
             {sameText && <p className={note}>These bios match. Edit this one to give {d.name} its own version.</p>}
             <details className="border-t border-input-edge/40">
               <summary className={disclosure}>Tips for {d.name}</summary>
@@ -203,15 +225,23 @@ export function ProfileKit() {
           e.target.value = '';
           if (file) void open(file);
         }} />
-        {hasWork && <button type="button" className={STANDALONE_LINK} onClick={reset}>Start over</button>}
+        {(hasWork || hasPicture) && <button type="button" className={STANDALONE_LINK} onClick={reset}>Start over</button>}
       </div>
       {pending && <div role="group" aria-label="Confirm replacement" className="flex flex-wrap items-center gap-3">
-        <p role="alert">{pending === start ? 'Start over?' : 'Open this kit?'} This replaces your text and choices. Save your current kit first to keep it.</p>
-        <Button variant="outline" className={quiet} onClick={() => replace(pending)}>{pending === start ? 'Clear text and choices' : 'Replace'}</Button>
+        <p role="alert">{pending === start ? 'Start over?' : 'Open this kit?'} This replaces your text and choices.{hasPicture && ' It also removes your picture.'} Save anything you want to keep first.</p>
+        <Button variant="outline" className={quiet} onClick={() => replace(pending)}>{pending === start ? (hasPicture ? 'Clear kit and picture' : 'Clear text and choices') : 'Replace'}</Button>
         <Button variant="outline" className={quiet} onClick={() => setPending(null)}>Cancel</Button>
       </div>}
       <p role="status" className="empty:hidden">{error}</p>
       <p className={note}>Choose Save kit to keep your details and edits in a file. Download pictures separately.</p>
     </section>
+    <ProfileImages key={pictureSession} network={d} networks={selected} onNetwork={setActive}
+      name={sample ? EXAMPLE.name : kit.brief.name.trim()} text={text} sample={sample}
+      onPicture={setHasPicture} onName={() => {
+        if (details.current) details.current.open = true;
+        nameInput.current?.focus({ preventScroll: true });
+        nameInput.current?.scrollIntoView({ block: 'center' });
+      }} />
+    </div>
   );
 }

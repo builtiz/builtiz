@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -167,9 +167,47 @@ describe('what a row still needs before it can post', () => {
     expect(needsNext(['Instagram needs a video or images.'])).toBe('Press Edit to change it.');
   });
 
-  it('does not judge a row it cannot read: an older API, or social accounts that did not load', () => {
-    expect(rowNeeds(draft('a', { socialAccountIds: ['i1'] }), ACCOUNTS)).toEqual([]);
-    expect(rowNeeds(full('a', { socialAccountIds: ['i1'] }), null)).toEqual([]);
+  it('still checks destinations on an older draft without media details', () => {
+    const older = draft('a', { socialAccountIds: ['i1'] });
+    expect(rowNeeds(older, ACCOUNTS)).toEqual([]);
+    expect(rowNeeds(older, null)).toEqual(["Builtiz couldn't load every social account for this draft."]);
+  });
+
+  it.each([
+    ['failed lookup', null],
+    ['empty lookup', []],
+    ['only the first account', [account('b1', 'bluesky')]],
+    ['second account disconnected', [...ACCOUNTS, account('b2', 'bluesky', { state: 'disconnected' })]],
+    ['duplicate first account instead of the second', [...ACCOUNTS, account('b1', 'bluesky')]],
+  ] as const)('keeps a row out of both Approve and Approve all after a %s', (_, accounts) => {
+    const one = full('a', { socialAccountIds: ['b1', 'b2'] });
+    const at = NOW + 3_600_000;
+    const times = new Map([[one.id, at]]);
+    const problems = new Map<string, string>();
+    const needs = new Map([[one.id, rowNeeds(one, accounts)]]);
+    const out = rowsOut(problems, needs);
+    const problem = "Builtiz couldn't load every social account for this draft.";
+    expect(needs.get(one.id)).toEqual([problem]);
+    expect(approvalAccounts(one, accounts)).toBeNull();
+    expect(rowState(one, { at, now: NOW, problems, out, accounts })).toMatchObject({ ready: false, fix: 'retry', problem });
+    expect(pressPlan([one], times, new Set(), NOW, problems, needs, one).ready).toEqual([]);
+    expect(pressPlan([one], times, new Set(), NOW, problems, needs)).toEqual({ ready: [], left: [one] });
+  });
+
+  it('keeps complete rows usable, then restores the full audience only when it can be shown', () => {
+    const one = full('a', { socialAccountIds: ['b1'] });
+    const two = full('b', { socialAccountIds: ['b2', 'b1'] });
+    const rows = [one, two];
+    const times = new Map(rows.map((row) => [row.id, NOW + 3_600_000]));
+    const ready = (accounts: SocialAccount[]) => {
+      const needs = new Map(rows.map((row) => [row.id, rowNeeds(row, accounts)]));
+      return pressPlan(rows, times, new Set(), NOW, new Map(), needs).ready.map((item) => item.socialAccountIds);
+    };
+    expect(ready(ACCOUNTS)).toEqual([['b1']]);
+    const loaded = [...ACCOUNTS, account('b2', 'bluesky')];
+    expect(approvalAccounts(two, loaded)?.map((one) => one.id)).toEqual(['b2', 'b1']);
+    expect(ready(loaded)).toEqual([['b1'], ['b2', 'b1']]);
+    expect(rowNeeds(full('c', { socialAccountIds: [] }), null)).toEqual([]);
   });
 
   it('Approve all leaves such a row out, and names it', () => {
@@ -366,7 +404,7 @@ describe('what Approve all sends is the Ready card, less the rows skipped', () =
               const needs = new Map([[one.id, needy ? ['Instagram needs a video or images.'] : []]]);
               const skipped = new Set(skip ? [one.id] : []);
               const out = rowsOut(problems, needs);
-              const state = rowState(one, { at: time, now: NOW, problems, out, accounts: null });
+              const state = rowState(one, { at: time, now: NOW, problems, out, accounts: [account('s1', 'bluesky')] });
               const sent = approveItems([one], times, skipped, NOW, out).map((item) => item.id);
               expect(sent, one.id).toEqual(state.ready && !skip ? [one.id] : []);
               // A row that cannot go always has a press that fixes it; one that can, none.

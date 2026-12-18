@@ -1,8 +1,10 @@
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
+import { isPictureRead } from '@builtiz/contracts';
 import { callLimits, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { forgetRemembered } from '../src/call-limit.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -209,7 +211,7 @@ describe('refreshing a selected photo', () => {
       expect((await refresh(owner, id).expect(200)).body).toEqual({ socialAccount: null });
       expect(read).not.toHaveBeenCalled();
       expect(xRead).not.toHaveBeenCalled();
-      expect((await handle.db.select().from(callLimits)).some(({ key }) => key === `picture:${id}`)).toBe(false);
+      expect((await handle.db.select().from(callLimits)).some(({ key }) => key === `picture:${id}` || key === `picture-refresh:${id}`)).toBe(false);
       expect((await saved(id)).avatarUrl).toBe(active.avatarUrl);
     } finally {
       if (oldXRead) x.readPicture = oldXRead;
@@ -218,7 +220,7 @@ describe('refreshing a selected photo', () => {
     }
   });
 
-  it.each([true, false])('shares one account limit with failed-address repairs in either order (%s)', async (requestFirst) => {
+  it.each([true, false])('keeps the manual and automatic allowances separate in either order (%s)', async (requestFirst) => {
     const person = await api.person();
     const id = await connected(person);
     const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(FIRST);
@@ -226,20 +228,82 @@ describe('refreshing a selected photo', () => {
       const first = requestFirst ? refresh(person, id) : failed(person, FIRST);
       const second = requestFirst ? () => failed(person, FIRST) : () => refresh(person, id);
       expect((await first.expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: FIRST } });
-      expect((await second().expect(200)).body).toEqual({ socialAccount: null });
-      expect(read).toHaveBeenCalledTimes(1);
+      expect((await second().expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: FIRST } });
+      expect((await failed(person, FIRST).expect(200)).body).toEqual({ socialAccount: null });
+      const refused = (await refresh(person, id).expect(200)).body;
+      expect(refused).toEqual({ socialAccount: null, retryAfterSeconds: expect.any(Number) });
+      expect(refused.retryAfterSeconds).toBeGreaterThan(3590);
+      expect(refused.retryAfterSeconds).toBeLessThanOrEqual(3600);
+      expect(read).toHaveBeenCalledTimes(2);
     } finally {
       read.mockRestore();
     }
   });
 
-  it('limits concurrent tabs to one provider call', async () => {
+  it('can refresh the photo after an automatic repair failed at the provider', async () => {
+    const person = await api.person();
+    const id = await connected(person);
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture')
+      .mockRejectedValueOnce(new Error('temporary failure')).mockResolvedValueOnce(CHANGED);
+    try {
+      expect((await failed(person, FIRST).expect(200)).body).toEqual({ socialAccount: null });
+      expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: CHANGED } });
+      expect((await saved(id)).avatarUrl).toBe(CHANGED);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it.each([CHANGED, FIRST])('discards a slow automatic repair after a manual refresh saved %s', async (avatarUrl) => {
+    const person = await api.person();
+    const id = await connected(person);
+    const before = await saved(id);
+    let manual: unknown;
+    const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockImplementationOnce(async () => {
+      manual = (await refresh(person, id).expect(200)).body;
+      return 'https://cdn.example.test/stale.png';
+    }).mockResolvedValueOnce(avatarUrl);
+    try {
+      const repair = await failed(person, FIRST).expect(200);
+      expect(manual).toEqual({ socialAccount: { id, avatarUrl } });
+      expect(repair.body).toEqual({ socialAccount: null });
+      expect(await saved(id)).toMatchObject({ avatarUrl, profileReadAt: before.profileReadAt });
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      read.mockRestore();
+    }
+  });
+
+  it('reports the remaining wait only to the owner, then resets the manual allowance independently', async () => {
+    const person = await api.person();
+    const stranger = await api.person();
+    const id = await connected(person);
+    const manual = eq(callLimits.key, `picture-refresh:${id}`);
+    await failed(person, FIRST).expect(200);
+    await refresh(person, id).expect(200);
+    await handle.db.update(callLimits).set({ windowStartedAt: sql`now() - interval '59 minutes'` }).where(manual);
+    const refused = (await refresh(person, id).expect(200)).body;
+    expect(refused.retryAfterSeconds).toBeGreaterThan(55);
+    expect(refused.retryAfterSeconds).toBeLessThanOrEqual(60);
+    expect((await refresh(stranger, id).expect(200)).body).toEqual({ socialAccount: null });
+    await handle.db.update(callLimits).set({ windowStartedAt: sql`now() - interval '61 minutes'` }).where(manual);
+    forgetRemembered(handle.db);
+    builder.avatar = CHANGED;
+    expect((await failed(person, FIRST).expect(200)).body).toEqual({ socialAccount: null });
+    expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: { id, avatarUrl: CHANGED } });
+  });
+
+  it('limits concurrent tabs to one manual provider call and tells the other tab when to retry', async () => {
     const person = await api.person();
     const id = await connected(person);
     const read = vi.spyOn(networks.connectors.bluesky, 'readPicture').mockResolvedValue(CHANGED);
     try {
       const results = await Promise.all([refresh(person, id).expect(200), refresh(person, id).expect(200)]);
-      expect(results.map(({ body }) => body.socialAccount).filter(Boolean)).toEqual([{ id, avatarUrl: CHANGED }]);
+      expect(results.map(({ body }) => body)).toEqual(expect.arrayContaining([
+        { socialAccount: { id, avatarUrl: CHANGED } },
+        { socialAccount: null, retryAfterSeconds: expect.any(Number) },
+      ]));
       expect(read).toHaveBeenCalledTimes(1);
     } finally {
       read.mockRestore();
@@ -257,6 +321,8 @@ describe('refreshing a selected photo', () => {
       expect((await saved(id)).avatarUrl).toBe(FIRST);
       expect(error.mock.calls).toContainEqual(['[pictures] a bluesky picture could not be read again']);
       expect(JSON.stringify(error.mock.calls)).not.toContain(secret);
+      expect((await refresh(person, id).expect(200)).body).toEqual({ socialAccount: null, retryAfterSeconds: expect.any(Number) });
+      expect(read).toHaveBeenCalledOnce();
     } finally {
       read.mockRestore();
       error.mockRestore();
@@ -357,6 +423,19 @@ describe('picture addresses the web app can display', () => {
       expect((await saved(id)).avatarUrl).toBe(url);
     } finally {
       read.mockRestore();
+    }
+  });
+});
+
+describe('picture response validation', () => {
+  it('accepts existing replies and a positive whole wait only when no picture was read', () => {
+    const account = { id: 'connected', avatarUrl: FIRST };
+    expect(isPictureRead({ socialAccount: account })).toBe(true);
+    expect(isPictureRead({ socialAccount: null })).toBe(true);
+    expect(isPictureRead({ socialAccount: null, retryAfterSeconds: 1 })).toBe(true);
+    expect(isPictureRead({ socialAccount: account, retryAfterSeconds: 1 })).toBe(false);
+    for (const retryAfterSeconds of [null, 0, -1, 1.5, '1', true, Infinity, NaN, Number.MAX_SAFE_INTEGER + 1]) {
+      expect(isPictureRead({ socialAccount: null, retryAfterSeconds })).toBe(false);
     }
   });
 });
