@@ -3,7 +3,7 @@ import type { Post } from '@builtiz/contracts';
 import { ApiRefusal } from './posts-api';
 import { clearUndoOffers, undoFor } from './undo-offers';
 import { NO_ANSWER, STILL_MOVING } from './calendar-moves';
-import { NOT_POSTED_IN_DRAFTS } from './schedule-actions';
+import { NOT_POSTED_IN_DRAFTS, reviewTime, scheduledSentence } from './schedule-actions';
 import { UNDO_NOT_EVERY_ACCOUNT } from './post-rows';
 import { TIME_PASSED, TIME_TOO_SOON, TOO_FAR } from './schedule-times';
 
@@ -703,6 +703,20 @@ describe('Change time for the whole post', () => {
     expect(undoFor(post.id)).toBeNull();
   });
 
+  it('names each restored time when Undo returns two accounts to different schedules', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId, network: 'linkedin', publishAt: new Date(NOW + 2 * HOUR).toISOString() });
+    const at = NOW + 3 * HOUR;
+    const publishAt = new Date(at).toISOString();
+    changePostTime.mockResolvedValueOnce({ ...first, publishAt }).mockResolvedValueOnce({ ...second, publishAt })
+      .mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    await changeWholeTimeWithUndo([first, second], at, ZONE, 'owner');
+    lastSaid()[1].undo!();
+    await answered();
+    expect(lastSaid()[0]).toBe([first, second].map((post) => scheduledSentence(post, ZONE, NOW)).join(' '));
+  });
+
   it('rereads only the refused part of a grouped Undo and leaves a newer time intact', async () => {
     const { changeWholeTimeWithUndo } = await import('./post-actions');
     const first = postOf();
@@ -963,6 +977,43 @@ it('sends both changes with the original review when a deferred update conflicts
   expect(updateDraftPosts).not.toHaveBeenCalled();
   expect(changePostTime).not.toHaveBeenCalled();
   expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
+});
+
+it.each(['linkedin', 'bluesky'] as const)('reports partial success when a deferred time change fails on a second %s account', async (network) => {
+  const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
+  const first = postOf();
+  const second = postOf({ draftId: first.draftId, network });
+  const at = NOW + 2 * HOUR;
+  const moved = { ...first, publishAt: new Date(at).toISOString() };
+  const posts = [first, second].map((post) => ({ id: post.id, review: reviewTime(post) }));
+  const reviewed = posts.map(({ id, review }) => ({ postId: id, socialAccountId: review.ifSocialAccountId }));
+  offerWholeUpdateAfterLeaving({ draftId: first.draftId, revision: null, reviewed, time: { at, posts } }, ZONE, 'owner');
+  changePostTime.mockResolvedValueOnce(moved).mockRejectedValueOnce(new ApiRefusal(409, 'The post was not changed.'));
+  lastSaid()[1].action!.onClick();
+  await answered();
+  expect(postChanged).toHaveBeenCalledWith(moved, false, 'owner');
+  expect(failureToast).toHaveBeenCalledWith(expect.stringContaining('1 of 2'));
+  expect(failureToast).toHaveBeenCalledWith(expect.stringContaining(network === 'linkedin' ? 'LinkedIn' : 'Calendar'));
+  expect(failureToast).not.toHaveBeenCalledWith(expect.stringContaining('not changed'));
+});
+
+it('keeps an unconfirmed time change out of a new session after leaving', async () => {
+  const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
+  const post = postOf();
+  const response = later<Post>();
+  const review = reviewTime(post);
+  const time = { at: NOW + 2 * HOUR, posts: [{ id: post.id, review }] };
+  const reviewed = [{ postId: post.id, socialAccountId: review.ifSocialAccountId }];
+  changePostTime.mockReturnValueOnce(response.promise);
+  offerWholeUpdateAfterLeaving({ draftId: post.draftId, revision: null, reviewed, time }, ZONE, 'owner');
+  lastSaid()[1].action!.onClick();
+  expect(changePostTime).toHaveBeenCalledOnce();
+  m.signedIn = 'someone-else';
+  response.reject(new ApiRefusal(0, null));
+  await answered();
+  expect(failureToast).not.toHaveBeenCalled();
+  expect(postChanged).not.toHaveBeenCalled();
+  expect(say).toHaveBeenCalledOnce();
 });
 
 it('a time-only offer keeps the reviewed destination after leaving, including when a different account is now open', async () => {

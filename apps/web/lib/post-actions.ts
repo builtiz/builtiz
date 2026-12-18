@@ -755,7 +755,11 @@ function offerWholeTimeUndo(moved: readonly MovedPost[], zone: string, owner: st
       for (const post of back) changed(post, owner);
       if (undoProblem) return failureToast(undoProblem);
       if (back[0]) {
-        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : newTimeWords(back, zone), { tone: 'worked' });
+        // Undo can restore a different time for each account. A shared time would misstate the schedule.
+        const restored = new Set(back.map((post) => post.publishAt)).size > 1
+          ? back.map((post) => newTimeWords([post], zone)).join(' ')
+          : words === 'moved' ? movedSentence(back[0], zone, Date.now()) : newTimeWords(back, zone);
+        say(restored, { tone: 'worked' });
         focusPost(back[0].id);
       }
     });
@@ -811,10 +815,22 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
           }
           if (!problem && offer.time) {
             const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.review)));
-            for (const answer of answers) if (answer.status === 'fulfilled') shown = [...shown.filter((post) => post.id !== answer.value.id), answer.value];
-            const refused = answers.find((answer) => answer.status === 'rejected');
-            if (refused && refused.status === 'rejected') problem = deps.sentenceOf(refused.reason, 'Builtiz did not answer. Nothing was changed. Try again.');
+            shown = answers.flatMap((answer) => answer.status === 'fulfilled' ? [answer.value] : []);
+            const refused = answers.findIndex((answer) => answer.status === 'rejected');
+            const first = answers[refused];
+            if (first?.status === 'rejected') {
+              if (shown.length === 0) {
+                problem = deps.sentenceOf(first.reason, 'Builtiz could not confirm the time. Check Calendar before trying again.');
+              } else {
+                // Each account moves independently. A refusal or lost response cannot describe the whole group.
+                const network = offer.time.posts[refused]!.review.network;
+                const distinct = answers.length - shown.length === 1 && !shown.some((post) => post.network === network);
+                const check = distinct ? `Check the time for ${RULES[network].name} in Calendar.` : 'Check each time in Calendar.';
+                problem = `New time confirmed for ${shown.length} of ${answers.length} accounts. ${check}`;
+              }
+            }
           }
+          if (!stillTheirs(owner)) return;
           toast.dismiss(id);
           for (const post of shown) changed(post, owner);
           if (problem) return failureToast(problem);
