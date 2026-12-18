@@ -1135,6 +1135,54 @@ describe('races with Disconnect and repeats', () => {
     expect(again.text).not.toContain('emailing the person');
   });
 
+  it.each(['schedule_post', 'post_now'] as const)('a duplicate during settlement cannot confirm the post or promise an Undo email (%s)', async (name) => {
+    const { person, claude, draft } = await ready();
+    const now = name === 'post_now';
+    const args = now ? draft.reviewed : { ...draft.reviewed, publishAt: inHours(0.5) };
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const deps = { db: handle.db, queue, mailer: api.mailer, appUrl: api.config.appUrl };
+    let releaseRead!: () => void;
+    let releaseSettle!: () => void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    const settleGate = new Promise<void>((resolve) => { releaseSettle = resolve; });
+    const readFirst = vi.fn(async () => {
+      await readGate;
+      return { absent: [] };
+    });
+    const settled = vi.fn(async () => {
+      await settleGate;
+      return true;
+    });
+    const duplicate = scheduleForAssistant({ ...deps, readFirst }, assistant, args, now);
+    let original: typeof duplicate | undefined;
+    try {
+      await waitFor(async () => readFirst.mock.calls[0], 5_000, 10);
+      original = scheduleForAssistant({ ...deps, settled }, assistant, args, now);
+      await waitFor(async () => settled.mock.calls[0], 5_000, 10);
+
+      const repeat = await tool(claude.token, name, args);
+      releaseRead();
+      const lockedRepeat = await duplicate;
+      const [post] = await livePosts(draft.id);
+      await person.agent.post(`/api/posts/${post!.id}/cancel`).set('x-builtiz-client', 'web').expect((answer) => expect(answer.status).toBeLessThan(300));
+      releaseSettle();
+
+      expect((await original).refused).toBe(true);
+      expect(await livePosts(draft.id)).toHaveLength(0);
+      expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, name))).toHaveLength(1);
+      expect(api.mailer.sent.filter((message) => message.to === person.email && message.text.includes('/undo/'))).toHaveLength(0);
+      expect.soft(repeat.isError, repeat.text).toBe(true);
+      expect.soft(lockedRepeat.refused, lockedRepeat.sentence).toBe(true);
+      expect(repeat.text).toContain('Check the post in Builtiz');
+      expect(lockedRepeat.sentence).toBe(repeat.text);
+      expect(lockedRepeat.data).toBeUndefined();
+    } finally {
+      releaseRead();
+      releaseSettle();
+      await Promise.allSettled(original ? [duplicate, original] : [duplicate]);
+    }
+  });
+
   it('a Disconnect that holds the assistant\'s row while a schedule waits wins: nothing is written', async () => {
     const { claude, draft } = await ready();
     const client = await handle.pool.connect();

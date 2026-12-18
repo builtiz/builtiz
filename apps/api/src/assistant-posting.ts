@@ -30,8 +30,8 @@ import type { Email, Mailer } from './sign-in/mailer.js';
  *   `ASSISTANT_EMAIL_WITHIN_MINUTES`, Post now included, is emailed to the person at once with an Undo that works
  *   without sign-in, so a post the person may not see coming can be stopped first. An account that turned these
  *   email notices off (`accounts.assistant_post_emails`, decided 5 Dec 2026) gets no email and no Undo link.
- * - The same call within `REPEAT_MINUTES` gets the same answer while the post is unchanged: no second email or
- *   count. The posts themselves are protected by the draft's lock and `posts_draft_live_idx`, as Schedule is.
+ * - A completed call repeated within `REPEAT_MINUTES` gets the same answer while the post is unchanged: no second
+ *   email or count. The posts themselves are protected by the draft's lock and `posts_draft_live_idx`, as Schedule is.
  */
 
 /** How long a repeated call gets the stored answer instead of acting again (as create_draft). */
@@ -201,7 +201,9 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     if (before.hash === implicit) {
       return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
     }
-    const { destinations, holdProblems, undoWithheld, ...stored } = before.answer as StoredScheduleAnswer;
+    const saved = before.answer as StoredScheduleAnswer | { pending: true };
+    if ('pending' in saved) return checkPost();
+    const { destinations, holdProblems, undoWithheld, ...stored } = saved;
     const confirmed = (stored.data?.posts as Array<{ id: string; state: string; publishAt: string }> | undefined) ?? [];
     const ids = confirmed.map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
@@ -265,7 +267,6 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   // Post now, or a time within the hour by the database clock (read in `beforeWrite`): the person is emailed at once
   // with an Undo, unless the account turned these email notices off (also read there, under the account's lock).
   let emails = now;
-  let stored: ToolAnswer | undefined;
   let writtenPosts: Post[] = [];
   let writtenLeftOut: ScheduleLeftOut[] = [];
   let storedAs: string | undefined;
@@ -348,7 +349,6 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       writtenPosts = written;
       writtenLeftOut = leftOut;
       destinations = Object.fromEntries(written.map((post) => [post.id, post.socialAccount?.id ?? null]));
-      stored = postedAnswer(written, leftOut, now, emails, timeZone, appUrl);
       const [action] = await tx.insert(assistantActions).values({
         accountId: assistant.accountId,
         assistantId: assistant.id,
@@ -357,7 +357,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         draftId: draft.id,
         postId: written[0]?.id ?? null,
         outcome: now ? 'posting_soon' : 'scheduled',
-        answer: receipt(stored),
+        // Repeats must see the action while the plan and Undo notice are still being checked.
+        answer: { pending: true },
       }).returning({ id: assistantActions.id, createdAt: assistantActions.createdAt });
       storedAs = action!.id;
       approvalTime = action!.createdAt.getTime();
@@ -368,6 +369,9 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   if (repeatAtWrite) return repeatAtWrite;
   switch (result.kind) {
     case 'created': {
+      let stored = postedAnswer(writtenPosts, writtenLeftOut, now, emails, timeZone, appUrl);
+      let postChanged = false;
+      let undoWithheld = false;
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
       const ran = deps.settled ? await deps.settled(assistant.accountId) : (await deps.changed?.(assistant.accountId), true);
       // The settle may have put one of these posts on hold for the plan, or sent a held one back to waiting: the
@@ -384,23 +388,23 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
           settled.push({ ...post, state: row.status, problem: POST_PROBLEMS.find((problem) => problem === row.problem) ?? null });
         }
         if (settled.length !== writtenPosts.length) {
+          postChanged = true;
           // Keep Undo for any remaining post, without repeating a time or account that may have changed.
           if (undo && !rows.some((row) => row.status === 'scheduled' || row.status === 'on_hold')) {
             undo = undefined;
             // If the person restores a canceled row, the saved schedule must not promise the withheld email.
-            if (storedAs && stored) await db.update(assistantActions).set({ answer: { ...receipt(stored), undoWithheld: true } }).where(eq(assistantActions.id, storedAs));
+            undoWithheld = true;
           }
-          stored = checkPost();
         } else if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
           writtenPosts = settled;
           stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, !ran);
-          if (storedAs) await db.update(assistantActions).set({ answer: receipt(stored) }).where(eq(assistantActions.id, storedAs));
         }
       }
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
       // web app's 15 seconds, and it would be told to try again for a post that is already going.
-      if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now, !!stored?.refused), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
-      return stored!;
+      if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now, postChanged), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
+      if (storedAs) await db.update(assistantActions).set({ answer: { ...receipt(stored), undoWithheld } }).where(eq(assistantActions.id, storedAs));
+      return postChanged ? checkPost() : stored;
     }
     case 'existing': {
       // The same call at the same moment: the first one's answer, now that it is written.
