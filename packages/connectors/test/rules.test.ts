@@ -111,7 +111,10 @@ describe('what each answer to a Bluesky create means', () => {
   const answer = (status: number, error?: string, headers: Record<string, string> = {}) => ({
     status,
     headers,
-    body: Buffer.from(JSON.stringify(error ? { error, message: 'words from Bluesky' } : { uri: 'at://x', cid: 'y' })),
+    body: Buffer.from(JSON.stringify(error ? { error, message: 'words from Bluesky' } : {
+      uri: `at://${account.networkAccountId}/app.bsky.feed.post/3kabcdefghijk`,
+      cid: 'bafyreidfayvfuwqa7qlnopdjiqrxzs6blmoeu4rujcjtnci5beludirz2a',
+    })),
   });
   const kind = (status: number, error?: string, headers?: Record<string, string>) => classifyCreate(answer(status, error, headers), account, '3kabcdefghijk', now);
 

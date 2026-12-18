@@ -1,10 +1,13 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { connectors as realConnectors, MASTODON_SCOPES, type Connector } from '@builtiz/connectors';
 import { startMastodonStandIn, type MastodonStandIn } from '@builtiz/connectors/testing';
-import { accounts, connectStarts, drafts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, drafts, media, postMedia, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { startStorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage } from '../src/media/storage.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -16,7 +19,7 @@ import { cancel, cancelDraft, schedule } from '../src/posts.js';
 import { READ_FIRST_MS, readBeforeNewPost } from '../src/read-before-new-post.js';
 import { checkPost, claimPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * Mastodon, against a stand-in Mastodon (`packages/connectors/src/testing/mastodon-stand-in.ts`): the shared suite,
@@ -242,6 +245,48 @@ describe('posting to Mastodon once', () => {
     expect(done.url).toBe(`https://social.example/@maya/${stand.posts[0]!.id}`);
   });
 
+  it.each(['wrong author', 'missing media'])('a Mastodon receipt with %s waits for the person without another send or check', async (problem) => {
+    const { row } = await connected();
+    const words = 'Delivered with a picture';
+    const post = await seedPost(handle, { text: words, publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
+    const files = await startStorageStandIn();
+    try {
+      const storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+      const picture = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#883366' } }).jpeg().toBuffer();
+      const storageKey = `media/${row.accountId}/${randomUUID()}`;
+      const etag = await storage.put(storageKey, picture, 'image/jpeg');
+      const [file] = await handle.db.insert(media).values({
+        accountId: row.accountId, kind: 'image', contentType: 'image/jpeg', bytes: picture.length, width: 64, height: 48,
+        etag, storageKey, uploadedAt: new Date(),
+      }).returning();
+      await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
+
+      const http = guardedHttp({ allowLocal: true });
+      const routed = networkRouter(handle.db, { ...networks, storage, base: { ...networks.base, http: {
+        async request(request) {
+          const answer = await http.request(request);
+          if (request.method !== 'POST' || !new URL(request.url).pathname.endsWith('/api/v1/statuses') || answer.status !== 200) return answer;
+          const receipt = JSON.parse(answer.body.toString('utf8'));
+          const changed = problem === 'wrong author' ? { account: { ...receipt.account, id: 'another-account' } } : { media_attachments: [] };
+          return { ...answer, body: Buffer.from(JSON.stringify({ ...receipt, ...changed })) };
+        },
+      } } }, new FakeNetwork());
+      const publisher = { ...deps, network: routed };
+      const creates = stand.creates;
+
+      expect(await publishPost(publisher, post.id)).toBe('unconfirmed');
+      expect(await postRow(post.id)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+      expect(await queuedJobs(handle, 'check-post', post.id)).toEqual([]);
+      expect(await checkPost(publisher, post.id)).toBe('skipped');
+      expect(await publishPost(publisher, post.id)).toBe('skipped');
+      expect(stand.creates - creates).toBe(1);
+      expect(stand.posts).toHaveLength(1);
+      expect(stand.posts[0]!.mediaIds).toHaveLength(1);
+    } finally {
+      await files.stop();
+    }
+  });
+
   it('a lost reply checked after the hour, when the server forgot the key, is found by its words: one post', async () => {
     const { row } = await connected();
     const post = await seedPost(handle, { text: 'A lost reply, found later', publishAt: new Date(Date.now() - 1_000), accountId: row.accountId, socialAccountId: row.id, network: 'mastodon' });
@@ -308,6 +353,20 @@ describe('posting to Mastodon once', () => {
     expect(await postRow(postId)).toMatchObject({ status: 'posted', externalId: late[0]!.id, problem: null });
     expect(stand.creates).toBe(creates);
     expect(stand.postsOf('social.example', 'maya', 'Stored late by the server')).toBe(1);
+  });
+
+  it("Post now when Mastodon cannot be read describes only what this attempt sent", async () => {
+    const { person, draftId, postId } = await failedAsNotFound('Delivery is unclear');
+    stand.readsDown = true;
+    try {
+      const draft = await person.agent.get(`/api/drafts/${draftId}`).expect(200);
+      const answer = await person.agent.post(`/api/drafts/${draftId}/schedule`)
+        .send({ revision: draft.body.revision, now: true }).expect(400);
+      expect(answer.body.message).toContain('Nothing new was posted.');
+      expect(await postRow(postId)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    } finally {
+      stand.readsDown = false;
+    }
   });
 
   it('Schedule again when Mastodon cannot be read asks the person: "It\'s not there" lets it go ahead with no more reads (Register 13 Dec, 42)', async () => {

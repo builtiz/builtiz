@@ -43,6 +43,10 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
+- **18 Dec · Confirming delivery.** Bluesky checks the record address before confirming a post. Mastodon checks the author and uploads. Discord checks the webhook, channel and attached files. If a receipt conflicts with the intended post, Builtiz checks the original record or asks the person to check.
+- **18 Dec · Keeping a canceled post in drafts.** If an assistant schedules a post and moves it back to drafts while a duplicate request is waiting, the waiting request now stops. A fresh request after the assistant canceled the post can still schedule it.
+- **18 Dec · Checking a post after a lost response.** If a reply goes missing after Undo or a delivery confirmation, Builtiz checks the current status without repeating the request. Write warns when a missing post might still appear and asks for confirmation before trying it again. Approvals checks the list again after Undo and distinguishes posts moved back from those that still need a check.
+
 - **17 Dec · Composer destinations.** A saved draft with no accounts stays that way when reopened. Schedule and Post now can only send to the accounts shown under **Goes to**. If a reviewed account drops out while saving, review again.
 
 - **Missed posts.** Giving posts new times checks that each is still waiting for the same connection. If a post changed, the batch stops for review. Posts already confirmed keep their new times.

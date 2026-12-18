@@ -700,14 +700,13 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         // Its upload is finished: the address that could send bytes into it is kept no longer.
         await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch(() => undefined);
       }
+      // A moved webhook must stop receiving posts even if the message or its attachments need confirmation.
+      if ((outcome.kind === 'posted' || outcome.kind === 'unknown') && outcome.thenReconnect && networks.keys) {
+        await markNeedsReconnecting(db, ready.account.id, 'needs_reconnecting', { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting, false, PLACE_MOVED).catch((error: unknown) =>
+          console.error(`[publish] ${post.id}: the account that posted elsewhere was not marked: ${text(error).slice(0, 200)}`),
+        );
+      }
       if (outcome.kind === 'posted') {
-        // It went out, but not where the person chose (a Discord webhook moved to another channel): the post is
-        // posted, and the account asks for a reconnect so nothing more goes there. A failure here never unposts it.
-        if (outcome.thenReconnect && networks.keys) {
-          await markNeedsReconnecting(db, ready.account.id, 'needs_reconnecting', { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting, false, PLACE_MOVED).catch((error: unknown) =>
-            console.error(`[publish] ${post.id}: the account that posted elsewhere was not marked: ${text(error).slice(0, 200)}`),
-          );
-        }
         return { externalId: outcome.externalId, url: outcome.url };
       }
       // Refused from in front of the network (no code of its own) a day of tries in a row: Builtiz's to fix, not the
@@ -745,8 +744,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const marked = networks.keys ? await markNeedsReconnecting(db, ready.account.id, outcome.problem, { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting) : true;
         if (!marked) throw new SendError('not_sent', 'the sign-in was replaced while this post was being sent');
       }
-      // A network that cannot be asked (LinkedIn): only the person can say whether it posted, so they are asked now.
-      if (outcome.kind === 'unknown' && ready.connector.rules.check === 'none') throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
+      // Ask the person if a lookup is unavailable or cannot resolve conflicting delivery evidence.
+      if (outcome.kind === 'unknown' && (outcome.needsConfirmation || ready.connector.rules.check === 'none')) throw new SendError('unknown', outcome.detail, undefined, { problem: 'unclear' });
       throw fail(outcome);
     },
 

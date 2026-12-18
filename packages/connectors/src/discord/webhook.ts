@@ -117,28 +117,35 @@ function retryAt(answer: HttpAnswer, values: Record<string, unknown>, now: Date)
   return new Date(now.getTime() + Math.ceil(wait));
 }
 
+const receiptId = (id: unknown): id is string => typeof id === 'string' && SNOWFLAKE.test(id) && !id.startsWith('0');
+
 /**
  * What each answer to Execute Webhook (`wait=true`) means. Discord's codes, from `opcodes-and-status-codes.mdx`:
  * 10015 Unknown webhook, 50027 Invalid webhook token, 50001 Missing access, 50013 Missing permissions, 50035 Invalid
  * form body, 50006 Empty message, 40005 Too large, 20016 Slowmode, 20028 and 20029 write limits, 200000 and 240000
  * blocked by the server's filters, 220001 to 220003 forum channels, 130000 overloaded.
  */
-export function classifyDiscordAnswer(answer: HttpAnswer, hook: Pick<WebhookSecrets, 'guildId' | 'channelId'>, now: Date, withImages = false): Outcome {
+export function classifyDiscordAnswer(answer: HttpAnswer, hook: Pick<WebhookSecrets, 'guildId' | 'channelId' | 'webhookId'>, now: Date, imageCount = 0): Outcome {
   const detail = said(answer);
   const values = json(answer);
   const codes = codesOf(values);
   const has = (...wanted: Array<number | string>) => codes.some((code) => wanted.includes(code));
 
   if (answer.status === 200) {
-    // The message, as `wait=true` answers it. Without its id, it was saved but cannot be named: the person is asked.
-    if (typeof values.id === 'string' && SNOWFLAKE.test(values.id)) {
-      // Where Discord says it went: a webhook moved to another channel in the server's settings posts there. That post
-      // is up (never sent again), and the account asks for a reconnect, so nothing more goes where nobody chose.
-      const channel = typeof values.channel_id === 'string' && SNOWFLAKE.test(values.channel_id) ? values.channel_id : hook.channelId;
-      const moved = channel !== hook.channelId;
-      return { kind: 'posted', externalId: values.id, url: messageAddress(hook.guildId, channel, values.id), ...(moved ? { thenReconnect: true } : {}) };
+    // Only this webhook can prove a move. Never build a message link using a guessed channel.
+    const channel = values.channel_id;
+    if (values.webhook_id !== hook.webhookId || !receiptId(channel)) return { kind: 'unknown', detail: 'unverified webhook or channel' };
+    const moved = channel !== hook.channelId ? { thenReconnect: true } : {};
+    if (!receiptId(values.id)) return { kind: 'unknown', detail: 'unverified message id', ...moved };
+    // Discord replaces each multipart index with a new attachment id. Check the whole set, not just the message.
+    const files = values.attachments;
+    if (imageCount > 0 || files !== undefined) {
+      const ids = Array.isArray(files) ? files.map((file: unknown) => (file as { id?: unknown } | null)?.id) : [];
+      if (!Array.isArray(files) || ids.length !== imageCount || !ids.every(receiptId) || new Set(ids).size !== imageCount) {
+        return { kind: 'unknown', detail: 'unverified message attachments', ...moved };
+      }
     }
-    return { kind: 'unknown', detail: `posted without an id (${detail})` };
+    return { kind: 'posted', externalId: values.id, url: messageAddress(hook.guildId, channel, values.id), ...moved };
   }
   // 204 comes only without `wait=true`: the message may or may not have been saved.
   if (answer.status === 204) return { kind: 'unknown', detail };
@@ -163,9 +170,9 @@ export function classifyDiscordAnswer(answer: HttpAnswer, hook: Pick<WebhookSecr
   if (answer.status === 400 || answer.status === 413) {
     // A send with images that is too large is too large for its files (the words alone are far below any limit):
     // 40005 "Request entity too large", 50045 "File uploaded exceeds the maximum size".
-    if (withImages && (answer.status === 413 || has(40005, 50045))) return { kind: 'rejected', problem: 'image_too_large', detail };
+    if (imageCount > 0 && (answer.status === 413 || has(40005, 50045))) return { kind: 'rejected', problem: 'image_too_large', detail };
     // 50046 "Invalid file uploaded", 50123 "The provided file type is invalid": an image Discord would not take.
-    if (withImages && has(50046, 50123)) return { kind: 'rejected', problem: 'image_refused', detail };
+    if (imageCount > 0 && has(50046, 50123)) return { kind: 'rejected', problem: 'image_refused', detail };
     if (has('BASE_TYPE_MAX_LENGTH', 40005) || answer.status === 413) return { kind: 'rejected', problem: 'too_long', detail };
     // The server's filters, an empty message, anything else in the form.
     return { kind: 'rejected', problem: 'refused', detail };
@@ -179,17 +186,17 @@ export function classifyDiscordAnswer(answer: HttpAnswer, hook: Pick<WebhookSecr
  * words alone, so `allowed_mentions` still pings nobody), each file as `files[n]`. A description is sent only when
  * there is one. The file names are Builtiz's (`image-1.jpg`), never the person's.
  */
-export async function imagesBody(text: string, images: readonly WebhookImage[]): Promise<{ bytes: Uint8Array; contentType: string }> {
+export async function imagesBody(text: string, images: readonly WebhookImage[]): Promise<{ bytes: Uint8Array; contentType: string; imageCount: number }> {
   const attachments = images.map((image, at) => ({ id: at, filename: imageFilename(at, image.contentType), ...(image.description ? { description: image.description } : {}) }));
   const files = images.map((image, at) => ({ name: `files[${at}]`, filename: attachments[at]!.filename, contentType: image.contentType, bytes: image.bytes }));
-  return multipart({ payload_json: JSON.stringify({ ...messageBody(text), attachments }) }, files);
+  return { ...(await multipart({ payload_json: JSON.stringify({ ...messageBody(text), attachments }) }, files)), imageCount: images.length };
 }
 
 /**
  * One send. Never retries. `form`: the multipart body of a send with images (`imagesBody`), built before the arm;
  * without it, the words alone as JSON.
  */
-export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSecrets, text: string, now: () => Date, signal?: AbortSignal, form?: { bytes: Uint8Array; contentType: string }): Promise<Outcome> {
+export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSecrets, text: string, now: () => Date, signal?: AbortSignal, form?: Awaited<ReturnType<typeof imagesBody>>): Promise<Outcome> {
   let answer: HttpAnswer;
   try {
     answer = await http.request({
@@ -205,7 +212,7 @@ export async function executeWebhook(http: Http, apiUrl: string, hook: WebhookSe
     const message = scrub(error instanceof Error ? error.message : String(error), hook.webhookToken);
     return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
   }
-  return classifyDiscordAnswer(answer, hook, now(), form !== undefined);
+  return classifyDiscordAnswer(answer, hook, now(), form?.imageCount);
 }
 
 /** A message for the log never holds the webhook's token, even when an error names the address it called. */

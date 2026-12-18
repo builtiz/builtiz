@@ -23,7 +23,7 @@ import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput, type TimeReview } from './schedule-actions';
+import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type MutationFailure, type ScheduleInput, type TimeReview } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -31,7 +31,7 @@ import { flushOpenDraft, openDraftId, openDraftPosts, removeOpenDraftPosts, setO
 
 const UNDO_MS = UNDO_SECONDS * 1000;
 const ALSO_HELD = 'also-held';
-const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
+const NOT_YOURS = 'You are signed in to another account now. Switch back to check the post.';
 
 /**
  * A press the API refused may still have changed the post it was pressed on: a Mastodon post that failed as not found
@@ -39,9 +39,9 @@ const NOT_YOURS = 'You are signed in to another account now. Nothing was changed
  * refusal the lists on screen and the open draft's posts are read again, behind what is shown; the refusal is
  * passed on as it was.
  */
-function rereadWhenRefused<T>(call: Promise<T>, owner: string | null): Promise<T> {
+function rereadWhenRefused<T>(call: Promise<T>, owner: string | null, move = false): Promise<T> {
   return call.catch((problem: unknown) => {
-    if (problem instanceof ApiRefusal && stillTheirs(owner)) {
+    if (problem instanceof ApiRefusal && (!move || problem.sentence) && stillTheirs(owner)) {
       refreshPostLists();
       const open = openDraftId();
       if (open) void readDraft(open, owner).then((draft) => stillTheirs(owner) && setOpenDraftPosts(open, draft.posts)).catch(() => undefined);
@@ -59,7 +59,7 @@ export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     schedule: (draftId: string, input: ScheduleInput) => rereadWhenRefused(schedulePost(draftId, input, owner), owner),
     changeTime: (postId: string, publishAt: string, review: TimeReview) => changePostTime(postId, publishAt, review, owner),
-    cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner),
+    cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner, true),
     restore: (postId: string) => restorePost(postId, owner),
   });
   return {
@@ -77,7 +77,7 @@ export function actionsFor(owner: string | null): ActionDeps {
 export function wholePostActionsFor(owner: string | null): WholePostDeps {
   const deps = actionsFor(owner);
   const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
-    cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner),
+    cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner, true),
     // Keep the original review and the user's chosen time visible on a conflict. Refreshing the draft here
     // would remount the time fields, erase the warning and turn the next press into a content-only update.
     updateAndMoveDraft: (draftId: string, revision: number, publishAt: string, reviewed: readonly ReviewedScheduledTime[]) =>
@@ -85,6 +85,29 @@ export function wholePostActionsFor(owner: string | null): WholePostDeps {
     updateDraft: (draftId: string, revision: number, reviewed: readonly ReviewedDestination[]) => updateDraftPosts(draftId, revision, reviewed, owner),
   });
   return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
+}
+
+/** A missing reply may hide a committed move. Refresh the lists and the affected pane once, after all writes. */
+async function recheckMove(draftId: string, owner: string | null): Promise<void> {
+  if (!stillTheirs(owner)) return;
+  refreshPostLists();
+  loadDrafts(true);
+  if (openDraftId() !== draftId) return;
+  const before = openDraftPosts();
+  try {
+    const draft = await readDraft(draftId, owner);
+    if (stillTheirs(owner) && draft.id === draftId && openDraftId() === draftId && openDraftPosts() === before) {
+      setOpenDraftPosts(draftId, draft.posts);
+    }
+  } catch {
+    // Retain the last known state. The message directs the person to check the post.
+  }
+}
+
+async function moveProblem(result: MutationFailure, draftId: string, owner: string | null): Promise<false> {
+  if (result.uncertain) await recheckMove(draftId, owner);
+  failureToast(stillTheirs(owner) ? result.message : NOT_YOURS);
+  return false;
 }
 
 /** The draft is back in Drafts: its row is read once and put in its place. */
@@ -177,7 +200,7 @@ function undoToDrafts(post: Post, owner: string | null, said?: string): void {
   undoing.add(post.id);
   void moveToDrafts(actionsFor(owner), post.id).then((result) => {
     undoing.delete(post.id);
-    if (!result.ok) return failureToast(result.message);
+    if (!result.ok) return void moveProblem(result, post.draftId, owner);
     if (!stillTheirs(owner)) return;
     postRemoved(post.id, owner);
     void backInDrafts(result.value.draftId, owner, [post.id]);
@@ -375,6 +398,25 @@ export async function rereadOpenPost(socialAccountId: string, owner: string | nu
   }
 }
 
+/** Reconcile a failed request without repeating it. Never attribute a later change to this press. */
+async function recheckAnswer(post: Post, owner: string | null, message: string): Promise<void> {
+  if (!stillTheirs(owner)) return;
+  const before = openDraftPosts().find((row) => row.id === post.id);
+  try {
+    const current = await readPost(post.id, owner);
+    if (!stillTheirs(owner)) return;
+    if (current.id === post.id && current.draftId === post.draftId && current.network === post.network &&
+        current.socialAccount?.id === post.socialAccount?.id && openDraftPosts().find((row) => row.id === post.id) === before) {
+      changed(current, owner);
+    } else {
+      refreshPostLists();
+    }
+  } catch {
+    if (stillTheirs(owner)) refreshPostLists();
+  }
+  if (stillTheirs(owner)) failureToast(message);
+}
+
 /**
  * The person's answer when Builtiz could not tell whether a post reached its network (LinkedIn cannot be asked):
  * "It's on LinkedIn" marks it posted, "It's not there" marks it failed, so it can be scheduled again. The pane
@@ -383,10 +425,12 @@ export async function rereadOpenPost(socialAccountId: string, owner: string | nu
 export async function settleShown(post: Post, posted: boolean, network: string, owner: string | null): Promise<void> {
   const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { settle: (id: string, answer: boolean) => settlePost(id, answer, owner) });
   try {
-    changed(await api.settle(post.id, posted), owner);
-    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted. Nothing was posted.', { tone: 'worked' });
+    const current = await api.settle(post.id, posted);
+    if (!stillTheirs(owner)) return;
+    changed(current, owner);
+    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted.', { tone: 'worked' });
   } catch (problem) {
-    failureToast(sentenceOf(problem, "Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute."));
+    await recheckAnswer(post, owner, sentenceOf(problem, "Builtiz couldn't confirm your answer. Check the post before answering again."));
   }
 }
 
@@ -397,9 +441,10 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
  * button never stays on a post it cannot send. For the account the press was made for only. True when it worked.
  */
 export async function postAsPlannedShown(post: Post, owner: string | null): Promise<boolean> {
-  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner), read: (id: string) => readPost(id, owner) });
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner) });
   try {
     const now = await api.asPlanned(post.id);
+    if (!stillTheirs(owner)) return false;
     changed(now, owner);
     const name = RULES[now.network].name;
     if (now.state === 'scheduled') say('Scheduled as planned.', { tone: 'worked' });
@@ -407,12 +452,7 @@ export async function postAsPlannedShown(post: Post, owner: string | null): Prom
     else say(`This post is on hold until you reconnect ${name}. It posts at its time only if you reconnect before then.`, { tone: 'worked' });
     return true;
   } catch (problem) {
-    failureToast(sentenceOf(problem, "Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute."));
-    try {
-      changed(await api.read(post.id), owner);
-    } catch {
-      // Not read: the row stays as it was, and the next press asks again.
-    }
+    await recheckAnswer(post, owner, sentenceOf(problem, "Builtiz couldn't confirm the schedule. Check the post before trying again."));
     return false;
   }
 }
@@ -432,10 +472,7 @@ export async function takeAccountOff(
 ): Promise<boolean> {
   const deps = actionsFor(owner);
   const result = await moveToDrafts(deps, post.id);
-  if (!result.ok) {
-    failureToast(result.message);
-    return false;
-  }
+  if (!result.ok) return moveProblem(result, post.draftId, owner);
   if (!stillTheirs(owner)) return false;
   postRemoved(post.id, owner);
   screen.setPosts(screen.posts().filter((one) => one.id !== post.id));
@@ -446,8 +483,14 @@ export async function takeAccountOff(
     tone: 'done',
     duration: UNDO_MS,
     undo: () => {
-      void undoMoveToDrafts(deps, post.id).then((undone) => {
-        if (!undone.ok) return failureToast(undone.message);
+      void undoMoveToDrafts(deps, post.id).then(async (undone) => {
+        if (!undone.ok) {
+          // A second tab may already have restored or replaced this account's post.
+          await recheckMove(post.draftId, owner);
+          if (stillTheirs(owner)) failureToast(undone.message);
+          return;
+        }
+        if (!stillTheirs(owner)) return;
         nowScheduled(undone.value, owner);
         // Back, but past what the plan covers: said, since nothing else would tell the person it will not post.
         const forPlan = planHoldSentence(undone.value, null, Date.now());
@@ -516,12 +559,14 @@ function undoMade(made: readonly Post[], owner: string | null, said?: string): P
   const deps = actionsFor(owner);
   return Promise.all(fresh.map((post) => moveToDrafts(deps, post.id))).then(async (results) => {
     for (const post of fresh) undoing.delete(post.id);
-    const failed = results.find((result) => !result.ok);
+    const uncertain = results.find((result) => !result.ok && result.uncertain);
+    const failed = uncertain ?? results.find((result) => !result.ok);
     const moved = fresh.filter((_, index) => results[index]?.ok);
     if (!stillTheirs(owner)) return false;
     for (const post of moved) postRemoved(post.id, owner);
     const draftId = fresh[0]!.draftId;
     removeOpenDraftPosts(draftId, moved.map((post) => post.id));
+    if (uncertain && !uncertain.ok) return moveProblem(uncertain, draftId, owner);
     try {
       const draft = await ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { read: (id: string) => readDraft(id, owner) }).read(draftId);
       setOpenDraftPosts(draftId, draft.posts);
@@ -611,10 +656,7 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
   const deps = wholePostActionsFor(owner);
   await flushOpenDraft(draftId);
   const result = await moveWholeToDrafts(deps, draftId);
-  if (!result.ok) {
-    failureToast(result.message);
-    return false;
-  }
+  if (!result.ok) return moveProblem(result, draftId, owner);
   if (!stillTheirs(owner)) return false;
   const { canceled, kept } = result.value;
   // Read before the moved posts leave the pane: every account of the draft, so two on one network are told apart.
@@ -626,9 +668,11 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
     tone: 'done',
     duration: UNDO_MS,
     undo: () => {
-      void undoWholeMove(deps, canceled).then(({ restored, problem }) => {
+      void undoWholeMove(deps, canceled).then(async ({ restored, problem }) => {
         if (!stillTheirs(owner)) return;
         for (const post of restored) nowScheduled(post, owner);
+        if (problem) await recheckMove(draftId, owner);
+        if (!stillTheirs(owner)) return;
         if (problem) failureToast(problem);
         // Back, but past what the plan covers: said, since nothing else would tell the person it will not post.
         const forPlan = restored.map((post) => planHoldSentence(post, null, Date.now())).find((words) => words !== null);

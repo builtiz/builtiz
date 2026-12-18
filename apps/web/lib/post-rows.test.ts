@@ -1,6 +1,6 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+import { writeSummary, aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -125,6 +125,18 @@ describe('the line for the whole post', () => {
     expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })])).toEqual({ badge: 'Partly posted', words: 'Posted on Bluesky. Not posted on LinkedIn.' });
   });
 
+  it('names the refused account in Write even when the other account on the same network is still uncertain', () => {
+    const rows = [
+      post(LINKED, { state: 'posted' }),
+      post(SKY, { state: 'failed', problem: 'refused' }),
+      post(SKY2, { state: 'failed', problem: 'not_found_after_check' }),
+    ];
+    expect(writeSummary(rows)).toEqual({
+      badge: 'Partly posted',
+      words: 'Posted on LinkedIn. Not posted on Bluesky (@me.bsky.social).',
+    });
+  });
+
   it('says nothing of its own when every account is at the same step, or none has failed yet', () => {
     expect(wholeLine([post(SKY), post(LINKED)])).toEqual({ badge: null, words: null });
     expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'posting' })])).toEqual({ badge: null, words: null });
@@ -168,7 +180,21 @@ describe('Move to drafts, for the whole post', () => {
     expect(movedWholeWords(result.ok ? result.value : { draftId: 'd1', canceled: [], kept: [] })).toBe('Moved to drafts. LinkedIn was already posting, so its post was not moved.');
     expect(movedWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Moved to drafts.');
     // The same action, pressed as "Unschedule" in the open post's bar.
-    expect(unscheduledWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Unscheduled. Nothing was posted.');
+    expect(unscheduledWholeWords({ draftId: 'd1', canceled: ['a', 'b'], kept: [] })).toBe('Unscheduled.');
+  });
+
+  it.each([
+    { state: 'failed', problem: 'not_on_network' },
+    { state: 'failed', problem: 'not_found_after_check' },
+    { state: 'on_hold', problem: 'posting_paused' },
+    { state: 'checking', problem: 'unclear' },
+  ] as const)('asks the person to check a kept post with $problem', (state) => {
+    const kept = [post(SKY, { state: 'posted' }), post(LINKED, state)];
+    expect(writeSummary(kept)).toEqual({ badge: null, words: null });
+    const moved = { draftId: 'd1', canceled: ['p-other'], kept };
+    expect(unscheduledWholeWords(moved)).toBe('Unscheduled. Bluesky already posted it, so its post was not moved. Check LinkedIn again.');
+    expect(movedWholeWords(moved)).toBe('Moved to drafts. Bluesky already posted it, so its post was not moved. Check LinkedIn again.');
+    expect(keptWords([kept[1]!], 'words')).toBe('Check LinkedIn again.');
   });
 
   it('says why each kept post stayed: posted, still posting, or failed (never "already posting" for a failed one)', () => {
@@ -188,9 +214,34 @@ describe('Move to drafts, for the whole post', () => {
     expect(await moveWholeToDrafts(refused, 'd1')).toEqual({ ok: false, message: 'This post has already started posting. Nothing was changed.' });
   });
 
-  it('Undo puts back each post that moved, and says when one could not come back', async () => {
-    const some = deps({ restore: vi.fn(async (id: string) => (id === 'p-sky' ? post(SKY) : Promise.reject(new Refused('no')))) });
-    expect(await undoWholeMove(some, ['p-sky', 'p-linked'])).toEqual({ restored: [post(SKY)], problem: "Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing." });
+  it('asks the person to check when the whole move has no reply', async () => {
+    const offline = deps({ cancelDraft: vi.fn(async () => Promise.reject(new Error('offline'))) });
+    expect(await moveWholeToDrafts(offline, 'd1')).toEqual({
+      ok: false, uncertain: true, message: "Builtiz couldn't confirm the move to drafts. Open the post to check its status.",
+    });
+  });
+
+  it('Undo returns confirmed restores and names the accounts that need a reread after a partial reply', async () => {
+    const some = deps({ restore: vi.fn(async (id: string) => {
+      if (id === 'p-sky') return post(SKY);
+      if (id === 'p-linked') throw new Error('offline');
+      throw new Refused('This post was not scheduled again.');
+    }) });
+    expect(await undoWholeMove(some, ['p-sky', 'p-linked', 'p-other'])).toEqual({
+      restored: [post(SKY)],
+      problem: "Builtiz couldn't confirm the undo for every account. Open the post to check each account.",
+    });
+  });
+
+  it('Undo distinguishes a confirmed refusal and all confirmed restores', async () => {
+    const refused = deps({ restore: vi.fn(async (id: string) => {
+      if (id === 'p-sky') return post(SKY);
+      throw new Refused('This post was not scheduled again.');
+    }) });
+    expect(await undoWholeMove(refused, ['p-sky', 'p-linked'])).toEqual({
+      restored: [post(SKY)],
+      problem: "Builtiz couldn't undo this for every account. Open the post to check each account.",
+    });
     expect(await undoWholeMove(deps(), ['p-sky'])).toEqual({ restored: [post(SKY)], problem: null });
   });
 });

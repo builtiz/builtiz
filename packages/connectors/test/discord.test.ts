@@ -20,11 +20,37 @@ describe("how Builtiz counts a Discord message", () => {
 
 describe('what each answer to a webhook send means', () => {
   it('200 with the message: posted, with its address in the channel', () => {
-    expect(classify(200, { id: '1185558470219980800', channel_id: hook.channelId, content: 'hi' })).toEqual({
+    expect(classify(200, { id: '1185558470219980800', webhook_id: hook.webhookId, channel_id: hook.channelId, content: 'hi' })).toEqual({
       kind: 'posted',
       externalId: '1185558470219980800',
       url: `https://discord.com/channels/${hook.guildId}/${hook.channelId}/1185558470219980800`,
     });
+  });
+
+  const message = { id: '1185558470219980800', channel_id: hook.channelId, webhook_id: hook.webhookId };
+  it.each([
+    { channel_id: undefined }, { channel_id: 'invalid' }, { webhook_id: '347114750880120864' },
+    { webhook_id: undefined }, { id: '000000000000000000' },
+  ])('never guesses where an incomplete or unrelated message went (%j)', (change) => {
+    const result = classify(200, { ...message, ...change });
+    expect(result.kind).toBe('unknown');
+    expect(result).not.toHaveProperty('thenReconnect');
+  });
+
+  it('checks distinct returned files against the number sent, even after a webhook move', async () => {
+    const file = { bytes: new Uint8Array([1]), contentType: 'image/png', description: '' };
+    const form = await imagesBody('News', [file, file]);
+    const first = { id: '1185558470219980801' };
+    const second = { id: '1185558470219980802' };
+    const send = (attachments: unknown, channel = hook.channelId) => executeWebhook(
+      { request: async () => answer(200, { ...message, attachments, channel_id: channel }) },
+      'https://discord.com', hook, 'News', () => now, undefined, form,
+    );
+    for (const files of [undefined, [], [first], [first, first], [first, null], [first, { id: '0' }], [first, second, first]]) {
+      expect.soft((await send(files)).kind).toBe('unknown');
+    }
+    expect(await send([first], '345626669224982499')).toMatchObject({ kind: 'unknown', thenReconnect: true });
+    expect(await send([first, second])).toMatchObject({ kind: 'posted', externalId: message.id });
   });
 
   it('200 without an id, or 204, may have been saved: unclear, never sent again', () => {
@@ -51,7 +77,7 @@ describe('what each answer to a webhook send means', () => {
   });
 
   it('names the channel Discord says the message went to', () => {
-    expect(classify(200, { id: '1185558470219980800', channel_id: '999999999999999999' })).toMatchObject({ url: `https://discord.com/channels/${hook.guildId}/999999999999999999/1185558470219980800` });
+    expect(classify(200, { id: '1185558470219980800', webhook_id: hook.webhookId, channel_id: '999999999999999999' })).toMatchObject({ url: `https://discord.com/channels/${hook.guildId}/999999999999999999/1185558470219980800` });
   });
 
   it('a refused token (401, 50027) is checked once before the account is marked', () => {
@@ -100,7 +126,7 @@ describe('sending', () => {
   };
 
   it('asks wait=true, pings no one, and answers the message', async () => {
-    const { http, calls } = recording(async () => answer(200, { id: '1185558470219980800' }));
+    const { http, calls } = recording(async () => answer(200, { id: '1185558470219980800', channel_id: hook.channelId, webhook_id: hook.webhookId }));
     const outcome = await executeWebhook(http, 'https://discord.com', hook, 'Shipped @everyone', () => now);
     expect(outcome.kind).toBe('posted');
     expect(calls[0]!.url).toBe(`https://discord.com/api/v10/webhooks/${hook.webhookId}/${hook.webhookToken}?wait=true`);
@@ -278,10 +304,10 @@ describe('the review cases at the connector', () => {
   });
 
   it('a send that went to another channel is posted, and says the account needs reconnecting', () => {
-    const moved = classifyDiscordAnswer(answer(200, { id: '1185558470219980801', channel_id: '345626669224982499' }), hook, new Date());
+    const moved = classifyDiscordAnswer(answer(200, { id: '1185558470219980801', webhook_id: hook.webhookId, channel_id: '345626669224982499' }), hook, new Date());
     expect(moved).toMatchObject({ kind: 'posted', thenReconnect: true });
     expect(moved.kind === 'posted' && moved.url).toContain('345626669224982499');
-    expect(classifyDiscordAnswer(answer(200, { id: '1185558470219980801', channel_id: hook.channelId }), hook, new Date())).not.toHaveProperty('thenReconnect');
+    expect(classifyDiscordAnswer(answer(200, { id: '1185558470219980801', webhook_id: hook.webhookId, channel_id: hook.channelId }), hook, new Date())).not.toHaveProperty('thenReconnect');
   });
 });
 

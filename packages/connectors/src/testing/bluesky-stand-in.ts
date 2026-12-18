@@ -10,8 +10,19 @@ import type { AddressInfo } from 'node:net';
  * It is never used in production.
  */
 
-/** Stable stand-in identifier for this version of the record. This is a hash of the test JSON. */
-const recordCid = (record: Record<string, unknown>) => createHash('sha256').update(JSON.stringify(record)).digest('hex');
+/** A distinct, CID-shaped identifier for each stand-in record version, hashing the fixture's JSON. */
+function recordCid(record: Record<string, unknown>): string {
+  const digest = createHash('sha256').update(JSON.stringify(record)).digest();
+  const bytes = Buffer.concat([Buffer.from([1, 0x71, 0x12, 32]), digest]);
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz234567';
+  let encoded = 'b';
+  for (let bit = 0; bit < bytes.length * 8; bit += 5) {
+    const byte = Math.floor(bit / 8);
+    const pair = (bytes[byte]! << 8) | (bytes[byte + 1] ?? 0);
+    encoded += alphabet[(pair >> (11 - bit % 8)) & 31];
+  }
+  return encoded;
+}
 
 /** What the next create call does. */
 export type CreateStep =

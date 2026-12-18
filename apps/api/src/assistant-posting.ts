@@ -12,6 +12,7 @@ import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { chooseImages } from './media/post-media.js';
+import { LATE_SUCCESS_MINUTES } from './late-success.js';
 import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
@@ -221,12 +222,10 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   const matchesApproval = (row: CurrentPost, original: { publishAt: string }, destination: string | null | undefined, approvedAt: number | undefined) =>
     row.socialAccountId === destination && row.publishAt.toISOString() === original.publishAt && row.approvedAt.getTime() === approvedAt;
   const checkPost = () => refused(`Builtiz received this request. The post may have changed. Check the post in Builtiz before trying again: ${draftLink}`);
-  /**
-   * A repeat of a call that already acted: its stored answer, while every post it wrote still waits or went. If one
-   * was moved back since: by this assistant's own unschedule_post, the call is a new request; by anyone else (the
-   * person's Undo or Unschedule), it is refused, so a host sending it again never posts what the person stopped.
-   */
-  const repeat = async (reader: Database | TxDatabase): Promise<ToolAnswer | undefined> => {
+  // Only a cancellation by this assistant that predates the initial check can allow a fresh request.
+  // A person's Undo or Unschedule always stops a repeat.
+  let initialCancellation: string | undefined;
+  const repeat = async (reader: Database | TxDatabase, phase: 'initial' | 'recheck'): Promise<ToolAnswer | undefined> => {
     // An older hash used the timestamp exactly as written. Its time can be checked from the saved answer, but a
     // different spelling of that time cannot prove the old revision or targets. Ask the person to check the post.
     const matchesHash = inArray(assistantActions.requestHash, hashes);
@@ -236,7 +235,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       or(eq(savedCanonicalHash, canonicalHash), and(isNull(savedCanonicalHash), notLike(assistantActions.requestHash, `${TIMED_REQUEST_PREFIX}%`))),
     );
     const recent = await reader
-      .select({ hash: assistantActions.requestHash, canonicalHash: savedCanonicalHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
+      .select({ id: assistantActions.id, hash: assistantActions.requestHash, canonicalHash: savedCanonicalHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
       .where(and(eq(assistantActions.assistantId, assistant.id), or(matchesHash, timedActions), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
       .orderBy(desc(assistantActions.createdAt));
@@ -246,7 +245,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       const savedPosts = (action.answer as StoredScheduleAnswer).data?.posts;
       return !savedPosts?.length || savedPosts.some((post) => post.publishAt === publishAt);
     });
-    if (!before) return undefined;
+    if (!before) return initialCancellation === undefined ? undefined : checkPost();
     if (before.hash === implicit) {
       return refused(`Builtiz received an earlier request without a list of accounts. ${nothingNew} Check the post in Builtiz before trying again: ${draftLink}`);
     }
@@ -281,6 +280,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     }
     const own = await reader
       .select({
+        id: assistantActions.id,
         postId: assistantActions.postId,
         version: sql<string | null>`${assistantActions.answer}->>'canceledVersion'`,
         history: sql<string | null>`${assistantActions.answer}->>'destinationHistory'`,
@@ -312,12 +312,21 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         // Older receipts only prove the canceled row. Any sibling makes their destination history ambiguous.
         if (canceled.receipt.history === null ? history.count !== 1 : history.fingerprint !== canceled.receipt.history) return checkPost();
       }
+      // A slow duplicate can span a whole schedule and cancellation, even after an earlier cancellation.
+      // Only the exact actions already visible when this call began can justify starting again.
+      const cancellation = JSON.stringify([before.id, ...cancellations.map(({ receipt }) => receipt.id).sort()]);
+      if (phase === 'initial') initialCancellation = cancellation;
+      else if (cancellation !== initialCancellation) return checkPost();
       return undefined;
     }
     if (moved.length !== ids.length || rows.length !== ids.length) return checkPost();
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothingNew} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
-  const earlier = await repeat(db);
+  // Read the schedule and any cancellations from one snapshot. Release it before external checks.
+  const earlier = await inTransaction(db, async ({ db: tx }) => {
+    await tx.execute(sql`SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY`);
+    return repeat(tx, 'initial');
+  });
   if (earlier) return earlier;
 
   // Only new requests need enough lead time. A repeat can ask about a post that is already due.
@@ -375,7 +384,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
       // The draft lock makes this check and the action insert take turns. A slower duplicate must see the first
       // action even if its posts have since been moved back to drafts and there is room for a new one.
-      repeatAtWrite = await repeat(tx);
+      repeatAtWrite = await repeat(tx, 'recheck');
       if (repeatAtWrite) return { reason: repeatAtWrite.sentence };
       // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
       if (at !== 'now') {
@@ -512,7 +521,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     }
     case 'existing': {
       // The same call at the same moment: the first one's answer, now that it is written.
-      const first = await repeat(db);
+      const first = await repeat(db, 'recheck');
       if (first) return first;
       // Only the social accounts this call named, and what a network's own check left out.
       const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
@@ -690,7 +699,7 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       case 'not_found':
         return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       case 'not_yet':
-        return refused('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes, or the person can do it in Builtiz.');
+        return refused(`This post may still appear. Nothing was changed. Ask the person to check their social account again in ${LATE_SUCCESS_MINUTES} minutes.`);
       // Only a press in Builtiz reads the network first (read-before-new-post.ts): waiting would never help here.
       case 'needs_read':
         return refused(`Builtiz has to check ${RULES[result.network].name} for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.`);

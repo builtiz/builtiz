@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, approvalUndoNotice, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -74,8 +74,8 @@ describe('Approve all', () => {
     expect(resultWords([refused, refused], Z, NOW)).toBe('Nothing was scheduled. 2 posts need you.');
     expect(postsMade([done, refused])).toEqual([{ id: 'p1', draftId: 'a', keepsOthers: false }]);
     expect(undoneWords(3, 0)).toBe('Moved 3 posts back. They wait here again.');
-    expect(undoneWords(1, 1)).toBe('Moved 1 post back. 1 post was already posting or posted, so it was not moved.');
-    expect(undoneWords(0, 2)).toBe('Nothing was moved back. 2 posts were already posting or posted, so they were not moved.');
+    expect(undoneWords(1, 1)).toBe('Moved 1 post back. 1 post was not fully moved back. Check its status before trying again.');
+    expect(undoneWords(0, 2)).toBe('2 posts were not fully moved back. Check their status before trying again.');
     const held: ScheduledOne = { id: 'c', outcome: 'scheduled', posts: [post('p4', 'on_hold')], leftOut: [] };
     const left: ScheduledOne = { id: 'd', outcome: 'scheduled', posts: [post('p5')], leftOut: [{ socialAccountId: 's', problem: 'day_full', until: null, reason: 'This X account has no posts left for that day. Choose another day.' } as ScheduledOne extends { leftOut: Array<infer L> } ? L : never] };
     expect(resultWords([held, left], Z, NOW)).toBe('Scheduled 2 posts. 1 post is on hold until you reconnect its social account. This X account has no posts left for that day. Choose another day.');
@@ -102,19 +102,56 @@ describe('Approve all', () => {
       { id: 'p2', draftId: 'a', keepsOthers: false },
       { id: 'p3', draftId: 'b', keepsOthers: false },
     ];
-    expect(postsBack(made, { canceled: ['p1', 'p2', 'p3'], kept: [] })).toEqual({ canceled: 2, kept: 0, stillScheduled: 0 });
-    expect(postsBack(made, { canceled: ['p1', 'p3'], kept: [{ id: 'p2', reason: 'x' }] })).toEqual({ canceled: 1, kept: 1, stillScheduled: 0 });
+    expect(postsBack(made, { canceled: ['p1', 'p2', 'p3'], kept: [] })).toEqual({ canceled: 2, kept: 0, stillScheduled: 0, unconfirmed: 0 });
+    expect(postsBack(made, { canceled: ['p1', 'p3'], kept: [{ id: 'p2', reason: 'x' }] })).toEqual({ canceled: 1, kept: 1, stillScheduled: 0, unconfirmed: 0 });
   });
 
-  it("says a post that keeps another's posts stays in Scheduled after the Undo, never that it waits here again", () => {
+  it('keeps a lost Undo reply uncertain and preserves a confirmed refusal', () => {
+    expect(approvalUndoNotice([], { kind: 'unreachable' })).toEqual({
+      message: "Builtiz couldn't confirm the undo. Check Scheduled before trying again.", tone: 'failed',
+    });
+    expect(approvalUndoNotice([], { kind: 'refused', status: 409, message: 'This post was posted.' })).toEqual({
+      message: 'This post was posted.', tone: 'failed',
+    });
+    expect(approvalUndoNotice([], { kind: 'signed_out' })).toBeNull();
+  });
+
+  it.each([
+    'Builtiz is still making sure this post was not posted.',
+    'Builtiz has to check LinkedIn for this post first.',
+  ])('does not call a kept copy already posting when the API says %s', (reason) => {
+    const made = [
+      { id: 'p1', draftId: 'a', keepsOthers: false },
+      { id: 'p2', draftId: 'a', keepsOthers: false },
+      { id: 'p3', draftId: 'b', keepsOthers: false },
+    ];
+    expect(approvalUndoNotice(made, { kind: 'ok', value: { canceled: ['p1', 'p3'], kept: [{ id: 'p2', reason }] } })).toEqual({
+      message: 'Moved 1 post back. 1 post was not fully moved back. Check its status before trying again.', tone: 'failed',
+    });
+  });
+
+  it('does not treat a missing or contradictory result as a confirmed move', () => {
+    const made = [
+      { id: 'missing', draftId: 'a', keepsOthers: false },
+      { id: 'both', draftId: 'b', keepsOthers: false },
+      { id: 'done', draftId: 'c', keepsOthers: false },
+    ];
+    const value = { canceled: ['both', 'done'], kept: [{ id: 'both', reason: 'Cannot move' }] };
+    expect(postsBack(made, value)).toEqual({ canceled: 1, kept: 0, stillScheduled: 0, unconfirmed: 2 });
+    expect(approvalUndoNotice(made, { kind: 'ok', value })).toEqual({
+      message: "Moved 1 post back. Builtiz couldn't confirm the undo for 2 posts. Check Scheduled before trying again.", tone: 'failed',
+    });
+  });
+
+  it('names only the copies moved by this Undo when a draft has other accounts', () => {
     const made = [
       { id: 'p1', draftId: 'a', keepsOthers: true },
       { id: 'p2', draftId: 'b', keepsOthers: false },
     ];
     const back = postsBack(made, { canceled: ['p1', 'p2'], kept: [] });
-    expect(back).toEqual({ canceled: 1, kept: 0, stillScheduled: 1 });
-    expect(undoneWords(back.canceled, back.kept, back.stillScheduled)).toBe('Moved 1 post back. It waits here again. Moved 1 post back from the social accounts you approved. It stays in Scheduled on the ones it had before.');
-    expect(undoneWords(0, 1, 2)).toBe('Moved 2 posts back from the social accounts you approved. They stay in Scheduled on the ones they had before. 1 post was already posting or posted, so it was not moved.');
+    expect(back).toEqual({ canceled: 1, kept: 0, stillScheduled: 1, unconfirmed: 0 });
+    expect(undoneWords(back.canceled, back.kept, back.stillScheduled)).toBe('Moved 1 post back. It waits here again. Moved 1 post back from the social accounts you approved. Check its other accounts separately.');
+    expect(undoneWords(0, 1, 2)).toBe('Moved 2 posts back from the social accounts you approved. Check their other accounts separately. 1 post was not fully moved back. Check its status before trying again.');
     const { keepsOthers } = postsMade([{ id: 'a', outcome: 'scheduled', posts: [{ id: 'p1', state: 'scheduled' } as Post], leftOut: [], keepsOthers: true }])[0]!;
     expect(keepsOthers).toBe(true);
   });

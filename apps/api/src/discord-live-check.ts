@@ -87,7 +87,7 @@ try {
   console.log(`Channel: ${row.name || 'no name yet'} (${row.id}), Discord channel ${row.networkAccountId}.`);
   const secrets = await freshSecrets(db, networks, row);
   step('read the stored webhook', Boolean(secrets?.webhookId && secrets.webhookToken && secrets.channelId === row.networkAccountId));
-  if (!secrets?.guildId || failed) throw new Error('no matching webhook is stored for this channel');
+  if (!secrets?.guildId || !secrets.webhookId || failed) throw new Error('no matching webhook is stored for this channel');
   const { guildId, webhookId } = secrets;
   const identity = { guildId, channelId: row.networkAccountId, webhookId };
   const hook = `${api}/api/v10/webhooks/${secrets.webhookId}/${secrets.webhookToken}`;

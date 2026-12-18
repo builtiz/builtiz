@@ -5,6 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { cancelMany } from '../src/approvals.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { claimPost, publishPost } from '../src/publisher.js';
 import { freshDb, queuedJobs, schedulePost, testApp, waitFor, type TestApp, type TestPerson } from './helpers.js';
@@ -280,7 +281,9 @@ describe('Schedule again, after a post failed', () => {
     await handle.db.execute(sql`insert into publish_attempts (post_id, phase, claimed_at, armed_at) values (${post.id}, 'sending', now(), now())`);
     const draft = await me.agent.get(`/api/drafts/${post.draftId}`).expect(200);
     const answer = await me.agent.post(`/api/drafts/${post.draftId}/schedule`).send({ revision: draft.body.revision, publishAt: inMinutes(90).toISOString() }).expect(409);
-    expect(answer.body.message).toMatch(/still making sure this post was not posted\. Nothing was scheduled\./);
+    expect(answer.body.message).toBe('The earlier post may still appear. Nothing new was sent or scheduled. Check your social account again in 15 minutes.');
+    const retry = await me.agent.post(`/api/drafts/${post.draftId}/schedule`).send({ revision: draft.body.revision, now: true }).expect(409);
+    expect(retry.body.message).toBe(answer.body.message);
     expect((await postRow(post.id)).status).toBe('failed');
   });
 
@@ -406,6 +409,22 @@ describe('Move to drafts, and Undo', () => {
     }
   });
 
+  it.each([
+    [null, 'Builtiz is checking whether this post went out. Nothing was changed.'],
+    ['unclear', "Builtiz couldn't confirm whether this post went out. Nothing was changed. Check the social account, then tell Builtiz whether the post is there."],
+  ] as const)('describes a post being checked when moving it to drafts (%s)', async (problem, message) => {
+    const post = await schedulePost(me, { text: 'Waiting for confirmation', publishAt: inMinutes(30) });
+    await handle.db.update(posts).set({ status: 'unconfirmed', problem }).where(eq(posts.id, post.id));
+    const response = await me.agent.post(`/api/posts/${post.id}/cancel`).expect(409);
+
+    expect.soft(response.body.message).toBe(message);
+    expect.soft(await cancelMany(handle.db, me.accountId, [post.id])).toEqual({
+      canceled: [],
+      kept: [{ id: post.id, reason: message }],
+    });
+    expect(await postRow(post.id)).toMatchObject({ status: 'unconfirmed', problem });
+  });
+
   it('moves a failed post back to drafts when the network refused it', async () => {
     const post = await schedulePost(me, { text: 'Refused', publishAt: inMinutes(30) });
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
@@ -425,7 +444,9 @@ describe('Move to drafts, and Undo', () => {
     expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('unconfirmed');
     await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, post.id));
     const refused = await me.agent.post(`/api/posts/${post.id}/cancel`).expect(409);
-    expect(refused.body.message).toMatch(/still making sure/);
+    expect(refused.body.message).toBe('This post may still appear. Nothing was changed. Check your social account again in 15 minutes.');
+    const wholeDraft = await me.agent.post(`/api/drafts/${post.draftId}/cancel`).expect(409);
+    expect(wholeDraft.body.message).toBe(refused.body.message);
     expect((await postRow(post.id)).status).toBe('failed');
     await handle.db.execute(sql`update publish_attempts set armed_at = now() - interval '16 minutes', claimed_at = now() - interval '16 minutes' where post_id = ${post.id}`);
     await me.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
@@ -439,7 +460,13 @@ describe('Move to drafts, and Undo', () => {
     const row = await postRow(post.id);
     expect(row.status).toBe('scheduled');
     expect(row.canceledAt).toBeNull();
-    expect((await queuedJobs(handle, 'publish-post', post.id)).length).toBeGreaterThanOrEqual(2);
+    const jobs = await queuedJobs(handle, 'publish-post', post.id);
+    expect(jobs.length).toBeGreaterThanOrEqual(2);
+
+    const repeated = await me.agent.post(`/api/posts/${post.id}/restore`).expect(409);
+    expect(repeated.body.message).toBe("Builtiz couldn't undo this. Nothing was changed. Open the draft to check its posts.");
+    expect((await postRow(post.id)).status).toBe('scheduled');
+    expect(await queuedJobs(handle, 'publish-post', post.id)).toHaveLength(jobs.length);
   });
 
   it('Undo is refused once its time has passed, or the draft was scheduled again', async () => {
@@ -451,8 +478,12 @@ describe('Move to drafts, and Undo', () => {
     const again = await schedulePost(me, { text: 'Second cancel', publishAt: inMinutes(30) });
     await me.agent.post(`/api/posts/${again.id}/cancel`).expect(200);
     const draft = (await me.agent.get(`/api/drafts/${again.draftId}`).expect(200)).body;
-    await me.agent.post(`/api/drafts/${again.draftId}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(40).toISOString() }).expect(201);
-    await me.agent.post(`/api/posts/${again.id}/restore`).expect(409);
+    const replacement = await me.agent.post(`/api/drafts/${again.draftId}/schedule`)
+      .send({ revision: draft.revision, publishAt: inMinutes(40).toISOString() }).expect(201);
+    const response = await me.agent.post(`/api/posts/${again.id}/restore`).expect(409);
+    expect(response.body.message).toBe("Builtiz couldn't undo this. Nothing was changed. Open the draft to check its posts.");
+    expect((await postRow(again.id)).status).toBe('canceled');
+    expect((await postRow(replacement.body.posts[0].id)).status).toBe('scheduled');
   });
 
   it('Undo is refused when the post time has passed meanwhile', async () => {
@@ -499,14 +530,29 @@ describe('Update post (editing a scheduled post in place)', () => {
     expect((await postRow(post.id)).text).toBe('Fine');
   });
 
-  it('says the earlier text was posted when the edit came too late', async () => {
+  it.each(['not_on_network', 'not_found_after_check'] as const)('does not promise an earlier send failed after %s', async (problem) => {
+    const post = await schedulePost(me, { text: 'Original', publishAt: inMinutes(30) });
+    const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
+    await handle.db.update(posts).set({ status: 'failed', problem }).where(eq(posts.id, post.id));
+    const answer = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision, reviewed: [{ postId: post.id, socialAccountId: null }] }).expect(409);
+    expect(answer.body.message).toBe('This post may still appear. Nothing was changed. Check the social account before trying again.');
+    expect(await postRow(post.id)).toMatchObject({ status: 'failed', problem, text: 'Original' });
+  });
+
+  it.each([
+    ['publishing', null, 'Builtiz is posting this now. Nothing was changed.'],
+    ['unconfirmed', null, 'Builtiz is checking whether this post went out. Nothing was changed.'],
+    ['unconfirmed', 'unclear', "Builtiz couldn't confirm whether this post went out. Nothing was changed. Check the social account, then tell Builtiz whether the post is there."],
+    ['posted', null, 'The earlier text was posted. Your changes were not.'],
+  ] as const)('describes a late edit when the post is %s (%s)', async (status, problem, message) => {
     const post = await schedulePost(me, { text: 'Original', publishAt: inMinutes(30) });
     const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Too late edit' }).expect(200);
-    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
+    await handle.db.update(posts).set({ status, problem, ...(status === 'posted' ? { postedAt: new Date() } : {}) }).where(eq(posts.id, post.id));
     const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: saved.body.revision }).expect(409);
-    expect(response.body.message).toMatch(/The earlier text was posted\. Your changes were not\.|Builtiz is posting this now/);
-    expect((await postRow(post.id)).text).toBe('Original');
+
+    expect(response.body.message).toBe(message);
+    expect(await postRow(post.id)).toMatchObject({ text: 'Original', status, problem });
   });
 });
 

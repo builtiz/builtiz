@@ -34,7 +34,7 @@ import { outageOver, reportError, reportOutage } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, countPosts, decodeCursor, listDeliveries, listPosts, listPostsBetween, postAsPlanned, readPost, readPostForEngagement, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
+import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, checkingPostRefusal, countPosts, decodeCursor, listDeliveries, listPosts, listPostsBetween, postAsPlanned, readPost, readPostForEngagement, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { TOO_MANY_REQUESTS } from './request-limit.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
@@ -167,13 +167,18 @@ export function planHoldRefusal(post: Pick<ApiPost, 'network' | 'publishAt'>, pl
 
 /** A post that is posting, checking or posted can no longer change. A failed one is moved to drafts instead. */
 function tooLate(post: ApiPost, edit = false): ConflictException {
+  // A missing post can still appear after the person or the network checked for it.
+  if (post.state === 'failed' && (post.problem === 'not_on_network' || post.problem === 'not_found_after_check')) {
+    return new ConflictException('This post may still appear. Nothing was changed. Check the social account before trying again.');
+  }
   if (post.state === 'failed') return new ConflictException('This post failed. Nothing was posted. Schedule it again to send it.');
   // Paused after a restore: a reconnect does not send it, and it may be on its network, so never "Nothing was posted".
   if (post.state === 'on_hold' && post.problem === 'posting_paused') return new ConflictException('Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again.');
   if (post.state === 'on_hold') return new ConflictException('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
   if (edit && post.state === 'posted') return new ConflictException(TOO_LATE_EDIT);
   if (post.state === 'posted') return new ConflictException('This post was posted. Nothing was changed.');
-  return new ConflictException(edit ? `Builtiz is posting this now. ${TOO_LATE_EDIT}` : POSTING_NOW);
+  if (post.state === 'checking') return new ConflictException(checkingPostRefusal(post.problem));
+  return new ConflictException(POSTING_NOW);
 }
 
 /**
@@ -562,7 +567,7 @@ export class PostsController {
     }
     if (result.kind === 'not_found') throw postNotFound();
     if (result.notYet) {
-      throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
+      throw new ConflictException(MOVE_TO_DRAFTS_UNCERTAIN);
     }
     // Said for a post that started or posted, when there is one: a failed post kept beside it is not why.
     throw await this.late(request, result.kept.find((post) => post.state !== 'failed' && post.state !== 'on_hold') ?? result.kept[0]!);
@@ -639,7 +644,7 @@ export class PostsController {
     // A post that failed as not found after this press's read began: the next press reads it.
     if (result.kind === 'needs_read') throw new ConflictException(`Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was moved to drafts. Try again.`);
     if (result.kind === 'not_yet') {
-      throw new ConflictException('Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.');
+      throw new ConflictException(MOVE_TO_DRAFTS_UNCERTAIN);
     }
     throw await this.late(request, result.post);
   }
@@ -689,7 +694,7 @@ export class PostsController {
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);
-    throw new ConflictException("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");
+    throw new ConflictException("Builtiz couldn't undo this. Nothing was changed. Open the draft to check its posts.");
   }
 
   /**

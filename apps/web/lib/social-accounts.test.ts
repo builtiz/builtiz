@@ -452,7 +452,7 @@ describe('what a post says about itself', () => {
   it('failed: says why when the reason is known, and the plain line when it is not', () => {
     expect(postLine(post({ state: 'failed', problem: 'refused' })).words).toBe('Bluesky refused this post. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', problem: 'too_long' })).words).toBe('This post is too long for Bluesky. Nothing was posted. Cut it, then schedule it again.');
-    expect(postLine(post({ state: 'failed', problem: 'not_found_after_check' })).words).toBe('Builtiz checked, and Bluesky does not have this post. Nothing was posted. Pick a time and schedule it again.');
+    expect(postLine(post({ state: 'failed', problem: 'not_found_after_check' })).words).toBe('Builtiz couldn\'t find this post on Bluesky. It may still appear. Check Bluesky before trying again.');
     expect(postLine(post({ state: 'failed', problem: 'duplicate', network: 'x' })).words).toBe('X refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.');
     expect(postLine(post({ state: 'failed', network: 'test', socialAccount: null })).words).toBe(FAILED_LINE);
   });
@@ -487,8 +487,14 @@ describe('what a post says about itself', () => {
     expect(postLine(post({ state: 'posting' }))).toEqual({ words: null, action: null, link: null });
   });
 
-  it('every message about a post that did not post says "Nothing was posted."', () => {
-    const cases = [held('needs_reconnecting', 'needs_reconnecting'), held('needs_reconnecting', 'account_cannot_post'), held('disconnected', 'disconnected'), held('connected', null), post({ state: 'failed', problem: 'refused' }), post({ state: 'failed', problem: 'too_long' }), post({ state: 'failed', problem: 'not_found_after_check' })];
+  it.each(['not_on_network', 'not_found_after_check'] as const)('does not rule out delivery for %s', (problem) => {
+    const { words } = postLine(post({ state: 'failed', problem }));
+    expect(words).toContain('It may still appear.');
+    expect(words).not.toContain('Nothing was posted.');
+  });
+
+  it('a confirmed refusal or missed time says "Nothing was posted."', () => {
+    const cases = [held('needs_reconnecting', 'needs_reconnecting'), held('needs_reconnecting', 'account_cannot_post'), held('disconnected', 'disconnected'), held('connected', null), post({ state: 'failed', problem: 'refused' }), post({ state: 'failed', problem: 'too_long' })];
     for (const one of cases) expect(postLine(one).words).toContain('Nothing was posted.');
   });
 
@@ -542,12 +548,12 @@ describe('a post LinkedIn cannot be asked about', () => {
 });
 
 describe('after the person said a post is not on LinkedIn', () => {
-  it('says when it can be scheduled again, since LinkedIn may still show it late', async () => {
+  it('does not predict when a delayed attempt is safe to repeat', async () => {
     const { postLine } = await import('./social-accounts');
     const sent = Date.parse('2026-11-24T06:00:00Z');
     const post = { state: 'failed' as const, network: 'linkedin' as const, socialAccount: null, problem: 'not_on_network' as const, url: null, publishAt: new Date(sent).toISOString() };
-    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. You can schedule it again from 10:15 PM.");
-    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 16 * 60_000 }).words).toBe("You said this post isn't on LinkedIn. Nothing was posted. Pick a time and schedule it again.");
+    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 60_000 }).words).toBe("You said this post isn't on LinkedIn. It may still appear. Check LinkedIn before trying again.");
+    expect(postLine(post, { zone: 'America/Los_Angeles', now: sent + 16 * 60_000 }).words).toBe("You said this post isn't on LinkedIn. It may still appear. Check LinkedIn before trying again.");
   });
 });
 
