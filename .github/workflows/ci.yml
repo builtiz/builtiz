@@ -281,3 +281,30 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m
           -v "$PWD/scripts/check-worker-video.mjs:/app/scripts/check-worker-video.mjs:ro"
           builtiz-api:ci node scripts/check-worker-video.mjs
+      # Reuse the cached build stage for Vitest. Keep the test runner separate from the worker's
+      # production dependencies. The suite's ../src imports resolve to the compiled worker code.
+      - name: Run the FFmpeg suite on the worker image
+        run: |
+          cat Dockerfile - <<'EOF' | docker build -t builtiz-video-tests:ci -f - .
+          FROM runtime
+          WORKDIR /checks/apps/api
+          COPY --from=build /app/node_modules /checks/node_modules
+          COPY --from=build /app/apps/api/node_modules ./node_modules
+          COPY --from=build /app/apps/api/package.json ./
+          COPY --from=build /app/apps/api/test/ffmpeg.test.ts ./test/ffmpeg.test.ts
+          USER root
+          RUN ln -s /app/apps/api/dist src
+          USER node
+          EOF
+          # The environment isolation test executes a temporary ffprobe stand-in.
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,exec,nosuid,size=512m \
+            -e NODE_ENV=test -e CI=true -e XDG_DATA_HOME=/tmp/vitest-data -e VITEST_FS_MODULE_CACHE=false \
+            builtiz-video-tests:ci sh -ec '
+              node node_modules/vitest/vitest.mjs run test/ffmpeg.test.ts --no-cache \
+                --testTimeout=30000 --hookTimeout=30000 \
+                --reporter=default --reporter=json --outputFile.json=/tmp/video.json
+              node -e "
+                const { numPassedTests, numTotalTests } = require(\"/tmp/video.json\")
+                if (!(numPassedTests >= 24 && numPassedTests === numTotalTests)) throw Error(\"Incomplete FFmpeg suite\")
+              "
+            '
