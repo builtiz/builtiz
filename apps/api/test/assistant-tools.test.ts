@@ -1,7 +1,7 @@
 import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
-import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
@@ -625,17 +625,60 @@ describe('reviewing a draft', () => {
     ]);
   });
 
+  it('explains the undo window only in Post now reviews', async () => {
+    const person = await api.person();
+    const bluesky = await socialAccount(person);
+    const token = await connect(person, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Library news', publishAt: inHours(26) });
+    const args = { draftId: made.data.draft.id, socialAccountIds: [bluesky] };
+    const scheduled = await tool(token, 'review_draft', { ...args, mode: 'schedule' });
+    expect(scheduled.text).toContain('Nothing was scheduled or posted. Review in Builtiz:');
+    const now = await tool(token, 'review_draft', { ...args, mode: 'now' });
+    expect(now.text).toContain(`Nothing was scheduled or posted. Posting starts after a ${ASSISTANT_POST_NOW_MINUTES}-minute wait following confirmation. You can undo it during that time.`);
+    expect(await handle.db.select().from(posts)).toEqual([]);
+  });
+
+  it('shows the saved type of name-only destinations in both reviews', async () => {
+    const person = await api.person();
+    const [linkedin, telegram, publicTelegram] = await handle.db.insert(socialAccounts).values([
+      { accountId: person.accountId, network: 'linkedin', networkAccountId: 'linkedin-person', handle: '', name: 'Library founder' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: 'telegram-private', handle: '', name: 'Library staff' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: 'telegram-public', name: 'Library updates', handle: 'library_updates' },
+    ]).returning();
+    const socialAccountIds = [linkedin!.id, telegram!.id, publicTelegram!.id];
+    const token = await connect(person, { socialAccountIds });
+    const made = await tool(token, 'create_draft', { text: 'Library news', publishAt: inHours(26) });
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds });
+    expect(checked.isError).toBe(false);
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    expect(checked.data.destinations).toMatchObject([
+      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile' },
+      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private' },
+      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates' },
+    ]);
+    expect(checked.data.destinations[2]).not.toHaveProperty('savedAccountType');
+  });
+
   it('reports foreign destinations without revealing anything about them', async () => {
     const ada = await api.person();
     const bea = await api.person();
     const token = await connect(ada);
     const made = await tool(token, 'create_draft', { text: 'My words' });
-    const socialAccountId = await socialAccount(bea, 'private-handle');
-    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, mode: 'now', socialAccountIds: [socialAccountId] });
+    const [foreign] = await handle.db.insert(socialAccounts).values({
+      accountId: bea.accountId, network: 'telegram', networkAccountId: 'foreign-telegram', handle: '', name: 'Other library staff',
+    }).returning();
+    const foreignWithHandle = await socialAccount(bea, 'private-handle');
+    const socialAccountIds = [foreign!.id, foreignWithHandle];
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, mode: 'now', socialAccountIds });
     expect(checked.data).toMatchObject({
       ready: false,
-      destinations: [{ socialAccountId, network: null, handle: null, name: null, blockers: [expect.stringMatching(/unavailable/i)] }],
+      destinations: socialAccountIds.map((socialAccountId) => ({
+        socialAccountId, network: null, handle: null, name: null, blockers: [expect.stringMatching(/unavailable/i)],
+      })),
     });
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    for (const destination of checked.data.destinations) expect(destination).not.toHaveProperty('savedAccountType');
+    expect(checked.text).not.toContain('Other library staff');
     expect(checked.text).not.toContain('private-handle');
   });
 });

@@ -1,8 +1,10 @@
 import { readMarks, RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { ASSISTANT_POST_NOW_MINUTES } from '@builtiz/contracts';
 import { reviewMarks, reviewWordmark } from './assistant-review-marks.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 
 export const DRAFT_REVIEW_RESOURCE_URI = 'ui://builtiz/draft-review.html';
+export const POST_NOW_REVIEW_NOTE = `Posting starts after a ${ASSISTANT_POST_NOW_MINUTES}-minute wait following confirmation. You can undo it during that time.`;
 const DRAFT_REVIEW_MIME_TYPE = 'text/html;profile=mcp-app';
 
 /** Keep the saved text intact in the tool response and supply its display only for networks that read marks. */
@@ -377,7 +379,7 @@ export function draftReviewCardHtml(appUrl: string): string {
         warning.className = 'warning';
         showList(warning, 'Check before posting', issues);
       }
-      return { button, article, blocked: issues.length > 0 };
+      return { button, article, hasMedia: media.length > 0, blocked: issues.length > 0 };
     });
     const all = choices.length > 1 ? add(tabs,'button','Show all') : null;
     if (all) all.className = 'inline';
@@ -392,6 +394,8 @@ export function draftReviewCardHtml(appUrl: string): string {
         entry.button.setAttribute('aria-pressed', String(choice === entry));
       });
       if (all) all.textContent = choice ? 'Show all' : 'Show one';
+      const hasVisibleMedia = choice ? choice.hasMedia : choices.some(entry => entry.hasMedia);
+      open.textContent = hasVisibleMedia ? 'View media in Builtiz' : 'Open draft in Builtiz';
     }
     choices.forEach(choice => choice.button.onclick = () => select(choice));
     if (all) all.onclick = () => select(showingAll ? selected : null);
@@ -414,7 +418,7 @@ export function draftReviewCardHtml(appUrl: string): string {
       timing.className = 'timing';
       add(timing, 'span', 'Proposed time');
       add(timing, 'span', time);
-      if (postNow) add(review, 'p', 'Posting starts after a 5-minute wait following confirmation. You can undo it during that time.').className = 'note';
+      if (postNow) add(review, 'p', ${JSON.stringify(POST_NOW_REVIEW_NOTE)}).className = 'note';
     }
     const blockers = items(result?.blockers).filter(value => typeof value === 'string');
     if (blockers.length) {
@@ -422,10 +426,10 @@ export function draftReviewCardHtml(appUrl: string): string {
       issues.className = 'warning';
       showList(issues, 'Check before posting', blockers);
     }
+    open.textContent = 'Open draft in Builtiz';
     showAccounts(destinations);
     link.value = result ? draftUrl(result) : '';
     document.getElementById('link-box').hidden = !link.value;
-    open.textContent = destinations.some(d => items(d.media).length) ? 'View media in Builtiz' : 'Open draft in Builtiz';
     open.hidden = !canOpenLinks;
     copyLink.hidden = canOpenLinks;
     linkStatus.textContent = '';

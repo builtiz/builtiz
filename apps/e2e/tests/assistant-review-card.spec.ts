@@ -164,6 +164,37 @@ test('keeps a text-only draft review free of media hints', async ({ page }) => {
   await expect(card.locator('.attachments')).toHaveCount(0);
 });
 
+test('labels the Builtiz link for the previews currently visible', async ({ page }) => {
+  const card = await showCard(page, sample, true);
+  const draftButton = card.getByRole('button', { name: 'Open draft in Builtiz' });
+  const mediaButton = card.getByRole('button', { name: 'View media in Builtiz' });
+  const bluesky = card.getByRole('button', { name: /^Bluesky/ });
+  const discord = card.getByRole('button', { name: /^Discord/ });
+  await expect(draftButton).toBeVisible();
+  await bluesky.press('Enter');
+  await expect(bluesky).toBeFocused();
+  await expect(mediaButton).toBeVisible();
+  await discord.press('Enter');
+  await expect(draftButton).toBeVisible();
+  await card.getByRole('button', { name: 'Show all' }).click();
+  await expect(mediaButton).toBeVisible();
+  await card.getByRole('button', { name: 'Show one' }).click();
+  await expect(draftButton).toBeVisible();
+  await draftButton.press('Enter');
+  await expect(page.locator('#opened')).toHaveText(draftUrl);
+
+  await bluesky.click();
+  await expect(mediaButton).toBeVisible();
+  await page.evaluate((result) => {
+    document.querySelector('iframe')!.contentWindow!.postMessage({
+      jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: result },
+    }, 'https://sandbox.builtiz.test');
+  }, { ...sample, title: 'Updated draft' });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Updated draft');
+  await expect(discord).toHaveAttribute('aria-pressed', 'true');
+  await expect(draftButton).toBeVisible();
+});
+
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);
   await expect(card.getByText(/Dec 22, 2026.*5:30:00 PM UTC/)).toBeVisible();
