@@ -165,6 +165,29 @@ for (const width of [375, 320]) {
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(width);
     await screenshot(page, `analytics-${width}`);
+    if (width === 320) {
+      const period = page.getByRole('combobox', { name: 'Period', exact: true });
+      await period.selectOption('custom');
+      const stacked = [
+        period,
+        page.getByRole('combobox', { name: 'Network', exact: true }),
+        page.getByRole('combobox', { name: 'Account', exact: true }),
+        search,
+        page.getByLabel('From', { exact: true }),
+        page.getByLabel('Through', { exact: true }),
+      ];
+      const first = (await period.boundingBox())!;
+      let bottom = 0;
+      for (const field of stacked) {
+        await expect(field).toBeVisible();
+        const fieldBox = (await field.boundingBox())!;
+        expect(fieldBox.x).toBeCloseTo(first.x, 0);
+        expect(fieldBox.width).toBeCloseTo(first.width, 0);
+        expect(fieldBox.y).toBeGreaterThanOrEqual(bottom);
+        bottom = fieldBox.y + fieldBox.height;
+      }
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
     expect(traffic.sent.some(({ url }) => /\/api\/posts\/deliveries\?/.test(url))).toBe(true);
   });
 }
@@ -214,4 +237,36 @@ test('selects a custom day, rejects inverted ranges and restores the full report
   await page.getByRole('button', { name: 'Reset filters' }).click();
   await expect(period).toHaveValue('30');
   await expect(csv(page)).toBeEnabled();
+});
+
+test('chooses a day with deliveries from the native picker while keeping the full chart visible', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const posts = samplePosts();
+  // Separate the days regardless of the runner's time zone or the hour the test runs.
+  const now = Date.now();
+  posts.forEach((post, index) => {
+    const age = index === 2 ? 50 : 2;
+    post.postedAt = new Date(now - age * 3_600_000).toISOString();
+    post.publishAt = post.postedAt;
+  });
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Delivery day', exact: true });
+  await period.selectOption('90');
+  await expect(picker.locator('option')).toHaveText(['Choose a day', / · 2 delivered$/, / · 1 delivered$/]);
+  await expect(picker).toHaveValue('');
+  await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
+  const earlier = (await picker.locator('option').last().getAttribute('value'))!;
+  await picker.selectOption(earlier);
+  await expect(period).toHaveValue('custom');
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue(earlier);
+  await expect(page.getByLabel('Through', { exact: true })).toHaveValue(earlier);
+  await expect(picker).toHaveValue(earlier);
+  await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
+  await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(picker).toHaveValue('');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
 });

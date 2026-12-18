@@ -37,11 +37,19 @@ function Activity({ report, focusDay }: { report: Report; focusDay: (day: string
   const peak = Math.max(...report.activity.map(([, count]) => count), 1);
   const [highlight, setHighlight] = useState('');
   const selected = report.activity.find(([day]) => day === highlight);
+  const activeDays = report.activity.filter(([, count]) => count > 0).reverse();
+  const chosenDay = report.start === report.end && activeDays.some(([day]) => day === report.start) ? report.start : '';
   return (
     <section className={card}>
-      <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold">Delivery activity</h2>
-        <span className={hint}>{selected ? `${dateLabel(selected[0])} · ${selected[1]} delivered` : 'Select a day to see its posts'}</span>
+        <NativeSelect className="sm:w-52" aria-label="Delivery day" value={chosenDay}
+          onChange={(event) => { if (event.target.value) focusDay(event.target.value); }}>
+          <option value="" disabled>Choose a day</option>
+          {activeDays.map(([day, count]) => (
+            <option key={day} value={day}>{dateLabel(day)} · {count} delivered</option>
+          ))}
+        </NativeSelect>
       </div>
       <div className="mt-4 flex h-32 items-end" onMouseLeave={() => setHighlight('')} onBlur={() => setHighlight('')}>
         {report.activity.map(([day, count]) => (
@@ -54,7 +62,9 @@ function Activity({ report, focusDay }: { report: Report; focusDay: (day: string
         ))}
       </div>
       <div className="mt-2 flex justify-between text-xs text-ink-secondary">
-        <span>{dateLabel(report.start)}</span>{report.start !== report.end && <span>{dateLabel(report.end)}</span>}
+        <span>{dateLabel(report.start)}</span>
+        {selected && <span>{dateLabel(selected[0])} · {selected[1]} delivered</span>}
+        {report.start !== report.end && <span>{dateLabel(report.end)}</span>}
       </div>
     </section>
   );
@@ -188,7 +198,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
         <Button variant="ghost" onClick={refresh} disabled={!bounds || !result}><RefreshCw aria-hidden />Refresh</Button>
       </TopBar>
       <section className={card} aria-label="Filters">
-        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-4">
           <label className={field}>Period
             <NativeSelect value={filters.period} onChange={(event) => update({ period: event.target.value as DeliveryFilters['period'] })}>
               <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom dates</option>
@@ -202,7 +212,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
               {networks.map((n) => <option key={n} value={n}>{RULES[n].name}</option>)}
             </NativeSelect>
           </label>
-          <label className={`${field} max-sm:col-span-2`}>Account
+          <label className={`${field} min-[360px]:max-sm:col-span-2`}>Account
             <NativeSelect value={filters.account} onChange={(event) => {
               setSelectedAccount(event.target.selectedOptions[0]?.text ?? '');
               update({ account: event.target.value });
@@ -212,7 +222,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
               {[...accounts].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
             </NativeSelect>
           </label>
-          <label className={`${field} max-sm:col-span-2`}>Post
+          <label className={`${field} min-[360px]:max-sm:col-span-2`}>Post
             <span className="relative"><Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
               <Input className="pl-9" type="search" placeholder="Search posts" value={filters.search} onChange={(event) => update({ search: event.target.value })} />
             </span>
