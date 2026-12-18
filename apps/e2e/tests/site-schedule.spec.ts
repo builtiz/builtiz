@@ -69,6 +69,16 @@ for (const width of [320, 375, 390, 1280]) {
     await expect(shared).not.toHaveValue(/PrivatePreview517/);
     await open.click();
     await expect(pane).not.toContainText(own);
+    // The same words can exceed X's limit while fitting all three preview destinations.
+    const fits = page.getByText('All three posts in your schedule preview fit.', { exact: true });
+    await shared.fill('a'.repeat(290));
+    await expect(fits).toBeVisible();
+    await expect(review).toBeEnabled();
+    await shared.fill('a'.repeat(310));
+    await expect(fits).toHaveCount(0);
+    await expect(review).toBeDisabled();
+    await shared.fill(first);
+    await expect(fits).toHaveCount(0);
     await shared.fill('');
     for (const name of ['Bluesky', 'LinkedIn', 'Discord']) {
       await expect(pane.getByText(`Edit to add a ${name} post.`)).toBeVisible();

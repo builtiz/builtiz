@@ -48,7 +48,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           <p className="mt-1 text-body text-ink-secondary">Preview only. Nothing was scheduled.</p>
         </>
       ) : (
-        <p className="mt-1 text-lead text-ink-secondary">Edit each post, then choose one time for all three. This is a preview.</p>
+        <p className="mt-1 text-lead text-ink-secondary">Choose one time for these three posts. You can edit any of them.</p>
       )}
       <ul className="mt-5 grid divide-y border-y lg:grid-cols-3 lg:divide-x lg:divide-y-0">
         {posts.map(({ network, name, text, previous, own, sample, note, problem }) => {

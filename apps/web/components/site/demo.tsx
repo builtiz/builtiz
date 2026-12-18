@@ -91,7 +91,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [query, setQuery] = useState('');
   const states = demoStates(text, networks, posts);
   const overview = demoOverview(states);
-  const summary = demoSummary(text, states);
+  const scheduleNote = overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
+    ? 'All three posts in your schedule preview fit.'
+    : '';
+  const summary = [demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
   const shownFirst = chosen ?? posts[0]?.network ?? overview.first;
   // One card on a phone; from 1024 px up to three: the chosen one, then the next in the list's order.
   const cardStates = [...new Set([shownFirst, ...posts.map((post) => post.network), ...overview.all.map((one) => one.network)])]
@@ -302,6 +305,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
       <div className="min-w-0 lg:pt-2">
         <h2 className="sr-only">Your post on each network</h2>
         <p className="text-promise font-bold text-foreground sm:text-statement">{overview.line}</p>
+        {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
         {overview.over.length > 0 ? (
           <ul className="mt-4 flex flex-wrap gap-2" aria-label="The networks it is too long for">
             {overview.over.slice(0, DEMO_PILLS).map((one) => (
