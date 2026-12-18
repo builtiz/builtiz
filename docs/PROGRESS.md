@@ -41,6 +41,8 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Missed posts.** Giving posts new times checks that each is still waiting for the same connection. If a post changed, the batch stops for review. Posts already confirmed keep their new times.
 
+- **17 Dec · Changing a scheduled time.** Changing a time or undoing a time change checks the account again. If the post moved to another account, review it before setting the new time.
+
 - **17 Dec · Scheduled edits.** Update post checks the destinations the person reviewed as well as the draft revision. When another tab moves a post, reopen it to check where the edit would go. Older clients need to reload before editing scheduled content.
 
 - **Free Profile Kit.** Write and edit profile text for ten networks, crop pictures and banners, save a local kit and download two AI writing skills. No sign-up or account access is required. Updating a public profile remains manual.

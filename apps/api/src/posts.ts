@@ -614,7 +614,7 @@ async function zoneOf(tx: Reader, accountId: string): Promise<string | null> {
   return row?.timeZone ?? null;
 }
 
-export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post };
+export type TimeChangeResult = ChangeResult | { kind: 'changed_elsewhere'; post: Post } | { kind: 'review_required' };
 
 /** Answers why a post that is not `scheduled` (or not the account's) could not be changed. */
 async function whyNot(db: Reader, accountId: string, id: string): Promise<ChangeResult> {
@@ -633,6 +633,8 @@ export async function changeTime(
   accountId: string,
   id: string,
   publishAt: Date,
+  /** The reviewed destination. Only the test network is null. Older pages omit it and must refresh. */
+  ifSocialAccountId: string | null | undefined,
   /** When sent, the time the caller last saw: the change is made only if the post is still at it (an Undo must not undo someone else's later change). */
   ifPublishAt?: Date,
   /** A network's own count of an account's posts (X): a new day may be past it. */
@@ -645,14 +647,17 @@ export async function changeTime(
     // A waiting post, or one held ahead of its time for the plan: that hold is only the plan's count, which a new
     // time may change (and the toast's Undo must be able to move back a post its move left held).
     const heldForPlan = and(eq(posts.status, 'on_hold'), eq(posts.problem, 'needs_plan'), sql`${posts.publishAt} > now()`);
-    const movable = and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), heldForPlan), still);
-    await tx.select({ id: posts.id }).from(posts).where(movable).for('update');
+    const movable = and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), heldForPlan));
+    // A move can leave the time intact. Compare the account under the same lock that protects the time change.
+    const [locked] = await tx.select({ socialAccountId: posts.socialAccountId }).from(posts).where(movable).for('update');
+    if (!locked) return whyNot(tx, accountId, id);
+    if (locked.socialAccountId !== ifSocialAccountId) return { kind: 'review_required' };
     const [row] = await tx
       .update(posts)
       // A back-off wait, and a wait a network asked for, belong to the old time. A hold for the plan stays a hold:
       // the settle after this change releases it if the plan covers it at its new time.
       .set({ publishAt, notBefore: null, problem: sql`case when ${posts.status} = 'on_hold' then ${posts.problem} else null end` })
-      .where(movable)
+      .where(and(movable, still))
       .returning({ id: posts.id, status: posts.status });
     if (!row) {
       const post = await readPost(tx, accountId, id);

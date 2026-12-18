@@ -23,7 +23,7 @@ import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput, type TimeReview } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -58,7 +58,7 @@ function rereadWhenRefused<T>(call: Promise<T>, owner: string | null): Promise<T
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     schedule: (draftId: string, input: ScheduleInput) => rereadWhenRefused(schedulePost(draftId, input, owner), owner),
-    changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
+    changeTime: (postId: string, publishAt: string, review: TimeReview) => changePostTime(postId, publishAt, review, owner),
     cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner),
     restore: (postId: string) => restorePost(postId, owner),
   });
@@ -752,7 +752,7 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
             }
           }
           if (!problem && offer.time) {
-            const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.from)));
+            const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.review)));
             for (const answer of answers) if (answer.status === 'fulfilled') shown = [...shown.filter((post) => post.id !== answer.value.id), answer.value];
             const refused = answers.find((answer) => answer.status === 'rejected');
             if (refused && refused.status === 'rejected') problem = deps.sentenceOf(refused.reason, 'Builtiz did not answer. Nothing was changed. Try again.');

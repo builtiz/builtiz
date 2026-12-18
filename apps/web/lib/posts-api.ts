@@ -22,7 +22,7 @@ import {
 } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
 import type { RecoverMissedInput } from './missed-posts';
-import type { ScheduleInput } from './schedule-actions';
+import type { ScheduleInput, TimeReview } from './schedule-actions';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -143,9 +143,19 @@ export async function listPostRange(from: number, to: number, account?: string |
 
 export const readPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}`, {}, account), isPost);
 
-/** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
-export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
-  noted(await readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost), account);
+/** Change time only for the reviewed destination. Only the test network has no account. */
+export async function changePostTime(id: string, publishAt: string, review: TimeReview, account?: string | null): Promise<Post> {
+  const { network, ifPublishAt, ifSocialAccountId } = review;
+  if ((network === 'test') !== (ifSocialAccountId === null)) {
+    throw new ApiRefusal(409, 'The time was not changed. Refresh the page and check the account for this post.');
+  }
+  const post = await readAs(await send(`posts/${id}`, { method: 'PATCH', body: { publishAt, ifPublishAt, ifSocialAccountId } }, account), isPost);
+  // Undo uses this answer. It must never follow a different post or a move to another account.
+  if (post.id !== id || post.network !== network || (post.socialAccount?.id ?? null) !== ifSocialAccountId) {
+    throw new ApiRefusal(409, "Builtiz couldn't confirm the new time. Refresh the page and check the post.");
+  }
+  return noted(post, account);
+}
 
 /** Move to drafts. Answers the draft the post came from. */
 export const cancelPost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMovedPostToDrafts), account);

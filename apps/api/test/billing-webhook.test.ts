@@ -682,10 +682,10 @@ describe('the webhook and its job', () => {
     expect(back.body).toMatchObject({ id: waiting[0]!.id, state: 'scheduled' });
     expect(back.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'on_hold', problem: 'needs_plan', planUntil: expect.any(String) })]);
     // A change the settle answers with nothing: no field at all.
-    const same = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[0]!.publishAt.getTime() + 10_000).toISOString() }).expect(200);
+    const same = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ ifSocialAccountId: waiting[0]!.socialAccountId, publishAt: new Date(waiting[0]!.publishAt.getTime() + 10_000).toISOString() }).expect(200);
     expect(same.body).not.toHaveProperty('alsoChanged');
     // The post moved behind the others is the one that waits: it is the answer itself, and the one released is named.
-    const behind = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[2]!.publishAt.getTime() + 60_000).toISOString() }).expect(200);
+    const behind = await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ ifSocialAccountId: waiting[0]!.socialAccountId, publishAt: new Date(waiting[2]!.publishAt.getTime() + 60_000).toISOString() }).expect(200);
     expect(behind.body).toMatchObject({ id: waiting[0]!.id, state: 'on_hold', problem: 'needs_plan' });
     expect(behind.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'scheduled' })]);
     // The whole post moved to drafts.
@@ -716,10 +716,10 @@ describe('the webhook and its job', () => {
   it('Change time into another plan month frees a place, and its Undo takes it back; Move to drafts for the whole post and for many do the same', async () => {
     const first = await oneHeld();
     const [from, later] = [first.waiting[0]!.publishAt, new Date(first.month.getTime() + 45 * 86_400_000)];
-    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ publishAt: later.toISOString() }).expect(200);
+    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ ifSocialAccountId: first.waiting[0]!.socialAccountId, publishAt: later.toISOString() }).expect(200);
     expect(await first.states()).toEqual(['scheduled', 'scheduled', 'scheduled']);
     // The toast's Undo: back to the time it had, only if still at the new one.
-    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ publishAt: from.toISOString(), ifPublishAt: later.toISOString() }).expect(200);
+    await first.maya.agent.patch(`/api/posts/${first.waiting[0]!.id}`).send({ ifSocialAccountId: first.waiting[0]!.socialAccountId, publishAt: from.toISOString(), ifPublishAt: later.toISOString() }).expect(200);
     expect(await first.states()).toEqual(['scheduled', 'scheduled', HELD]);
     const second = await oneHeld();
     await second.maya.agent.post(`/api/drafts/${second.waiting[1]!.draftId}/cancel`).expect(200);
@@ -732,29 +732,29 @@ describe('the webhook and its job', () => {
   it('a post moved behind the others in a full month becomes the one that waits, and says so; its Undo moves it back though it is held, and a post held for the plan can be given a new time', async () => {
     const { maya, month, waiting, states, read } = await oneHeld();
     // A new time inside the same plan month, still before the others, changes nothing.
-    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(month.getTime() + 30_000).toISOString() }).expect(200);
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ ifSocialAccountId: waiting[0]!.socialAccountId, publishAt: new Date(month.getTime() + 30_000).toISOString() }).expect(200);
     expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
     // Behind the others: it is the last in line now.
     const [from, behind] = [waiting[1]!.publishAt, new Date(month.getTime() + 30 * 60_000)];
-    const moved = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ publishAt: behind.toISOString() }).expect(200);
+    const moved = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ ifSocialAccountId: waiting[1]!.socialAccountId, publishAt: behind.toISOString() }).expect(200);
     expect(moved.body).toMatchObject({ id: waiting[1]!.id, state: 'on_hold', problem: 'needs_plan', publishAt: behind.toISOString(), planUntil: expect.any(String) });
     expect(await states()).toEqual(['scheduled', HELD, 'scheduled']);
     // Undo, on a post that is held now: moved back, and the rule holds the last again.
-    const undone = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ publishAt: from.toISOString(), ifPublishAt: behind.toISOString() }).expect(200);
+    const undone = await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ ifSocialAccountId: waiting[1]!.socialAccountId, publishAt: from.toISOString(), ifPublishAt: behind.toISOString() }).expect(200);
     expect(undone.body).toMatchObject({ state: 'scheduled', publishAt: from.toISOString() });
     expect(await states()).toEqual(['scheduled', 'scheduled', HELD]);
     // The held post given a time in a month with room: it waits there, with one job at that time.
     const roomy = new Date(month.getTime() + 45 * 86_400_000);
     await handle.db.execute(sql`delete from pgboss.job where name = 'publish-post'`);
-    const out = await maya.agent.patch(`/api/posts/${waiting[2]!.id}`).send({ publishAt: roomy.toISOString() }).expect(200);
+    const out = await maya.agent.patch(`/api/posts/${waiting[2]!.id}`).send({ ifSocialAccountId: waiting[2]!.socialAccountId, publishAt: roomy.toISOString() }).expect(200);
     expect(out.body).toMatchObject({ state: 'scheduled', publishAt: roomy.toISOString() });
     // One job, at the new time, queued by the settle's release (the move of a held post queues none).
     expect((await queuedJobs(handle, 'publish-post', waiting[2]!.id)).map((job) => job.startAfter.toISOString())).toEqual([roomy.toISOString()]);
     // Seen by a caller whose Undo names a time it no longer has: changed somewhere else, held or not.
-    await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ publishAt: roomy.toISOString(), ifPublishAt: behind.toISOString() }).expect(409);
+    await maya.agent.patch(`/api/posts/${waiting[1]!.id}`).send({ ifSocialAccountId: waiting[1]!.socialAccountId, publishAt: roomy.toISOString(), ifPublishAt: behind.toISOString() }).expect(409);
     // Only a hold for the plan moves: one waiting for a reconnect is still refused.
     await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(eq(posts.id, waiting[0]!.id));
-    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: roomy.toISOString() }).expect(409);
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ ifSocialAccountId: waiting[0]!.socialAccountId, publishAt: roomy.toISOString() }).expect(409);
     // And the settle after a later change leaves that other hold as it is: never released, never made the plan's.
     await maya.agent.post(`/api/posts/${waiting[1]!.id}/cancel`).expect(200);
     expect(await read(waiting[0]!.id)).toMatchObject({ status: 'on_hold', problem: 'needs_reconnecting' });
@@ -773,7 +773,7 @@ describe('the webhook and its job', () => {
     await maya.agent.post(`/api/posts/${waiting[1]!.id}/restore`).expect(200);
     expect(await states()).toEqual(['held:posting_paused', 'scheduled', HELD]);
     // A new time is not taken for a paused post.
-    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ publishAt: new Date(waiting[0]!.publishAt.getTime() + 30_000).toISOString() }).expect(409);
+    await maya.agent.patch(`/api/posts/${waiting[0]!.id}`).send({ ifSocialAccountId: waiting[0]!.socialAccountId, publishAt: new Date(waiting[0]!.publishAt.getTime() + 30_000).toISOString() }).expect(409);
     expect(await queuedJobs(handle, 'publish-post', waiting[0]!.id)).toEqual([]);
   });
 

@@ -54,7 +54,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { postRows, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { postRows, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -787,9 +787,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const waiting = wholePane(saver.snapshot()).waiting;
       const problem = at === null
         ? null
-        : stillReviewed(waiting, review.reviewed)
+        : stillReviewed(waiting, review.reviewed, review.times)
           ? await changeWholeTimeWithUndo(waiting, at, zone.shown, owner)
-          : 'The time was not changed. Check which accounts will get the post before you change the time.';
+          : REVIEW_TIMES;
       setUpdating(false);
       return problem;
     },

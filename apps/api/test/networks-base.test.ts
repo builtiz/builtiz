@@ -486,7 +486,7 @@ describe('every other way a waiting post can spend an allowance', () => {
     const day = dayAhead();
     for (let i = 0; i < 3; i += 1) await scheduleOn(person, account.id, new Date(day.getTime() + i * 60_000), `full ${i}`);
     const later = await scheduleOn(person, account.id, new Date(day.getTime() + 86_400_000), 'next day');
-    const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
+    const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ ifSocialAccountId: account.id, publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
     expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was changed. Choose another day.');
     const [kept] = await handle.db.select().from(posts).where(eq(posts.id, later.post.id));
     expect(kept!.publishAt.toISOString()).toBe(later.post.publishAt);

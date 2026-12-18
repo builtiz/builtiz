@@ -294,14 +294,14 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     const movedTo = new Date(NOW + 2 * HOUR).toISOString();
     changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
     expect(await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner')).toBeNull();
-    expect(changePostTime).toHaveBeenLastCalledWith(post.id, movedTo, 'owner', post.publishAt);
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, movedTo, { network: post.network, ifPublishAt: post.publishAt, ifSocialAccountId: post.socialAccount!.id }, 'owner');
     const [, options] = lastSaid();
     expect(options.id).toBe(`move-${post.id}`);
     expect(undoFor(post.id)).not.toBeNull();
     options.undo!();
     await answered();
     // Back to its old time, and only while it is still at the new one (the API checks).
-    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', movedTo);
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, { network: post.network, ifPublishAt: movedTo, ifSocialAccountId: post.socialAccount!.id }, 'owner');
     expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
     expect(lastSaid()[1].tone).toBe('worked');
     expect(undoFor(post.id)).toBeNull();
@@ -344,7 +344,7 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
     await changeTimeWithUndo(post, NOW + 2 * HOUR, ZONE, 'owner');
     changePostTime.mockRejectedValueOnce(new Error('offline'));
-    readPost.mockResolvedValue({ ...post, publishAt: new Date(NOW + 2 * HOUR).toISOString() });
+    readPost.mockResolvedValue({ ...post, socialAccount: { ...post.socialAccount, id: 'other' }, publishAt: new Date(NOW + 2 * HOUR).toISOString() });
     lastSaid()[1].undo!();
     await answered();
     const [words, options] = lastSaid();
@@ -355,7 +355,7 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     expect(undoFor(post.id)).not.toBeNull();
     options.action!.onClick();
     await answered();
-    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', new Date(NOW + 2 * HOUR).toISOString());
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, { network: post.network, ifPublishAt: new Date(NOW + 2 * HOUR).toISOString(), ifSocialAccountId: post.socialAccount!.id }, 'owner');
     expect(lastSaid()[1].tone).toBe('worked');
     expect(undoFor(post.id)).toBeNull();
   });
@@ -676,7 +676,7 @@ describe('Change time for the whole post', () => {
     await changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner');
     lastSaid()[1].undo!();
     await answered();
-    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, 'owner', movedTo);
+    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, { network: post.network, ifPublishAt: movedTo, ifSocialAccountId: post.socialAccount!.id }, 'owner');
     expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
     expect(lastSaid()[1].tone).toBe('worked');
     expect(undoFor(post.id)).toBeNull();
@@ -879,7 +879,7 @@ describe('"Cancel post" while posts are about to be posted', () => {
 it('uses only the accounts reviewed before leaving and stops before changing time on a conflict', async () => {
   const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
   const reviewed = [{ postId: 'post', socialAccountId: 'first' }];
-  const time = { at: NOW + HOUR, posts: [{ id: 'post', from: new Date(NOW + 2 * HOUR).toISOString() }] };
+  const time = { at: NOW + HOUR, posts: [{ id: 'post', review: { network: 'bluesky' as const, ifPublishAt: new Date(NOW + 2 * HOUR).toISOString(), ifSocialAccountId: 'first' } }] };
   offerWholeUpdateAfterLeaving({ draftId: 'd', revision: 7, reviewed, time }, ZONE, 'owner');
   m.openPosts = [postOf({ id: 'post', draftId: 'd' })];
   updateDraftPosts.mockRejectedValue(new ApiRefusal(409, 'Review the accounts again.'));
@@ -887,5 +887,19 @@ it('uses only the accounts reviewed before leaving and stops before changing tim
   await answered();
   expect(updateDraftPosts).toHaveBeenCalledExactlyOnceWith('d', 7, reviewed, 'owner');
   expect(changePostTime).not.toHaveBeenCalled();
+  expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
+});
+
+it('a time-only offer keeps the reviewed destination after leaving, including when a different account is now open', async () => {
+  const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
+  const review = { network: 'bluesky' as const, ifPublishAt: new Date(NOW + 2 * HOUR).toISOString(), ifSocialAccountId: 'first' };
+  const time = { at: NOW + HOUR, posts: [{ id: 'post', review }] };
+  offerWholeUpdateAfterLeaving({ draftId: 'd', revision: null, reviewed: [{ postId: 'post', socialAccountId: 'first' }], time }, ZONE, 'owner');
+  m.openPosts = [postOf({ id: 'post', draftId: 'd' })];
+  changePostTime.mockRejectedValue(new ApiRefusal(409, 'Review the accounts again.'));
+  lastSaid()[1].action!.onClick();
+  await answered();
+  expect(updateDraftPosts).not.toHaveBeenCalled();
+  expect(changePostTime).toHaveBeenCalledExactlyOnceWith('post', new Date(time.at).toISOString(), review, 'owner');
   expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
 });

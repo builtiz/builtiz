@@ -56,12 +56,12 @@ function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
 }
 
 /** The social account a call names, when it names one. */
-function readSocialAccount(value: unknown, nothing: string): string | null | undefined {
+function readSocialAccount(value: unknown, nothing: string, field = 'socialAccountId'): string | null | undefined {
   if (value === undefined) return undefined;
   // `null` names the test network, on purpose.
   if (value === null) return null;
   if (typeof value !== 'string' || !UUID.test(value)) {
-    throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
+    throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`${field}\` as the id of one of your social accounts.`);
   }
   return value.toLowerCase();
 }
@@ -424,11 +424,13 @@ export class PostsController {
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
+    const ifSocialAccountId = readSocialAccount(input.ifSocialAccountId, nothing, 'ifSocialAccountId');
     if (!UUID.test(id)) throw postNotFound();
-    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifSocialAccountId, ifPublishAt, this.check);
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
+    if (result.kind === 'review_required') throw new ConflictException(REVIEW_AGAIN);
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
     throw await this.late(request, result.post);
   }

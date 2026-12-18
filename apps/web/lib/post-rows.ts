@@ -7,7 +7,7 @@
 import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
-import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
+import { addToPostWhen, reviewTime, tryAgainLabel, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
 import { canChangeTime, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
@@ -211,19 +211,25 @@ export async function undoWholeMove(deps: WholePostDeps, canceled: readonly stri
 export interface ScheduledReview {
   draftId: string | null;
   reviewed: readonly ReviewedDestination[];
+  times: ReadonlyMap<string, string>;
 }
 
 export function reviewScheduled(draftId: string | null, posts: readonly Post[]): ScheduledReview {
-  const reviewed = posts.filter((post) => post.state === 'scheduled').map((post) => ({ postId: post.id, socialAccountId: post.socialAccount?.id ?? null }));
-  return { draftId, reviewed };
+  const waiting = posts.filter((post) => post.state === 'scheduled');
+  const reviewed = waiting.map((post) => ({ postId: post.id, socialAccountId: post.socialAccount?.id ?? null }));
+  const times = new Map(waiting.map((post) => [post.id, post.publishAt]));
+  return { draftId, reviewed, times };
 }
 
+export const REVIEW_TIMES = 'The time was not changed. Check the accounts and their current times before you try again.';
 const REVIEW_ACCOUNTS = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
 
 /** A reviewed post may already have started. No new or moved post can take its place. */
-export function stillReviewed(posts: readonly Post[], reviewed: readonly ReviewedDestination[]): boolean {
+export function stillReviewed(posts: readonly Post[], reviewed: readonly ReviewedDestination[], times?: ReadonlyMap<string, string>): boolean {
   const accounts = new Map(reviewed.map(({ postId, socialAccountId }) => [postId, socialAccountId]));
-  return posts.every((post) => post.state !== 'scheduled' || accounts.get(post.id) === (post.socialAccount?.id ?? null));
+  return posts.every((post) => post.state !== 'scheduled' || (
+    accounts.get(post.id) === (post.socialAccount?.id ?? null) && (!times || times.get(post.id) === post.publishAt)
+  ));
 }
 
 /** Update post for the whole post: what was typed is saved first; then every post still scheduled takes its network's words. */
@@ -270,7 +276,7 @@ export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'pub
   const waiting = posts.filter((post) => canChangeTime(post, deps.now()));
   const stayed = posts.filter((post) => !waiting.includes(post));
   const publishAt = new Date(at).toISOString();
-  const answers = await Promise.allSettled(waiting.map((post) => deps.api.changeTime(post.id, publishAt, post.publishAt)));
+  const answers = await Promise.allSettled(waiting.map((post) => deps.api.changeTime(post.id, publishAt, reviewTime(post))));
   const moved: MovedPost[] = [];
   const refused: RefusedPost<T>[] = [];
   answers.forEach((answer, index) => {
@@ -300,7 +306,7 @@ export function refusedWords(refused: readonly RefusedPost<Named>[], all: readon
 
 /** Undo of Change time for the whole post: each post moves back, only while it is still at the time it was moved to. */
 export async function undoWholeTime(deps: WholePostDeps, moved: readonly MovedPost[]): Promise<{ back: Post[]; problem: string | null }> {
-  const answers = await Promise.allSettled(moved.map(({ post, from }) => deps.api.changeTime(post.id, from, post.publishAt)));
+  const answers = await Promise.allSettled(moved.map(({ post, from }) => deps.api.changeTime(post.id, from, reviewTime(post))));
   const back = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
   return { back, problem: back.length === moved.length ? null : "Builtiz couldn't change the time back on every account. Open the post to check each time." };
 }
@@ -376,22 +382,22 @@ export interface WholeLeavingOffer {
   draftId: string;
   reviewed: readonly ReviewedDestination[];
   revision: number | null;
-  time: { at: number; posts: { id: string; from: string }[] } | null;
+  time: { at: number; posts: { id: string; review: TimeReview }[] } | null;
 }
 
 export function wholeLeavingOffer(
   draft: PaneDraft & { id: string | null; revision: number | null; saveState: string },
   chosenAt: number | null,
   now: number,
-  { draftId, reviewed }: ScheduledReview,
-): WholeLeavingOffer | typeof REVIEW_ACCOUNTS | null {
+  { draftId, reviewed, times }: ScheduledReview,
+): WholeLeavingOffer | typeof REVIEW_ACCOUNTS | typeof REVIEW_TIMES | null {
   const pane = wholePane(draft);
   if (!draft.id || draft.id !== draftId || pane.waiting.length === 0) return null;
   const revision = pane.changed && draft.saveState === 'saved' && draft.revision !== null ? draft.revision : null;
   const moving = chosenAt === null || refuseTime(chosenAt, now) !== null ? [] : pane.waiting.filter((post) => Date.parse(post.publishAt) !== chosenAt);
-  const time = moving.length > 0 && chosenAt !== null ? { at: chosenAt, posts: moving.map((post) => ({ id: post.id, from: post.publishAt })) } : null;
+  const time = moving.length > 0 && chosenAt !== null ? { at: chosenAt, posts: moving.map((post) => ({ id: post.id, review: reviewTime(post) })) } : null;
   if (revision === null && time === null) return null;
-  if (!stillReviewed(pane.waiting, reviewed)) return REVIEW_ACCOUNTS;
+  if (!stillReviewed(pane.waiting, reviewed, time ? times : undefined)) return time ? REVIEW_TIMES : REVIEW_ACCOUNTS;
   return { draftId: draft.id, revision, reviewed, time };
 }
 

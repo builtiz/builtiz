@@ -297,7 +297,7 @@ describe('Change time', () => {
   it('moves the post to the new time with a fresh job; the old job finds nothing to claim', async () => {
     const post = await schedulePost(me, { text: 'Later please', publishAt: inMinutes(30) });
     const later = inMinutes(90);
-    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: later.toISOString() }).expect(200);
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: later.toISOString() }).expect(200);
     expect(response.body.publishAt).toBe(later.toISOString());
     const jobs = await queuedJobs(handle, 'publish-post', post.id);
     expect(jobs.map((j) => j.startAfter.getTime())).toContain(later.getTime());
@@ -307,7 +307,7 @@ describe('Change time', () => {
 
   it('can move a post earlier, and it posts once at the earlier time', async () => {
     const post = await schedulePost(me, { text: 'Sooner', publishAt: inMinutes(30) });
-    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(5).toISOString() }).expect(200);
+    await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: inMinutes(5).toISOString() }).expect(200);
     // Make it due now, as the clock would.
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1000) }).where(eq(posts.id, post.id));
     expect(await publishPost({ db: handle.db, network, queue }, post.id)).toBe('posted');
@@ -318,13 +318,13 @@ describe('Change time', () => {
   it('refuses once posting has started, and changes nothing', async () => {
     const post = await schedulePost(me, { text: 'Too late', publishAt: inMinutes(30) });
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
-    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(60).toISOString() }).expect(409);
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: inMinutes(60).toISOString() }).expect(409);
     expect(response.body.message).toBe('Builtiz is posting this now. Nothing was changed.');
   });
 
   it('refuses a past time in plain words', async () => {
     const post = await schedulePost(me, { text: 'Past', publishAt: inMinutes(30) });
-    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(-1).toISOString() }).expect(400);
+    const response = await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: inMinutes(-1).toISOString() }).expect(400);
     expect(response.body.message).toMatch(/That time has passed/);
     expect((await postRow(post.id)).publishAt.getTime()).toBe(new Date(post.publishAt).getTime());
   });
@@ -342,11 +342,11 @@ describe('Change time only from the time last seen', () => {
     const post = await schedulePost(me, { text: 'Moving', publishAt: inMinutes(60) });
     const first = new Date(post.publishAt);
     const second = inMinutes(120);
-    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: second.toISOString(), ifPublishAt: first.toISOString() }).expect(200);
+    await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: second.toISOString(), ifPublishAt: first.toISOString() }).expect(200);
     // An Undo of the first move, sent after someone else moved it again, changes nothing.
     const third = inMinutes(180);
-    await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: third.toISOString() }).expect(200);
-    const late = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: first.toISOString(), ifPublishAt: second.toISOString() }).expect(409);
+    await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: third.toISOString() }).expect(200);
+    const late = await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: first.toISOString(), ifPublishAt: second.toISOString() }).expect(409);
     expect(late.body.message).toMatch(/changed somewhere else\. Nothing was changed\./);
     expect((await postRow(post.id)).publishAt.getTime()).toBe(third.getTime());
   });
@@ -359,11 +359,11 @@ describe('Change time from the time last seen, once posting started', () => {
     const before = (await queuedJobs(handle, 'publish-post', post.id)).length;
     const answer = await me.agent
       .patch(`/api/posts/${post.id}`)
-      .send({ publishAt: inMinutes(120).toISOString(), ifPublishAt: new Date(post.publishAt).toISOString() })
+      .send({ ifSocialAccountId: null, publishAt: inMinutes(120).toISOString(), ifPublishAt: new Date(post.publishAt).toISOString() })
       .expect(409);
     expect(answer.body.message).toBe('Builtiz is posting this now. Nothing was changed.');
     expect((await queuedJobs(handle, 'publish-post', post.id)).length).toBe(before);
-    const bad = await me.agent.patch(`/api/posts/${post.id}`).send({ publishAt: inMinutes(120).toISOString(), ifPublishAt: 'soon' }).expect(400);
+    const bad = await me.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: inMinutes(120).toISOString(), ifPublishAt: 'soon' }).expect(400);
     expect(bad.body.message).toMatch(/Send `ifPublishAt`/);
   });
 });

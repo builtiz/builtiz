@@ -472,7 +472,7 @@ describe('reviewing the accounts before updating a post', () => {
     expect((await handle.db.select().from(posts)).map((post) => post.text)).toEqual(['New words', 'New words']);
   });
 
-  it.each(['draft', 'post'] as const)('rejects a %s edit already waiting behind a move', async (route) => {
+  it.each(['draft', 'post', 'time-only'] as const)('rejects a %s edit already waiting behind a move', async (route) => {
     const { person, bluesky, linkedin } = await personWithBoth();
     const made = await draft(person, 'Original');
     const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
@@ -486,17 +486,20 @@ describe('reviewing the accounts before updating a post', () => {
       await holder.query('begin');
       const pid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid as number;
       await holder.query('select 1 from posts where id = $1 for update', [post.id]);
-      // The move holds the draft lock while waiting on the post. The edit must wait behind the move.
+      // Content edits wait on the draft lock. Time edits queue behind the move on the post lock.
       const moving = person.agent.patch(`/api/posts/${post.id}`).send({ socialAccountId: linkedin }).then((answer) => answer);
       const mover = await waiter(pid);
       const endpoint = route === 'draft' ? `/api/drafts/${made.id}/update` : `/api/posts/${post.id}/update`;
-      const updating = person.agent.post(endpoint).send({ revision: edited.revision, reviewed: reviewed(edited.posts) }).then((answer) => answer);
+      const edit = route === 'time-only'
+        ? person.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: bluesky, ifPublishAt: post.publishAt, publishAt: new Date(Date.parse(post.publishAt) + 3_600_000).toISOString() })
+        : person.agent.post(endpoint).send({ revision: edited.revision, reviewed: reviewed(edited.posts) });
+      const updating = edit.then((answer) => answer);
       await waiter(mover);
       await holder.query('rollback');
       const [moved, updated] = await Promise.all([moving, updating]);
       expectStatus(moved, 200);
       expectStatus(updated, 409);
-      expect(await row(post.id)).toMatchObject({ status: 'scheduled', socialAccountId: linkedin, text: 'Original' });
+      expect(await row(post.id)).toMatchObject({ status: 'scheduled', socialAccountId: linkedin, text: 'Original', publishAt: new Date(post.publishAt) });
     } finally {
       holder.release(true);
     }
@@ -504,6 +507,67 @@ describe('reviewing the accounts before updating a post', () => {
 });
 
 describe('moving one post of a draft to another account', () => {
+  it.each(['older page', 'stale account', 'fresh review'] as const)('checks the account before a deferred time-only edit (%s)', async (review) => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original approved words');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    expect(post.socialAccount.id).toBe(bluesky);
+    const endpoint = `/api/posts/${post.id}`;
+    // A leaves the editor with a new time chosen for Bluesky. Its time-only offer keeps the old time.
+    const offer = { ifPublishAt: post.publishAt, publishAt: new Date(Date.parse(post.publishAt) + 3_600_000).toISOString() };
+    // B changes only the destination. A's time precondition still matches.
+    expectStatus(await person.agent.patch(endpoint).send({ socialAccountId: linkedin }), 200);
+    const moved = await row(post.id);
+    expect(moved).toMatchObject({ status: 'scheduled', socialAccountId: linkedin, publishAt: new Date(offer.ifPublishAt) });
+    const jobs = await lanes(post.id);
+
+    // The older page sends exactly today's request. A new page must name the account it showed.
+    const request = review === 'older page' ? offer : { ...offer, ifSocialAccountId: review === 'fresh review' ? moved.socialAccountId : post.socialAccount.id };
+    const answer = await person.agent.patch(endpoint).send(request);
+    const after = await row(post.id);
+    expect(after).toMatchObject({ status: 'scheduled', socialAccountId: linkedin, text: 'Original approved words' });
+    expect(await handle.db.select().from(publishAttempts)).toHaveLength(0);
+    expect([sky.creates, linked.creates]).toEqual([0, 0]);
+    const fresh = review === 'fresh review';
+    expect({ status: answer.status, time: after.publishAt.toISOString() }).toEqual({
+      status: fresh ? 200 : 409,
+      time: fresh ? offer.publishAt : offer.ifPublishAt,
+    });
+    if (!fresh) expect(await lanes(post.id)).toEqual(jobs);
+  });
+
+  it('checks the reviewed account on a time-only edit without a previous time', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const other = await api.person();
+    const made = await draft(person, 'Scheduled on Bluesky');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    const endpoint = `/api/posts/${post.id}`;
+    const publishAt = new Date(Date.parse(post.publishAt) + 3_600_000).toISOString();
+    const jobs = await lanes(post.id);
+    for (const ifSocialAccountId of [undefined, null, linkedin]) {
+      expectStatus(await other.agent.patch(endpoint).send({ publishAt, ifSocialAccountId }), 404);
+      const refused = expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId }), 409);
+      expect(refused.body.message).toContain('Refresh');
+    }
+    const invalid = expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: 'bad' }), 400);
+    expect(invalid.body.message).toContain('ifSocialAccountId');
+    expect(await lanes(post.id)).toEqual(jobs);
+    expect(await row(post.id)).toMatchObject({ socialAccountId: bluesky, publishAt: new Date(post.publishAt) });
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: bluesky.toUpperCase() }), 200);
+  });
+
+  it('requires explicit null for a time-only edit on the test network', async () => {
+    const person = await api.person();
+    const made = await draft(person, 'Test post');
+    const [post] = expectStatus(await person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, publishAt: inAnHour() }), 201).body.posts;
+    const endpoint = `/api/posts/${post.id}`;
+    const publishAt = new Date(Date.parse(post.publishAt) + 3_600_000).toISOString();
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt }), 409);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: made.id }), 409);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: null }), 200);
+    expect(await row(post.id)).toMatchObject({ socialAccountId: null, publishAt: new Date(publishAt) });
+  });
+
   it('refuses an account the draft already posts to, in plain words, and changes nothing', async () => {
     const { person, bluesky, linkedin } = await personWithBoth();
     const made = await draft(person, 'Hello');
@@ -646,7 +710,7 @@ describe('each way a post is queued again uses its social account’s lane', () 
     expectStatus(await person.agent.post(`/api/drafts/${made.id}/cancel`).send({}), 200);
     expectStatus(await person.agent.post(`/api/posts/${post.id}/restore`), 200);
     expect(await lanes(post.id)).toEqual([bluesky, bluesky]);
-    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ publishAt: new Date(Date.now() + 7_200_000).toISOString() }), 200);
+    expectStatus(await person.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: bluesky, publishAt: new Date(Date.now() + 7_200_000).toISOString() }), 200);
     expect(await lanes(post.id)).toEqual([bluesky, bluesky, bluesky]);
   });
 });

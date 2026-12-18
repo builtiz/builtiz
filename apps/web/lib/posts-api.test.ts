@@ -1,6 +1,6 @@
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { recoverMissedPost, updateDraftPosts } from './posts-api';
+import { changePostTime, recoverMissedPost, updateDraftPosts } from './posts-api';
 
 const input = {
   revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
@@ -63,5 +63,29 @@ it('binds the saved revision to the reviewed posts and accounts, including the t
 it('does not retry an update after the revision or destinations changed', async () => {
   const request = reply(409, { message: 'Review the post again.' });
   await expect(updateDraftPosts('draft', 3, [{ postId: 'old', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it.each(['social', null])('changes time only on the reviewed account %s at its previous time', async (ifSocialAccountId) => {
+  const network = ifSocialAccountId ? 'bluesky' : 'test';
+  const result = ifSocialAccountId ? replacement : { ...replacement, network, socialAccount: null };
+  const request = reply(200, result);
+  const ifPublishAt = '2026-12-19T10:00:00.000Z';
+  await expect(changePostTime('new', input.publishAt, { network, ifPublishAt, ifSocialAccountId }, 'owner')).resolves.toEqual(result);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new', {
+    method: 'PATCH', cache: 'no-store', body: JSON.stringify({ publishAt: input.publishAt, ifPublishAt, ifSocialAccountId }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it('does not treat an unknown real destination as a test post', async () => {
+  const request = reply(200, replacement);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.publishAt, ifSocialAccountId: null }, 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('does not offer Undo for an answer that names a different account', async () => {
+  const request = reply(200, replacement);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.publishAt, ifSocialAccountId: 'first' }, 'owner')).rejects.toMatchObject({ status: 409 });
   expect(request).toHaveBeenCalledOnce();
 });

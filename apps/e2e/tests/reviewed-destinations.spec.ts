@@ -12,7 +12,7 @@ function sql(text: string): string {
   return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', text]).toString().trim();
 }
 
-test('a scheduled edit stays off a moved account until the person sees it again', async ({ page }) => {
+test('scheduled edits and time changes stop when another tab moves the post', async ({ page }) => {
   const account = sql('select id from accounts order by created_at limit 1');
   const first = randomUUID(), second = randomUUID(), draft = randomUUID(), post = randomUUID();
   sql(`begin;
@@ -36,12 +36,15 @@ test('a scheduled edit stays off a moved account until the person sees it again'
     };
     await page.goto(`/drafts/${draft}`);
     await expect(update).toBeEnabled();
+    function moveTo(destination: string) {
+      sql(`begin;
+        update posts set social_account_id = '${destination}' where id = '${post}';
+        update draft_social_accounts set social_account_id = '${destination}' where draft_id = '${draft}';
+        commit;`);
+    }
     // Another tab moves the same post to another account without changing the draft's words.
     await page.route(`**/api/drafts/${draft}/update`, async route => {
-      sql(`begin;
-        update posts set social_account_id = '${second}' where id = '${post}';
-        update draft_social_accounts set social_account_id = '${second}' where draft_id = '${draft}';
-        commit;`);
+      moveTo(second);
       await route.continue();
     }, { times: 1 });
     await submit(first, 409);
@@ -50,6 +53,23 @@ test('a scheduled edit stays off a moved account until the person sees it again'
     await expect(update).toBeEnabled();
     await submit(second, 200);
     expect(sql(`select text from posts where id = '${post}'`)).toBe('A new announcement.');
+
+    // This time the other tab leaves the time alone. Comparing the timestamp alone would miss the move.
+    const originalTime = sql(`select publish_at from posts where id = '${post}'`);
+    const more = page.getByRole('button', { name: /^More for A scheduled edit/ });
+    if (!(await more.isVisible())) await page.getByRole('region', { name: 'Open draft' }).getByRole('button', { name: /^(Scheduled|Drafts|Posted)/ }).first().click();
+    await more.click();
+    await page.getByRole('menuitem', { name: 'Change time' }).click();
+    const sheet = page.getByRole('dialog', { name: 'Change time' });
+    await sheet.getByLabel('Date').fill(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
+    await sheet.getByLabel('Time').fill('10:00');
+    moveTo(first);
+    const patch = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}`) && r.request().method() === 'PATCH');
+    await sheet.getByRole('button', { name: /^Change to / }).click();
+    const result = await patch;
+    expect(result.request().postDataJSON().ifSocialAccountId).toBe(second);
+    expect(result.status()).toBe(409);
+    expect(sql(`select publish_at from posts where id = '${post}'`)).toBe(originalTime);
   } finally {
     sql(`begin;
       delete from posts where id = '${post}';
