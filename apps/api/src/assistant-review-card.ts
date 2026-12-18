@@ -149,6 +149,23 @@ export function draftReviewCardHtml(appUrl: string): string {
     }
   }
 
+  function proposedTime(result) {
+    const date = [result?.publishAtLocal, result?.publishAt].map(value => text(value))
+      .filter(value => /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(value))
+      .map(value => new Date(value)).find(value => Number.isFinite(value.getTime()));
+    if (!date) return '';
+    const options = {
+      weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+      hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+    };
+    try {
+      return new Intl.DateTimeFormat('en-US', { ...options, timeZone: text(result.timeZone) || 'UTC' }).format(date);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(date);
+    }
+  }
+
   function render(result) {
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
@@ -157,11 +174,13 @@ export function draftReviewCardHtml(appUrl: string): string {
     status.textContent = !result || !Array.isArray(result.destinations)
       ? 'Draft review unavailable. Check the reply in this chat.'
       : (count === 1 ? '1 destination' : count + ' destinations') + (result.ready === true ? ' · Ready to review' : ' · Needs attention');
-    const time = result?.mode === 'now' ? 'Post now' : text(result?.publishAtLocal) || text(result?.publishAt);
+    const postNow = result?.mode === 'now';
+    const time = postNow ? 'Post now' : proposedTime(result);
     if (time) {
       const timing = add(review, 'section');
       add(timing, 'h2', 'Proposed time');
       add(timing, 'p', time);
+      if (postNow) add(timing, 'p', 'Posting starts after a 5-minute wait following confirmation. You can undo it during that time.');
     }
     const blockers = items(result?.blockers).filter(value => typeof value === 'string');
     if (blockers.length) {

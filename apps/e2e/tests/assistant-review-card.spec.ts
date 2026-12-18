@@ -21,7 +21,9 @@ const sample = {
   title: '<img src="https://bad.test/load">',
   ready: false,
   mode: 'schedule',
-  publishAtLocal: 'Tuesday, December 22 at 9:30 AM',
+  timeZone: 'America/Los_Angeles',
+  publishAt: '2026-12-22T17:30:00.000Z',
+  publishAtLocal: '2026-12-22T09:30:00-08:00',
   blockers: [],
   destinations: [{
     network: 'bluesky',
@@ -40,7 +42,9 @@ const sample = {
   }],
 };
 
-type CardFixture = Omit<typeof sample, 'destinations'> & {
+type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtLocal'> & {
+  timeZone: string | null;
+  publishAtLocal: string | null;
   destinations: Array<(typeof sample.destinations)[number] & {
     youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
   }>;
@@ -78,13 +82,15 @@ window.addEventListener('message', event => {
   return page.frameLocator('iframe[title="Draft card"]');
 }
 
+test.use({ timezoneId: 'Asia/Tokyo' });
+
 test('shows each destination, exact text and blocked steps and opens the Builtiz draft only when asked', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 720 });
   const card = await showCard(page, sample, true);
   await expect(card.getByRole('heading', { level: 1 })).toHaveText(sample.title);
   await expect(card.locator('img, b')).toHaveCount(0);
   await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
-  await expect(card.getByText(sample.publishAtLocal)).toBeVisible();
+  await expect(card.getByText(/Dec 22, 2026.*9:30:00 AM PST/)).toBeVisible();
   await expect(card.getByText('Connect this account again.')).toBeVisible();
   await card.getByText('Bluesky · Builtiz · @builtiz.test', { exact: true }).click();
   await expect(card.locator('.version').first()).toHaveJSProperty('textContent', launchText);
@@ -114,6 +120,7 @@ test('shows the proposed Post now action without offering to send it', async ({ 
   const now = { ...sample, link: immediateUrl.href, mode: 'now', ready: true };
   const card = await showCard(page, now, true);
   await expect(card.getByText('Post now', { exact: true })).toBeVisible();
+  await expect(card.getByText(/5-minute wait/)).toBeVisible();
   await expect(card.getByRole('button', { name: 'Post now' })).toHaveCount(0);
 });
 
@@ -134,3 +141,8 @@ for (const visibility of ['private', 'public'] as const) {
     await expect(channel.locator('dd')).toHaveText(['Builtiz walkthrough', isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
   });
 }
+
+test('falls back to UTC when the account has no time zone', async ({ page }) => {
+  const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);
+  await expect(card.getByText(/Dec 22, 2026.*5:30:00 PM UTC/)).toBeVisible();
+});
