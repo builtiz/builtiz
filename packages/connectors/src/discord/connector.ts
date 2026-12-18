@@ -193,7 +193,7 @@ export function discordConnector(config: DiscordConfig): Connector {
     },
 
     async publish(ctx, prepared, _postKey, signal) {
-      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal, prepared.form as { bytes: Uint8Array; contentType: string } | undefined);
+      return executeWebhook(ctx.http, api, secretsOf(ctx), String(prepared.text), ctx.now, signal, prepared.form as Awaited<ReturnType<typeof imagesBody>> | undefined);
     },
 
     async deletePost(ctx, messageId) {

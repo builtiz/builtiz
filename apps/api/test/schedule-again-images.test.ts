@@ -120,7 +120,10 @@ describe('Schedule again on Bluesky, pressed by a person', () => {
     const failed = await failedAfterCheck();
     expect([bluesky.creates, bluesky.uploads, bluesky.records.length]).toEqual([1, 1, 0]);
     // The create went through after all: Bluesky now holds the record, under the first post's key.
-    bluesky.records.push({ did: builder.did, rkey: failed.earlier.postKey!, record: { $type: 'app.bsky.feed.post', text: 'Shipped today.', createdAt: new Date().toISOString() } });
+    const [link, info] = [...bluesky.blobs.entries()][0]!;
+    const image = { $type: 'blob', ref: { $link: link }, ...info };
+    const embed = { $type: 'app.bsky.embed.images', images: [{ alt: 'A chart', image }] };
+    bluesky.records.push({ did: builder.did, rkey: failed.earlier.postKey!, record: { $type: 'app.bsky.feed.post', text: 'Shipped today.', createdAt: new Date().toISOString(), embed } });
     const again = await scheduleAgain(failed);
     const before = reads();
     expect(await send(again)).toBe('posted');
@@ -130,6 +133,16 @@ describe('Schedule again on Bluesky, pressed by a person', () => {
     expect(posted).toMatchObject({ status: 'posted', problem: null });
     expect(posted.externalId).toContain(failed.earlier.postKey!);
     expect((await me.agent.get(`/api/posts/${again}`).expect(200)).body).toMatchObject({ state: 'posted' });
+  });
+
+  it('a record at the earlier key without the approved image needs a person to check, with no second send', async () => {
+    const failed = await failedAfterCheck();
+    bluesky.records.push({ did: builder.did, rkey: failed.earlier.postKey!, record: { $type: 'app.bsky.feed.post', text: 'Shipped today.', createdAt: new Date().toISOString() } });
+    const again = await scheduleAgain(failed);
+    expect(await send(again)).toBe('unconfirmed');
+    expect(await read(again)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await checkPost(deps, again)).toBe('skipped');
+    expect([bluesky.creates, bluesky.uploads, bluesky.records.length]).toEqual([1, 1, 1]);
   });
 
   it('a post Bluesky still does not have goes out once, with its image', async () => {

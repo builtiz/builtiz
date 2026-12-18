@@ -26,7 +26,22 @@ function clip(name: string, options: { seconds?: number; size?: string; codec?: 
 }
 
 function described(path: string): { streams: Array<Record<string, unknown>>; format: { format_name: string; tags?: Record<string, string> } } {
-  return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name:format_tags:stream=codec_type,codec_name,width,height,pix_fmt:stream_tags', '-of', 'json', path]).toString());
+  return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name:format_tags:stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,avg_frame_rate,nb_frames:stream_tags', '-of', 'json', path]).toString());
+}
+
+/** Encode one second of HEVC once. Copy the video 20 times and add continuous audio so AAC priming cannot shift each loop. */
+function cancellationClip(): string {
+  const segment = at('segment.mov');
+  const input = at('long.mov');
+  execFileSync('ffmpeg', [
+    '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=size=1280x720:rate=30:duration=1',
+    '-c:v', 'libx265', '-preset', 'ultrafast', '-x265-params', 'pools=1:frame-threads=1:bframes=0', '-pix_fmt', 'yuv420p', '-tag:v', 'hvc1', segment,
+  ]);
+  execFileSync('ffmpeg', [
+    '-v', 'error', '-y', '-stream_loop', '19', '-i', segment, '-f', 'lavfi', '-i', 'sine=frequency=440:duration=20',
+    '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-tag:v', 'hvc1', '-c:a', 'aac', input,
+  ]);
+  return input;
 }
 
 /**
@@ -144,8 +159,15 @@ describe('FFmpeg on the worker', () => {
   });
 
   it('stops when the run is stopped', async () => {
-    const input = clip('long.mov', { seconds: 20, size: '1280x720', codec: 'libx265', extra: ['-tag:v', 'hvc1'] });
+    const input = cancellationClip();
     const facts = (await converter.probe(input))!;
+    expect(facts).toMatchObject({ width: 1280, height: 720 });
+    expect(facts.durationMs).toBeGreaterThanOrEqual(19_950);
+    expect(facts.durationMs).toBeLessThanOrEqual(20_050);
+    expect(described(input).streams).toMatchObject([
+      { codec_type: 'video', codec_name: 'hevc', codec_tag_string: 'hvc1', avg_frame_rate: '30/1', nb_frames: '600' },
+      { codec_type: 'audio', codec_name: 'aac' },
+    ]);
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 300);
     const started = Date.now();

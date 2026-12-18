@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   approvalAccounts,
+  approvalUndoNotice,
   approveItems,
   draftName,
   emptyWords,
@@ -48,15 +49,14 @@ import {
   nothingReady,
   postsMade,
   resultWords,
-  postsBack,
   rowProblem,
   scheduleMany,
   startingAt,
-  undoneWords,
 } from '@/lib/approvals';
 import { listAssistants } from '@/lib/assistants';
 import { deleteWithUndo } from '@/lib/delete-draft';
 import { approvalsCounted, useDrafts } from '@/lib/drafts-store';
+import { refreshPostLists } from '@/lib/posts-store';
 import { rowWords, zoneSentence } from '@/lib/schedule-times';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -270,17 +270,16 @@ export function Approvals() {
   };
 
   const undo = async (made: ReturnType<typeof postsMade>) => {
+    if (!theSession().stillSignedInAs(account)) return;
     const answer = await cancelMany(made.map((post) => post.id));
-    if (answer.kind === 'ok') {
-      const { canceled, kept, stillScheduled } = postsBack(made, answer.value);
-      say(undoneWords(canceled, kept, stillScheduled), { tone: 'worked' });
-      // The link the keyboard may be on goes with the empty screen: the keyboard goes to the list's heading.
-      if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
-      setAllApproved(false);
-      await load();
-    } else if (answer.kind !== 'signed_out') {
-      say(answer.kind === 'refused' ? answer.message : "Builtiz couldn't undo this. Your posts are still scheduled. Open Scheduled to unschedule them.", { tone: 'failed' });
-    }
+    const notice = approvalUndoNotice(made, answer);
+    if (!notice || !theSession().stillSignedInAs(account)) return;
+    say(notice.message, { tone: notice.tone });
+    // A missing reply may follow a completed Undo. Read the lists again before showing where these posts are.
+    if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
+    setAllApproved(false);
+    refreshPostLists();
+    await load();
   };
 
   /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). Its Undo reads the list again, so the row comes back. */

@@ -6,7 +6,7 @@ import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
-import { nothingCanStillPost } from './late-success.js';
+import { LATE_SUCCESS_MINUTES, nothingCanStillPost } from './late-success.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, postsBefore, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
@@ -297,7 +297,7 @@ export function scheduleRefusal(result: Exclude<ScheduleResult, { kind: 'created
     case 'changed_elsewhere':
       return `This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`;
     case 'not_yet':
-      return `Builtiz is still making sure this post was not posted. ${nothing} Try again in 15 minutes.`;
+      return `The earlier post may still appear. Nothing new was sent or scheduled. Check your social account again in ${LATE_SUCCESS_MINUTES} minutes.`;
     case 'refused':
       return refusalSentence(result, nothing);
   }
@@ -354,7 +354,13 @@ export async function schedule(
   // A failed-post lookup can change the row. Recovery must never touch a newer failed attempt.
   if (missed && (input.socialAccountIds?.length !== 1 || input.publishAt === 'now' || !isMissedHold(missed.problem))) return { kind: 'changed_elsewhere' };
   const read = missed ? undefined : await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
-  if (read && 'refusal' in read) return { kind: 'refused', ...read.refusal };
+  if (read && 'refusal' in read) {
+    // A read can leave an earlier post unresolved. In Post now's refusal, describe only this attempt.
+    const outcome = by === undefined && input.publishAt === 'now' && read.refusal.outcome === undefined
+      ? { outcome: 'Nothing new was posted.' }
+      : {};
+    return { kind: 'refused', ...read.refusal, ...outcome };
+  }
   // The posts this press wrote, for the event sent once the press has committed.
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>
@@ -708,6 +714,15 @@ export type CancelResult =
  * began was not read.
  */
 const READ_AGAIN_NETWORKS = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === true);
+/** Why a post cannot change while its delivery is still being checked. */
+export function checkingPostRefusal(problem: Post['problem']): string {
+  return problem === 'unclear'
+    ? "Builtiz couldn't confirm whether this post went out. Nothing was changed. Check the social account, then tell Builtiz whether the post is there."
+    : 'Builtiz is checking whether this post went out. Nothing was changed.';
+}
+
+export const MOVE_TO_DRAFTS_UNCERTAIN = `This post may still appear. Nothing was changed. Check your social account again in ${LATE_SUCCESS_MINUTES} minutes.`;
+
 /** Read again only for a post that went with images (X). */
 const READ_AGAIN_WITH_IMAGES = SOCIAL_NETWORKS.filter((network) => RULES[network].readAgainBeforeNewPost === 'with_images');
 const readOrNotNeeded = (readAbsent: readonly string[] = []): SQL => {

@@ -73,11 +73,17 @@ export interface ActionDeps {
   scheduleRefused?(): void;
 }
 
-export type Result<T> = { ok: true; value: T } | { ok: false; message: string };
+export type MutationFailure = { ok: false; message: string; uncertain?: true };
+export type Result<T> = { ok: true; value: T } | MutationFailure;
+
+/** No refusal sentence means the request may have taken effect. */
+export function mutationFailure(deps: Pick<ActionDeps, 'sentenceOf'>, problem: unknown, fallback: string): MutationFailure {
+  const message = deps.sentenceOf(problem, fallback);
+  return message === fallback ? { ok: false, message, uncertain: true } : { ok: false, message };
+}
 
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 const NOTHING_POSTED = 'Nothing was posted.';
-const NOTHING_CHANGED = 'Nothing was changed.';
 
 // A lost reply can follow a successful write, even for Post now.
 export const SCHEDULE_UNCONFIRMED = "Builtiz didn't confirm your request. Reload Calendar to check before trying again.";
@@ -156,12 +162,15 @@ export function pressesMainButton(key: { key: string; metaKey: boolean; ctrlKey:
   return key.key === 'Enter' && (key.metaKey || key.ctrlKey) && !key.altKey && !key.shiftKey;
 }
 
+export const UNCONFIRMED_MOVE_TO_DRAFTS = "Builtiz couldn't confirm the move to drafts. Open the post to check its status.";
+export const UNCONFIRMED_UNDO_MOVE = "Builtiz couldn't confirm the undo. Open the post to check its status.";
+
 /** Move to drafts, also the Undo of Schedule. */
 export async function moveToDrafts(deps: ActionDeps, postId: string): Promise<Result<{ draftId: string }>> {
   try {
     return { ok: true, value: await deps.api.cancel(postId) };
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
+    return mutationFailure(deps, problem, UNCONFIRMED_MOVE_TO_DRAFTS);
   }
 }
 
@@ -170,7 +179,7 @@ export async function undoMoveToDrafts(deps: ActionDeps, postId: string): Promis
   try {
     return { ok: true, value: await deps.api.restore(postId) };
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, "Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.") };
+    return mutationFailure(deps, problem, UNCONFIRMED_UNDO_MOVE);
   }
 }
 

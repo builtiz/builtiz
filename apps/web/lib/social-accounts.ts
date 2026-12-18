@@ -10,7 +10,7 @@ import { countText, overLimit, RULES, type CountFunction, type PostNetwork } fro
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
-import { rowWords as timeRowWords, timeWords } from './schedule-times';
+import { rowWords as timeRowWords } from './schedule-times';
 import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
@@ -518,9 +518,6 @@ export function planEnd(post: Pick<LinePost, 'planUntil'>, when: { zone: string;
   return when && Number.isFinite(at) ? timeRowWords(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
 }
 
-/** How long after a send its result may still arrive at the network (the API's own wait, `LATE_SUCCESS_MINUTES`). */
-const LATE_MS = 15 * 60_000;
-
 /**
  * True for a post on hold whose social account is connected again: its time passed while it waited, and it is
  * scheduled again like a failed one (Try again, and "Give them new times"). Never a post held for a plan: a new time
@@ -662,11 +659,10 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'duplicate') return { ...none, words: `${name} refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
-    if (post.problem === 'not_on_network') {
-      // LinkedIn may still show a post late, so it can be posted again only 15 minutes after it was sent.
-      const from = post.publishAt ? Date.parse(post.publishAt) + LATE_MS : 0;
-      const wait = when && when.now < from ? ` You can schedule it again from ${timeWords(from, when.zone)}.` : ' Pick a time and schedule it again.';
-      return { ...none, words: `You said this post isn't on ${name}. Nothing was posted.${wait}` };
+    if (post.problem === 'not_on_network' || post.problem === 'not_found_after_check') {
+      // The scheduled time is not the time the network received this attempt.
+      const checked = post.problem === 'not_on_network' ? `You said this post isn't on ${name}.` : `Builtiz couldn't find this post on ${name}.`;
+      return { ...none, words: `${checked} It may still appear. Check ${name} before trying again.` };
     }
     if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
     if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
@@ -678,7 +674,6 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     }
     if (post.problem === 'video_refused') return { ...none, words: `${name} couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again.` };
     if (post.problem === 'fetch_failed') return { ...none, words: `${name} couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again.` };
-    if (post.problem === 'not_found_after_check') return { ...none, words: `Builtiz checked, and ${name} does not have this post. Nothing was posted. Pick a time and schedule it again.` };
     return { ...none, words: FAILED_LINE };
   }
   if (post.state === 'scheduled') {

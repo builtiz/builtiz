@@ -7,7 +7,7 @@
 import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
-import { addToPostWhen, reviewTime, tryAgainLabel, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
+import { addToPostWhen, mutationFailure, reviewTime, tryAgainLabel, UNCONFIRMED_MOVE_TO_DRAFTS, UNCONFIRMED_UNDO_MOVE, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
 import { canChangeTime, CHOOSE_TIME, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
@@ -116,11 +116,11 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
  * The line for the whole post: "Partly posted", with the outcome sentence, when some accounts posted and some did
  * not. Nothing of its own otherwise: the rows say it.
  */
-export function wholeLine(posts: readonly Pick<Post, 'state' | 'network' | 'socialAccount'>[]): { badge: 'Partly posted' | null; words: string | null } {
+export function wholeLine(posts: readonly Pick<Post, 'state' | 'network' | 'socialAccount'>[], all: readonly Named[] = posts): { badge: 'Partly posted' | null; words: string | null } {
   const posted = posts.filter((post) => post.state === 'posted');
   const missed = posts.filter(notPosted);
   if (posted.length === 0 || missed.length === 0) return { badge: null, words: null };
-  return { badge: 'Partly posted', words: `Posted on ${accountNames(posted, posts)}. Not posted on ${accountNames(missed, posts)}.` };
+  return { badge: 'Partly posted', words: `Posted on ${accountNames(posted, all)}. Not posted on ${accountNames(missed, all)}.` };
 }
 
 /**
@@ -153,11 +153,23 @@ export async function moveWholeToDrafts(deps: WholePostDeps, draftId: string): P
   try {
     return { ok: true, value: await deps.api.cancelDraft(draftId) };
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) };
+    return mutationFailure(deps, problem, UNCONFIRMED_MOVE_TO_DRAFTS);
   }
 }
 
-type Stayed = Pick<Post, 'network' | 'socialAccount' | 'state'>;
+type Stayed = Pick<Post, 'network' | 'socialAccount' | 'state'> & Partial<Pick<Post, 'problem'>>;
+
+/** A previous attempt may still appear, even if the move itself was confirmed. */
+export const couldStillAppear = (post: Pick<Stayed, 'state' | 'problem'>) =>
+  post.state === 'failed' && (post.problem === 'not_on_network' || post.problem === 'not_found_after_check');
+
+const deliveryNeedsCheck = (post: Stayed) => unclear(post) || couldStillAppear(post) ||
+  (post.state === 'on_hold' && post.problem === 'posting_paused');
+
+/** Write has the full network replies. Leave uncertain accounts to their own instructions below. */
+export function writeSummary(posts: readonly Post[]) {
+  return wholeLine(posts.filter((post) => !deliveryNeedsCheck(post)), posts);
+}
 
 /** What became of the posts that stayed, by why they stayed: one phrase for one post and one for more. */
 type StayedTail = (why: 'posting' | 'posted' | 'failed' | 'other') => [one: string, many: string];
@@ -168,11 +180,13 @@ type StayedTail = (why: 'posting' | 'posted' | 'failed' | 'other') => [one: stri
  * accounts on one network are told apart.
  */
 function stayedWords(stayed: readonly Stayed[], all: readonly Named[], tail: StayedTail): string | null {
+  const uncertain = stayed.filter(deliveryNeedsCheck);
+  const known = stayed.filter((post) => !deliveryNeedsCheck(post));
   const groups = [
-    { why: 'posting' as const, posts: stayed.filter((post) => post.state === 'posting' || post.state === 'checking'), lead: (names: string, one: boolean) => `${names} ${one ? 'was' : 'were'} already posting, so` },
-    { why: 'posted' as const, posts: stayed.filter((post) => post.state === 'posted'), lead: (names: string) => `${names} already posted it, so` },
-    { why: 'failed' as const, posts: stayed.filter((post) => post.state === 'failed'), lead: (names: string) => `${names} did not post, so` },
-    { why: 'other' as const, posts: stayed.filter((post) => post.state === 'scheduled' || post.state === 'on_hold'), lead: (names: string, one: boolean) => `The ${one ? 'post' : 'posts'} on ${names}` },
+    { why: 'posting' as const, posts: known.filter((post) => post.state === 'posting' || post.state === 'checking'), lead: (names: string, one: boolean) => `${names} ${one ? 'was' : 'were'} already posting, so` },
+    { why: 'posted' as const, posts: known.filter((post) => post.state === 'posted'), lead: (names: string) => `${names} already posted it, so` },
+    { why: 'failed' as const, posts: known.filter((post) => post.state === 'failed'), lead: (names: string) => `${names} did not post, so` },
+    { why: 'other' as const, posts: known.filter((post) => post.state === 'scheduled' || post.state === 'on_hold'), lead: (names: string, one: boolean) => `The ${one ? 'post' : 'posts'} on ${names}` },
   ];
   const sentences = groups.flatMap(({ why, posts, lead }) => {
     if (posts.length === 0) return [];
@@ -181,6 +195,7 @@ function stayedWords(stayed: readonly Stayed[], all: readonly Named[], tail: Sta
     const names = accountNames(posts, [...all, ...stayed]);
     return why === 'other' ? [`${lead(names, one)} ${one ? single : more}.`] : [`${lead(names, one)} ${one ? `its post ${single}` : `their posts ${more}`}.`];
   });
+  if (uncertain.length > 0) sentences.push(`Check ${accountNames(uncertain, [...all, ...stayed])} again.`);
   return sentences.length === 0 ? null : sentences.join(' ');
 }
 
@@ -197,17 +212,24 @@ export function movedWholeWords(moved: MovedToDrafts, all: readonly Named[] = mo
 
 /** The message after "Unschedule" in the open post's bar (the same action as Move to drafts), with Undo. */
 export function unscheduledWholeWords(moved: MovedToDrafts, all: readonly Named[] = moved.kept): string {
-  return movedWholeWords(moved, all, 'Unscheduled. Nothing was posted.');
+  return movedWholeWords(moved, all, 'Unscheduled.');
 }
 
 /** Said when an Undo could put back only some of the accounts. */
-export const UNDO_NOT_EVERY_ACCOUNT = "Builtiz couldn't undo this for every account. Open the post to schedule the ones that are missing.";
+export const UNDO_NOT_EVERY_ACCOUNT = "Builtiz couldn't undo this for every account. Open the post to check each account.";
+const UNCONFIRMED_WHOLE_UNDO = "Builtiz couldn't confirm the undo for every account. Open the post to check each account.";
 
-/** Undo of Move to drafts for the whole post: each post that moved comes back. */
+/** Undo of Move to drafts for the whole post: return confirmed posts and identify uncertain replies for a reread. */
 export async function undoWholeMove(deps: WholePostDeps, canceled: readonly string[]): Promise<{ restored: Post[]; problem: string | null }> {
   const answers = await Promise.allSettled(canceled.map((id) => deps.api.restore(id)));
-  const restored = answers.flatMap((answer) => (answer.status === 'fulfilled' ? [answer.value] : []));
-  return { restored, problem: restored.length === canceled.length ? null : UNDO_NOT_EVERY_ACCOUNT };
+  const restored: Post[] = [];
+  let uncertain = false;
+  for (const answer of answers) {
+    if (answer.status === 'fulfilled') restored.push(answer.value);
+    else if (mutationFailure(deps, answer.reason, UNCONFIRMED_UNDO_MOVE).uncertain) uncertain = true;
+  }
+  const problem = uncertain ? UNCONFIRMED_WHOLE_UNDO : restored.length < canceled.length ? UNDO_NOT_EVERY_ACCOUNT : null;
+  return { restored, problem };
 }
 
 /** The scheduled copies on screen. Saving can re-read the draft and replace its posts, even after a lost answer. */

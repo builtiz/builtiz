@@ -9,7 +9,7 @@ import { openConnectForm } from '../lib/connect-form';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { postAsPlannedShown, settleShown } from '../lib/post-actions';
-import { addRow, allAlike, postRows, wholeLine, type AccountRow } from '../lib/post-rows';
+import { addRow, allAlike, postRows, writeSummary, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
 import { needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
@@ -21,7 +21,7 @@ import { scheduledByAlike, scheduledByLine } from '@/lib/assistants';
  * The post pane: one row per account (its network's mark, the account's name, its state in words, the reason in the
  * row, the link once posted, and the next step), the line for the whole post when it is partly posted, and "Post now
  * on …" or "Schedule on …" for a chosen account that has no post yet. What each row says and offers is plain code
- * (lib/post-rows.ts `postRows`, `wholeLine`, `addRow`); this only shows it. A waiting row with edits says so; the
+ * (lib/post-rows.ts `postRows`, `writeSummary`, `addRow`); this only shows it. A waiting row with edits says so; the
  * composer's one Update post acts for every account.
  */
 export function PostRowsPane({
@@ -50,7 +50,7 @@ export function PostRowsPane({
 }) {
   const now = Date.now();
   const rows = postRows(posts, { zone, now });
-  const whole = wholeLine(posts);
+  const whole = writeSummary(posts);
   const sectionRef = useRef<HTMLElement>(null);
   // After a press on an account's row ("Post now on …", "Schedule on …", "Try again") the row is replaced by the
   // account's new post: the keyboard goes to that row, unless the person has gone elsewhere meanwhile.

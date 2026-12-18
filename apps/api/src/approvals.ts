@@ -8,7 +8,7 @@ import { withSmall } from './media/draft-media.js';
 import { fileUrl } from './media/media.js';
 import type { CheckPlace } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
-import { cancel, schedule, scheduleRefusal } from './posts.js';
+import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, checkingPostRefusal, schedule, scheduleRefusal } from './posts.js';
 
 /**
  * Approvals: the drafts AI assistants wrote, approved by the person on one screen, often a phone
@@ -196,12 +196,16 @@ export async function cancelMany(db: Database, accountId: string, ids: string[])
       continue;
     }
     if (result.kind === 'not_yet') {
-      answer.kept.push({ id, reason: 'Builtiz is still making sure this post was not posted. Nothing was changed. Try again in 15 minutes.' });
+      answer.kept.push({ id, reason: MOVE_TO_DRAFTS_UNCERTAIN });
       continue;
     }
     // This Undo does not read the network; Move to drafts on the post does (read-before-new-post.ts).
     if (result.kind === 'needs_read') {
       answer.kept.push({ id, reason: `Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was changed. Open Failed and press "Move to drafts" on the post.` });
+      continue;
+    }
+    if (result.post.state === 'checking') {
+      answer.kept.push({ id, reason: checkingPostRefusal(result.post.problem) });
       continue;
     }
     answer.kept.push({ id, reason: result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.' });

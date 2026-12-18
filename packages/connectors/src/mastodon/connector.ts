@@ -471,6 +471,17 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         return { kind: 'unknown', detail: failure(error) };
       }
       const outcome = mastodonOutcome(answer, ctx.now(), ownHosts(hostOf(ctx.account.serverUrl), ctx.account.handle));
+      if (outcome.kind === 'posted') {
+        // A different post can have the same words and the same number of images. A text search cannot settle this.
+        const status = body(answer);
+        const author = (status.account as { id?: unknown } | null)?.id;
+        const expected = Array.isArray(prepared.mediaIds) ? prepared.mediaIds : [];
+        const files = status.media_attachments;
+        if (author !== localId(ctx.account.networkAccountId) || !Array.isArray(files) || files.length !== expected.length ||
+          !files.every((file, index) => file?.id === expected[index])) {
+          return { kind: 'unknown', detail: 'unverified status author or attachments', needsConfirmation: true };
+        }
+      }
       // "Not found or already attached" (4.3 and later) for an upload saved by an earlier try: Builtiz reuses one for
       // 50 minutes, inside the key's hour, so this comes only when the server lost the key (a restart), and an earlier
       // create of ours likely holds the upload. That create may be up (the words read before this try can miss a post
@@ -642,9 +653,8 @@ export function classifyMastodonUpload(answer: HttpAnswer, now: Date, position: 
 export function mastodonOutcome(answer: HttpAnswer, now: Date, own: OwnHosts): Outcome {
   const detail = said(answer);
   const values = body(answer);
-  if (answer.status === 200 && typeof values.id === 'string') {
-    // An id Mastodon never makes: the server answered, but not as Mastodon does.
-    if (!ID.test(values.id)) return { kind: 'rejected', problem: 'refused', detail: 'the server answered with an id Mastodon never makes' };
+  if (answer.status === 200) {
+    if (typeof values.id !== 'string' || !ID.test(values.id)) return { kind: 'unknown', detail: 'unverified status id', needsConfirmation: true };
     const url = safeLink(values.url, own) || safeLink(values.uri, own);
     return { kind: 'posted', externalId: values.id, url };
   }
@@ -672,7 +682,7 @@ export function mastodonOutcome(answer: HttpAnswer, now: Date, own: OwnHosts): O
   }
   // Not Mastodon's statuses at this address, or a request it will never take: sending it again changes nothing.
   if (answer.status === 400 || answer.status === 404 || answer.status === 410) return { kind: 'rejected', problem: 'refused', detail };
-  // A server error, a busy server or a 200 that is not a post: it may have been stored. The check reads it back, and a
+  // A server error or a busy server: it may have been stored. The check reads it back, and a
   // second send inside the hour carries the same key.
   return { kind: 'unknown', detail };
 }

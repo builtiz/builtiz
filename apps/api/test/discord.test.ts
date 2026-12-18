@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { randomUUID } from 'node:crypto';
 import { connectors as realConnectors, type Connector, type Content, type ContentMedia, type Outcome } from '@builtiz/connectors';
 import { startDiscordStandIn, type DiscordChannel, type DiscordStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, media, postMedia, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startStorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage } from '../src/media/storage.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -19,7 +21,7 @@ import { deleteAccount } from '../src/delete-account.js';
 import { EDGE_TRIES } from '../src/networks/network-router.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * Discord, against a stand-in Discord (`packages/connectors/src/testing/discord-stand-in.ts`): the shared suite, then
@@ -432,6 +434,51 @@ describe('Discord, the cases the review asked for', () => {
     expect(post!.url).toContain(general.channelId);
     expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ id, state: 'needs_reconnecting' });
     expect(stand.sends).toBe(1);
+  });
+
+  it('a moved Discord webhook with an incomplete image receipt asks for a manual check and a reconnect', async () => {
+    const person = await api.person();
+    const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
+    const words = 'Picture sent after the webhook moved';
+    const postId = await scheduledPost(person, id, words);
+    const files = await startStorageStandIn();
+    try {
+      const storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+      const picture = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#883366' } }).jpeg().toBuffer();
+      const storageKey = `media/${person.accountId}/${randomUUID()}`;
+      const etag = await storage.put(storageKey, picture, 'image/jpeg');
+      const [file] = await handle.db.insert(media).values({
+        accountId: person.accountId, kind: 'image', contentType: 'image/jpeg', bytes: picture.length, width: 64, height: 48,
+        etag, storageKey, uploadedAt: new Date(),
+      }).returning();
+      await handle.db.insert(postMedia).values({ postId, mediaId: file!.id, position: 0 });
+
+      const http = guardedHttp({ allowLocal: true });
+      const routed = networkRouter(handle.db, { ...networks, storage, base: { ...networks.base, http: {
+        async request(request) {
+          const answer = await http.request(request);
+          if (request.method !== 'POST' || new URL(request.url).searchParams.get('wait') !== 'true' || answer.status !== 200) return answer;
+          const receipt = JSON.parse(answer.body.toString('utf8'));
+          return { ...answer, body: Buffer.from(JSON.stringify({ ...receipt, attachments: [] })) };
+        },
+      } } }, new FakeNetwork());
+      const publisher = { ...deps, network: routed };
+
+      stand.moveWebhooks(general.channelId);
+      expect(await publishPost(publisher, postId)).toBe('unconfirmed');
+      const [post] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+      expect(post).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+      const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(account).toMatchObject({ status: 'needs_reconnecting', problem: 'place_moved' });
+      expect(await queuedJobs(handle, 'check-post', postId)).toEqual([]);
+      expect(await checkPost(publisher, postId)).toBe('skipped');
+      expect(await publishPost(publisher, postId)).toBe('skipped');
+      expect(stand.sends).toBe(1);
+      expect(stand.messagesIn(general.channelId, words)).toBe(1);
+      expect(stand.messages[0]!.files).toHaveLength(1);
+    } finally {
+      await files.stop();
+    }
   });
 
   it('a reconnect that replaces the webhook while a post is sending: the post goes once, with one webhook left', async () => {

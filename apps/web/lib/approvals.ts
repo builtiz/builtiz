@@ -4,7 +4,7 @@
  */
 
 import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
-import { send } from './assistants';
+import { send, type Answer } from './assistants';
 import { formattedOf } from './draft-saver';
 import { whatFits, WRITE_FIRST } from './schedule-actions';
 import { EARLIEST_AHEAD_MS, refuseTime, TIME_PASSED, TIME_TOO_SOON, TOO_FAR, whenWords } from './schedule-times';
@@ -397,46 +397,64 @@ export interface MadePost {
 }
 
 /**
- * What the Undo did, counted as a person counts posts: one draft on two social accounts is one post. A post is back
- * when every one of its accounts' posts moved back; one that had started on any account stays (`kept`). A post moved
- * back whose draft still has posts this press did not make (an assistant's, another tab's) stays in Scheduled on
- * those (`stillScheduled`), so it does not wait here again.
+ * Count the Undo by draft. Every requested copy needs a confirmed cancellation before the draft can be counted
+ * as moved back. A missing or conflicting entry leaves the draft unconfirmed.
  */
-export function postsBack(made: readonly MadePost[], answer: CanceledMany): { canceled: number; kept: number; stillScheduled: number } {
+export function postsBack(made: readonly MadePost[], answer: CanceledMany): { canceled: number; kept: number; stillScheduled: number; unconfirmed: number } {
+  const canceled = new Set(answer.canceled);
   const kept = new Set(answer.kept.map((one) => one.id));
-  const drafts = new Map<string, { back: boolean; keepsOthers: boolean }>();
+  const drafts = new Map<string, { back: boolean; unconfirmed: boolean; keepsOthers: boolean }>();
   for (const post of made) {
-    const before = drafts.get(post.draftId) ?? { back: true, keepsOthers: false };
-    drafts.set(post.draftId, { back: before.back && !kept.has(post.id), keepsOthers: before.keepsOthers || post.keepsOthers });
+    const before = drafts.get(post.draftId) ?? { back: true, unconfirmed: false, keepsOthers: false };
+    const moved = canceled.has(post.id);
+    const stayed = kept.has(post.id);
+    drafts.set(post.draftId, {
+      back: before.back && moved && !stayed,
+      unconfirmed: before.unconfirmed || moved === stayed,
+      keepsOthers: before.keepsOthers || post.keepsOthers,
+    });
   }
   const all = [...drafts.values()];
   return {
     canceled: all.filter((one) => one.back && !one.keepsOthers).length,
-    kept: all.filter((one) => !one.back).length,
+    kept: all.filter((one) => !one.back && !one.unconfirmed).length,
     stillScheduled: all.filter((one) => one.back && one.keepsOthers).length,
+    unconfirmed: all.filter((one) => one.unconfirmed).length,
   };
 }
 
 /** The message after Undo. */
-export function undoneWords(canceled: number, kept: number, stillScheduled = 0): string {
+export function undoneWords(canceled: number, kept: number, stillScheduled = 0, unconfirmed = 0): string {
   const parts: string[] = [];
   if (canceled > 0) {
-    // With posts that were not moved, "back" says enough; alone, the person is told where to find them.
-    if (kept > 0) parts.push(`Moved ${posts(canceled)} back.`);
+    if (kept > 0 || unconfirmed > 0) parts.push(`Moved ${posts(canceled)} back.`);
     else parts.push(canceled === 1 ? 'Moved 1 post back. It waits here again.' : `Moved ${canceled} posts back. They wait here again.`);
   }
   if (stillScheduled > 0) {
     parts.push(
       stillScheduled === 1
-        ? 'Moved 1 post back from the social accounts you approved. It stays in Scheduled on the ones it had before.'
-        : `Moved ${stillScheduled} posts back from the social accounts you approved. They stay in Scheduled on the ones they had before.`,
+        ? 'Moved 1 post back from the social accounts you approved. Check its other accounts separately.'
+        : `Moved ${stillScheduled} posts back from the social accounts you approved. Check their other accounts separately.`,
     );
   }
+  // Kept copies may be posting, awaiting a network check, or missing. Their reasons don't share one status.
   if (kept > 0) {
-    if (parts.length === 0) parts.push('Nothing was moved back.');
-    parts.push(kept === 1 ? '1 post was already posting or posted, so it was not moved.' : `${kept} posts were already posting or posted, so they were not moved.`);
+    parts.push(kept === 1 ? '1 post was not fully moved back. Check its status before trying again.' : `${kept} posts were not fully moved back. Check their status before trying again.`);
   }
+  if (unconfirmed > 0) parts.push(`Builtiz couldn't confirm the undo for ${posts(unconfirmed)}. Check Scheduled before trying again.`);
   return parts.join(' ');
+}
+
+/** The notice after Undo. Any reply that can still be shown is followed by a fresh read of the lists. */
+export function approvalUndoNotice(made: readonly MadePost[], answer: Answer<CanceledMany>): { message: string; tone: 'worked' | 'failed' } | null {
+  if (answer.kind === 'signed_out') return null;
+  if (answer.kind === 'refused') return { message: answer.message, tone: 'failed' };
+  if (answer.kind === 'unreachable') return { message: "Builtiz couldn't confirm the undo. Check Scheduled before trying again.", tone: 'failed' };
+  const { canceled, kept, stillScheduled, unconfirmed } = postsBack(made, answer.value);
+  return {
+    message: undoneWords(canceled, kept, stillScheduled, unconfirmed),
+    tone: kept > 0 || unconfirmed > 0 ? 'failed' : 'worked',
+  };
 }
 
 /** Waiting rows past the ones shown. */

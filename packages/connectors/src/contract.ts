@@ -221,6 +221,10 @@ export type Outcome =
   | {
       kind: 'unknown';
       detail: string;
+      /** The receipt conflicts with the request. Looking for the same words cannot settle it. */
+      needsConfirmation?: boolean;
+      /** A moved Discord webhook must stop receiving posts even if its receipt was incomplete. */
+      thenReconnect?: boolean;
       /**
        * The network says these words are already on the account (X's duplicate refusal): maybe an earlier try of ours.
        * The engine looks back this far at once, and settles the post by what it finds.
