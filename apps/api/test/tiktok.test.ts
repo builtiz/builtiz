@@ -1,4 +1,5 @@
 import { startTikTokStandIn, type TikTokStandIn } from '@builtiz/connectors/testing';
+import * as dbModule from '@builtiz/db';
 import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
@@ -169,8 +170,7 @@ describe('keeping a TikTok sign-in alive', () => {
     const person = await api.person();
     const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
     const old = await storedSecrets(id);
-    // As if the account was last used 31 days ago.
-    await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, id));
     const [one, two] = await Promise.all([renewQuietSignIns(handle.db, networks), renewQuietSignIns(handle.db, networks)]);
     expect(one.renewed + two.renewed).toBe(1);
     expect(one.ended + two.ended).toBe(0);
@@ -180,10 +180,40 @@ describe('keeping a TikTok sign-in alive', () => {
     expect(stand.liveRefreshTokens.has(fresh.refreshToken!)).toBe(true);
 
     // The saved one renews again.
-    await handle.db.update(socialAccountSecrets).set({ renewedAt: new Date(Date.now() - 31 * DAY) }).where(eq(socialAccountSecrets.socialAccountId, id));
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, id));
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('connected');
+  });
+
+  it('skips a selected sign-in when another sweep renews it before the lock', async () => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, id));
+    const before = stand.refreshes;
+    let signalSelected!: () => void;
+    let resume!: () => void;
+    const selected = new Promise<void>((resolve) => { signalSelected = resolve; });
+    const paused = new Promise<void>((resolve) => { resume = resolve; });
+    const inTransaction = dbModule.inTransaction;
+    // Both sweeps select the due sign-in. Delay one after selection until the other has committed its renewal.
+    const transaction = vi.spyOn(dbModule, 'inTransaction').mockImplementationOnce(async (db, run) => {
+      signalSelected();
+      await paused;
+      return inTransaction(db, run);
+    });
+    const stale = renewQuietSignIns(handle.db, networks);
+    try {
+      await Promise.race([selected, stale]);
+      expect(transaction).toHaveBeenCalledOnce();
+      expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
+    } finally {
+      resume();
+      transaction.mockRestore();
+      await stale;
+    }
+    expect(await stale).toEqual({ renewed: 0, ended: 0, unread: 0 });
+    expect(stand.refreshes).toBe(before + 1);
   });
 
   it('a refresh token TikTok no longer takes needs reconnecting', async () => {
@@ -194,6 +224,47 @@ describe('keeping a TikTok sign-in alive', () => {
     expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1, unread: 0 });
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('needs_reconnecting');
+  });
+
+  it.each(['refused', 'temporarily failed'] as const)('leaves a reconnect alone after a %s renewal', async (failure) => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const post = await seedPost(handle, {
+      accountId: person.accountId, socialAccountId: id, network: 'tiktok', text: 'One photo',
+      publishAt: new Date(Date.now() + DAY), status: 'scheduled',
+    });
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, id));
+    const refresh = failure === 'refused'
+      ? undefined
+      : vi.spyOn(networks.connectors.tiktok, 'refresh').mockRejectedValueOnce(new Error('temporary TikTok failure'));
+    if (failure === 'refused') stand.liveRefreshTokens.clear();
+    const readSignIn = () => handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
+    const inTransaction = dbModule.inTransaction;
+    let reconnected: typeof socialAccountSecrets.$inferSelect | undefined;
+    // Let the real reconnect commit after rollback releases the locks, before the sweep handles the failure.
+    const transaction = vi.spyOn(dbModule, 'inTransaction').mockImplementationOnce(async (db, run) => {
+      try {
+        return await inTransaction(db, run);
+      } finally {
+        expect((await startAndPress(person, 'Allow', { socialAccountId: id })).landed.searchParams.get('connected')).toBe(id);
+        [reconnected] = await readSignIn();
+      }
+    });
+    try {
+      const result = await renewQuietSignIns(handle.db, networks);
+      expect(reconnected).toBeDefined();
+      const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(account!.status).toBe('connected');
+      const [stored] = await readSignIn();
+      expect(stored?.renewedAt).toEqual(reconnected?.renewedAt);
+      expect(stored?.secrets === reconnected?.secrets).toBe(true);
+      const [scheduled] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
+      expect(scheduled!.status).toBe('scheduled');
+      expect(result).toEqual({ renewed: 0, ended: 0, unread: 0 });
+    } finally {
+      transaction.mockRestore();
+      refresh?.mockRestore();
+    }
   });
 });
 

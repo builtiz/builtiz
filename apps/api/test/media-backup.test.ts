@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { accounts, jobRuns, media, storageDeletions, type DbHandle } from '@builtiz/db';
+import { accounts, createDb, jobRuns, media, storageDeletions, type DbHandle } from '@builtiz/db';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -7,7 +7,7 @@ import { BACKUP_JOB, BACKUP_KEPT_DAYS, backUpFiles, removeOldBackups } from '../
 import { checkUpload, removeDeletedFiles, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
-import { freshDb } from './helpers.js';
+import { freshDb, testDatabaseUrl } from './helpers.js';
 
 let handle: DbHandle;
 let stand: StorageStandIn;
@@ -151,7 +151,7 @@ describe('the nightly second copy of stored files', () => {
 
 describe('the copy of a deleted file', () => {
   const REMOVED = new Date('2026-03-01T22:30:00.000Z');
-  const days = BACKUP_KEPT_DAYS * 24 * 3_600_000;
+  const retentionMs = BACKUP_KEPT_DAYS * 24 * 3_600_000;
 
   async function deletedWithCopy(): Promise<string> {
     const file = await kept(1);
@@ -162,7 +162,7 @@ describe('the copy of a deleted file', () => {
     return file.key;
   }
 
-  it('stays 7 days after the file was removed, then goes: kept a millisecond before, removed on the dot', async () => {
+  it('keeps the copy and records when the file left the main bucket', async () => {
     const key = await deletedWithCopy();
     expect(files().has(key)).toBe(false);
     expect(copies().has(key)).toBe(true);
@@ -172,20 +172,38 @@ describe('the copy of a deleted file', () => {
     stand.calls.length = 0;
     expect(await removeDeletedFiles(deps(), 0)).toBe(0);
     expect(stand.calls).toEqual([]);
+  });
 
-    await handle.db.update(storageDeletions).set({ removedAt: REMOVED });
-    expect(await removeOldBackups(deps(), new Date(REMOVED.getTime() + days - 1))).toBe(0);
-    expect(copies().has(key)).toBe(true);
-    expect(await removeOldBackups(deps(), new Date(REMOVED.getTime() + days))).toBe(1);
-    expect(copies().has(key)).toBe(false);
-    expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
+  it.each([
+    ['spring forward', '2026-03-01T22:30:00.000Z'],
+    ['fall back', '2026-10-25T22:30:00.000Z'],
+  ])('stays for seven full days across %s', async (_transition, removedAt) => {
+    const key = await deletedWithCopy();
+    const removed = new Date(removedAt);
+    await handle.db.update(storageDeletions).set({ removedAt: removed });
+    const url = new URL(testDatabaseUrl());
+    const options = url.searchParams.get('options') ?? '';
+    url.searchParams.set('options', `${options} -c TimeZone=America/Los_Angeles`.trim());
+    const { db, pool } = createDb(url.toString(), 1);
+    try {
+      const { rows } = await db.execute(sql`select current_setting('TimeZone') as timezone`);
+      expect(rows[0]?.timezone).toBe('America/Los_Angeles');
+      const expiresAt = removed.getTime() + retentionMs;
+      expect(await removeOldBackups({ db, storage }, new Date(expiresAt - 1))).toBe(0);
+      expect(copies().has(key)).toBe(true);
+      expect(await removeOldBackups({ db, storage }, new Date(expiresAt))).toBe(1);
+      expect(copies().has(key)).toBe(false);
+      expect(await db.select().from(storageDeletions)).toHaveLength(0);
+    } finally {
+      await pool.end();
+    }
   });
 
   it('by the database clock when no time is given: a copy removed today stays', async () => {
     const key = await deletedWithCopy();
     expect(await removeOldBackups(deps())).toBe(0);
     expect(copies().has(key)).toBe(true);
-    await handle.db.update(storageDeletions).set({ removedAt: sql`${dueNow} - make_interval(days => ${BACKUP_KEPT_DAYS})` });
+    await handle.db.update(storageDeletions).set({ removedAt: sql`${dueNow} - make_interval(secs => ${retentionMs / 1_000})` });
     expect(await removeOldBackups(deps())).toBe(1);
     expect(copies().has(key)).toBe(false);
   });
@@ -193,7 +211,7 @@ describe('the copy of a deleted file', () => {
   it('stays written down when storage fails, and goes at the next sweep', async () => {
     const key = await deletedWithCopy();
     await handle.db.update(storageDeletions).set({ removedAt: REMOVED });
-    const due = new Date(REMOVED.getTime() + days);
+    const due = new Date(REMOVED.getTime() + retentionMs);
     stand.failNext(/^DELETE \/files-backup\//, 500, 3);
     expect(await removeOldBackups(deps(), due)).toBe(0);
     expect(await handle.db.select().from(storageDeletions)).toHaveLength(1);

@@ -107,10 +107,11 @@ export async function backUpFiles({ db, storage }: MediaDeps, options: BackupOpt
 export async function removeOldBackups({ db, storage }: MediaDeps, now?: Date): Promise<number> {
   const backupBucket = storage.config.backupBucket;
   if (!backupBucket) return 0;
+  // Hours keep the retention period fixed when the database timezone changes its UTC offset.
   const due = await db
     .select({ id: storageDeletions.id, storageKey: storageDeletions.storageKey })
     .from(storageDeletions)
-    .where(and(isNotNull(storageDeletions.removedAt), sql`${storageDeletions.removedAt} <= ${at(now)} - make_interval(days => ${BACKUP_KEPT_DAYS})`))
+    .where(and(isNotNull(storageDeletions.removedAt), sql`${storageDeletions.removedAt} <= ${at(now)} - make_interval(hours => ${BACKUP_KEPT_DAYS * 24})`))
     .orderBy(asc(storageDeletions.removedAt))
     .limit(REMOVE_BATCH);
   let removed = 0;
