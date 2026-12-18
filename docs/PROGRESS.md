@@ -41,7 +41,7 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Missed posts.** Giving posts new times checks that each is still waiting for the same connection. If a post changed, the batch stops for review. Posts already confirmed keep their new times.
 
-- **Free Profile Kit.** Write and edit profile text for ten networks, crop pictures and banners, save a local kit and download two AI writing skills. No sign-up or account access is required. Updating a public profile remains manual.
+- **Free Profile Kit.** Write and edit profile and channel text for ten networks, check the selected field's length and preview the bio with a round picture crop. Download square pictures and banners separately from the saved kit. The free kit works in the browser without sign-up. Use the optional prompt or writing skills with your own assistant and apply changes on the network.
 
 - **Public guides and pricing.** Browse network and assistant guides separately. Compare two versions of one update, choose how your assistant can help and see the allowance for X on each plan. Networks in preview stay separate.
 

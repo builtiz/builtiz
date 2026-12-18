@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
@@ -58,9 +59,105 @@ test('a phone visitor can reach a bio, choose another network and reopen an edit
   await editor.getByRole('button', { name: 'Clear text and choices' }).click();
   await expect(description).toHaveValue('');
   await editor.locator('input[type=file]').setInputFiles(await file.path());
+  // Wait for the file to finish parsing before checking that replacement still needs consent.
+  await expect(editor.getByRole('group', { name: 'Confirm replacement' })).toContainText('Open this kit?');
   await expect(description).toHaveValue('');
   await editor.getByRole('button', { name: 'Replace' }).click();
   await expect(bio).toHaveValue('Alder book club meets on Fridays.');
   await expect(editor.getByRole('group', { name: 'Choose a version to edit' }).getByRole('button', { name: 'Mastodon' })).toBeVisible();
   expect(traffic.sent.some(request => /Alder/.test(request.url + request.body))).toBe(false);
+});
+
+test('a profile previews the selected edit and crop, then releases the picture on import or reset', async ({ page, traffic }) => {
+  const errors = watchErrors(page);
+  await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const preview = page.getByRole('region', { name: 'Profile preview' });
+  const avatar = preview.getByRole('img', { name: 'Round picture preview' });
+  const network = preview.getByRole('combobox', { name: 'Preview network' });
+  const bio = editor.getByRole('textbox', { name: 'Bluesky · Bio' });
+  await editor.getByRole('textbox', { name: 'Your description' }).fill('Evening walks.');
+  await bio.fill('Meet at Rowan Pier.');
+  await editor.getByRole('link', { name: 'Preview profile' }).click();
+  await expect(preview).toBeInViewport();
+  await expect(preview).toContainText('Meet at Rowan Pier.');
+  await preview.getByRole('button', { name: 'Add your name' }).click();
+  const name = editor.getByRole('textbox', { name: 'Name or brand' });
+  await expect(name).toBeFocused();
+  await name.fill('Rowan Walks');
+  await expect(preview.getByText('Rowan Walks', { exact: true })).toBeVisible();
+
+  // The left and right halves have different colours so a blank or stale canvas fails.
+  const png = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 100;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = 'red';
+    ctx.fillRect(0, 0, 100, 100);
+    ctx.fillStyle = 'blue';
+    ctx.fillRect(100, 0, 100, 100);
+    return canvas.toDataURL().split(',')[1]!;
+  });
+  async function addPicture() {
+    const chooser = page.waitForEvent('filechooser');
+    await preview.getByRole('button', { name: 'Add profile picture' }).click();
+    await (await chooser).setFiles({ name: 'rowan-avatar.png', mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  }
+  const thumbnail = preview.locator('canvas[aria-hidden=true]');
+  const centre = (target = avatar) => target.evaluate((canvas: HTMLCanvasElement) =>
+    Array.from(canvas.getContext('2d')!.getImageData(canvas.width / 2, canvas.height / 2, 1, 1).data));
+  await addPicture();
+  const position = preview.getByRole('slider', { name: 'Horizontal position' });
+  await position.press('Home');
+  await expect.poll(centre).toEqual([255, 0, 0, 255]);
+  await position.press('End');
+  await expect.poll(centre).toEqual([0, 0, 255, 255]);
+  const size = preview.getByRole('combobox', { name: 'Download size in pixels' });
+  await size.selectOption({ label: 'Banner · 1500 × 500' });
+  await expect(preview.getByRole('img', { name: 'Banner preview' })).toBeVisible();
+  await expect(avatar).toBeVisible();
+  await expect.poll(centre).toEqual([0, 0, 255, 255]);
+  await preview.getByRole('slider', { name: 'Zoom' }).press('End');
+  await position.press('Home');
+  // The small preview by the sliders follows the banner. The profile card keeps its blue avatar.
+  await expect.poll(() => centre(thumbnail)).toEqual([255, 0, 0, 255]);
+  await expect.poll(centre).toEqual([0, 0, 255, 255]);
+  await size.selectOption({ label: 'Square · 800 × 800' });
+  await expect(preview.getByRole('slider', { name: 'Zoom' })).toHaveValue('100');
+  await expect(position).toHaveValue('100');
+  await expect.poll(() => centre(thumbnail)).toEqual([0, 0, 255, 255]);
+  await expect.poll(centre).toEqual([0, 0, 255, 255]);
+  await network.selectOption('linkedin');
+  await preview.getByRole('link', { name: 'Back to editing' }).click();
+  await editor.getByRole('textbox', { name: 'LinkedIn · Headline' }).fill('Rowan walk organizer');
+  await expect(preview).toContainText('Rowan walk organizer');
+  await network.selectOption('bluesky');
+  await expect(preview).toContainText('Meet at Rowan Pier.');
+  await expect.poll(centre).toEqual([0, 0, 255, 255]);
+
+  const saved = page.waitForEvent('download');
+  await editor.getByRole('button', { name: 'Save kit' }).click();
+  const path = await (await saved).path();
+  expect(await readFile(path, 'utf8')).not.toMatch(/rowan-avatar|data:image|iVBORw0KGgo/);
+  await bio.fill('Unsaved edit');
+  await editor.locator('input[type=file]').setInputFiles(path);
+  await expect(editor.getByRole('group', { name: 'Confirm replacement' })).toContainText('removes your picture');
+  await expect(avatar).toBeVisible();
+  await expect(preview).toContainText('Unsaved edit');
+  await editor.getByRole('button', { name: 'Replace' }).click();
+  await expect(preview).toContainText('Meet at Rowan Pier.');
+  await expect(avatar).toHaveCount(0);
+  await addPicture();
+  await expect(avatar).toBeVisible();
+  await editor.getByRole('button', { name: 'Start over' }).click();
+  await editor.getByRole('button', { name: 'Clear kit and picture' }).click();
+  await expect(avatar).toHaveCount(0);
+  await expect(preview).not.toContainText('Rowan');
+  for (const request of traffic.sent) {
+    if (!/^https?:/.test(request.url)) continue;
+    expect(request.url + request.body).not.toMatch(/rowan|iVBORw0KGgo|PNG\r\n\x1a\n/i);
+    expect(request.headers['content-type'] ?? '').not.toMatch(/^image\//i);
+  }
+  expect(errors).toEqual([]);
 });
