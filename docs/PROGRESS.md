@@ -45,7 +45,7 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **17 Dec · Changing a scheduled time.** Changing a time or undoing a time change checks the account again. If the post moved to another account, review it before setting the new time.
 
-- **17 Dec · Scheduled edits.** Update post checks the destinations the person reviewed as well as the draft revision. When another tab moves a post, reopen it to check where the edit would go. Older clients need to reload before editing scheduled content.
+- **17 Dec · Scheduled edits.** Update post checks the destinations the person reviewed as well as the draft revision. When another tab moves a post, reopen it to check where the edit would go. Older clients need to reload before editing scheduled content. During a rollout, new pages use separate addresses for edits and time changes so an older server refuses the request before it can change a post.
 
 - **Free Profile Kit.** Write and edit profile text for ten networks, crop pictures and banners, save a local kit and download two AI writing skills. No sign-up or account access is required. Updating a public profile remains manual.
 

@@ -506,6 +506,48 @@ describe('reviewing the accounts before updating a post', () => {
   });
 });
 
+describe('reviewed routes for new pages', () => {
+  it('requires a current destination review before copying the draft’s words', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    const edited = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'New words', revision: made.revision }), 200).body;
+    const endpoint = `/api/drafts/${made.id}/update-reviewed`;
+    expectStatus(await person.agent.post(endpoint).send({ revision: edited.revision }), 409);
+    expectStatus(await person.agent.post(endpoint).send({
+      revision: edited.revision, reviewed: [{ postId: post.id, socialAccountId: linkedin }],
+    }), 409);
+    expect(await row(post.id)).toMatchObject({ text: 'Original', socialAccountId: bluesky, publishAt: new Date(post.publishAt) });
+
+    const answer = expectStatus(await person.agent.post(endpoint).send({
+      revision: edited.revision, reviewed: reviewed([post]),
+    }), 200);
+    expect(answer.body.updated).toEqual([expect.objectContaining({ id: post.id, text: 'New words', publishAt: post.publishAt })]);
+  });
+
+  it('changes only the time and checks the destination and previous time', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original');
+    const [post] = expectStatus(await schedule(person, made, [bluesky]), 201).body.posts;
+    const endpoint = `/api/posts/${post.id}/move-reviewed`;
+    const publishAt = new Date(Date.parse(post.publishAt) + 3_600_000).toISOString();
+    expectStatus(await person.agent.patch(endpoint).send({ socialAccountId: linkedin }), 400);
+    expectStatus(await person.agent.patch(endpoint).send({ socialAccountId: linkedin, publishAt, ifSocialAccountId: bluesky }), 400);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt }), 409);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: bluesky }), 409);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifPublishAt: post.publishAt }), 409);
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifPublishAt: post.publishAt, ifSocialAccountId: linkedin }), 409);
+    const staleTime = new Date(Date.parse(post.publishAt) - 60_000).toISOString();
+    expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: bluesky, ifPublishAt: staleTime }), 409);
+    expect(await row(post.id)).toMatchObject({ socialAccountId: bluesky, publishAt: new Date(post.publishAt), text: 'Original' });
+    expect(await lanes(post.id)).toEqual([bluesky]);
+
+    const answer = expectStatus(await person.agent.patch(endpoint).send({ publishAt, ifSocialAccountId: bluesky, ifPublishAt: post.publishAt }), 200);
+    expect(answer.body).toMatchObject({ id: post.id, socialAccount: { id: bluesky }, publishAt, text: 'Original' });
+    expect(await lanes(post.id)).toEqual([bluesky, bluesky]);
+  });
+});
+
 describe('updating the words and time together', () => {
   it('leaves all scheduled words, times, and jobs unchanged when one reviewed time changes under lock', async () => {
     const { person, bluesky, linkedin } = await personWithBoth();

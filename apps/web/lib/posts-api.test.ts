@@ -54,10 +54,23 @@ it('binds the saved revision to the reviewed posts and accounts, including the t
   const answer = { updated: [replacement], kept: [] };
   const request = reply(200, answer);
   await expect(updateDraftPosts('draft', 3, reviewed, 'owner')).resolves.toEqual(answer);
-  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update', {
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-reviewed', {
     method: 'POST', cache: 'no-store', body: JSON.stringify({ revision: 3, reviewed }),
     headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
   });
+});
+
+it.each([
+  { updated: [], kept: [] },
+  { updated: [replacement, replacement], kept: [] },
+  { updated: [{ ...replacement, draftId: 'other' }], kept: [] },
+  { updated: [{ ...replacement, id: 'other' }], kept: [] },
+  { updated: [{ ...replacement, socialAccount: { ...replacement.socialAccount, id: 'other' } }], kept: [] },
+  { updated: [replacement], kept: [{ ...replacement, id: 'kept', draftId: 'other' }] },
+])('refuses an unconfirmed scheduled edit receipt without resending it (case %#)', async (answer) => {
+  const request = reply(200, answer);
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'new', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status: 502 });
+  expect(request).toHaveBeenCalledOnce();
 });
 
 it('does not retry an update after the revision or destinations changed', async () => {
@@ -66,13 +79,23 @@ it('does not retry an update after the revision or destinations changed', async 
   expect(request).toHaveBeenCalledOnce();
 });
 
+it.each([404, 405])('stops at the reviewed routes when the server responds %i', async (status) => {
+  const request = reply(status, {});
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'new', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-reviewed', expect.anything());
+  request.mockClear();
+
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).rejects.toMatchObject({ status });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new/move-reviewed', expect.anything());
+});
+
 it.each(['social', null])('changes time only on the reviewed account %s at its previous time', async (ifSocialAccountId) => {
   const network = ifSocialAccountId ? 'bluesky' : 'test';
   const result = ifSocialAccountId ? replacement : { ...replacement, network, socialAccount: null };
   const request = reply(200, result);
   const ifPublishAt = '2026-12-19T10:00:00.000Z';
   await expect(changePostTime('new', input.publishAt, { network, ifPublishAt, ifSocialAccountId }, 'owner')).resolves.toEqual(result);
-  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new', {
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new/move-reviewed', {
     method: 'PATCH', cache: 'no-store', body: JSON.stringify({ publishAt: input.publishAt, ifPublishAt, ifSocialAccountId }),
     headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
   });

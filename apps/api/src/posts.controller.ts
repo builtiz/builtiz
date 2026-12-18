@@ -423,6 +423,24 @@ export class PostsController {
       throw await this.late(request, moved.post);
     }
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
+    return this.moveTime(request, id, input, nothing);
+  }
+
+  // An older API has no route here, so a new page cannot send a review that the older API would ignore.
+  @Patch('posts/:id/move-reviewed')
+  async moveReviewed(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
+    const nothing = 'Nothing was changed.';
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    if (input.socialAccountId !== undefined) {
+      throw new BadRequestException(`This request only changes the post's time. ${nothing} Send \`publishAt\`, \`ifPublishAt\` and \`ifSocialAccountId\`.`);
+    }
+    if (input.ifPublishAt === undefined) {
+      throw new ConflictException('The time was not changed. Refresh the page and check the current time before moving this post.');
+    }
+    return this.moveTime(request, id, input, nothing);
+  }
+
+  private async moveTime(request: object, id: string, input: Record<string, unknown>, nothing: string): Promise<ApiPost> {
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
     const ifSocialAccountId = readSocialAccount(input.ifSocialAccountId, nothing, 'ifSocialAccountId');
@@ -478,7 +496,8 @@ export class PostsController {
   }
 
   /** Update post for the whole post: every post still waiting takes the draft's words for its network at `revision`. */
-  @Post('drafts/:id/update')
+  // New pages use the reviewed path so an older API cannot silently discard the review.
+  @Post(['drafts/:id/update', 'drafts/:id/update-reviewed'])
   @HttpCode(200)
   async updateDraft(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<UpdatedPosts> {
     const nothing = 'The post was not changed.';

@@ -28,7 +28,7 @@ test('scheduled edits and time changes stop when another tab moves the post', as
   try {
     const update = page.getByRole('button', { name: 'Update post', exact: true });
     const submit = async (place: string, status: number) => {
-      const response = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}/update`) && r.request().method() === 'POST');
+      const response = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}/update-reviewed`) && r.request().method() === 'POST');
       await update.click();
       const answer = await response;
       expect(answer.request().postDataJSON().reviewed).toEqual([{ postId: post, socialAccountId: place }]);
@@ -43,7 +43,7 @@ test('scheduled edits and time changes stop when another tab moves the post', as
         commit;`);
     }
     // Another tab moves the same post to another account without changing the draft's words.
-    await page.route(`**/api/drafts/${draft}/update`, async route => {
+    await page.route(`**/api/drafts/${draft}/update-reviewed`, async route => {
       moveTo(second);
       await route.continue();
     }, { times: 1 });
@@ -64,7 +64,7 @@ test('scheduled edits and time changes stop when another tab moves the post', as
     await sheet.getByLabel('Date').fill(new Date(Date.now() + 3 * 86400000).toISOString().slice(0, 10));
     await sheet.getByLabel('Time').fill('10:00');
     moveTo(first);
-    const patch = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}`) && r.request().method() === 'PATCH');
+    const patch = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}/move-reviewed`) && r.request().method() === 'PATCH');
     await sheet.getByRole('button', { name: /^Change to / }).click();
     const result = await patch;
     expect(result.request().postDataJSON().ifSocialAccountId).toBe(second);
@@ -108,7 +108,7 @@ for (const deferred of [false, true]) {
         }
       };
       const submit = async () => {
-        const response = page.waitForResponse(r => r.url().includes(`/api/drafts/${draft}/update`) && r.request().method() === 'POST');
+        const response = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}/update-and-move`) && r.request().method() === 'POST');
         await update.click();
         return response;
       };
@@ -131,7 +131,7 @@ for (const deferred of [false, true]) {
       sql(`update posts set publish_at = '${original}' where id = '${post}'`);
       await prepare();
       // A second tab moves the post earlier, leaving the account and draft revision unchanged.
-      await page.route(`**/api/drafts/${draft}/update*`, async route => {
+      await page.route(`**/api/drafts/${draft}/update-and-move`, async route => {
         sql(`update posts set publish_at = '${earlier}' where id = '${post}'`);
         await route.continue();
       }, { times: 1 });
@@ -157,7 +157,7 @@ for (const deferred of [false, true]) {
       expect(new Date(at).getTime()).not.toBe(Date.parse(earlier));
       expect(sql(`select text from posts where id = '${post}' and publish_at = '${new Date(at).toISOString()}'`)).toBe('An edited release.');
       if (!deferred) {
-        const undo = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}`) && r.request().method() === 'PATCH');
+        const undo = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}/move-reviewed`) && r.request().method() === 'PATCH');
         await page.getByRole('button', { name: 'Undo', exact: true }).click();
         expect((await undo).status()).toBe(200);
         await page.getByRole('link', { name: 'Calendar', exact: true }).click();
