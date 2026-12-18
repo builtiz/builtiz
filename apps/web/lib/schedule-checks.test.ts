@@ -34,6 +34,13 @@ describe('the check before Schedule', () => {
     expect(usesWords('x', { kind: 'link_posts', used: 1, of: 25 }, '2026-12-14T17:30:00.000Z', { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') })).toBe('This is post 1 of your 25 X posts with links or images. The count starts again Mon, Dec 14, 9:30 AM.');
   });
 
+  it('describes the Mastodon allowance as posts with links', () => {
+    const uses = { kind: 'link_posts', used: 4, of: 25 } as const;
+    expect.soft(leftOutSentence('mastodon', { problem: 'allowance_used', until: null }, '@maya')).toBe("@maya used all its Mastodon posts with links for this post's month, so this will not post there. Remove the link, or choose a later time.");
+    expect.soft(usesWords('mastodon', uses)).toBe('This is post 4 of your 25 Mastodon posts with links.');
+    expect.soft(spendWords('mastodon', { uses, planUses: { used: 12, of: 15 } })).toBe('Post 12 of your 15 posts. This is post 4 of your 25 with links.');
+  });
+
   it("says when posts come back in the person's own time: X's day in UTC, the person's own month", () => {
     const when = { zone: 'America/Los_Angeles', now: Date.parse('2026-11-26T18:00:00Z') };
     // 4 PM in Los Angeles is midnight UTC: a 5 PM post counts with the next day.

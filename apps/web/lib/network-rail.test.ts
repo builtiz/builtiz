@@ -323,6 +323,23 @@ describe('a limit or a count of its own: one account left out, the network still
     expect(countLine(marks)).toEqual({ line: '@maya@big.example on Mastodon', leftOut: 2 });
   });
 
+  it('a Mastodon link allowance describes links alone in the rail and confirmation', () => {
+    const account = {
+      ...BIG,
+      leftOut: '@maya@big.example has no Mastodon posts with links left.',
+      leftOutLinks: true,
+    };
+    const marks = rail(['big'], 'see https://builtiz.com', {}, [], [account]);
+    const mastodon = marks.find((one) => one.network === 'mastodon')!;
+    expect(mastodon).toMatchObject({
+      problem: { kind: 'counted', links: true },
+      tag: 'Link limit',
+      state: 'monthly limit reached for posts with links',
+    });
+    expect(railTileTag(mastodon)).toBe('Limit');
+    expect(checkPlan([], marks).left[0]?.tag).toBe('Link limit');
+  });
+
   it('an X post with images alone uses the shared limit and can drop its images', () => {
     const X = { ...acc('x1', 'x', { handle: 'maya' }), leftOut: "@maya used all its X posts with links or images for this post's month, so this will not post there. Post it on X without images, or choose a later time.", leftOutImages: true };
     const x = rail(['x1'], 'a photo', {}, [], [X]).find((one) => one.network === 'x')!;

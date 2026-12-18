@@ -80,9 +80,10 @@ function said(
     return { fact: `Your plan does not cover more ${what} in this post's month, so ${outcome}.`, action: 'Choose a later time.' };
   }
   if (leftOut.problem === 'allowance_used') {
-    const what = `${name} posts with links or images`;
+    const what = `${name} posts with ${allowanceContent(network)}`;
     // The fix depends on what the proposed post contains.
-    const without = leftOut.images === 'alone' ? `Post it on ${name} without images` : leftOut.images === 'and_link' ? `Remove the link and post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
+    const images = network === 'x' ? leftOut.images : undefined;
+    const without = images === 'alone' ? `Post it on ${name} without images` : images === 'and_link' ? `Remove the link and post it on ${name} without images` : withOthers ? `Write ${article(name)} ${name} version without the link` : 'Remove the link';
     if (leftOut.planCount) {
       const outcome = partly ? `${account} will not post this on ${name}` : `this will not post on ${name}`;
       if (from) return { fact: `Your plan does not cover more ${what} from ${from} to ${until}, so ${outcome}.`, action: `${without}, or choose an earlier or later time.` };
@@ -114,9 +115,14 @@ function againWords(monthUntil: string | undefined, when: { zone: string; now: n
   return when && Number.isFinite(at) ? ` The count starts again ${dayWords(at, when)}.` : '';
 }
 
-/** The proposed post's place in the allowance shared by posts with links or images. */
+/** X also counts images toward its allowance for posts with links. */
+function allowanceContent(network: SocialNetwork): string {
+  return network === 'x' ? 'links or images' : 'links';
+}
+
+/** The proposed post's place in the allowance. */
 export function usesWords(network: SocialNetwork, uses: NonNullable<PlaceCheck['uses']>, monthUntil?: string, when?: { zone: string; now: number }): string {
-  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with links or images.${againWords(monthUntil, when)}`;
+  return `This is post ${uses.used} of your ${uses.of} ${RULES[network].name} posts with ${allowanceContent(network)}.${againWords(monthUntil, when)}`;
 }
 
 /** What the proposed post uses of the plan and the shared allowance, with the reset in the person's zone. */
@@ -124,7 +130,7 @@ export function spendWords(network: SocialNetwork, check: Pick<PlaceCheck, 'uses
   const plan = check.planUses ?? null;
   if (!plan) return check.uses ? usesWords(network, check.uses, check.monthUntil, when) : null;
   const what = network === 'x' ? `${RULES[network].name} posts` : 'posts';
-  const allowance = check.uses ? ` This is post ${check.uses.used} of your ${check.uses.of} with links or images.` : '';
+  const allowance = check.uses ? ` This is post ${check.uses.used} of your ${check.uses.of} with ${allowanceContent(network)}.` : '';
   return `Post ${plan.used} of your ${plan.of} ${what}.${allowance}${againWords(check.monthUntil, when)}`;
 }
 

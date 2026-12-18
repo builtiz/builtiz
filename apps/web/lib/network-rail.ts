@@ -41,6 +41,8 @@ export interface NetworkProblem {
   links?: boolean;
   /** For `counted`: the posts with links are used up and this one has images, which count as a link: it goes without them (and without its link, with `links`). */
   withImages?: boolean;
+  /** On X, posts with images draw from the same allowance as posts with links. */
+  imagesShareLinkLimit?: true;
   /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
   plan?: boolean;
   /** True when the post will not go there (the count leaves it out). */
@@ -102,7 +104,17 @@ export function problemOf<T extends RailAccount>(network: SocialNetwork, pressed
     if (first.image) return { kind: 'images', image: first.image, by: first.image.kind === 'text_too_long' ? first.image.length - first.image.max : 0, leftOut: true, sentence, accounts };
     if (first.details) return { kind: 'details', by: 0, leftOut: true, sentence, accounts };
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutImages ? { withImages: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
+    if (by <= 0 && first.account.leftOut) {
+      const links = first.account.leftOutLinks;
+      const withImages = network === 'x' && first.account.leftOutImages;
+      return {
+        kind: 'counted', by: 0, leftOut: true, sentence, accounts,
+        ...(links ? { links: true } : {}),
+        ...(withImages ? { withImages: true } : {}),
+        ...(network === 'x' && (links || withImages) ? { imagesShareLinkLimit: true } : {}),
+        ...(first.account.leftOutPlan ? { plan: true } : {}),
+      };
+    }
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -116,7 +128,11 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
   // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
-  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'Link or image limit' : 'No posts left'),
+  counted: (problem) => {
+    if (problem.plan) return 'Not covered by your plan';
+    if (problem.imagesShareLinkLimit) return 'Link or image limit';
+    return problem.links ? 'Link limit' : 'No posts left';
+  },
   images: (problem) => imageTag(problem.image!),
   details: () => 'Choose',
 };
@@ -164,7 +180,9 @@ function stateWords(problem: NetworkProblem | null, left: number, own: boolean):
   if (problem?.kind === 'details') return 'choices to make';
   if (problem?.kind === 'counted') {
     if (problem.links || problem.withImages) {
-      const limit = 'monthly limit reached for posts with links or images';
+      const limit = problem.imagesShareLinkLimit
+        ? 'monthly limit reached for posts with links or images'
+        : 'monthly limit reached for posts with links';
       return problem.plan ? `not covered by your plan · ${limit}` : limit;
     }
     return problem.plan ? 'not covered by your plan' : 'no posts left';
