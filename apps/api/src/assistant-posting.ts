@@ -11,6 +11,7 @@ import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
+import { chooseImages } from './media/post-media.js';
 import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefusal, type ScheduledBy } from './posts.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
@@ -131,14 +132,14 @@ const sentenceName = (name: string) => name.charAt(0).toUpperCase() + name.slice
 
 const settingsLink = (appUrl: string) => `${appUrl}/settings#ai-assistants`;
 
-export type PostingArgs = { draftId: string; revision: number; publishAt?: string; socialAccountIds?: string[] };
+export type PostingArgs = { draftId: string; revision: number; publishAt?: string; socialAccountIds: string[] };
 
 /** A date and time with its offset or `Z`. */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 /**
  * schedule_post (`now: false`, at `publishAt`) and post_now (`now: true`): the draft at the revision the assistant
- * read, on the social accounts it names (or the draft's own), through the same `schedule()` as the Schedule button.
+ * read, on just the social accounts it names, through the same `schedule()` as the Schedule button.
  */
 export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean): Promise<ToolAnswer> {
   const { db, appUrl } = deps;
@@ -148,6 +149,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   if (!assistant.canPost) {
     return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} The person can schedule the draft in Builtiz: ${draftLink}`);
   }
+  // Changing a draft's selected accounts does not change its revision. Never fill in the audience from the draft.
+  if (!args.socialAccountIds?.length) return refused(`${nothing} Send the exact \`socialAccountIds\` the person approved.`);
   // The time, before anything is read: a time sooner than Post now's wait is refused (use Post now).
   let at: Date | 'now' = 'now';
   if (!now) {
@@ -166,11 +169,15 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   }
 
   // The same draft and social accounts whatever the case or order of their ids, so a repeat is found.
+  const targets = [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))];
   const hash = requestHash(tool, {
     ...args,
     draftId: args.draftId.toLowerCase(),
-    ...(args.socialAccountIds ? { socialAccountIds: [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))].sort() } : {}),
+    socialAccountIds: [...targets].sort(),
   });
+  // A host may retry an old, implicit-audience call with explicit IDs after refreshing its tool list.
+  // The older action has no account list to compare. Never let a retry override an Undo.
+  const implicit = requestHash(tool, { draftId: args.draftId.toLowerCase(), revision: args.revision, publishAt: args.publishAt });
   /**
    * A repeat of a call that already acted: its stored answer, while every post it wrote still waits or went. If one
    * was moved back since: by this assistant's own unschedule_post, the call is a new request; by anyone else (the
@@ -178,12 +185,15 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
    */
   const repeat = async (): Promise<ToolAnswer | undefined> => {
     const [before] = await db
-      .select({ answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
+      .select({ hash: assistantActions.requestHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
-      .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.requestHash, hash), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
+      .where(and(eq(assistantActions.assistantId, assistant.id), inArray(assistantActions.requestHash, [hash, implicit]), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
       .orderBy(desc(assistantActions.createdAt))
       .limit(1);
     if (!before) return undefined;
+    if (before.hash === implicit) {
+      return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
+    }
     const stored = before.answer as ToolAnswer;
     const ids = ((stored.data?.posts as Array<{ id: string }> | undefined) ?? []).map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
@@ -209,8 +219,6 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 
   const draft = await readDraft(db, assistant.accountId, args.draftId.toLowerCase());
   if (!draft) return refused(`Builtiz couldn't find this draft. It may have been deleted. ${nothing}`);
-  const targets = [...new Set((args.socialAccountIds ?? draft.socialAccountIds).map((id) => id.toLowerCase()))];
-  if (targets.length === 0) return refused(`This draft has no social account to post to. ${nothing} Send \`socialAccountIds\` from list_social_accounts.`);
   // TikTok's terms are agreed to on the post in Builtiz, by the person (posts.ts, `TIKTOK_ELSEWHERE`): said in the
   // assistant's own terms, with what it can send instead.
   if (await anyTikTok(db, assistant.accountId, targets)) {
@@ -370,7 +378,7 @@ async function refuseYoutube(db: Database, accountId: string, draft: Draft, targ
     .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, targets), eq(socialAccounts.network, 'youtube')))
     .limit(1);
   if (!toYoutube) return undefined;
-  if (!draft.media?.some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Only the person can add it, in Builtiz: ${draftLink}`;
+  if (!chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Only the person can add it, in Builtiz: ${draftLink}`;
   const problem = youtubeDetailsProblem(draft.networkDetails?.youtube);
   if (!problem) return undefined;
   const { reason } = youtubeDetailsSentence(problem);

@@ -45,6 +45,8 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Public guides and pricing.** Browse network and assistant guides separately. Compare two versions of one update, choose how your assistant can help and see the allowance for X on each plan. Networks in preview stay separate.
 
+- **17 Dec · Assistant destinations.** Schedule and Post now from an assistant require the exact social accounts in the request. Refresh the tool list if a client still treats the list as optional. Attach media in Builtiz. Unsupported media fields on draft and send requests are refused.
+
 - **Backup tests.** Rows due immediately use the database clock truncated to milliseconds, so storage cannot round the test time into the future. The seven-day cutoff still has a separate test one millisecond before and exactly at expiry.
 
 - **Web checks.** The web app inherits the shared TypeScript checks, including unchecked indexed access. Run `pnpm lint` before typechecking. It checks hook order and effect dependencies in web code and tests. The CI check runs it too.
