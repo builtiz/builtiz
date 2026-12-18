@@ -328,8 +328,10 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
         case 'retry_image':
           setImageRetry((before) => ({ address: result.address, attempt: (before?.attempt ?? 0) + 1, row: result.row }));
           break;
-        case 'unchanged':
-          say('This account shows the same photo.');
+        case 'limited':
+          say(result.minutes === 1
+            ? 'You can refresh this photo again in 1 minute.'
+            : `You can refresh this photo again in ${result.minutes} minutes.`);
           break;
         case 'missing':
           say('This account has no profile photo.');
@@ -354,6 +356,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
   const line = words.line ?? until;
   const network = RULES[account.network].name;
   const profile = socialProfileHref(account);
+  const linkedChannel = account.network === 'discord' && profile !== null;
   const recentPost = recentPostHref(account);
   const name = shownName(account);
   // LinkedIn names the person, and has no @name: the line under says which kind of account it is. A private Telegram
@@ -391,12 +394,20 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
               onClick={() => cancelProfileNavigation(owner)}
               target="_blank"
               rel="noopener noreferrer"
-              aria-label={`Open ${name} on ${network} in a new tab`}
+              aria-label={linkedChannel ? `${name} Discord · Open channel in a new tab` : `Open ${name} on ${network} in a new tab`}
               title={`Open ${name} on ${network}`}
-              className="flex w-fit max-w-full items-center gap-1 font-semibold underline-offset-2 after:absolute after:inset-0 hover:text-link hover:underline"
+              className={linkedChannel
+                ? 'flex w-fit max-w-full flex-col after:absolute after:inset-0 hover:text-link'
+                : 'flex w-fit max-w-full items-center gap-1 underline-offset-2 after:absolute after:inset-0 hover:text-link hover:underline'}
             >
-              <span className="truncate">{name}</span>
-              <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              <span className="truncate font-semibold">{name}</span>
+              {linkedChannel ? (
+                <span className="inline-flex items-center gap-1 text-sm text-link underline underline-offset-2 hover:decoration-2">
+                  Discord · Open channel <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
+                </span>
+              ) : (
+                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+              )}
             </a>
           ) : canCheckProfile(account) && canConnect ? (
             <button
@@ -413,7 +424,10 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           ) : (
             <span className="truncate font-semibold" title={name}>{name}</span>
           )}
-          <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span>
+          {!linkedChannel ? <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span> : null}
+          {account.network === 'linkedin' && account.state === 'connected' && !profile ? (
+            <span className="text-xs text-ink-secondary">You post as yourself. LinkedIn doesn’t share your profile link here.</span>
+          ) : null}
           {recentPost ? (
             <a
               href={recentPost}
