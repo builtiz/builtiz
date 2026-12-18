@@ -646,6 +646,15 @@ export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapsh
   return null;
 }
 
+/** The row may have moved to another account. Fall back to the old row only to roll back an optimistic move. */
+async function rereadRefusedMove(screen: MoveScreen, id: string, before?: PostSummary): Promise<void> {
+  const current = await screen.reread(id);
+  if (screen.stillTheirs?.() === false) return;
+  if (current === null) screen.gone(id);
+  else if (current) screen.show(current);
+  else if (before) screen.show(before);
+}
+
 /**
  * Change time for the whole post (the pane, a list row, a Calendar block dragged): every account still waiting moves,
  * with one Undo for all (in the message, and in each moved post's "…" menu while the message shows); any that stayed
@@ -666,17 +675,19 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
     for (const row of taken) moves.end(row.id);
     return STILL_MOVING;
   }
+  const screen = screenFor(owner);
   let result: Awaited<ReturnType<typeof changeWholeTime<(typeof rows)[number]>>>;
   try {
     // Shown at their new time at once, as one post moves; put back below when the API refused.
     if (stillTheirs(owner)) for (const row of waiting) postChanged({ ...row, publishAt: new Date(at).toISOString() }, false, owner);
     result = await changeWholeTime(deps, rows, at);
+    // Keep each move guarded until an older reread can no longer overwrite a new drag.
+    if (stillTheirs(owner)) await Promise.all(result.refused.map(({ post }) => rereadRefusedMove(screen, post.id, post)));
   } finally {
     for (const row of taken) moves.end(row.id);
   }
   const { moved, stayed, refused, problem } = result;
-  if (!stillTheirs(owner)) return problem;
-  for (const { post } of refused) postChanged(post, false, owner);
+  if (!stillTheirs(owner)) return null;
   // Nothing moved and none named: the time was refused here after all (the clock passed a line since the check above).
   if (moved.length === 0 && refused.length === 0) for (const row of waiting) postChanged(row, false, owner);
   for (const { post } of moved) changed(post, owner);
@@ -694,9 +705,16 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
       return failureToast(STILL_MOVING);
     }
     busy = true;
-    void undoWholeTime(deps, moved).then(({ back, problem: undoProblem }) => {
-      busy = false;
-      for (const one of ids) moves.end(one);
+    void undoWholeTime(deps, moved).then(async ({ back, problem: undoProblem }) => {
+      try {
+        if (undoProblem && stillTheirs(owner)) {
+          const restored = new Set(back.map((post) => post.id));
+          await Promise.all(ids.filter((one) => !restored.has(one)).map((one) => rereadRefusedMove(screen, one)));
+        }
+      } finally {
+        busy = false;
+        for (const one of ids) moves.end(one);
+      }
       takeBack();
       toast.dismiss(id);
       if (!stillTheirs(owner)) return;

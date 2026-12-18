@@ -89,3 +89,15 @@ it('does not offer Undo for an answer that names a different account', async () 
   await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.publishAt, ifSocialAccountId: 'first' }, 'owner')).rejects.toMatchObject({ status: 409 });
   expect(request).toHaveBeenCalledOnce();
 });
+
+it('does not offer Undo for a newer time read after the move committed', async () => {
+  const request = reply(200, { ...replacement, publishAt: '2026-12-19T13:00:00.000Z' });
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('accepts an equivalent instant returned with a different offset', async () => {
+  const answer = { ...replacement, publishAt: '2026-12-19T04:00:00-08:00' };
+  reply(200, answer);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).resolves.toEqual(answer);
+});

@@ -150,8 +150,8 @@ export async function changePostTime(id: string, publishAt: string, review: Time
     throw new ApiRefusal(409, 'The time was not changed. Refresh the page and check the account for this post.');
   }
   const post = await readAs(await send(`posts/${id}`, { method: 'PATCH', body: { publishAt, ifPublishAt, ifSocialAccountId } }, account), isPost);
-  // Undo uses this answer. It must never follow a different post or a move to another account.
-  if (post.id !== id || post.network !== network || (post.socialAccount?.id ?? null) !== ifSocialAccountId) {
+  // The API can reread after committing. Never let Undo adopt another move's time or account.
+  if (post.id !== id || post.network !== network || (post.socialAccount?.id ?? null) !== ifSocialAccountId || Date.parse(post.publishAt) !== Date.parse(publishAt)) {
     throw new ApiRefusal(409, "Builtiz couldn't confirm the new time. Refresh the page and check the post.");
   }
   return noted(post, account);

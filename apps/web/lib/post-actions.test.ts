@@ -643,8 +643,9 @@ describe('Change time for the whole post', () => {
       if (id === refused.id) throw new ApiRefusal(409, 'This post is already posting. Nothing was changed.');
       return { ...moves, publishAt };
     });
+    readPost.mockRejectedValue(new Error('offline'));
     expect(await changeWholeTimeWithUndo([moves, refused], at, ZONE, 'owner')).toBeNull();
-    // Shown at the new time at once, then the refused one as it was.
+    // The reread failed too, so it falls back to the old row.
     expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: new Date(at).toISOString() }), false, 'owner');
     expect(postChanged).toHaveBeenLastCalledWith(expect.objectContaining({ id: moves.id, publishAt: new Date(at).toISOString() }), false, 'owner');
     expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: refused.id, publishAt: refused.publishAt }), false, 'owner');
@@ -654,6 +655,75 @@ describe('Change time for the whole post', () => {
     expect(lastSaid()[0]).toContain('LinkedIn was not moved. This post is already posting.');
     expect(undoFor(moves.id)).not.toBeNull();
     expect(undoFor(refused.id)).toBeNull();
+  });
+
+  it('rereads only the refused Calendar row and shows its current account and time', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId, network: 'linkedin' });
+    const latest = { ...second, socialAccount: { ...second.socialAccount!, id: 'new-account' }, publishAt: new Date(NOW + 4 * HOUR).toISOString() };
+    changePostTime.mockResolvedValueOnce({ ...first, publishAt: new Date(NOW + 2 * HOUR).toISOString() }).mockRejectedValueOnce(new ApiRefusal(409, 'Review the account.'));
+    readPost.mockResolvedValue(latest);
+    expect(await changeWholeTimeWithUndo([first, second], NOW + 2 * HOUR, ZONE, 'owner', 'moved')).toBeNull();
+    expect(readPost).toHaveBeenCalledExactlyOnceWith(second.id, 'owner');
+    const shown = postChanged.mock.calls.filter(([row]) => row.id === second.id);
+    expect(shown.at(-1)).toEqual([expect.objectContaining({ socialAccount: latest.socialAccount, publishAt: latest.publishAt }), false, 'owner']);
+    expect(undoFor(first.id)).not.toBeNull();
+    expect(undoFor(second.id)).toBeNull();
+  });
+
+  it('removes a refused Calendar row when the post no longer exists', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    changePostTime.mockRejectedValue(new ApiRefusal(409, 'Review the account.'));
+    readPost.mockRejectedValue(new ApiRefusal(404, 'Not found.'));
+    expect(await changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner')).toBe('Review the account.');
+    expect(postRemoved).toHaveBeenCalledExactlyOnceWith(post.id, 'owner');
+    expect(postChanged).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the move guard through the reread and never shows its result to a new owner', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const post = postOf();
+    const reread = later<Post>();
+    changePostTime.mockRejectedValue(new ApiRefusal(409, 'Review the account.'));
+    readPost.mockReturnValue(reread.promise);
+    const moving = changeWholeTimeWithUndo([post], NOW + 2 * HOUR, ZONE, 'owner');
+    await answered();
+    expect(readPost).toHaveBeenCalledExactlyOnceWith(post.id, 'owner');
+    expect(await changeWholeTimeWithUndo([post], NOW + 3 * HOUR, ZONE, 'owner')).toBe(STILL_MOVING);
+    m.signedIn = 'someone-else';
+    reread.resolve(post);
+    expect(await moving).toBeNull();
+    expect(postChanged).toHaveBeenCalledOnce();
+    expect(postRemoved).not.toHaveBeenCalled();
+    expect(say).not.toHaveBeenCalled();
+    expect(undoFor(post.id)).toBeNull();
+  });
+
+  it('rereads only the refused part of a grouped Undo and leaves a newer time intact', async () => {
+    const { changeWholeTimeWithUndo } = await import('./post-actions');
+    const first = postOf();
+    const second = postOf({ draftId: first.draftId, network: 'linkedin' });
+    const latest = { ...second, publishAt: new Date(NOW + 4 * HOUR).toISOString() };
+    const at = NOW + 2 * HOUR;
+    const publishAt = new Date(at).toISOString();
+    changePostTime
+      .mockResolvedValueOnce({ ...first, publishAt })
+      .mockResolvedValueOnce({ ...second, publishAt })
+      .mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(new ApiRefusal(409, 'Review the time.'));
+    readPost.mockResolvedValue(latest);
+    await changeWholeTimeWithUndo([first, second], at, ZONE, 'owner');
+    postChanged.mockClear();
+    lastSaid()[1].undo!();
+    await answered();
+    expect(readPost).toHaveBeenCalledExactlyOnceWith(second.id, 'owner');
+    expect(postChanged).toHaveBeenCalledWith(expect.objectContaining({ id: second.id, publishAt: latest.publishAt }), false, 'owner');
+    expect(postChanged).toHaveBeenCalledWith(first, false, 'owner');
+    expect(postChanged).toHaveBeenCalledTimes(2);
+    expect(undoFor(first.id)).toBeNull();
+    expect(undoFor(second.id)).toBeNull();
   });
 
   it('one move at a time: a second while the first is on its way is not sent', async () => {
