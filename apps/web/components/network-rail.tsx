@@ -467,6 +467,7 @@ function Mark({
   const name = RULES[one.network].name;
   /** On a network that takes one account per post (X), the one account it posts as: the badge offers a change, not a choice of several. */
   const single = RULES[one.network].onePerPost && one.on === 1 ? shownName(one.accounts.find((chip) => chip.pressed)!.account) : null;
+  const selectedCount = `${one.on}/${one.total}`;
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
   const hint = `${name} · ${one.state}`;
@@ -540,7 +541,7 @@ function Mark({
           type="button"
           tabIndex={-1}
           aria-expanded={open}
-          aria-label={single ? `${name}: posting as ${single}. Change account` : `${name}: ${one.on} of ${one.total} accounts are on. Choose accounts`}
+          aria-label={single ? `${name}: ${selectedCount} selected. Posting as ${single}. Change account` : `${name}: ${selectedCount} accounts selected. Choose accounts`}
           onClick={onCount}
           onPointerEnter={() => onHint(single ? `${name} takes one account per post. Press to change the account.` : `${name} · ${one.on} of ${one.total} accounts are on. Press to choose accounts.`)}
           // In the tile's corner, clear of the mark: 24 px with a mouse; on touch 32 px, reaching out no further than
@@ -550,7 +551,7 @@ function Mark({
           <i
             className={`block h-4 min-w-6 rounded-full px-1 text-center text-xs leading-4 font-semibold not-italic shadow-[0_0_0_2px_var(--rail)] ${open ? 'bg-foreground text-card' : `bg-card ring-1 ring-input-edge hover:bg-foreground hover:text-card hover:ring-foreground ${on ? 'text-foreground' : 'text-muted-foreground'}`}`}
           >
-            {`${one.on}/${one.total}`}
+            {selectedCount}
           </i>
         </button>
       ) : null}

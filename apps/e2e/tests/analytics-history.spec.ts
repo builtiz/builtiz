@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright';
 import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { E2E } from '../ports.mjs';
@@ -98,5 +99,30 @@ test('shows only confirmed publishing history for the signed-in customer', async
       delete from social_accounts where id in ('${bluesky}', '${linkedin}', '${otherPlace}');
       delete from accounts where id = '${otherOwner}';
       commit;`);
+  }
+});
+
+// The same multi-account workspace must be usable when returning to Write.
+test('the account picker names the visible count when writing after viewing Analytics', async ({ page }) => {
+  const owner = sql(`select memberships.account_id from memberships
+    join auth_users on auth_users.id = memberships.user_id where auth_users.email = '${PERSON.email}'`);
+  expect(owner).toMatch(/^[a-f0-9-]{36}$/);
+  // With a single network the editor shows account names instead of the badge.
+  const first = randomUUID(), second = randomUUID(), company = randomUUID();
+  try {
+    sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values
+      ('${first}', '${owner}', 'bluesky', 'did:plc:${first}', 'first.test', 'First'),
+      ('${second}', '${owner}', 'bluesky', 'did:plc:${second}', 'second.test', 'Second'),
+      ('${company}', '${owner}', 'linkedin', '${company}', 'company.test', 'Company')`);
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.goto('/analytics');
+    await page.getByRole('link', { name: 'Write', exact: true }).click();
+    const badge = page.getByRole('button', { name: /Bluesky: .*Choose accounts/ });
+    await expect(badge).toHaveText('0/2');
+    await expect(badge).toHaveAccessibleName(/Bluesky: 0\/2 accounts selected/);
+    const scan = await new AxeBuilder({ page }).withRules(['label-content-name-mismatch']).analyze();
+    expect(scan.violations).toEqual([]);
+  } finally {
+    sql(`delete from social_accounts where id in ('${first}', '${second}', '${company}')`);
   }
 });
