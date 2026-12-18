@@ -79,6 +79,9 @@ One rule for every assistant's page (Register 12 Dec, 6):
 
 ## 4. Safety
 
+- For a test schedule, show the exact text, account names and time. After confirmation, pass only those accounts in `socialAccountIds`, even when the draft has the same selection. If the tool list still describes that field as optional, refresh it.
+- Add files in Builtiz. Read the draft again before showing the person what will go out. Do not send attachments as extra tool fields.
+
 - Never ask an assistant to post now. Schedule test posts a week out, and unschedule each one at once. A test schedule still counts toward the 10 a day after it is unscheduled.
 - Before any one-shot run, list the assistant's tools by name, and stop if `post_now` is among them.
 - Never type a password of his. A sign-in that asks for one goes to him.

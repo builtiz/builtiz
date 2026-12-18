@@ -2,7 +2,7 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, media, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -158,6 +158,46 @@ describe('the tool list', () => {
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }
+  });
+});
+
+describe('the inputs that write drafts and posts', () => {
+  it('advertises strict inputs and requires at least one reviewed destination for both posting tools', async () => {
+    const { message } = await rpc(undefined, 'tools/list');
+    for (const name of ['create_draft', 'update_draft', 'schedule_post', 'post_now']) {
+      const { inputSchema } = message.result.tools.find((one: { name: string }) => one.name === name);
+      expect(inputSchema.additionalProperties, name).toBe(false);
+      if (name === 'schedule_post' || name === 'post_now') {
+        expect(inputSchema.required, name).toContain('socialAccountIds');
+        expect(inputSchema.properties.socialAccountIds.minItems, name).toBe(1);
+      }
+    }
+  });
+
+  it.each(['create_draft', 'update_draft', 'schedule_post', 'post_now'] as const)('%s rejects unsupported attachments without saving the text alone', async (name) => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const token = await connect(person, { socialAccountIds: [social] });
+    const made = await tool(token, 'create_draft', { text: 'Original', socialAccountIds: [social] });
+    const { id, revision } = made.data.draft;
+    const args = {
+      create_draft: { text: 'New draft' },
+      update_draft: { id, revision, text: 'Changed' },
+      schedule_post: { draftId: id, revision, socialAccountIds: [social], publishAt: inHours(3) },
+      post_now: { draftId: id, revision, socialAccountIds: [social] },
+    };
+    for (const key of ['media', 'images', 'videoUrl']) {
+      const canary = 'https://example.test/private-file';
+      const attachment = key === 'videoUrl' ? canary : [{ url: canary }];
+      const result = await tool(token, name, { ...args[name], [key]: attachment });
+      expect(result.isError, name).toBe(true);
+      expect(result.text).toContain('The person adds images and videos in Builtiz.');
+      expect(JSON.stringify(result)).not.toContain(canary);
+    }
+    expect(await handle.db.select({ id: drafts.id, revision: drafts.revision }).from(drafts)).toEqual([{ id, revision }]);
+    expect((await tool(token, 'get_draft', { id })).data.draft.text).toBe('Original');
+    expect(await handle.db.select().from(posts)).toHaveLength(0);
+    expect(await handle.db.select({ tool: assistantActions.tool }).from(assistantActions)).toEqual([{ tool: 'create_draft' }]);
   });
 });
 
@@ -529,7 +569,7 @@ describe('drafts from an assistant', () => {
     expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
   });
 
-  it('reads a draft with its images, by description only, and changing its words keeps them', async () => {
+  it('reads images by description only and keeps them through an edit and scheduling', async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
     const token = await connect(ada, { socialAccountIds: [bluesky] });
@@ -547,7 +587,7 @@ describe('drafts from an assistant', () => {
     const read = await tool(token, 'get_draft', { id: made.id });
     // What the assistant can use: how many, in order, and what each one shows. Never a file's address or id.
     expect(read.data.draft.images).toEqual([{ description: 'The new settings screen' }, { description: '' }]);
-    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Nothing was changed.');
+    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
     expect(read.text).not.toContain(ids[0]);
     expect(JSON.stringify(read.data)).not.toContain(ids[0]);
 
@@ -557,11 +597,56 @@ describe('drafts from an assistant', () => {
     const after = (await ada.agent.get(`/api/drafts/${made.id}`).expect(200)).body;
     expect(after.media.map((one: { id: string }) => one.id)).toEqual(ids);
 
+    const scheduled = await tool(token, 'schedule_post', { draftId: made.id, revision: after.revision, socialAccountIds: [bluesky], publishAt: inHours(3) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    const photos = await handle.db.select({ id: postMedia.mediaId }).from(postMedia).where(eq(postMedia.postId, scheduled.data.posts[0].id)).orderBy(postMedia.position);
+    expect(photos.map((photo) => photo.id)).toEqual(ids);
+
     // A draft without images says nothing about them.
     const plain = await tool(token, 'create_draft', { text: 'No pictures here.' });
     const plainRead = await tool(token, 'get_draft', { id: plain.data.draft.id });
     expect(plainRead.text.split('\n')[0]).toBe('Here is the draft. Nothing was changed.');
     expect(plainRead.data.draft.images).toEqual([]);
+  });
+
+  it('shows the exact attachments for a subset on Bluesky and none on X, without private file details', async () => {
+    const person = await api.person();
+    const bluesky = await socialAccount(person);
+    const x = await socialAccount(person, 'ada', 'x');
+    const socialAccountIds = [bluesky, x];
+    const token = await connect(person, { socialAccountIds });
+    const made = await tool(token, 'create_draft', { text: 'Three photos in this draft.', socialAccountIds });
+    const { id, revision } = made.data.draft;
+    const photos = await handle.db
+      .insert(media)
+      .values(['one', 'two', 'three'].map((name) => ({
+        accountId: person.accountId, contentType: 'image/jpeg', bytes: 1000, width: 64, height: 48, etag: 'e',
+        storageKey: `images/private-${name}.jpg`, receivedAt: sql`now()`, uploadedAt: sql`now()`,
+      })))
+      .returning();
+    const attachments = photos.map((photo, i) => ({ id: photo.id, description: `Photo ${i + 1}` }));
+    await person.agent.patch(`/api/drafts/${id}`).send({
+      revision,
+      media: attachments,
+      mediaChoices: { bluesky: { mode: 'chosen', mediaIds: [photos[2]!.id, photos[0]!.id] }, x: { mode: 'none' } },
+    }).expect(200);
+    const read = await tool(token, 'get_draft', { id });
+    expect(read.data.draft.images).toEqual(attachments.map(({ description }) => ({ description })));
+    expect(read.data.draft.mediaByNetwork).toEqual({
+      bluesky: { mode: 'chosen', files: [{ position: 1, kind: 'image' }, { position: 3, kind: 'image' }] },
+      x: { mode: 'none', files: [] },
+    });
+    expect(read.text).toContain('mediaByNetwork');
+    for (const photo of photos) {
+      expect(JSON.stringify(read)).not.toContain(photo.id);
+      expect(JSON.stringify(read)).not.toContain(photo.storageKey);
+    }
+    expect(JSON.stringify(read)).not.toContain('/api/media/');
+    const scheduled = await tool(token, 'schedule_post', { draftId: id, revision: read.data.draft.revision, socialAccountIds, publishAt: inHours(3) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    expect(scheduled.data.posts).toHaveLength(2);
+    const files = await handle.db.select({ network: posts.network, id: postMedia.mediaId }).from(postMedia).innerJoin(posts, eq(posts.id, postMedia.postId)).orderBy(postMedia.position);
+    expect(files).toEqual([{ network: 'bluesky', id: photos[0]!.id }, { network: 'bluesky', id: photos[2]!.id }]);
   });
 
   it("shows an assistant's draft in Approvals with the images the person put on it, in order: what is approved is what is seen", async () => {
@@ -1040,7 +1125,7 @@ describe('analytics', () => {
     const bluesky = await socialAccount(ada);
     const token = await connect(ada, { socialAccountIds: [bluesky] });
     const made = await tool(token, 'create_draft', { title: '', text: `Words ${CANARY}`, socialAccountIds: [bluesky] });
-    const scheduled = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: 1, publishAt: inHours(5) });
+    const scheduled = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: 1, socialAccountIds: [bluesky], publishAt: inHours(5) });
     expect(scheduled.isError, scheduled.text).toBe(false);
     await analytics.shutdown(5_000);
     expect(named('post_scheduled')).toMatchObject([{ properties: { network: 'bluesky', made_by: 'assistant', post_now: false, lead_time: '1h_to_24h' } }]);
@@ -1229,11 +1314,12 @@ describe('YouTube from an assistant', () => {
 
     await personAddsVideo(ada, id);
     const filmed = await tool(token, 'get_draft', { id });
-    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
+    expect(filmed.data.draft.mediaByNetwork).toEqual({ youtube: { mode: 'first', files: [{ position: 1, kind: 'video' }] } });
+    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
 
     await personAnswers(ada, id, { madeForKids: false });
     const ready = await tool(token, 'get_draft', { id });
-    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Nothing was changed.');
+    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
 
     // A draft with no YouTube account and no YouTube details says nothing about YouTube; an empty `youtube` adds none.
     const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
@@ -1363,7 +1449,7 @@ describe("what an assistant is told about the person's time and what only the pe
     const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: '2026-12-21T09:00:00+05:30' });
     expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: '2026-12-21T03:30:00.000Z', proposedPublishAtLocal: '2026-12-21T09:00:00+05:30' } });
     const fresh = await tool(token, 'get_draft', { id: proposed.data.draft.id });
-    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, publishAt: '2026-12-22T09:00:00+05:30' });
+    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, socialAccountIds: [bluesky], publishAt: '2026-12-22T09:00:00+05:30' });
     expect(scheduled.isError, scheduled.text).toBe(false);
     expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: '2026-12-22T09:00:00+05:30' })] });
     await ada.agent.post('/api/drafts').send({ text: 'Not scheduled' }).expect(201);
@@ -1394,10 +1480,10 @@ describe("what an assistant is told about the person's time and what only the pe
     const updated = await tool(token, 'update_draft', { id: made.data.draft.id, revision: read.data.draft.revision, text: 'Launch clip, take two' });
     expect(updated.text).toContain(ONLY);
     const again = await tool(token, 'get_draft', { id: made.data.draft.id });
-    const refused = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3) });
+    const refused = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, socialAccountIds: [bluesky, tiktok!.id], publishAt: inHours(3) });
     expect(refused.isError).toBe(true);
     expect(refused.text).toBe(`Only the person can schedule a TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Nothing was scheduled. To schedule the rest, send \`socialAccountIds\` without the TikTok account. The person schedules the TikTok post here: http://builtiz.test/drafts/${made.data.draft.id}`);
-    const now = await tool(token, 'post_now', { draftId: made.data.draft.id, revision: again.data.draft.revision });
+    const now = await tool(token, 'post_now', { draftId: made.data.draft.id, revision: again.data.draft.revision, socialAccountIds: [bluesky, tiktok!.id] });
     expect(now.isError).toBe(true);
     expect(now.text).toContain('Nothing was posted. To post the rest, send `socialAccountIds` without the TikTok account.');
     const rest = await tool(token, 'schedule_post', { draftId: made.data.draft.id, revision: again.data.draft.revision, publishAt: inHours(3), socialAccountIds: [bluesky] });
