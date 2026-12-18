@@ -19,7 +19,7 @@ function reachesThreads({ url }: { url: string }): boolean {
 }
 
 // All accounts, images and navigation responses are local fixtures.
-async function openAccounts(page: Page, result: 'updated' | 'failed', checked: typeof THREADS | null = null) {
+async function openAccounts(page: Page, result: 'updated' | 'failed' | 'limited', checked: typeof THREADS | null = null) {
   const base = {
     state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
     avatarUrl: null, connectedAt: '2026-12-12T15:00:00Z', onHold: 0, handle: '',
@@ -33,6 +33,8 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
     { ...base, ...THREADS, name: 'Studio notes' },
     { ...base, id: '11111111-2222-4333-8444-555555555555', network: 'x', name: 'Studio on X', handle: 'sample_x',
       networkAccountId: '234567', recentPostUrl: 'https://x.com/i/web/status/7654321' },
+    { ...base, id: '11111111-2222-4333-8444-555555555557', network: 'discord', name: 'Team updates', networkAccountId: '333333333333333333' },
+    { ...base, id: '11111111-2222-4333-8444-555555555558', network: 'linkedin', name: 'Alex Example', networkAccountId: 'sample_two' },
   ];
   const writes: string[] = [];
   await page.route('https://pictures.example.test/**', (route) => {
@@ -43,7 +45,7 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (request.method() === 'GET' && path === '/api/social-accounts') {
-      return route.fulfill({ json: { accounts, turnedOn: true, offered: accounts.map((row) => row.network), onTestNetwork: 0, counted: [] } });
+      return route.fulfill({ json: { accounts, turnedOn: true, offered: [...new Set(accounts.map((row) => row.network))], onTestNetwork: 0, counted: [] } });
     }
     writes.push(`${request.method()} ${path}`);
     if (path === CHECK && request.method() === 'POST') return route.fulfill({ json: { profile: checked } });
@@ -51,6 +53,7 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
       return route.fulfill({ json: { socialAccount: null } });
     }
     if (path !== REFRESH || request.method() !== 'POST') return route.fulfill({ status: 404, json: {} });
+    if (result === 'limited') return route.fulfill({ json: { socialAccount: null, retryAfterSeconds: 61 } });
     return route.fulfill({ json: { socialAccount: result === 'updated' ? { id: SKY, avatarUrl: NEW } : null } });
   });
 
@@ -63,6 +66,29 @@ async function openAccounts(page: Page, result: 'updated' | 'failed', checked: t
   expect(writes).toEqual([]);
   return { row, image, writes };
 }
+
+test('Discord has one channel link and LinkedIn explains why only a post can open', async ({ page }) => {
+  const { writes } = await openAccounts(page, 'updated');
+  const row = (name: string) => page.locator('li[data-account]').filter({ hasText: name });
+  const discord = row('Releases');
+  const channel = discord.getByRole('link', { name: 'Releases Discord · Open channel in a new tab' });
+  await expect(discord.getByRole('link')).toHaveCount(1);
+  await expect(channel.getByText('Releases', { exact: true })).toBeVisible();
+  await expect(channel.getByText('Discord · Open channel', { exact: true })).toBeVisible();
+  await expect(channel).toHaveAttribute('href', CHANNEL);
+  await channel.focus();
+  await page.keyboard.press('Tab');
+  await expect(discord.locator('[data-account-menu]')).toBeFocused();
+  await expect(row('Team updates').getByRole('link')).toHaveCount(0);
+  await expect(row('Team updates')).not.toContainText('Open channel');
+
+  for (const person of ['Sam Example', 'Alex Example']) {
+    await expect(row(person).getByText('You post as yourself. LinkedIn doesn’t share your profile link here.')).toBeVisible();
+  }
+  await expect(row('Sam Example').getByRole('link')).toHaveAttribute('href', POST);
+  await expect(row('Alex Example').getByRole('link')).toHaveCount(0);
+  expect(writes).toEqual([]);
+});
 
 test('Social accounts links only to known destinations and refreshes the selected photo', async ({ page, traffic }) => {
   const { row, image, writes } = await openAccounts(page, 'updated');
@@ -174,4 +200,13 @@ test('a slow profile response cannot replace a disconnect dialog', async ({ page
   await expect(page.getByRole('alertdialog')).toBeVisible();
   await expect(page).toHaveURL(/\/social-accounts$/);
   expect(traffic.sent.some(reachesThreads)).toBe(false);
+});
+
+test('a limited photo refresh keeps the previous image and explains when to retry', async ({ page }) => {
+  const { row, image, writes } = await openAccounts(page, 'limited');
+  await row.locator('[data-account-menu]').press('Enter');
+  await page.getByRole('menuitem', { name: 'Refresh photo' }).click();
+  await expect(page.locator('[data-sonner-toast]')).toContainText('You can refresh this photo again in 2 minutes.');
+  await expect(image).toHaveAttribute('src', OLD);
+  expect(writes).toEqual([`POST ${REFRESH}`]);
 });

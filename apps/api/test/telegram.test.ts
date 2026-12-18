@@ -5,6 +5,7 @@ import { posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@bui
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -479,8 +480,8 @@ describe('bold and italic on Telegram (Register 13 Dec, 51)', () => {
       const postId = scheduled.body.posts[0].id as string;
       expect(await row(postId)).toMatchObject({ formatted: false });
       const edited = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, text: '**bold** words', formatted: true }).expect(200);
-      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ revision: edited.body.revision }).expect(200);
-      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: edited.body.revision }).expect(200);
+      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId }], revision: edited.body.revision }).expect(200);
+      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ reviewed: [{ postId, socialAccountId }], revision: edited.body.revision }).expect(200);
       expect(await row(postId)).toMatchObject({ formatted: true, text: '**bold** words' });
     }
   });
@@ -560,7 +561,7 @@ describe('Telegram images, against the stand-in', () => {
 
   const picture = async (width: number, height: number, contentType: 'image/jpeg' | 'image/gif' = 'image/jpeg'): Promise<ContentMedia> => {
     const made = sharp({ create: { width, height, channels: 3, background: '#3366aa' } });
-    const bytes = new Uint8Array(contentType === 'image/gif' ? await made.gif().toBuffer() : await made.jpeg().toBuffer());
+    const bytes = new Uint8Array(contentType === 'image/gif' ? await animatedGif(width, height) : await made.jpeg().toBuffer());
     return { id: randomUUID(), contentType, width, height, description: 'A blue square', bytes };
   };
   const latest = (count: number) => tg.messages.filter((message) => message.chatId === chat.id).slice(-count);
@@ -583,9 +584,12 @@ describe('Telegram images, against the stand-in', () => {
     expect(outcome).toMatchObject({ kind: 'posted', externalId: `${chat.id}:${album[0]!.messageId}` });
   });
 
-  it('a GIF goes alone as an animation', async () => {
-    expect(await send({ text: 'Moving', media: [await picture(60, 60, 'image/gif')] })).toMatchObject({ kind: 'posted' });
-    expect(latest(1)).toMatchObject([{ text: 'Moving', file: { kind: 'animation', contentType: 'image/gif' } }]);
+  it('an animated GIF goes alone as one animation upload', async () => {
+    const before = tg.sends;
+    const moving = await picture(60, 60, 'image/gif');
+    expect(await send({ text: 'Moving', media: [moving] })).toMatchObject({ kind: 'posted' });
+    expect(tg.sends - before).toBe(1);
+    expect(latest(1)).toMatchObject([{ text: 'Moving', file: { kind: 'animation', contentType: 'image/gif', bytes: moving.bytes!.length } }]);
   });
 
   it('a post of images alone goes with no caption', async () => {

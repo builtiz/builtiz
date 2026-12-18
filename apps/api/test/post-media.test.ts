@@ -7,7 +7,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { deleteMedia } from '../src/media/media.js';
 import { schedule } from '../src/posts.js';
-import { freshDb, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
+import { freshDb, queuedJobs, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * Images are approved with the words: Schedule copies the draft's images for each network onto its post, by the
@@ -149,8 +149,8 @@ describe('a change to the draft\'s images after Schedule', () => {
 
     const edited = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: back.revision, media: [{ id: c, description: 'New' }, { id: a, description: 'Image 1' }] }).expect(200)).body as contracts.Draft;
     // Update post names the revision the person saw.
-    await http().post(`/api/posts/${post!.id}/update`).send({ revision: back.revision }).expect(409);
-    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ revision: edited.revision }).expect(200)).body as contracts.Post;
+    await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: back.revision }).expect(409);
+    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: edited.revision }).expect(200)).body as contracts.Post;
     expect(updated.media!.map((one) => [one.id, one.description])).toEqual([[c, 'New'], [a, 'Image 1']]);
     expect(updated.changed).toBe(false);
   });
@@ -165,12 +165,13 @@ describe('a change to the draft\'s images after Schedule', () => {
     // Images added afterwards: X cannot take them, so nothing is updated until X is told to post the words alone.
     const pictured = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: a, description: '' }, { id: b, description: '' }] }).expect(200)).body as contracts.Draft;
     expect(pictured.posts.map((post) => post.changed)).toEqual([true, true]);
-    const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision }).expect(400);
+    const reviewed = pictured.posts.map((item) => ({ postId: item.id, socialAccountId: item.socialAccount?.id ?? null }));
+    const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ reviewed, revision: pictured.revision }).expect(400);
     expect(refused.body.message).toBe("Builtiz can't post images on X yet. The post was not changed. Post the words alone on X, or leave it out.");
     expect(await handle.db.select().from(postMedia)).toHaveLength(0);
     const alone = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: pictured.revision, mediaChoices: { x: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
     expect(alone.posts.map((post) => [post.network, post.changed])).toEqual([['test', true], ['x', false]]);
-    const updated = (await http().post(`/api/drafts/${draft.id}/update`).send({ revision: alone.revision }).expect(200)).body as contracts.UpdatedPosts;
+    const updated = (await http().post(`/api/drafts/${draft.id}/update`).send({ reviewed, revision: alone.revision }).expect(200)).body as contracts.UpdatedPosts;
     expect(updated.updated.map((post) => [post.network, idsOf(post), post.changed])).toEqual([['test', [a, b], false], ['x', [], false]]);
   });
 
@@ -188,6 +189,55 @@ describe('a change to the draft\'s images after Schedule', () => {
     const refused = await http().patch(`/api/posts/${pictured!.id}`).send({ socialAccountId: x }).expect(400);
     expect(refused.body.message).toBe("Builtiz can't post images on X yet. Nothing was changed. Post the words alone on X, or leave it out.");
     expect((await handle.db.select().from(postMedia).where(eq(postMedia.postId, pictured!.id)))[0]!.networkMediaId).toBe('kept-by-the-network');
+  });
+
+  it.each([
+    { network: 'bluesky', withStill: false, reason: "Bluesky doesn't take GIFs." },
+    { network: 'threads', withStill: false, reason: "Threads doesn't take GIFs." },
+    { network: 'instagram', withStill: false, reason: "Instagram doesn't take GIFs." },
+    { network: 'linkedin', withStill: true, reason: 'On LinkedIn, a GIF must be the only image.' },
+    { network: 'x', withStill: true, reason: 'On X, a GIF must be the only image.' },
+    { network: 'telegram', withStill: true, reason: 'On Telegram, a GIF must be the only image.' },
+    { network: 'tiktok', withStill: true, reason: "TikTok doesn't take GIFs." },
+    { network: 'youtube', withStill: true, reason: 'YouTube needs a video.' },
+  ] as const)('leaves the approved attachments in order when a move to $network is refused', async ({ network, withStill, reason }) => {
+    const source = await account('discord');
+    const destination = await account(network);
+    const gif = await image('image/gif');
+    const approved = withStill ? [await image(), gif] : [gif];
+    const draft = await draftWith(approved);
+    const [post] = (await scheduleOn(draft, [source]).expect(201)).body.posts as contracts.Post[];
+    expect(idsOf(post!)).toEqual(approved);
+    const id = post!.id;
+    // Draft edits do not change what the scheduled post was approved to send.
+    await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: 'New draft wording.', media: [] }).expect(200);
+    await handle.db.update(postMedia).set({
+      networkMediaId: sql`'discord-file-' || ${postMedia.position}`,
+      networkMediaSavedAt: sql`now()`,
+    }).where(eq(postMedia.postId, id));
+    const attachments = () => handle.db.select().from(postMedia).where(eq(postMedia.postId, id)).orderBy(postMedia.position);
+    const postRow = () => handle.db.select().from(posts).where(eq(posts.id, id));
+    const before = await postRow();
+    const mediaBefore = await attachments();
+    expect(mediaBefore.map((one) => one.mediaId)).toEqual(approved);
+    const jobsBefore = await queuedJobs(handle, 'publish-post', id);
+    expect(jobsBefore.map((job) => job.lane)).toEqual([source]);
+
+    // The older tests in this file disable X's images. The move must exercise its actual GIF rule.
+    xRules.images = xImages;
+    try {
+      const refused = await http().patch(`/api/posts/${id}`).send({ socialAccountId: destination }).expect(400);
+      expect(refused.body.message).toContain(`${reason} Nothing was changed.`);
+    } finally {
+      xRules.images = undefined;
+    }
+
+    expect(await postRow()).toEqual(before);
+    expect(await attachments()).toEqual(mediaBefore);
+    expect(await queuedJobs(handle, 'publish-post', id)).toEqual(jobsBefore);
+    const view = (await http().get(`/api/posts/${id}`).expect(200)).body as contracts.Post;
+    expect(view).toMatchObject({ network: 'discord', text: 'Shipped today.', socialAccount: { id: source } });
+    expect(idsOf(view)).toEqual(approved);
   });
 });
 
@@ -261,10 +311,10 @@ describe('images and no words', () => {
     const draft = await draftWith([a]);
     const [post] = (await scheduleOn(draft, null).expect(201)).body.posts as contracts.Post[];
     const wordless = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: '' }).expect(200)).body as contracts.Draft;
-    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ revision: wordless.revision }).expect(200)).body as contracts.Post;
+    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: wordless.revision }).expect(200)).body as contracts.Post;
     expect(updated.text).toBe('');
     const bare = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: wordless.revision, media: [] }).expect(200)).body as contracts.Draft;
-    expect((await http().post(`/api/posts/${post!.id}/update`).send({ revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
+    expect((await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
   });
 });
 

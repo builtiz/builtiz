@@ -197,7 +197,7 @@ export class SocialAccountsController {
     if (typeof raw !== 'string' || raw === '' || raw.length > 2048 || raw.includes('\u0000')) {
       throw new BadRequestException({ message: "That isn't a picture's address. Nothing was changed. Send `avatarUrl` as the address of the picture that did not load." });
     }
-    return { socialAccount: await readPictureAgain(this.db, this.networks, currentAccount(request), raw) };
+    return readPictureAgain(this.db, this.networks, currentAccount(request), raw);
   }
 
   @Post(':id/profile/check')
@@ -209,7 +209,7 @@ export class SocialAccountsController {
   @Post(':id/picture/refresh')
   @HttpCode(200)
   async refreshPhoto(@Req() request: object, @Param('id') id: string): Promise<PictureRead> {
-    return { socialAccount: UUID.test(id) ? await refreshPicture(this.db, this.networks, currentAccount(request), id) : null };
+    return UUID.test(id) ? refreshPicture(this.db, this.networks, currentAccount(request), id) : { socialAccount: null };
   }
 
   /**

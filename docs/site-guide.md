@@ -191,9 +191,11 @@ Before adding another guide, review the whole flow on a phone and desktop in bot
 
 ### Profile Kit (`/tools/social-media-bio-generator`)
 
-The free page works without a Builtiz account. Reach it from Home, Free tools, network guides, the assistant directory or Social accounts on the hosted copy. It offers profile text for ten destinations, including networks where posting is unavailable. The writing targets are editorial suggestions. A Discord topic and a Telegram channel description belong to their channels.
+The free page works without a Builtiz account. Reach it from Home, Free tools, network guides, the assistant directory or Social accounts on the hosted copy. Write and edit profile text for ten destinations. LinkedIn uses the personal headline, Discord uses a channel topic, and Telegram uses a channel description. The kit shows field-specific limits where known and points to the account editor when limits vary. A separate copy action helps with website fields where offered.
 
-The browser formats complete phrases and sentences. An optional prompt lets the person use their own assistant for rewrites or translations. No model call, account connection or profile write occurs. Text and image inputs stay local. Save kit exports the brief, choices, edits, tone and language as JSON. Open kit checks the file and asks before replacing anything. Pictures are downloaded separately.
+Preview profile shows the selected name and bio. Choose a picture to preview the round crop and download a square image. Banner crops are separate. Text and pictures stay in the browser. Save kit exports the brief, choices, edits, tone and language as JSON. Download pictures separately. Confirming Open kit or Start over replaces the text and choices and clears the selected picture.
+
+The browser builds suggestions from complete phrases and sentences. Use the optional prompt or download a writing skill to ask your own assistant for rewrites or translations. Copy the finished text and update the profile on the network.
 
 Regenerate the two text-only skill downloads with `python3 apps/web/scripts/build-bio-skill.py` after editing either skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
 

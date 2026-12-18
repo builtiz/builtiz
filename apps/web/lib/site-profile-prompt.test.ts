@@ -23,6 +23,17 @@ it('starts with a description, a shortcut to the examples and three visible vers
   expect(renderedText(versions)).toContain('Instagram');
 });
 
+it('links the primary editor to a labeled example before the visitor chooses a photo', () => {
+  const editor = html.split('id="bios"')[1]!.split('</section>')[0]!;
+  expect(editor).toMatch(/href="#pictures"[^>]*>[\s\S]*?Preview profile<\/a>/);
+  const preview = html.split('id="pictures"')[1]!.split('</section>')[0]!;
+  expect(preview).toContain('Example');
+  expect(preview).toContain('Sunday Walks');
+  expect(preview).toContain('We’re Sunday Walks.');
+  expect(preview).toContain('href="#description"');
+  expect(preview).toContain('Add profile picture');
+});
+
 it('keeps the extra fields and all network choices available without expanding them at first', () => {
   const details = [...html.matchAll(/<details(.*?)>([\s\S]*?)<\/details>/g)];
   for (const marker of ['Name or brand', 'Choose networks', 'Tips for Bluesky']) {

@@ -1,6 +1,7 @@
 import { isScheduled, type Post, type PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { Snapshot } from './draft-saver';
+import { keepCheckAnswers } from './schedule-checks';
 import { addToPostOffer, addToPostWhen, leftByApi, mainButton, targetsLine, postingSoonAllWords, postsMade, scheduledAllSentence, scheduleWhatFits, targetNames, tryAgainLabel, whatFits, type ActionApi, type ActionDeps, type TargetAccount } from './schedule-actions';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
@@ -210,7 +211,7 @@ describe('Schedule sends only what fits', () => {
     expect(calls.map((call) => (call as { consent?: unknown }).consent)).toEqual([['tiktok'], undefined, undefined]);
   });
 
-  describe('TikTok at the press', () => {
+  describe('the accounts shown at confirmation', () => {
     const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };
     const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
     const CHOSEN = { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['tt'] };
@@ -254,10 +255,45 @@ describe('Schedule sends only what fits', () => {
       expect(calls).toEqual([]);
     });
 
-    it('still sends when only an account without its own choices differs from the check (a full day asked again)', async () => {
+    it('posts only to LinkedIn when the saved words also fit Bluesky after review', async () => {
       const { deps, calls } = setUp();
-      await scheduleWhatFits(deps, saver({ saveState: 'unsaved' }, { saveState: 'saved', revision: 12 }), 'now', { chosen: [SKY, LINKED], connected: 2, shown: [LINKED] });
-      expect(calls).toEqual([{ draftId: 'd1', revision: 12, now: true, socialAccountIds: ['sky', 'linked'] }]);
+      const open = saver({ saveState: 'unsaved', text: 'x'.repeat(320) }, { saveState: 'saved', revision: 12, versions: { bluesky: 'short' } });
+      const result = await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2, shown: [LINKED] });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 12, now: true, socialAccountIds: ['linked'] }]);
+      expect(result).toMatchObject({ ok: true, value: { targets: [LINKED], posts: [post(LINKED)] } });
+    });
+
+    it.each([
+      ['Post now', 'now', LATER],
+      ['Schedule at a different minute', LATER + 60_000, LATER],
+      ['Schedule with a stale check', LATER, null],
+      ['Schedule with the same check', LATER, LATER],
+    ] as const)('keeps X out when only Telegram and Discord were reviewed for %s', async (_, at, checkedAt) => {
+      const { deps, calls } = setUp();
+      const telegram: TargetAccount = { ...SKY, id: 'channel', network: 'telegram' };
+      const discord: TargetAccount = { ...SKY, id: 'server', network: 'discord' };
+      const x: TargetAccount = { ...SKY, id: 'x', network: 'x' };
+      const checked = [telegram, { ...x, leftOut: 'No X posts left for that day.' }, discord];
+      const shown = whatFits(checked, words('Hello')).targets;
+      const chosen = keepCheckAnswers([telegram, x, discord], checked, at, checkedAt);
+      const result = await scheduleWhatFits(deps, saver({}), at, { chosen, connected: 3, shown });
+      const when = at === 'now' ? { now: true } : { publishAt: new Date(at).toISOString() };
+      expect(calls).toEqual([{ draftId: 'd1', revision: 3, ...when, socialAccountIds: ['channel', 'server'] }]);
+      expect(result).toMatchObject({ ok: true, value: { targets: [telegram, discord] } });
+    });
+
+    it('requires a fresh review to include a second account on the same network', async () => {
+      const { deps, calls } = setUp();
+      const selected = { chosen: [SKY, SKY_2], connected: 2 };
+      await scheduleWhatFits(deps, saver({}), LATER, { ...selected, shown: [SKY_2] });
+      await scheduleWhatFits(deps, saver({}), LATER, { ...selected, shown: [SKY, SKY_2] });
+      expect(calls).toMatchObject([{ socialAccountIds: ['sky2'] }, { socialAccountIds: ['sky', 'sky2'] }]);
+    });
+
+    it('sends nothing when the review listed no recipients', async () => {
+      const { deps, calls } = setUp();
+      expect(await scheduleWhatFits(deps, saver({}), 'now', { chosen: [SKY], connected: 1, shown: [] })).toMatchObject({ ok: false });
+      expect(calls).toEqual([]);
     });
 
     it("sends TikTok's consent when the check showed TikTok going and it still goes", async () => {

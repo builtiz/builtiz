@@ -485,7 +485,7 @@ describe('disconnecting and reconnecting', () => {
     stand.expirePasses();
     expect(await post(one.body.id)).toBe('on_hold');
     expect((await person.agent.get('/api/social-accounts')).body.accounts).toMatchObject([{ state: 'needs_reconnecting', problem: 'needs_reconnecting', onHold: 2 }]);
-    const held = await person.agent.patch(`/api/posts/${two.body.id}`).send({ publishAt: inAnHour() }).expect(409);
+    const held = await person.agent.patch(`/api/posts/${two.body.id}`).send({ ifSocialAccountId: two.body.socialAccount.id, publishAt: inAnHour() }).expect(409);
     expect(held.body.message).toBe('This post is on hold. Nothing was posted. Reconnect its social account, or schedule it again.');
 
     await person.agent.post(`/api/posts/${one.body.id}/cancel`).expect(200);
@@ -602,7 +602,7 @@ describe('undo and a new time keep what is true', () => {
     stand.next('limited');
     expect(await post(limited.body.id)).toBe('limited');
     expect((await person.agent.get(`/api/posts/${limited.body.id}`)).body.problem).toBe('limited');
-    const moved = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ publishAt: inAnHour() }).expect(200);
+    const moved = await person.agent.patch(`/api/posts/${limited.body.id}`).send({ ifSocialAccountId: limited.body.socialAccount.id, publishAt: inAnHour() }).expect(200);
     expect(moved.body).toMatchObject({ state: 'scheduled', problem: null });
     // A new social account ends such a wait too.
     await handle.db.update(posts).set({ problem: 'limited' }).where(eq(posts.id, limited.body.id));

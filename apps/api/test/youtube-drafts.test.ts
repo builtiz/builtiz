@@ -130,15 +130,15 @@ describe('YouTube details on a draft, and at Schedule', () => {
 
     it('Update post forgets the upload and keeps the new title (youtube.test.ts sends the next try)', async () => {
       const me = await api.person();
-      const { id, revision } = await partwayPost(me);
-      await me.agent.post(`/api/posts/${id}/update`).send({ revision }).expect(200);
+      const { id, revision, channel } = await partwayPost(me);
+      await me.agent.post(`/api/posts/${id}/update`).send({ reviewed: [{ postId: id, socialAccountId: channel.id }], revision }).expect(200);
       expect(await session(id)).toMatchObject({ at: null, details: { videoTitle: 'Week 13' } });
     });
 
     it('Update post for the whole post forgets it too', async () => {
       const me = await api.person();
-      const { id, draftId, revision } = await partwayPost(me);
-      await me.agent.post(`/api/drafts/${draftId}/update`).send({ revision }).expect(200);
+      const { id, draftId, revision, channel } = await partwayPost(me);
+      await me.agent.post(`/api/drafts/${draftId}/update`).send({ reviewed: [{ postId: id, socialAccountId: channel.id }], revision }).expect(200);
       expect(await session(id)).toMatchObject({ at: null, details: { videoTitle: 'Week 13' } });
     });
 

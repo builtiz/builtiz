@@ -486,7 +486,7 @@ describe('every other way a waiting post can spend an allowance', () => {
     const day = dayAhead();
     for (let i = 0; i < 3; i += 1) await scheduleOn(person, account.id, new Date(day.getTime() + i * 60_000), `full ${i}`);
     const later = await scheduleOn(person, account.id, new Date(day.getTime() + 86_400_000), 'next day');
-    const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
+    const refused = expectStatus(await person.agent.patch(`/api/posts/${later.post.id}`).send({ ifSocialAccountId: account.id, publishAt: new Date(day.getTime() + 3_600_000).toISOString() }), 400);
     expect(refused.body.message).toBe('This Mastodon account has no posts left for that day. Nothing was changed. Choose another day.');
     const [kept] = await handle.db.select().from(posts).where(eq(posts.id, later.post.id));
     expect(kept!.publishAt.toISOString()).toBe(later.post.publishAt);
@@ -537,7 +537,7 @@ describe('every other way a waiting post can spend an allowance', () => {
       const { draft: made, post } = await scheduleOn(person, account.id, dayAhead(), 'No link yet');
       const saved = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'Now with https://example.com', revision: made.revision }), 200);
       for (const path of [`/api/posts/${post.id}/update`, `/api/drafts/${made.id}/update`]) {
-        const refused = expectStatus(await person.agent.post(path).send({ revision: saved.body.revision }), 400);
+        const refused = expectStatus(await person.agent.post(path).send({ reviewed: [{ postId: post.id, socialAccountId: account.id }], revision: saved.body.revision }), 400);
         expect(refused.body.message).toBe('You used all your Mastodon posts with links for this post\'s month. The post was not changed. Remove the link to post it on Mastodon, or choose a later time.');
       }
       const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post.id));

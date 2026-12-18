@@ -4,6 +4,7 @@ import { connectStarts, drafts, heldNetworks, media, postMedia, posts, socialAcc
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { RULES } from '@builtiz/connectors/rules';
@@ -35,11 +36,6 @@ let accountId: string;
 const AUTHOR = '1001';
 
 const flat = (width: number, height: number, shade = 120) => sharp({ create: { width, height, channels: 3, background: { r: 20, g: shade, b: 220 } } }).jpeg().toBuffer();
-const moving = async () => {
-  const frame = (colour: string) => sharp({ create: { width: 40, height: 40, channels: 3, background: colour } }).raw().toBuffer();
-  return sharp(Buffer.concat([await frame('#ff0000'), await frame('#0000ff')]), { raw: { width: 40, height: 80, channels: 3, pageHeight: 40 } }).gif({ loop: 0 }).toBuffer();
-};
-
 async function stored(bytes: Buffer, width: number, height: number, contentType = 'image/jpeg'): Promise<string> {
   const storageKey = `images/${randomUUID()}`;
   const etag = await storage.put(storageKey, bytes, contentType);
@@ -52,7 +48,7 @@ async function images(count: number, describe = (at: number) => `Image ${at + 1}
   return list;
 }
 async function gif(description = 'A moving square') {
-  return [{ id: await stored(await moving(), 40, 40, 'image/gif'), description }];
+  return [{ id: await stored(await animatedGif(), 40, 40, 'image/gif'), description }];
 }
 async function scheduled(text: string, list: Array<{ id: string; description: string }>) {
   const draft = (await me.agent.post('/api/drafts').send({ text }).expect(201)).body;
@@ -146,10 +142,11 @@ describe('images on X', () => {
   it('a GIF goes as tweet_gif and is waited for while X processes it, then posts once', async () => {
     stand.processingMs = 2_500;
     const started = Date.now();
-    const id = postId(await scheduled('A moving picture', await gif()));
+    const moving = await animatedGif();
+    const id = postId(await scheduled('A moving picture', [{ id: await stored(moving, 40, 40, 'image/gif'), description: 'A moving square' }]));
     expect(await send(id)).toBe('posted');
     expect(Date.now() - started).toBeGreaterThanOrEqual(2_500);
-    expect([...stand.media.values()].map((one) => one.category)).toEqual(['tweet_gif']);
+    expect([...stand.media.values()]).toMatchObject([{ category: 'tweet_gif', contentType: 'image/gif', bytes: moving.length }]);
     expect([stand.creates, held('A moving picture')]).toEqual([1, [['A moving square']]]);
   });
 
@@ -402,7 +399,7 @@ describe('an X post with images counts as a post with a link', () => {
     const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
     await used(25);
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
-    const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision });
+    const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(refused.body.message).toContain('without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
@@ -413,7 +410,7 @@ describe('an X post with images counts as a post with a link', () => {
     const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
     await used(25);
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
-    const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: pictured.revision });
+    const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(refused.body.message).toContain('without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);

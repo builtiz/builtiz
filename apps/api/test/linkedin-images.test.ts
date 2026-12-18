@@ -5,6 +5,7 @@ import { connectStarts, drafts, media, posts, socialAccounts, type DbHandle } fr
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
@@ -121,6 +122,23 @@ describe('images on LinkedIn', () => {
     expect([stand.creates, stand.uploads]).toEqual([1, 1]);
     // "The upload call requires a valid OAuth token in the 'Authorization' header."
     expect(stand.uploadTokens).toEqual({ with: 1, without: 0 });
+  });
+
+  it('sends one animated GIF with its description after LinkedIn processes it', async () => {
+    const gif = await animatedGif();
+    const moving = { id: await stored(gif, 40, 40, 'image/gif'), description: 'Two colors' };
+    const [still] = await images(1);
+    const refused = await scheduled('Mixed GIF and still', [moving, still!]);
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain('On LinkedIn, a GIF must be the only image. Nothing was scheduled.');
+    expect([stand.creates, stand.uploads]).toEqual([0, 0]);
+
+    const answer = await scheduled('An animation', [moving]);
+    expect(answer.status).toBe(201);
+    expect(await send(postId(answer))).toBe('posted');
+    expect(held('An animation')).toEqual([['Two colors']]);
+    expect([stand.creates, stand.uploads]).toEqual([1, 1]);
+    expect([...stand.images.values()]).toMatchObject([{ bytes: gif.length, status: 'AVAILABLE', postId: stand.posts[0]!.id }]);
   });
 
   it('2 to 20 images go as content.multiImage, in the draft\'s order; an empty description sends no altText', async () => {

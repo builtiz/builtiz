@@ -6,6 +6,7 @@ import { connectStarts, posts, publishAttempts, socialAccountSecrets, socialAcco
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -87,16 +88,18 @@ describe('Discord images, against the stand-in', () => {
   });
   afterAll(() => dc.close());
 
-  const picture = async (description: string, contentType: 'image/jpeg' | 'image/png' | 'image/gif' = 'image/jpeg'): Promise<ContentMedia> => {
+  const picture = async (description: string, contentType: 'image/jpeg' | 'image/png' = 'image/jpeg'): Promise<ContentMedia> => {
     const made = sharp({ create: { width: 64, height: 48, channels: 3, background: '#aa3366' } });
-    const bytes = new Uint8Array(await (contentType === 'image/gif' ? made.gif() : contentType === 'image/png' ? made.png() : made.jpeg()).toBuffer());
+    const bytes = new Uint8Array(await (contentType === 'image/png' ? made.png() : made.jpeg()).toBuffer());
     return { id: randomUUID(), contentType, width: 64, height: 48, description, bytes };
   };
   const last = () => dc.messages.at(-1)!;
 
   it('sends the words and every image in one call, each with its description, in order, pinging nobody', async () => {
     const before = dc.sends;
-    const outcome = await send({ text: 'Three pictures @everyone', media: [await picture('First'), await picture('Second', 'image/png'), await picture('Third', 'image/gif')] });
+    const gif = await animatedGif();
+    const moving: ContentMedia = { id: randomUUID(), contentType: 'image/gif', width: 40, height: 40, description: 'Third', bytes: new Uint8Array(gif) };
+    const outcome = await send({ text: 'Three pictures @everyone', media: [await picture('First'), await picture('Second', 'image/png'), moving] });
     expect(outcome).toMatchObject({ kind: 'posted', externalId: last().id });
     expect(dc.sends - before).toBe(1);
     expect(last().content).toBe('Three pictures @everyone');
@@ -106,6 +109,7 @@ describe('Discord images, against the stand-in', () => {
       ['image-2.png', 'image/png', 'Second'],
       ['image-3.gif', 'image/gif', 'Third'],
     ]);
+    expect(last().files[2]!.bytes).toBe(gif.length);
   });
 
   it('an image with no description is sent without one; a post of images alone has no words', async () => {

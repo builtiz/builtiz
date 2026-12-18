@@ -1,6 +1,6 @@
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { recoverMissedPost } from './posts-api';
+import { changePostTime, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 
 const input = {
   revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
@@ -46,5 +46,107 @@ it.each([
 ] as const)('treats an ambiguous %i answer as unconfirmed', async (status, posts) => {
   const request = reply(status, { posts });
   await expect(recoverMissedPost('draft', input, 'owner')).rejects.toMatchObject({ status: 502, sentence: null });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('binds the saved revision to the reviewed posts and accounts, including the test network', async () => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social' }, { postId: 'test', socialAccountId: null }];
+  const answer = { updated: [replacement], kept: [] };
+  const request = reply(200, answer);
+  await expect(updateDraftPosts('draft', 3, reviewed, 'owner')).resolves.toEqual(answer);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-reviewed', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify({ revision: 3, reviewed }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it.each([
+  { updated: [], kept: [] },
+  { updated: [replacement, replacement], kept: [] },
+  { updated: [{ ...replacement, draftId: 'other' }], kept: [] },
+  { updated: [{ ...replacement, id: 'other' }], kept: [] },
+  { updated: [{ ...replacement, socialAccount: { ...replacement.socialAccount, id: 'other' } }], kept: [] },
+  { updated: [replacement], kept: [{ ...replacement, id: 'kept', draftId: 'other' }] },
+])('refuses an unconfirmed scheduled edit receipt without resending it (case %#)', async (answer) => {
+  const request = reply(200, answer);
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'new', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status: 502 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('does not retry an update after the revision or destinations changed', async () => {
+  const request = reply(409, { message: 'Review the post again.' });
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'old', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it.each([404, 405])('stops at the reviewed routes when the server responds %i', async (status) => {
+  const request = reply(status, {});
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'new', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-reviewed', expect.anything());
+  request.mockClear();
+
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).rejects.toMatchObject({ status });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new/move-reviewed', expect.anything());
+});
+
+it.each(['social', null])('changes time only on the reviewed account %s at its previous time', async (ifSocialAccountId) => {
+  const network = ifSocialAccountId ? 'bluesky' : 'test';
+  const result = ifSocialAccountId ? replacement : { ...replacement, network, socialAccount: null };
+  const request = reply(200, result);
+  const ifPublishAt = '2026-12-19T10:00:00.000Z';
+  await expect(changePostTime('new', input.publishAt, { network, ifPublishAt, ifSocialAccountId }, 'owner')).resolves.toEqual(result);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new/move-reviewed', {
+    method: 'PATCH', cache: 'no-store', body: JSON.stringify({ publishAt: input.publishAt, ifPublishAt, ifSocialAccountId }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it('does not treat an unknown real destination as a test post', async () => {
+  const request = reply(200, replacement);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.publishAt, ifSocialAccountId: null }, 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('does not offer Undo for an answer that names a different account', async () => {
+  const request = reply(200, replacement);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.publishAt, ifSocialAccountId: 'first' }, 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('does not offer Undo for a newer time read after the move committed', async () => {
+  const request = reply(200, { ...replacement, publishAt: '2026-12-19T13:00:00.000Z' });
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('accepts an equivalent instant returned with a different offset', async () => {
+  const answer = { ...replacement, publishAt: '2026-12-19T04:00:00-08:00' };
+  reply(200, answer);
+  await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).resolves.toEqual(answer);
+});
+
+it('posts both changes and the reviewed time in the same request', async () => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social', ifPublishAt: '2026-12-18T12:00:00.000Z' }];
+  const answer = { updated: [replacement], kept: [] };
+  const request = reply(200, answer);
+  await expect(updateAndMoveDraftPosts('draft', 3, input.publishAt, reviewed, 'owner')).resolves.toEqual(answer);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-and-move', {
+    method: 'POST', cache: 'no-store',
+    body: JSON.stringify({ revision: 3, publishAt: input.publishAt, reviewed }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it.each([
+  { updated: [] },
+  { updated: [replacement, replacement] },
+  { updated: [{ ...replacement, id: 'different' }] },
+  { updated: [{ ...replacement, draftId: 'other' }] },
+  { updated: [{ ...replacement, socialAccount: { ...replacement.socialAccount, id: 'other' } }] },
+  { updated: [{ ...replacement, publishAt: input.heldPublishAt }] },
+])('never offers Undo on an unconfirmed combined update %#', async ({ updated }) => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social', ifPublishAt: input.heldPublishAt }];
+  const request = reply(200, { updated, kept: [] });
+  await expect(updateAndMoveDraftPosts('draft', 3, input.publishAt, reviewed, 'owner')).rejects.toMatchObject({ status: 502 });
   expect(request).toHaveBeenCalledOnce();
 });

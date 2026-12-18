@@ -150,10 +150,10 @@ describe("TikTok's choices on a draft, and the one door that schedules it", () =
 
     it('Update post refuses it, for the one post and for the whole post, and keeps what was agreed', async () => {
       const me = await api.person();
-      const { id, draftId, revision } = await scheduledPost(me);
-      const one = await me.agent.post(`/api/posts/${id}/update`).send({ revision }).expect(400);
+      const { id, draftId, revision, account } = await scheduledPost(me);
+      const one = await me.agent.post(`/api/posts/${id}/update`).send({ reviewed: [{ postId: id, socialAccountId: account.id }], revision }).expect(400);
       expect(one.body.message).toContain('Unschedule it, change it, then schedule it again.');
-      const all = await me.agent.post(`/api/drafts/${draftId}/update`).send({ revision }).expect(400);
+      const all = await me.agent.post(`/api/drafts/${draftId}/update`).send({ reviewed: [{ postId: id, socialAccountId: account.id }], revision }).expect(400);
       expect(all.body.message).toContain('Unschedule it, change it, then schedule it again.');
       expect(await wordsOf(id)).toBe('What shipped this week');
     });

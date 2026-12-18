@@ -20,8 +20,9 @@ describe("where a draft starts: the accounts it is set to post on", () => {
     expect(startingChoice({ saved: ['waiting'], last: [], accounts: [SKY, WAITING] })).toEqual(['waiting']);
   });
 
-  it('a saved draft with no set (written before posts could go to several accounts, or every chip unticked) starts like a new one', () => {
-    expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY, LINKED] })).toEqual(['sky']);
+  it('a saved draft with no accounts stays empty even with a previous choice or only one connected account', () => {
+    expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY, LINKED] })).toEqual([]);
+    expect(startingChoice({ saved: [], last: ['sky'], accounts: [SKY] })).toEqual([]);
     expect(startingChoice({ saved: [], last: [], accounts: [SKY, LINKED] })).toEqual([]);
   });
 
@@ -37,7 +38,6 @@ describe("where a draft starts: the accounts it is set to post on", () => {
     expect(startingChoice({ saved: null, last: ['gone'], accounts: [SKY, GONE] })).toEqual(['sky']);
     // Only a new draft: a saved draft the person left on no account stays on none when it opens again (review of #218).
     expect(startingChoice({ saved: [], last: [], accounts: [SKY] })).toEqual([]);
-    expect(startingChoice({ saved: [], last: [], accounts: [SKY], again: true })).toEqual([]);
   });
 
   it('with two or more accounts, or none, a new draft with nothing kept starts on no account: nothing is posted anywhere the person did not pick (Register 15 Dec)', () => {
@@ -131,6 +131,45 @@ describe('the first account connected while a draft is open', () => {
 });
 
 describe('choosing accounts for a saved draft', () => {
+  it('leaving and reopening a draft after None never puts the remembered accounts back', async () => {
+    const accounts = [SKY, LINKED];
+    const first = setUp();
+    first.choice.open({ draftId: 'd1', saved: ['sky'], last: [], accounts });
+    first.choice.toggle('linked');
+    first.choice.set([]);
+    await first.choice.flush();
+    expect(first.sent).toEqual([{ draftId: 'd1', ids: [] }]);
+    const last = first.remembered.at(-1)!;
+    expect(last).toEqual(['sky', 'linked']);
+
+    const reopened = setUp();
+    reopened.choice.open({ draftId: 'd1', saved: first.sent[0]!.ids, last, accounts });
+    await reopened.choice.flush();
+    expect(reopened.sent).toEqual([]);
+    expect(reopened.choice.chosen()).toEqual([]);
+    expect(reopened.remembered).toEqual([]);
+    expect(startingChoice({ saved: null, last, accounts })).toEqual(last);
+  });
+
+  it('opening an assistant draft without destinations never selects or saves the only remembered account', async () => {
+    const { choice, sent, remembered } = setUp();
+    const step = openStep({
+      opened: null, openedWith: null, startedNew: false, ready: true, exists: true,
+      id: 'assistant-draft', saved: [], unsent: false,
+    });
+    if (step.kind !== 'open') throw new Error('Expected a saved draft');
+    choice.open({ draftId: step.draftId, saved: step.saved, last: ['sky'], accounts: [SKY] });
+    choice.accounts([SKY]);
+    await choice.flush();
+    expect(sent).toEqual([]);
+    expect(choice.chosen()).toEqual([]);
+    expect(remembered).toEqual([]);
+
+    choice.toggle('sky');
+    await choice.flush();
+    expect(sent).toEqual([{ draftId: 'assistant-draft', ids: ['sky'] }]);
+  });
+
   it('shows each press at once, and sends the set once after the presses stop', async () => {
     const { choice, sent, remembered } = setUp();
     choice.open({ draftId: 'd1', saved: ['sky'], last: [], accounts: [SKY, LINKED] });
@@ -346,7 +385,7 @@ describe('opening the chips on a draft', () => {
   it("shows the API's set when another tab changed it and nothing waits here; never over a press not sent yet", () => {
     const open = { ...base, opened: 'd1', openedWith: ['sky'] };
     expect(openStep(open)).toEqual({ kind: 'none' });
-    expect(openStep({ ...open, saved: ['sky', 'linked'] })).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky', 'linked'], again: true });
+    expect(openStep({ ...open, saved: ['sky', 'linked'] })).toEqual({ kind: 'open', key: 'd1', draftId: 'd1', saved: ['sky', 'linked'] });
     expect(openStep({ ...open, saved: ['sky', 'linked'], unsent: true })).toEqual({ kind: 'none' });
   });
   it("never reads this tab's own change coming back in a save as another tab's (the set this tab sent is what it knows)", () => {
@@ -355,7 +394,7 @@ describe('opening the chips on a draft', () => {
     // Before the next text save the draft still says the set from before this tab's send: also not another tab's.
     expect(openStep({ ...base, opened: 'd1', openedWith: [], known: [['sky']], saved: ['sky'] })).toEqual({ kind: 'none' });
     // Another tab's set, never held here, still shows.
-    expect(openStep({ ...base, opened: 'd1', openedWith: [], known: [['sky']], saved: ['linked'] })).toMatchObject({ kind: 'open', saved: ['linked'], again: true });
+    expect(openStep({ ...base, opened: 'd1', openedWith: [], known: [['sky']], saved: ['linked'] })).toMatchObject({ kind: 'open', saved: ['linked'] });
   });
 });
 
@@ -365,8 +404,12 @@ describe('a draft opened again after another tab changed its set', () => {
     { id: 'b2', state: 'connected' as const },
   ];
   it('keeps an empty set empty ("None" chosen there), instead of the set chosen last', () => {
-    expect(startingChoice({ saved: [], last: ['b1', 'b2'], accounts, again: true })).toEqual([]);
-    expect(startingChoice({ saved: [], last: ['b1', 'b2'], accounts })).toEqual(['b1', 'b2']);
+    const step = openStep({
+      opened: 'd1', openedWith: ['b1'], startedNew: false, ready: true, exists: true,
+      id: 'd1', saved: [], unsent: false,
+    });
+    if (step.kind !== 'open') throw new Error('Expected the other tab’s selection');
+    expect(startingChoice({ saved: step.saved, last: ['b1', 'b2'], accounts })).toEqual([]);
   });
 });
 

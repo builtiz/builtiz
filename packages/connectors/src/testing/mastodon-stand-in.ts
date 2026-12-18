@@ -52,7 +52,7 @@ export interface MastodonStandInMedia {
   bytes: number;
   /** The post it is attached to; null while no post uses it. */
   statusId: string | null;
-  /** Asks left before a GIF is processed (`GET /api/v1/media/:id` answers 206 until then). */
+  /** Polls left, including the final 200 with a URL. A 206 must never make a GIF attachable. */
   processing: number;
 }
 
@@ -436,7 +436,7 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
         const description = form.description?.bytes.toString('utf8') ?? '';
         if (description.length > 10_000) return json(response, 422, { error: 'Validation failed: Description is too long (maximum is 10000 characters)' });
         const gif = file.contentType === 'image/gif';
-        const one: MastodonStandInMedia = { id: nextId(), accountId: who.id, description, contentType: file.contentType, bytes: file.bytes.length, statusId: null, processing: gif ? 2 : 0 };
+        const one: MastodonStandInMedia = { id: nextId(), accountId: who.id, description, contentType: file.contentType, bytes: file.bytes.length, statusId: null, processing: gif ? 3 : 0 };
         stand.media.set(one.id, one);
         return json(response, gif ? 202 : 200, { id: one.id, type: gif ? 'gifv' : 'image', url: gif ? null : `https://${host}/system/media/${one.id}`, description: description || null });
       }
@@ -446,8 +446,8 @@ export async function startMastodonStandIn(options: { port?: number } = {}): Pro
         if (!has('write:media')) return outside();
         const one = stand.media.get(mediaOne[1]!);
         if (!one || one.accountId !== who.id || one.statusId) return json(response, 404, { error: 'Record not found' });
+        if (one.processing > 0) one.processing -= 1;
         if (one.processing > 0) {
-          one.processing -= 1;
           return json(response, 206, { id: one.id, type: 'gifv', url: null });
         }
         return json(response, 200, { id: one.id, type: one.contentType === 'image/gif' ? 'gifv' : 'image', url: `https://${host}/system/media/${one.id}` });

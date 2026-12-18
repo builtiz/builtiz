@@ -298,6 +298,12 @@ export interface MovedToDrafts {
   alsoChanged?: Post[];
 }
 
+/** Which account the person reviewed for a scheduled post. Only a test post has a null account. */
+export interface ReviewedDestination {
+  postId: string;
+  socialAccountId: string | null;
+}
+
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
 export interface UpdatedPosts {
   updated: Post[];
@@ -481,11 +487,15 @@ export function isAccountName(value: unknown): value is AccountName {
  */
 export interface PictureRead {
   socialAccount: { id: string; avatarUrl: string | null } | null;
+  /** Only when a requested refresh reached the connection's limit. */
+  retryAfterSeconds?: number;
 }
 
 export function isPictureRead(value: unknown): value is PictureRead {
   if (!isRecord(value)) return false;
   const account = value.socialAccount;
+  const wait = value.retryAfterSeconds;
+  if (wait !== undefined) return account === null && typeof wait === 'number' && Number.isSafeInteger(wait) && wait > 0;
   return account === null || (isRecord(account) && isText(account.id) && (account.avatarUrl === null || isText(account.avatarUrl)));
 }
 

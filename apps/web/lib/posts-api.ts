@@ -11,6 +11,7 @@ import {
   isUpdatedPosts,
   type MovedToDrafts,
   type Post,
+  type ReviewedDestination,
   type ScheduleLeftOut,
   type PostCounts,
   type PostPage,
@@ -20,8 +21,9 @@ import {
   type UpdatedPosts,
 } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
+import type { ReviewedScheduledTime } from './post-rows';
 import type { RecoverMissedInput } from './missed-posts';
-import type { ScheduleInput } from './schedule-actions';
+import type { ScheduleInput, TimeReview } from './schedule-actions';
 import { currentAccount } from './current-account';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -119,9 +121,34 @@ export async function recoverMissedPost(draftId: string, input: RecoverMissedInp
 export const cancelDraft = async (draftId: string, account?: string | null): Promise<MovedToDrafts> =>
   noted(await readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts), account);
 
-/** Update post for the whole post: every post still scheduled takes the draft's words at `revision` for its own network. */
-export const updateDraftPosts = async (draftId: string, revision: number, account?: string | null): Promise<UpdatedPosts> =>
-  noted(await readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision } }, account), isUpdatedPosts), account);
+/** Guard the time Undo will use. Settlement can reread a post after a competing change. */
+export async function updateAndMoveDraftPosts(draftId: string, revision: number, publishAt: string, reviewed: readonly ReviewedScheduledTime[], account?: string | null): Promise<UpdatedPosts> {
+  const response = await send(`drafts/${draftId}/update-and-move`, { method: 'POST', body: { revision, publishAt, reviewed } }, account);
+  return reviewedUpdate(response, draftId, reviewed, account, publishAt);
+}
+
+/** Update every waiting post's content while keeping its time. */
+export async function updateDraftPosts(draftId: string, revision: number, reviewed: readonly ReviewedDestination[], account?: string | null): Promise<UpdatedPosts> {
+  const response = await send(`drafts/${draftId}/update-reviewed`, { method: 'POST', body: { revision, reviewed } }, account);
+  return reviewedUpdate(response, draftId, reviewed, account);
+}
+
+async function reviewedUpdate(response: Response, draftId: string, reviewed: readonly ReviewedDestination[], account?: string | null, publishAt?: string): Promise<UpdatedPosts> {
+  const answer = await readAs(response, isUpdatedPosts);
+  const expected = new Map(reviewed.map(({ postId, socialAccountId }) => [postId, socialAccountId]));
+  // A content edit can skip posts that already started. Moving the time must cover every reviewed post.
+  if (response.status !== 200 || answer.updated.length === 0 || answer.kept.some((post) => post.draftId !== draftId) ||
+      (publishAt !== undefined && answer.updated.length !== expected.size)) throw new ApiRefusal(502, null);
+  for (const post of answer.updated) {
+    if (post.draftId !== draftId || expected.get(post.id) !== (post.socialAccount?.id ?? null) ||
+        (post.network === 'test') !== (post.socialAccount == null) ||
+        (publishAt !== undefined && Date.parse(post.publishAt) !== Date.parse(publishAt))) {
+      throw new ApiRefusal(502, null);
+    }
+    expected.delete(post.id);
+  }
+  return noted(answer, account);
+}
 
 /** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
 export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {
@@ -142,9 +169,19 @@ export async function listPostRange(from: number, to: number, account?: string |
 
 export const readPost = async (id: string, account?: string | null) => readAs(await send(`posts/${id}`, {}, account), isPost);
 
-/** Change time. `ifPublishAt`: only while the post is still at that time (an Undo never overwrites a newer change). */
-export const changePostTime = async (id: string, publishAt: string, account?: string | null, ifPublishAt?: string) =>
-  noted(await readAs(await send(`posts/${id}`, { method: 'PATCH', body: ifPublishAt ? { publishAt, ifPublishAt } : { publishAt } }, account), isPost), account);
+/** Change time only for the reviewed destination. Only the test network has no account. */
+export async function changePostTime(id: string, publishAt: string, review: TimeReview, account?: string | null): Promise<Post> {
+  const { network, ifPublishAt, ifSocialAccountId } = review;
+  if ((network === 'test') !== (ifSocialAccountId === null)) {
+    throw new ApiRefusal(409, 'The time was not changed. Refresh the page and check the account for this post.');
+  }
+  const post = await readAs(await send(`posts/${id}/move-reviewed`, { method: 'PATCH', body: { publishAt, ifPublishAt, ifSocialAccountId } }, account), isPost);
+  // The API can reread after committing. Never let Undo adopt another move's time or account.
+  if (post.id !== id || post.network !== network || (post.socialAccount?.id ?? null) !== ifSocialAccountId || Date.parse(post.publishAt) !== Date.parse(publishAt)) {
+    throw new ApiRefusal(409, "Builtiz couldn't confirm the new time. Refresh the page and check the post.");
+  }
+  return noted(post, account);
+}
 
 /** Move to drafts. Answers the draft the post came from. */
 export const cancelPost = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/cancel`, { method: 'POST' }, account), isMovedPostToDrafts), account);

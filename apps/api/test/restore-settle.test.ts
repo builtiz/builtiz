@@ -687,8 +687,8 @@ describe('Post as planned', () => {
   });
 
   it('a paused post cannot be edited or moved to another time as a post on hold for a reconnect: the refusal names the pause', async () => {
-    const { person, id } = await held();
-    const answer = await person.agent.patch(`/api/posts/${id}`).send({ publishAt: new Date(Date.now() + 5 * HOUR).toISOString() });
+    const { person, place, id } = await held();
+    const answer = await person.agent.patch(`/api/posts/${id}`).send({ ifSocialAccountId: place.id, publishAt: new Date(Date.now() + 5 * HOUR).toISOString() });
     expect(answer.status, JSON.stringify(answer.body)).toBe(409);
     expect(answer.body.message).toBe('Builtiz paused posting for this post. Nothing was changed. Open it to post it as planned, or schedule it again.');
     expect(await read(id)).toMatchObject({ status: 'on_hold', problem: 'posting_paused' });
