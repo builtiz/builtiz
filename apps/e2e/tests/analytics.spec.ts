@@ -168,17 +168,18 @@ for (const width of [375, 320]) {
     if (width === 320) {
       const period = page.getByRole('combobox', { name: 'Period', exact: true });
       await period.selectOption('custom');
-      const stacked = [
-        period,
+      const followingFields = [
         page.getByRole('combobox', { name: 'Network', exact: true }),
         page.getByRole('combobox', { name: 'Account', exact: true }),
         search,
         page.getByLabel('From', { exact: true }),
         page.getByLabel('Through', { exact: true }),
       ];
+      // Opening a post can scroll the first field above the viewport. Compare each field to its predecessor.
+      await expect(period).toBeVisible();
       const first = (await period.boundingBox())!;
-      let bottom = 0;
-      for (const field of stacked) {
+      let bottom = first.y + first.height;
+      for (const field of followingFields) {
         await expect(field).toBeVisible();
         const fieldBox = (await field.boundingBox())!;
         expect(fieldBox.x).toBeCloseTo(first.x, 0);
