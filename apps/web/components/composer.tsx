@@ -54,7 +54,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -92,7 +92,7 @@ import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, stillUploading, whatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
-import { clearTimedMessages, say } from '../lib/toasts';
+import { clearTimedMessages, failureToast, say } from '../lib/toasts';
 import { headerState, savedAgain } from '../lib/save-state';
 import { useOnline } from '../lib/use-online';
 import { SaveStateMark } from './save-state';
@@ -111,6 +111,7 @@ import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
 import { scheduledByLine } from '../lib/assistants';
 import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
+import { editScheduledTime, scheduledTimeFieldsOpen, type ScheduledTimeEdit } from '../lib/scheduled-time-edit';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
@@ -238,6 +239,22 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
+  const currentReview = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
+  const [previousReview, setPreviousReview] = useState<typeof currentReview | null>(null);
+  const review = keepScheduledReview(previousReview, currentReview, pane.changed);
+  // An empty review belongs to a loaded draft. The loading screen has no destinations to review.
+  if (phase === 'ready' && review !== previousReview) setPreviousReview(review);
+  // The time fields can remount after a refresh. Keep what the person typed and the schedule they reviewed together.
+  const [timeEdit, setTimeEdit] = useState<ScheduledTimeEdit | null>(null);
+  const shownTimeEdit = timeEdit?.review.draftId === draft.id ? timeEdit : null;
+  const chosenReview = shownTimeEdit?.review ?? null;
+  /** The time the fields ask for while it is not the post's: said on leaving, so it is never dropped in silence. */
+  const chosenTime = useRef<number | string | null>(null);
+  const timeConflict = chosenReview && pane.mode === 'update' &&
+    (pane.waiting.length !== chosenReview.reviewed.length || !stillReviewed(pane.waiting, chosenReview.reviewed, chosenReview.times))
+    ? REVIEW_TIMES : null;
+  const reviewConflict = timeConflict ?? (pane.changed && !stillReviewed(pane.waiting, review.reviewed) ? REVIEW_ACCOUNTS : null);
+  const leavingReview = chosenReview ?? review;
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
@@ -511,6 +528,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [pressedHere, setPressedHere] = useState(false);
   /** "Change the time" pressed: the fields come back with "Keep this time". */
   const [retiming, setRetiming] = useState(false);
+  const timeFieldsOpen = scheduledTimeFieldsOpen(retiming, pane.mode === 'update' ? shownTimeEdit : null);
   /** Read aloud once, right after a press: what happened and where the way back is. */
   const [barSaid, setBarSaid] = useState('');
   /** The choice before the press: the left-out networks are un-chosen once settled, and the way back puts them back. */
@@ -552,7 +570,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** What had the keyboard when the check opened, so "Keep editing" returns there. */
   const checkOpener = useRef<HTMLElement | null>(null);
   /** What the bar at the foot says now, or null when it shows the date, the time and the buttons. */
-  const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming, posts, madeHere, now: Date.now() });
+  const settled = settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming: timeFieldsOpen, posts, madeHere, now: Date.now() });
   const settledKind = settled?.kind ?? null;
   // After this pane's Post now, the moment it posts is read aloud too, not only the countdown.
   const settledNow = useRef(settled);
@@ -587,7 +605,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [saver],
   );
   // "Change the time" opens the fields, but the post still waits at its time: the header keeps saying so.
-  const headerSettled = retiming ? settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming: false, posts, madeHere, now: Date.now() }) : settled;
+  const headerSettled = timeFieldsOpen ? settledOf({ soon: aboutToPost ? soonPosts : [], waiting: pane.waiting, changed: pane.changed, retiming: false, posts, madeHere, now: Date.now() }) : settled;
   const headerNow = headerState({
     save: saveState,
     online,
@@ -633,6 +651,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (before) targets.choice.set(before);
     setMadeHere([]);
     setPressedHere(false);
+    chosenTime.current = null;
+    setTimeEdit(null);
     setRetiming(false);
     focusNext.current = 'main';
   }, [targets.choice]);
@@ -755,13 +775,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
 
   /**
-   * Update post: one press puts whatever changed into every waiting post, the words first and then the time (`at`,
-   * when the fields ask for another one), with Undo for the time. Answers a sentence when the time was not changed.
+   * Update post: send the words and time together when both were edited. Offer Undo for the time.
    */
   const onUpdate = useCallback(
     async (at: number | null): Promise<string | null> => {
       const id = saver.snapshot().id;
-      if (!id || updating) return null;
+      if (!id || id !== review.draftId || updating) return null;
+      if (reviewConflict) return reviewConflict;
+      const checked = at === null ? review : chosenReview;
+      if (!checked) return REVIEW_TIMES;
       // A file still uploading is not in the post yet: Update post waits for it, as Schedule does.
       if (uploadingRef.current > 0) {
         setActionProblem(stillUploading(uploadingRef.current, 'Nothing was changed.'));
@@ -771,43 +793,48 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(true);
       const snap = saver.snapshot();
       if (wholePane(snap).changed) {
-        const problem = await updateWholeShown(saver, id, zone.shown, owner, at === null);
-        if (problem) {
-          setUpdating(false);
-          setActionProblem(problem);
-          return null;
-        }
+        const problem = await updateWholeShown(saver, checked, zone.shown, owner, at);
+        setUpdating(false);
+        return problem;
       }
-      const problem = at === null ? null : await changeWholeTimeWithUndo(wholePane(saver.snapshot()).waiting, at, zone.shown, owner);
+      const waiting = wholePane(saver.snapshot()).waiting;
+      const problem = at === null
+        ? null
+        : waiting.length === checked.reviewed.length && stillReviewed(waiting, checked.reviewed, checked.times)
+          ? await changeWholeTimeWithUndo(waiting, at, zone.shown, owner)
+          : REVIEW_TIMES;
       setUpdating(false);
       return problem;
     },
-    [owner, saver, updating, zone.shown],
+    [chosenReview, owner, review, reviewConflict, saver, updating, zone.shown],
   );
 
   // Leaving a post whose waiting posts lack the newest words: a message that stays offers "Update post", so edits
   // never silently stay out of the post. Opening the post again takes the message away.
-  const leaving = useRef({ zone: zone.shown, owner });
-  leaving.current = { zone: zone.shown, owner };
+  const leaving = useRef({ zone: zone.shown, owner, review: leavingReview, conflict: reviewConflict });
+  useLayoutEffect(() => {
+    leaving.current = { zone: zone.shown, owner, review: leavingReview, conflict: reviewConflict };
+  }, [zone.shown, owner, leavingReview, reviewConflict]);
   const openId = exists ? draft.id : null;
   useEffect(() => {
     if (openId) dismissWholeUnapplied(openId);
   }, [openId]);
-  /** The time the fields ask for while it is not the post's: said on leaving, so it is never dropped in silence. */
-  const chosenTime = useRef<number | null>(null);
   const left_ = useRef(false);
   useEffect(() => {
     left_.current = false;
-    const offerAfterSave = () => {
-      // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
-      if (!left_.current) return;
-      // ScheduleBar writes the latest choice as the fields change. The draft revision comes from the completed save.
-      const offer = wholeLeavingOffer(saver.snapshot(), chosenTime.current, Date.now());
-      if (offer) offerWholeUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
-    };
+    const chosen = chosenTime;
     return () => {
       left_.current = true;
-      void saver.flush().then(offerAfterSave);
+      // The revision comes from the completed save. The accounts and time come from the last screen the person saw.
+      const shown = leaving.current;
+      const at = chosen.current;
+      void saver.flush().then(() => {
+        // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
+        if (!left_.current || !theSession().stillSignedInAs(shown.owner)) return;
+        const offer = wholeLeavingOffer(saver.snapshot(), shown.conflict ?? at, Date.now(), shown.review);
+        if (typeof offer === 'string') return failureToast(offer);
+        if (offer) offerWholeUpdateAfterLeaving(offer, shown.zone, shown.owner);
+      });
     };
   }, [saver]);
 
@@ -2125,7 +2152,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           quietWhy={plan.quiet}
           postNow={!plan.connect}
           connect={ready && plan.connect}
-          retiming={retiming}
+          retiming={timeFieldsOpen}
           onBlocked={() => {
             // A press that cannot send answers by taking the keyboard to what is missing: the field in YouTube's or
             // TikTok's tab, a network's mark, or the words.
@@ -2147,16 +2174,23 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setCheck({ at });
           }}
           onConnect={onConnect}
+          reviewConflict={reviewConflict}
+          scheduledTime={shownTimeEdit?.fields ?? null}
+          onTimeEdit={(fields) => setTimeEdit((previous) => editScheduledTime(previous, currentReview, fields))}
           onUpdate={async (at) => {
             const problem = await onUpdate(at);
             // Updated: the bar settles again on the post's time.
             if (!problem && !wholePane(saver.snapshot()).changed) {
+              chosenTime.current = null;
+              setTimeEdit(null);
               focusNext.current = 'another';
               setRetiming(false);
             }
             return problem;
           }}
           onKeepTime={() => {
+            chosenTime.current = null;
+            setTimeEdit(null);
             focusNext.current = 'another';
             setRetiming(false);
           }}

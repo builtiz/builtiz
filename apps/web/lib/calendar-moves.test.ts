@@ -53,7 +53,7 @@ describe('moving a post on the Calendar', () => {
     const result = await movePost(d, s, row, NEW);
     expect(s.shown).toEqual([at(NEW)]);
     expect(d.api.changeTime).toHaveBeenCalledTimes(1);
-    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), undefined);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), { network: 'test', ifPublishAt: row.publishAt, ifSocialAccountId: null });
     expect(result).toEqual({ ok: true, value: post() });
     expect(s.reread).not.toHaveBeenCalled();
   });
@@ -106,7 +106,7 @@ describe('overlapping moves and Undo', () => {
     expect(await guardedMove(d, guard, screen(), row, NEW + 3_600_000)).toEqual({ ok: false, message: STILL_MOVING });
     expect(d.api.changeTime).toHaveBeenCalledTimes(1);
     // It sends the time on screen, so a move made meanwhile in another tab is not overwritten.
-    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), row.publishAt);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', new Date(NEW).toISOString(), { network: 'test', ifPublishAt: row.publishAt, ifSocialAccountId: null });
     answer(post());
     expect((await first).ok).toBe(true);
     expect(guard.busy('p1')).toBe(false);
@@ -120,7 +120,7 @@ describe('Undo of a move', () => {
     const d = deps();
     const result = await undoMove(d, createMoveGuard(), screen(), moved, row.publishAt);
     expect(d.api.changeTime).toHaveBeenCalledTimes(1);
-    expect(d.api.changeTime).toHaveBeenCalledWith('p1', row.publishAt, moved.publishAt);
+    expect(d.api.changeTime).toHaveBeenCalledWith('p1', row.publishAt, { network: 'test', ifPublishAt: moved.publishAt, ifSocialAccountId: null });
     expect(result.ok).toBe(true);
   });
 
@@ -296,4 +296,15 @@ describe('a move whose answer arrives after another account signed in', () => {
     expect(s.shown).toEqual([]);
     expect(d.api.changeTime).not.toHaveBeenCalled();
   });
+});
+
+it('a Calendar drag sends the reviewed account and time and refuses a stale move without retrying', async () => {
+  const first: PostSummary = { ...row, network: 'bluesky', socialAccount: { id: 'first', network: 'bluesky', handle: 'a', name: '', state: 'connected' } };
+  const current = { ...first, socialAccount: { ...first.socialAccount!, id: 'second' } };
+  const d = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('The account changed.'))) });
+  const s = screen(current);
+  s.show = vi.fn();
+  expect(await guardedMove(d, createMoveGuard(), s, first, NEW)).toEqual({ ok: false, message: 'The account changed.' });
+  expect(d.api.changeTime).toHaveBeenCalledExactlyOnceWith('p1', new Date(NEW).toISOString(), { network: 'bluesky', ifPublishAt: row.publishAt, ifSocialAccountId: 'first' });
+  expect(s.show).toHaveBeenLastCalledWith(current);
 });

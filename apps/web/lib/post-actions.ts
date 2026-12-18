@@ -2,13 +2,13 @@
 
 import { withoutTikTok } from './tiktok-tab';
 import { RULES } from '@builtiz/connectors/rules';
-import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type ReviewedDestination, type SocialNetwork, type UpdatedPosts } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
-import { cancelDraft, onAlsoChanged, updateDraftPosts } from './posts-api';
-import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
+import { cancelDraft, onAlsoChanged, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
+import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNCONFIRMED_UPDATE, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateAndMoveReviewed, updateWholePost, type MovedPost, type ReviewedScheduledTime, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver, MediaSave } from './draft-saver';
 import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
@@ -23,7 +23,7 @@ import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store
 import { failureToast, say } from './toasts';
 import { nextSettleCheck } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput } from './schedule-actions';
+import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type ScheduleInput, type TimeReview } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -58,7 +58,7 @@ function rereadWhenRefused<T>(call: Promise<T>, owner: string | null): Promise<T
 export function actionsFor(owner: string | null): ActionDeps {
   const api: ActionApi = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     schedule: (draftId: string, input: ScheduleInput) => rereadWhenRefused(schedulePost(draftId, input, owner), owner),
-    changeTime: (postId: string, publishAt: string, ifPublishAt?: string) => changePostTime(postId, publishAt, owner, ifPublishAt),
+    changeTime: (postId: string, publishAt: string, review: TimeReview) => changePostTime(postId, publishAt, review, owner),
     cancel: (postId: string) => rereadWhenRefused(cancelPost(postId, owner), owner),
     restore: (postId: string) => restorePost(postId, owner),
   });
@@ -78,7 +78,11 @@ export function wholePostActionsFor(owner: string | null): WholePostDeps {
   const deps = actionsFor(owner);
   const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner),
-    updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
+    // Keep the original review and the user's chosen time visible on a conflict. Refreshing the draft here
+    // would remount the time fields, erase the warning and turn the next press into a content-only update.
+    updateAndMoveDraft: (draftId: string, revision: number, publishAt: string, reviewed: readonly ReviewedScheduledTime[]) =>
+      updateAndMoveDraftPosts(draftId, revision, publishAt, reviewed, owner),
+    updateDraft: (draftId: string, revision: number, reviewed: readonly ReviewedDestination[]) => updateDraftPosts(draftId, revision, reviewed, owner),
   });
   return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
 }
@@ -636,14 +640,46 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
   return true;
 }
 
-/** Update post for the whole post: every waiting post takes its network's newest words; any that started is named. */
-export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapshot'>, draftId: string, zone: string, owner: string | null, say_ = true): Promise<string | null> {
-  const result = await updateWholePost(wholePostActionsFor(owner), saver, draftId);
+/** Apply the updated copies and make clear that Undo restores just their time. */
+function showCombinedUpdate(answer: UpdatedPosts, times: ReadonlyMap<string, string>, zone: string, owner: string | null): void {
+  if (!stillTheirs(owner)) return;
+  for (const post of answer.updated) changed(post, owner);
+  const moved = answer.updated.flatMap((post) => {
+    const from = times.get(post.id);
+    return from && Date.parse(from) !== Date.parse(post.publishAt) ? [{ post, from }] : [];
+  });
+  const summary = [
+    `Post updated. ${newTimeWords(answer.updated, zone)}`,
+    keptWords(answer.kept, 'words', [...answer.updated, ...answer.kept]),
+  ].filter(Boolean).join(' ');
+  if (moved.length > 0) {
+    offerWholeTimeUndo(moved, zone, owner, `${summary} Undo restores the previous time and keeps your edits.`, 'scheduled');
+  } else if (answer.updated.length > 0) {
+    say(summary, { tone: 'worked' });
+  }
+}
+
+/** Update every waiting copy in one request. A new time and the new words are applied together. */
+export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapshot'>, review: ScheduledReview, zone: string, owner: string | null, at: number | null = null): Promise<string | null> {
+  const result = await updateWholePost(wholePostActionsFor(owner), saver, review, at);
   if (!result.ok) return result.message;
-  for (const post of result.value.updated) changed(post, owner);
-  const first = result.value.updated[0];
-  if (say_ && first) say([`Post updated. ${scheduledAllSentence(result.value.updated, zone, Date.now())}`, keptWords(result.value.kept, 'words', [...result.value.updated, ...result.value.kept])].filter(Boolean).join(' '), { tone: 'worked' });
+  if (!stillTheirs(owner)) return null;
+  if (at !== null) {
+    showCombinedUpdate(result.value, review.times, zone, owner);
+  } else {
+    for (const post of result.value.updated) changed(post, owner);
+    if (result.value.updated.length > 0) say([`Post updated. ${scheduledAllSentence(result.value.updated, zone, Date.now())}`, keptWords(result.value.kept, 'words', [...result.value.updated, ...result.value.kept])].filter(Boolean).join(' '), { tone: 'worked' });
+  }
   return null;
+}
+
+/** The row may have moved to another account. Fall back to the old row only to roll back an optimistic move. */
+async function rereadRefusedMove(screen: MoveScreen, id: string, before?: PostSummary): Promise<void> {
+  const current = await screen.reread(id);
+  if (screen.stillTheirs?.() === false) return;
+  if (current === null) screen.gone(id);
+  else if (current) screen.show(current);
+  else if (before) screen.show(before);
 }
 
 /**
@@ -666,23 +702,32 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
     for (const row of taken) moves.end(row.id);
     return STILL_MOVING;
   }
+  const screen = screenFor(owner);
   let result: Awaited<ReturnType<typeof changeWholeTime<(typeof rows)[number]>>>;
   try {
     // Shown at their new time at once, as one post moves; put back below when the API refused.
     if (stillTheirs(owner)) for (const row of waiting) postChanged({ ...row, publishAt: new Date(at).toISOString() }, false, owner);
     result = await changeWholeTime(deps, rows, at);
+    // Keep each move guarded until an older reread can no longer overwrite a new drag.
+    if (stillTheirs(owner)) await Promise.all(result.refused.map(({ post }) => rereadRefusedMove(screen, post.id, post)));
   } finally {
     for (const row of taken) moves.end(row.id);
   }
   const { moved, stayed, refused, problem } = result;
-  if (!stillTheirs(owner)) return problem;
-  for (const { post } of refused) postChanged(post, false, owner);
+  if (!stillTheirs(owner)) return null;
   // Nothing moved and none named: the time was refused here after all (the clock passed a line since the check above).
   if (moved.length === 0 && refused.length === 0) for (const row of waiting) postChanged(row, false, owner);
   for (const { post } of moved) changed(post, owner);
   if (moved.length === 0) return problem ?? null;
   const sentence = (shown: readonly Post[]) =>
     [words === 'moved' && shown[0] ? movedSentence(shown[0], zone, Date.now()) : newTimeWords(shown, zone), keptWords(stayed, 'time', rows), refusedWords(refused, rows)].filter(Boolean).join(' ');
+  offerWholeTimeUndo(moved, zone, owner, sentence(moved.map(({ post }) => post)), words);
+  return null;
+}
+
+function offerWholeTimeUndo(moved: readonly MovedPost[], zone: string, owner: string | null, message: string, words: 'scheduled' | 'moved'): void {
+  const deps = wholePostActionsFor(owner);
+  const screen = screenFor(owner);
   const id = `move-${moved.map(({ post }) => post.id).join('-')}`;
   let busy = false;
   const run = () => {
@@ -694,16 +739,27 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
       return failureToast(STILL_MOVING);
     }
     busy = true;
-    void undoWholeTime(deps, moved).then(({ back, problem: undoProblem }) => {
-      busy = false;
-      for (const one of ids) moves.end(one);
+    void undoWholeTime(deps, moved).then(async ({ back, problem: undoProblem }) => {
+      try {
+        if (undoProblem && stillTheirs(owner)) {
+          const restored = new Set(back.map((post) => post.id));
+          await Promise.all(ids.filter((one) => !restored.has(one)).map((one) => rereadRefusedMove(screen, one)));
+        }
+      } finally {
+        busy = false;
+        for (const one of ids) moves.end(one);
+      }
       takeBack();
       toast.dismiss(id);
       if (!stillTheirs(owner)) return;
       for (const post of back) changed(post, owner);
       if (undoProblem) return failureToast(undoProblem);
       if (back[0]) {
-        say(words === 'moved' ? movedSentence(back[0], zone, Date.now()) : newTimeWords(back, zone), { tone: 'worked' });
+        // Undo can restore a different time for each account. A shared time would misstate the schedule.
+        const restored = new Set(back.map((post) => post.publishAt)).size > 1
+          ? back.map((post) => newTimeWords([post], zone)).join(' ')
+          : words === 'moved' ? movedSentence(back[0], zone, Date.now()) : newTimeWords(back, zone);
+        say(restored, { tone: 'worked' });
         focusPost(back[0].id);
       }
     });
@@ -713,7 +769,7 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
   const takeBack = () => {
     for (const one of takeBacks) one();
   };
-  say(sentence(moved.map(({ post }) => post)), {
+  say(message, {
     id,
     duration: UNDO_MS,
     onDismiss: () => takeBack(),
@@ -721,8 +777,6 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
     undoWaits: true,
     undo: () => run(),
   });
-  // Some moved: the message names any that stayed, so nothing is left to say under the fields.
-  return null;
 }
 
 /**
@@ -741,22 +795,42 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
       onClick: () => {
         void (async () => {
           const deps = wholePostActionsFor(owner);
+          if (offer.revision !== null && offer.time) {
+            const times = new Map(offer.time.posts.map(({ id, review }) => [id, review.ifPublishAt]));
+            const result = await updateAndMoveReviewed(deps, offer.draftId, offer.revision, offer.time.at, offer.reviewed, times);
+            toast.dismiss(id);
+            if (!stillTheirs(owner)) return;
+            if (!result.ok) return failureToast(result.message);
+            return showCombinedUpdate(result.value, times, zone, owner);
+          }
           let problem: string | null = null;
           let shown: Post[] = [];
           if (offer.revision !== null) {
             try {
-              const answer = await deps.api.updateDraft(offer.draftId, offer.revision);
+              const answer = await deps.api.updateDraft(offer.draftId, offer.revision, offer.reviewed);
               shown = answer.updated;
             } catch (refusal) {
-              problem = deps.sentenceOf(refusal, 'Builtiz did not answer. The post was not changed. Try again.');
+              problem = deps.sentenceOf(refusal, UNCONFIRMED_UPDATE);
             }
           }
           if (!problem && offer.time) {
-            const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.from)));
-            for (const answer of answers) if (answer.status === 'fulfilled') shown = [...shown.filter((post) => post.id !== answer.value.id), answer.value];
-            const refused = answers.find((answer) => answer.status === 'rejected');
-            if (refused && refused.status === 'rejected') problem = deps.sentenceOf(refused.reason, 'Builtiz did not answer. Nothing was changed. Try again.');
+            const answers = await Promise.allSettled(offer.time.posts.map((post) => deps.api.changeTime(post.id, new Date(offer.time!.at).toISOString(), post.review)));
+            shown = answers.flatMap((answer) => answer.status === 'fulfilled' ? [answer.value] : []);
+            const refused = answers.findIndex((answer) => answer.status === 'rejected');
+            const first = answers[refused];
+            if (first?.status === 'rejected') {
+              if (shown.length === 0) {
+                problem = deps.sentenceOf(first.reason, 'Builtiz could not confirm the time. Check Calendar before trying again.');
+              } else {
+                // Each account moves independently. A refusal or lost response cannot describe the whole group.
+                const network = offer.time.posts[refused]!.review.network;
+                const distinct = answers.length - shown.length === 1 && !shown.some((post) => post.network === network);
+                const check = distinct ? `Check the time for ${RULES[network].name} in Calendar.` : 'Check each time in Calendar.';
+                problem = `New time confirmed for ${shown.length} of ${answers.length} accounts. ${check}`;
+              }
+            }
           }
+          if (!stillTheirs(owner)) return;
           toast.dismiss(id);
           for (const post of shown) changed(post, owner);
           if (problem) return failureToast(problem);
