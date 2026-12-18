@@ -95,21 +95,23 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await card.getByRole('button', { name: 'Bluesky · Builtiz · @builtiz.test' }).click();
   await expect(card.locator('.version').first()).toHaveJSProperty('textContent', launchText);
   await expect(card.getByText('Image · Orange Builtiz logo')).toBeVisible();
+  await expect(card.getByText('1 image', { exact: true })).toBeVisible();
+  await expect(card.getByText(/Only descriptions appear in chat/)).toBeVisible();
   await expect(page.locator('#opened')).toHaveText('');
-  await card.getByRole('button', { name: 'Open draft in Builtiz' }).press('Enter');
+  await card.getByRole('button', { name: 'View media in Builtiz' }).press('Enter');
   await expect(page.locator('#opened')).toHaveText(draftUrl);
 });
 
 test('shows a copyable link when the host cannot open links', async ({ page }) => {
   const card = await showCard(page, sample, false);
   await expect(card.getByRole('textbox', { name: 'Draft link' })).toHaveValue(draftUrl);
-  await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'View media in Builtiz' })).toHaveCount(0);
 });
 
 test('leaves an outside link unopened even when the host can open links', async ({ page }) => {
   const card = await showCard(page, { ...sample, link: draftUrl.replace(appUrl, 'https://bad.test') }, true);
   await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
-  await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+  await expect(card.getByRole('button', { name: 'View media in Builtiz' })).toHaveCount(0);
   await expect(page.locator('#opened')).toHaveText('');
 });
 
@@ -138,9 +140,17 @@ for (const visibility of ['private', 'public'] as const) {
     const channel = card.getByRole('article', { name: /YouTube/ });
     await card.getByRole('button', { name: /YouTube · Builtiz/ }).press('Enter');
     await expect(card.getByRole('heading', { name: 'Video settings' })).toHaveCount(1);
+    await expect(channel.getByText('Video · No description')).toBeVisible();
+    await expect(channel.locator('img, video, source')).toHaveCount(0);
     await expect(channel.locator('dd')).toHaveText(['Builtiz walkthrough', isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
   });
 }
+
+test('keeps a text-only draft review free of media hints', async ({ page }) => {
+  const card = await showCard(page, { ...sample, destinations: [{ ...sample.destinations[0]!, media: [] }] }, true);
+  await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toBeVisible();
+  await expect(card.locator('.attachments')).toHaveCount(0);
+});
 
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);

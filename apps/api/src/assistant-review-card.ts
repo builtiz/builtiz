@@ -313,12 +313,18 @@ export function draftReviewCardHtml(appUrl: string): string {
         if (!media.length) return;
         const box = add(bubble, 'div');
         box.className = 'attachments';
-        showList(box, 'Attachments', media.map(file => {
+        const images = media.filter(file => file.kind === 'image').length;
+        const videos = media.filter(file => file.kind === 'video').length;
+        const summary = [
+          images && (images === 1 ? '1 image' : images + ' images'),
+          videos && (videos === 1 ? '1 video' : videos + ' videos'),
+        ].filter(Boolean).join(' · ');
+        showList(box, summary || 'Attachments', media.map(file => {
           const kind = text(file.kind);
           const label = kind ? kind[0].toUpperCase() + kind.slice(1) : 'Attachment';
-          return text(file.alt) ? label + ' · ' + file.alt : label;
+          return text(file.alt) ? label + ' · ' + file.alt : label + ' · No description';
         }), true);
-        add(box, 'small', 'Open the draft to view the media.');
+        add(box, 'small', 'Only descriptions appear in chat. Open Builtiz to see the files.');
       }
       const mediaFirst = ['instagram','youtube','tiktok'].includes(key);
       if (mediaFirst) { article.classList.add('media-first'); attachments(); }
@@ -379,6 +385,7 @@ export function draftReviewCardHtml(appUrl: string): string {
     showAccounts(destinations);
     link.value = result ? draftUrl(result) : '';
     document.getElementById('link-box').hidden = !link.value;
+    open.textContent = destinations.some(d => items(d.media).length) ? 'View media in Builtiz' : 'Open draft in Builtiz';
     open.hidden = !canOpenLinks;
     copyLink.hidden = canOpenLinks;
     linkStatus.textContent = '';

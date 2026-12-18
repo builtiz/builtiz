@@ -8,6 +8,7 @@ import { matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/revi
 import { shownName } from '@/lib/shown-name';
 import { NetworkIcon } from './network-mark';
 import { Marked } from './previews/preview-card';
+import { PreviewImages } from './previews/preview-images';
 import { Button } from './ui/button';
 
 function when(review: ReviewedPost) {
@@ -20,6 +21,35 @@ function when(review: ReviewedPost) {
   } catch {
     return new Date(review.publishAt).toUTCString();
   }
+}
+
+function ReviewAttachment({ file, index }: { file: ReviewedPost['destinations'][number]['media'][number]; index: number }) {
+  const [failed, setFailed] = useState(false);
+  const kind = file.kind === 'video' ? 'video' : 'image';
+  const label = `${kind === 'video' ? 'Video' : 'Image'} ${index + 1}`;
+  const alt = file.alt?.trim() ? file.alt : undefined;
+  const url = `/api/media/${file.id}/file`;
+  return (
+    <li className="flex items-center gap-3 text-sm">
+      {failed ? (
+        <div className="flex size-16 shrink-0 items-center justify-center rounded-lg border bg-muted px-1 text-center text-xs text-ink-secondary">Preview unavailable</div>
+      ) : (
+        <div className="w-16 shrink-0 [&_[data-preview-images]]:mt-0 [&_img]:size-16 [&_img]:object-contain" onErrorCapture={() => setFailed(true)}>
+          <PreviewImages images={[{
+            id: file.id, kind, url, smallUrl: `/api/media/${file.id}/small`,
+            description: alt ?? (kind === 'video' ? label : `${label}, no description`),
+            width: 0, height: 0, contentType: '', bytes: 0,
+          }]} />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-col gap-1">
+        <a href={url} target="_blank" rel="noopener noreferrer" className="self-start text-link underline">{label}</a>
+        <span aria-hidden={alt && !failed ? true : undefined} className="min-w-0 text-ink-secondary [overflow-wrap:anywhere]">
+          {alt || (kind === 'video' ? 'Open video' : 'No image description')}
+        </span>
+      </div>
+    </li>
+  );
 }
 
 function DestinationPreview({ destination: d }: { destination: ReviewedPost['destinations'][number] }) {
@@ -55,14 +85,7 @@ function DestinationPreview({ destination: d }: { destination: ReviewedPost['des
       <p className="whitespace-pre-wrap [overflow-wrap:anywhere]"><Marked {...shown} /></p>
       {d.media.length > 0 ? (
         <ol aria-label="Attachments" className="mt-3 flex flex-col gap-2">
-          {d.media.map((file, index) => (
-            <li key={file.id} className="flex items-center gap-3 text-sm">
-              <a href={`/api/media/${file.id}/file`} target="_blank" rel="noopener noreferrer" className="shrink-0 text-link underline">
-                {file.kind === 'video' ? 'Video' : 'Image'} {index + 1}
-              </a>
-              <span className="min-w-0 text-ink-secondary [overflow-wrap:anywhere]">{file.alt || (file.kind === 'video' ? 'Open video' : 'No image description')}</span>
-            </li>
-          ))}
+          {d.media.map((file, index) => <ReviewAttachment key={file.id} file={file} index={index} />)}
         </ol>
       ) : null}
       {d.blockers.map((reason, index) => <p key={index} className="mt-2 text-sm text-not-posted-foreground">{reason}</p>)}

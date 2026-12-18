@@ -90,3 +90,67 @@ test('Review shows the end of long posts and the audience for a video before app
   await expect(page.getByText('A quick tour')).toBeVisible();
   await expect(page.getByRole('definition')).toHaveText(['public', 'No', 'Yes']);
 });
+
+
+test('signed-in review shows ordered attachment previews and keeps a file link when a small copy is missing', async ({ page }) => {
+  const draftId = randomUUID();
+  const snapshot = 'c'.repeat(43);
+  const assistant = randomUUID();
+  const sky = randomUUID();
+  const video = randomUUID();
+  const threads = randomUUID();
+  const first = randomUUID();
+  const second = randomUUID();
+  const movie = randomUUID();
+  const still = randomUUID();
+  const params = new URLSearchParams({ assistant, mode: 'now', snapshot });
+  params.append('destination', sky);
+  params.append('destination', video);
+  params.append('destination', threads);
+  const destinations = [
+    { socialAccountId: sky, network: 'bluesky', name: 'Studio', handle: 'studio.example', text: 'The full announcement.',
+      formatted: false, blockers: [], youtube: null,
+      media: [{ id: second, kind: 'image', alt: 'A blue logo' }, { id: first, kind: 'image', alt: 'A red logo' }] },
+    { socialAccountId: video, network: 'youtube', name: 'Studio', handle: '@studio', text: 'The video description.',
+      formatted: false, blockers: [], youtube: { videoTitle: 'The video', visibility: 'private', madeForKids: false },
+      media: [{ id: still, kind: 'video', alt: 'The first frame' }] },
+    { socialAccountId: threads, network: 'threads', name: 'Studio', handle: '@studio', text: 'The short update.',
+      formatted: false, blockers: [], youtube: null,
+      media: [{ id: movie, kind: 'video', alt: 'A video without a poster' }] },
+  ];
+  await page.route('**/api/assistants/review', route => route.fulfill({ json: {
+    draftId, snapshot, destinations, title: 'Launch', mode: 'now', timeZone: null, revision: 1,
+    ready: true, blockers: [], publishAt: null, confirmation: 'sample-review',
+  } }));
+  const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4n6EAAAPxAYjnvl66AAAAAElFTkSuQmCC', 'base64');
+  await page.route('**/api/media/*/small', route =>
+    route.request().url().endsWith(`/${movie}/small`)
+      ? route.fulfill({ status: 404 })
+      : route.fulfill({ contentType: 'image/png', body: tinyPng }),
+  );
+  const originalFileRequests: string[] = [];
+  page.on('request', request => {
+    if (/\/api\/media\/[^/]+\/file$/.test(request.url())) originalFileRequests.push(request.url());
+  });
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  const lists = page.getByRole('list', { name: 'Attachments' });
+  const images = lists.nth(0).getByRole('img');
+  await expect(images.nth(0)).toHaveAttribute('alt', 'A blue logo');
+  await expect(images.nth(1)).toHaveAttribute('alt', 'A red logo');
+  await expect(images.nth(0)).toHaveAttribute('src', `/api/media/${second}/small`);
+  await expect(images.nth(1)).toHaveAttribute('src', `/api/media/${first}/small`);
+  await expect(images.nth(0)).toHaveJSProperty('naturalWidth', 1);
+  await expect(images.nth(1)).toHaveJSProperty('naturalWidth', 1);
+  const poster = lists.nth(1).getByRole('img', { name: 'The first frame' });
+  await poster.scrollIntoViewIfNeeded();
+  await expect(poster).toHaveJSProperty('naturalWidth', 1);
+  const missing = lists.nth(2);
+  await missing.scrollIntoViewIfNeeded();
+  await expect(missing.getByText('Preview unavailable')).toBeVisible();
+  await expect(missing.getByText('A video without a poster')).toBeVisible();
+  await expect(missing.getByRole('link', { name: 'Video 1' })).toHaveAttribute('href', `/api/media/${movie}/file`);
+  expect(originalFileRequests).toEqual([]);
+  await expect(page.getByText('The full announcement.')).toBeVisible();
+  await expect(page.getByText('The video description.')).toBeVisible();
+  await expect(page.getByText('private', { exact: true })).toBeVisible();
+});
