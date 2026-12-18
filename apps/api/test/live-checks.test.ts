@@ -1,10 +1,11 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startInstagramStandIn, startYoutubeStandIn, type InstagramStandIn, type YoutubeStandIn } from '@builtiz/connectors/testing';
+import type { HttpRequest } from '@builtiz/connectors';
+import { startDiscordStandIn, type DiscordStandIn, startInstagramStandIn, startYoutubeStandIn, type InstagramStandIn, type YoutubeStandIn } from '@builtiz/connectors/testing';
 import { accounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import sharp from 'sharp';
@@ -15,11 +16,11 @@ import { saveConnection } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS } from './helpers.js';
 
 /**
- * The two checks that are run by hand on the real networks (`instagram-live-check --cut-publish`,
+ * Checks normally run by hand on the real networks (`discord-live-check --images`, `instagram-live-check --cut-publish`,
  * `youtube-live-check --cut-at-end` and `--cancel`), run here against the stand-ins, so the branch each exists for is
  * seen to run before a real post is spent on it: a publish left with no answer that lands later, an upload that holds
  * every byte and makes its video later, and an upload asked to end. Each check is the script itself, run in this
- * process with its own arguments and settings; the stand-ins answer in place of Meta and YouTube.
+ * process with its own arguments and settings; the stand-ins answer in place of Discord, Meta and YouTube.
  */
 describe('the live checks, against the stand-ins', () => {
   let handle: DbHandle;
@@ -86,6 +87,124 @@ describe('the live checks, against the stand-ins', () => {
     expect(results, lines.join('\n')).toHaveLength(1);
     return results[0]!;
   };
+
+  describe('Discord', () => {
+    let stand: DiscordStandIn;
+    afterEach(async () => {
+      vi.doUnmock('../src/networks/guarded-http.js');
+      await stand.close();
+    });
+
+    type DiscordFault = 'broken read' | 'wrong 404' | 'lost reply' | 'wrong channel' | 'wrong owner' | 'wrong words' | 'wrong id' |
+      'limits' | 'wrong limit words' | 'wrong limit owner' | 'missing picture' | 'moved hook' |
+      'lost pictures' | 'other 400' | 'transport failure';
+    async function check(fault?: DiscordFault) {
+      stand = await startDiscordStandIn();
+      stand.addChannel('live check');
+      const networks = createNetworks({
+        TOKEN_KEYS: TEST_TOKEN_KEYS, DISCORD_DEV_URL: stand.url, DISCORD_POSTING_CLIENT_ID: stand.clientId,
+        DISCORD_POSTING_CLIENT_SECRET: stand.clientSecret, DISCORD_OFFERED: 'on',
+      });
+      const connector = networks.connectors.discord;
+      const returnTo = 'https://app.builtiz.test/api/social-accounts/discord/return';
+      const codeVerifier = 'discord-live-check-0123456789-0123456789-0123456789';
+      const codeChallenge = createHash('sha256').update(codeVerifier).digest('base64url');
+      const page = await fetch(connector.signInAddress!({ state: 'discord-state-0123456789', returnTo, codeChallenge }), { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      const [account] = await handle.db.insert(accounts).values({}).returning();
+      const saved = await saveConnection(handle.db, queue, networks, account!.id, 'discord', await connector.finishConnect!({ code, returnTo, codeVerifier }, networks.base));
+      if (saved.kind !== 'connected') throw new Error(saved.kind);
+      if (fault === 'lost reply') stand.next('lost_reply');
+      if (fault === 'lost pictures') stand.next('ok', 'lost_reply');
+      if (fault === 'moved hook') stand.moveWebhooks(stand.addChannel('other').channelId);
+      // Change only the reply on the wire. The stand-in still gets every actual send, read and delete.
+      const reads: number[] = [];
+      let deletes = 0;
+      const http = guardedHttp({ allowLocal: true });
+      vi.doMock('../src/networks/guarded-http.js', () => ({
+        guardedHttp: () => ({
+          async request(request: HttpRequest) {
+            if (fault === 'transport failure' && stand.sends === 2 && request.method === 'POST') throw new Error('sensitive-test-value');
+            if (request.method === 'DELETE') deletes += 1;
+            const answer = await http.request(request);
+            if (fault === 'other 400' && request.method === 'POST' && answer.status === 400) {
+              return { ...answer, body: Buffer.from('{"code":50035,"message":"sensitive-test-value"}') };
+            }
+            if (stand.sends === 3 && request.method === 'POST' && answer.status === 200 &&
+              (fault === 'wrong limit words' || fault === 'wrong limit owner')) {
+              const message = JSON.parse(answer.body.toString());
+              if (fault === 'wrong limit words') message.content = 'Different message';
+              else message.webhook_id = '999999999999999999';
+              return { ...answer, body: Buffer.from(JSON.stringify(message)) };
+            }
+            if (request.method !== 'GET' || !request.url.includes('/messages/')) return answer;
+            reads.push(answer.status);
+            if (fault === 'wrong 404' && answer.status === 404) return { ...answer, body: Buffer.from('{"code":10015}') };
+            if (stand.sends === 2 && answer.status === 200) {
+              if (fault === 'broken read') throw new Error('Read timed out');
+              if (fault === 'missing picture') {
+                const message = JSON.parse(answer.body.toString());
+                message.attachments.pop();
+                return { ...answer, body: Buffer.from(JSON.stringify(message)) };
+              }
+              const message = JSON.parse(answer.body.toString());
+              if (fault === 'wrong channel') message.channel_id = '999999999999999999';
+              else if (fault === 'wrong owner') message.webhook_id = '999999999999999999';
+              else if (fault === 'wrong words') message.content = 'Different message';
+              else if (fault === 'wrong id') message.id = '999999999999999999';
+              else return answer;
+              return { ...answer, body: Buffer.from(JSON.stringify(message)) };
+            }
+            return answer;
+          },
+        }),
+        resolveTxt: async () => [],
+      }));
+      const result = await run('discord-live-check', () => import('../src/discord-live-check.js'), ['--images', ...(fault ? ['--limits'] : [])], {
+        DISCORD_DEV_URL: stand.url, SOCIAL_ACCOUNT_ID: saved.row.id,
+      });
+      return { ...result, reads, deletes };
+    }
+
+    it('reads back text and three pictures in order and verifies both messages are gone', async () => {
+      const { lines, reads, code } = await check();
+      expect(code, lines.join('\n')).toBe(0);
+      expect(stand.sends).toBe(2);
+      expect(stand.messages).toHaveLength(0);
+      expect(reads).toEqual([200, 404, 200, 404]);
+    });
+
+    it('checks the length limits only after both test messages are gone', async () => {
+      const { lines, code, reads } = await check('limits');
+      expect(code, lines.join('\n')).toBe(0);
+      expect(reads).toEqual([200, 404, 200, 404, 404]);
+      expect(stand.messages).toHaveLength(0);
+    });
+
+    it.each([
+      ['moved hook', 0, 0, 0],
+      ['lost reply', 1, 0, 1],
+      ['wrong 404', 1, 1, 0],
+      ['other 400', 4, 3, 0],
+      ['transport failure', 2, 2, 0],
+      ['lost pictures', 2, 1, 1],
+      ['broken read', 2, 1, 1],
+      ['wrong channel', 2, 1, 1],
+      ['wrong owner', 2, 1, 1],
+      ['wrong words', 2, 1, 1],
+      ['wrong id', 2, 1, 1],
+      ['wrong limit words', 3, 2, 1],
+      ['wrong limit owner', 3, 2, 1],
+      ['missing picture', 2, 2, 0],
+    ] as const)('stops after %s and deletes only verified messages', async (fault, sends, expectedDeletes, left) => {
+      const { code, lines, deletes } = await check(fault);
+      expect(code, lines.join('\n')).toBe(1);
+      expect(lines.join('\n')).not.toContain('sensitive-test-value');
+      expect(stand.sends).toBe(sends);
+      expect(deletes).toBe(expectedDeletes);
+      expect(stand.messages).toHaveLength(left);
+    });
+  });
 
   describe('Instagram', () => {
     let stand: InstagramStandIn;

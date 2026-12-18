@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { HttpFailure, RenewalDeferred, SignInEnded, type Http, type HttpAnswer } from '../src/contract.js';
 import { discordConnector } from '../src/discord/connector.js';
 import { countDiscord, DISCORD_RULES } from '../src/discord/rules.js';
-import { classifyDiscordAnswer, executeWebhook, messageBody, readWebhookSecrets, scrub } from '../src/discord/webhook.js';
+import { classifyDiscordAnswer, executeWebhook, imagesBody, messageBody, readWebhookSecrets, scrub, webhookAddress } from '../src/discord/webhook.js';
 
 const now = new Date('2026-12-08T10:00:00.000Z');
 const hook = { webhookId: '347114750880120863', webhookToken: 'stand-in-webhook-token-for-tests-only', guildId: '290926792226357250', channelId: '345626669224982402' };
@@ -149,21 +149,25 @@ describe('against the stand-in Discord', () => {
     },
   };
 
+  async function authorizeWebhook(stand: Awaited<ReturnType<typeof import('../src/testing/index.js').startDiscordStandIn>>) {
+    const redirectUri = 'https://app.builtiz.test/api/social-accounts/discord/return';
+    const page = await fetch(`${stand.url}/oauth2/authorize?response_type=code&client_id=${stand.clientId}&scope=webhook.incoming&state=s&redirect_uri=${encodeURIComponent(redirectUri)}`, { redirect: 'manual' });
+    const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+    const token = await fetch(`${stand.url}/api/v10/oauth2/token`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${stand.clientId}:${stand.clientSecret}`).toString('base64')}` },
+      body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri }).toString(),
+    });
+    const webhook = ((await token.json()) as { webhook: { id: string; token: string; guild_id: string; channel_id: string } }).webhook;
+    return readWebhookSecrets({ webhookId: webhook.id, webhookToken: webhook.token, guildId: webhook.guild_id, channelId: webhook.channel_id })!;
+  }
+
   it('a picked channel hands over a webhook that posts once, and a lost reply is unclear with one message', async () => {
     const { startDiscordStandIn } = await import('../src/testing/index.js');
     const stand = await startDiscordStandIn();
     try {
       const channel = stand.addChannel('releases');
-      const redirectUri = 'https://app.builtiz.test/api/social-accounts/discord/return';
-      const page = await fetch(`${stand.url}/oauth2/authorize?response_type=code&client_id=${stand.clientId}&scope=webhook.incoming&state=s&redirect_uri=${encodeURIComponent(redirectUri)}`, { redirect: 'manual' });
-      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
-      const token = await fetch(`${stand.url}/api/v10/oauth2/token`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: `Basic ${Buffer.from(`${stand.clientId}:${stand.clientSecret}`).toString('base64')}` },
-        body: new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri }).toString(),
-      });
-      const webhook = ((await token.json()) as { webhook: { id: string; token: string; guild_id: string; channel_id: string } }).webhook;
-      const secrets = readWebhookSecrets({ webhookId: webhook.id, webhookToken: webhook.token, guildId: webhook.guild_id, channelId: webhook.channel_id })!;
+      const secrets = await authorizeWebhook(stand);
       expect(secrets.channelId).toBe(channel.channelId);
 
       expect((await executeWebhook(fetchHttp, stand.url, secrets, 'First', () => now)).kind).toBe('posted');
@@ -175,6 +179,53 @@ describe('against the stand-in Discord', () => {
       stand.deleteWebhooks();
       expect(await executeWebhook(fetchHttp, stand.url, secrets, 'Fourth', () => now)).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
       expect(stand.messages.map((m) => m.content)).toEqual(['First', 'Second']);
+    } finally {
+      await stand.close();
+    }
+  });
+
+  it('reads the original channel, attachments and suppressed mentions after moving a webhook', async () => {
+    const { startDiscordStandIn } = await import('../src/testing/index.js');
+    const stand = await startDiscordStandIn();
+    try {
+      const channel = stand.addChannel('releases');
+      const other = stand.addChannel('announcements');
+      const secrets = await authorizeWebhook(stand);
+      const text = '@everyone <@123456789012345678>';
+      const form = await imagesBody(text, [
+        { bytes: Buffer.from('ab'), contentType: 'image/png', description: 'First image' },
+        { bytes: Buffer.from('c'), contentType: 'image/gif', description: 'Second image' },
+      ]);
+      const webhook = webhookAddress(stand.url, secrets);
+      const sent = await fetch(webhook + '?wait=true', {
+        method: 'POST',
+        headers: { 'content-type': form.contentType },
+        body: Buffer.from(form.bytes),
+      });
+      expect(sent.status).toBe(200);
+      const message = await sent.json() as { id: string; attachments: Array<{ id: string }> };
+      expect(message.attachments).toMatchObject([
+        { filename: 'image-1.png', size: 2, content_type: 'image/png', description: 'First image' },
+        { filename: 'image-2.gif', size: 1, content_type: 'image/gif', description: 'Second image' },
+      ]);
+      expect(new Set(message.attachments.map(({ id }) => id)).size).toBe(2);
+
+      stand.moveWebhooks(other.channelId);
+      const url = webhook + '/messages/' + message.id;
+      const read = await fetch(url);
+      expect(read.status).toBe(200);
+      expect(await read.json()).toMatchObject({
+        channel_id: channel.channelId,
+        content: text,
+        attachments: message.attachments,
+        mention_everyone: false,
+        mentions: [],
+      });
+
+      expect((await fetch(url, { method: 'DELETE' })).status).toBe(204);
+      const missing = await fetch(url);
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ code: 10008 });
     } finally {
       await stand.close();
     }

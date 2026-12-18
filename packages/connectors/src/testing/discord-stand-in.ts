@@ -36,6 +36,7 @@ export type DiscordSendStep =
 
 /** One file a message carries, as the stand-in received it. */
 export interface DiscordFile {
+  id: string;
   filename: string;
   contentType: string;
   bytes: number;
@@ -91,6 +92,29 @@ const snowflake = (() => {
   let next = 1_185_558_470_219_980_800n;
   return () => String((next += 1n));
 })();
+
+/** Both webhook message endpoints return the stored message and its attachments. */
+function messageBody(message: DiscordMessage) {
+  return {
+    id: message.id,
+    type: 0,
+    content: message.content,
+    channel_id: message.channelId,
+    webhook_id: message.webhookId,
+    author: { id: message.webhookId, username: 'Builtiz', bot: true },
+    // The stand-in does not notify users. Builtiz always suppresses mentions.
+    mention_everyone: false,
+    mentions: [],
+    attachments: message.files.map((file, at) => ({
+      id: file.id,
+      filename: file.filename,
+      size: file.bytes,
+      content_type: file.contentType,
+      url: `https://cdn.discordapp.test/${at}/${file.filename}`,
+      ...(file.description !== undefined ? { description: file.description } : {}),
+    })),
+  };
+}
 
 export async function startDiscordStandIn(options: { port?: number; clientId?: string; clientSecret?: string } = {}): Promise<DiscordStandIn> {
   const channels = new Map<string, DiscordChannel>();
@@ -258,7 +282,7 @@ export async function startDiscordStandIn(options: { port?: number; clientId?: s
         if (messageId) {
           const at = stand.messages.findIndex((m) => m.id === messageId && m.webhookId === webhookId);
           if (at < 0) return send(res, 404, { message: 'Unknown Message', code: 10008 });
-          if (req.method === 'GET') return send(res, 200, { id: messageId, channel_id: hook.channel.channelId, content: stand.messages[at]!.content, webhook_id: webhookId });
+          if (req.method === 'GET') return send(res, 200, messageBody(stand.messages[at]!));
           if (req.method === 'DELETE') {
             stand.messages.splice(at, 1);
             return send(res, 204, '');
@@ -288,7 +312,7 @@ export async function startDiscordStandIn(options: { port?: number; clientId?: s
                 const part = form.get(`files[${String(attachment.id)}]`);
                 if (!part || typeof part === 'string') return send(res, 400, { message: 'Invalid Form Body', code: 50035 });
                 if (typeof attachment.description === 'string' && attachment.description.length > 1024) return send(res, 400, { message: 'Invalid Form Body', code: 50035 });
-                files.push({ filename: part.name, contentType: part.type, bytes: part.size, ...(typeof attachment.description === 'string' ? { description: attachment.description } : {}) });
+                files.push({ id: snowflake(), filename: part.name, contentType: part.type, bytes: part.size, ...(typeof attachment.description === 'string' ? { description: attachment.description } : {}) });
               }
               if (files.length > 10) return send(res, 400, { message: 'Maximum number of attachments in a message reached (10)', code: 30015 });
               if (files.some((file) => file.bytes > 20 * 1024 * 1024)) return send(res, 413, { message: 'Request entity too large', code: 40005 });
@@ -306,15 +330,7 @@ export async function startDiscordStandIn(options: { port?: number; clientId?: s
           stand.messages.push(message);
           if (step === 'lost_reply') return void req.socket.destroy();
           if (url.searchParams.get('wait') !== 'true') return send(res, 204, '');
-          return send(res, 200, {
-            id: message.id,
-            type: 0,
-            content,
-            channel_id: message.channelId,
-            webhook_id: webhookId,
-            author: { id: webhookId, username: 'Builtiz', bot: true },
-            attachments: files.map((file, at) => ({ id: snowflake(), filename: file.filename, size: file.bytes, content_type: file.contentType, url: `https://cdn.discordapp.test/${at}/${file.filename}`, ...(file.description ? { description: file.description } : {}) })),
-          });
+          return send(res, 200, messageBody(message));
         }
       }
       return send(res, 404, { message: '404: Not Found', code: 0 });
