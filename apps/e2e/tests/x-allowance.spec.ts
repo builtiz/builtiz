@@ -70,8 +70,8 @@ for (const [surface, start] of [
   });
 }
 
-for (const [surface, width] of [['desktop', 1280], ['phone', 320]] as const) {
-  test(`fixing X's allowance by keyboard keeps LinkedIn's shared words and image on ${surface}`, async ({ page }) => {
+for (const [surface, width, delayed] of [['desktop', 1280, false], ['phone', 320, false], ['desktop', 1280, true]] as const) {
+  test(`fixing X's allowance by keyboard keeps LinkedIn's shared words and image on ${surface}${delayed ? ' with a delayed link check' : ''}`, async ({ page }) => {
     const x = randomUUID();
     const linkedIn = randomUUID();
     const id = randomUUID();
@@ -86,13 +86,15 @@ for (const [surface, width] of [['desktop', 1280], ['phone', 320]] as const) {
       media?: unknown;
     };
     const draft = {
-      id, title: 'Release notes', text: shared, versions: {} as Record<string, string>, socialAccountIds: [x, linkedIn],
+      id, title: 'Release notes', text: delayed ? edited : shared, versions: {} as Record<string, string>, socialAccountIds: [x, linkedIn],
       revision: 1, createdAt: at, updatedAt: at, posts: [],
       mediaChoices: {} as Record<string, { mode: string }>,
       media: [{ id: image, contentType: 'image/png', kind: 'image', description: 'Calendar', width: 64, height: 64, bytes: 100, url: '/sample.png' }],
     };
     const writes: Write[] = [];
     const checks: { socialAccountId: string; text: string; imageCount: number }[] = [];
+    let releaseLinkCheck!: () => void;
+    const linkCheck = new Promise<void>((resolve) => { releaseLinkCheck = resolve; });
     await page.setViewportSize({ width, height: 840 });
     await page.route('**/sample.png', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' }));
     await page.route('**/api/social-accounts', route => route.fulfill({ json: {
@@ -113,9 +115,10 @@ for (const [surface, width] of [['desktop', 1280], ['phone', 320]] as const) {
       }
       return route.fulfill({ json: draft });
     });
-    await page.route(`**/api/drafts/${id}/schedule-check`, route => {
+    await page.route(`**/api/drafts/${id}/schedule-check`, async route => {
       const { places } = route.request().postDataJSON() as { places: typeof checks };
       checks.push(...places);
+      if (delayed && places.some((place) => place.text === shared && place.imageCount > 0)) await linkCheck;
       return route.fulfill({ json: { places: places.map(({ socialAccountId, text, imageCount }) => {
         const linked = text.includes('https://');
         const leftOut = socialAccountId === x && (imageCount || linked)
@@ -130,11 +133,19 @@ for (const [surface, width] of [['desktop', 1280], ['phone', 320]] as const) {
     await page.getByRole('button', { name: '1 left out. Show why' }).press('Enter');
     const fix = page.getByRole('button', { name: 'Post on X without images' });
     await expect(fix).toBeVisible();
-    expect(checks).toContainEqual(expect.objectContaining({ socialAccountId: x, text: shared, imageCount: 1 }));
-    await fix.press('Enter');
-
     const editor = page.getByRole('textbox', { name: 'X text', exact: true });
-    await expect(editor).toBeFocused();
+    try {
+      if (delayed) {
+        // Keep the images-alone answer visible after the person adds a link.
+        expect(checks).toContainEqual({ socialAccountId: x, text: edited, imageCount: 1 });
+        await page.getByRole('textbox', { name: 'Text', exact: true }).fill(shared);
+      }
+      await expect.poll(() => checks).toContainEqual({ socialAccountId: x, text: shared, imageCount: 1 });
+      await fix.press('Enter');
+      await expect(editor).toBeFocused();
+    } finally {
+      releaseLinkCheck();
+    }
     await expect(editor).toHaveText(shared);
     await expect(page.getByRole('checkbox', { name: /Image 1/ })).not.toBeChecked();
     await editor.press('ControlOrMeta+A');

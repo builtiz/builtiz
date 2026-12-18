@@ -1077,14 +1077,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       const returnToWords = fix === 'no_images' && network === 'x';
       if (returnToWords) {
         const snap = saver.snapshot();
-        const problem = rail.find((one) => one.network === 'x')?.problem;
         const chosen = targets.choice.chosen();
         const sharesElsewhere = social.accounts.some((account) => account.network !== 'x' && chosen.includes(account.id));
         const count = RULES.x.text.count;
-        const hasLink = typeof count === 'function' && (count.links?.(snap.text).length ?? 0) > 0;
-        // The allowance still blocks the link after the images are removed. Let the person remove it on X alone.
+        const hasLink = typeof count === 'function' && (count.links?.(snap.text.normalize('NFC')).length ?? 0) > 0;
+        // The allowance check can lag behind typing. Use the current link so the person can remove it on X alone.
         if (typeof snap.versions.x === 'string') setTab('x');
-        else if (problem?.kind === 'counted' && problem.links && sharesElsewhere && hasLink) onWriteVersion('x');
+        else if (sharesElsewhere && hasLink) onWriteVersion('x');
         else setTab('shared');
       }
       if (phone) {
