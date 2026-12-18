@@ -95,7 +95,10 @@ describe('the live checks, against the stand-ins', () => {
       await stand.close();
     });
 
-    async function check(fault?: 'broken read' | 'wrong 404' | 'lost reply' | 'wrong channel' | 'limits' | 'missing picture' | 'moved hook' | 'lost pictures' | 'other 400' | 'transport failure') {
+    type DiscordFault = 'broken read' | 'wrong 404' | 'lost reply' | 'wrong channel' | 'wrong owner' | 'wrong words' | 'wrong id' |
+      'limits' | 'wrong limit words' | 'wrong limit owner' | 'missing picture' | 'moved hook' |
+      'lost pictures' | 'other 400' | 'transport failure';
+    async function check(fault?: DiscordFault) {
       stand = await startDiscordStandIn();
       stand.addChannel('live check');
       const networks = createNetworks({
@@ -116,14 +119,23 @@ describe('the live checks, against the stand-ins', () => {
       if (fault === 'moved hook') stand.moveWebhooks(stand.addChannel('other').channelId);
       // Change only the reply on the wire. The stand-in still gets every actual send, read and delete.
       const reads: number[] = [];
+      let deletes = 0;
       const http = guardedHttp({ allowLocal: true });
       vi.doMock('../src/networks/guarded-http.js', () => ({
         guardedHttp: () => ({
           async request(request: HttpRequest) {
             if (fault === 'transport failure' && stand.sends === 2 && request.method === 'POST') throw new Error('sensitive-test-value');
+            if (request.method === 'DELETE') deletes += 1;
             const answer = await http.request(request);
             if (fault === 'other 400' && request.method === 'POST' && answer.status === 400) {
               return { ...answer, body: Buffer.from('{"code":50035,"message":"sensitive-test-value"}') };
+            }
+            if (stand.sends === 3 && request.method === 'POST' && answer.status === 200 &&
+              (fault === 'wrong limit words' || fault === 'wrong limit owner')) {
+              const message = JSON.parse(answer.body.toString());
+              if (fault === 'wrong limit words') message.content = 'Different message';
+              else message.webhook_id = '999999999999999999';
+              return { ...answer, body: Buffer.from(JSON.stringify(message)) };
             }
             if (request.method !== 'GET' || !request.url.includes('/messages/')) return answer;
             reads.push(answer.status);
@@ -135,7 +147,13 @@ describe('the live checks, against the stand-ins', () => {
                 message.attachments.pop();
                 return { ...answer, body: Buffer.from(JSON.stringify(message)) };
               }
-              if (fault === 'wrong channel') return { ...answer, body: Buffer.from(JSON.stringify({ ...JSON.parse(answer.body.toString()), channel_id: '999999999999999999' })) };
+              const message = JSON.parse(answer.body.toString());
+              if (fault === 'wrong channel') message.channel_id = '999999999999999999';
+              else if (fault === 'wrong owner') message.webhook_id = '999999999999999999';
+              else if (fault === 'wrong words') message.content = 'Different message';
+              else if (fault === 'wrong id') message.id = '999999999999999999';
+              else return answer;
+              return { ...answer, body: Buffer.from(JSON.stringify(message)) };
             }
             return answer;
           },
@@ -145,7 +163,7 @@ describe('the live checks, against the stand-ins', () => {
       const result = await run('discord-live-check', () => import('../src/discord-live-check.js'), ['--images', ...(fault ? ['--limits'] : [])], {
         DISCORD_DEV_URL: stand.url, SOCIAL_ACCOUNT_ID: saved.row.id,
       });
-      return { ...result, reads };
+      return { ...result, reads, deletes };
     }
 
     it('reads back text and three pictures in order and verifies both messages are gone', async () => {
@@ -164,22 +182,27 @@ describe('the live checks, against the stand-ins', () => {
     });
 
     it.each([
-      ['moved hook', 0, 0],
-      ['lost reply', 1, 1],
-      ['wrong 404', 1, 0],
-      ['other 400', 4, 0],
-      ['transport failure', 2, 0],
-      ['lost pictures', 2, 1],
-      ['broken read', 2, 0],
-      ['wrong channel', 2, 0],
-      ['missing picture', 2, 0],
-    ] as const)('stops after %s and cleans up only known IDs', async (fault, sends, left) => {
-      const { code, lines, reads } = await check(fault);
+      ['moved hook', 0, 0, 0],
+      ['lost reply', 1, 0, 1],
+      ['wrong 404', 1, 1, 0],
+      ['other 400', 4, 3, 0],
+      ['transport failure', 2, 2, 0],
+      ['lost pictures', 2, 1, 1],
+      ['broken read', 2, 1, 1],
+      ['wrong channel', 2, 1, 1],
+      ['wrong owner', 2, 1, 1],
+      ['wrong words', 2, 1, 1],
+      ['wrong id', 2, 1, 1],
+      ['wrong limit words', 3, 2, 1],
+      ['wrong limit owner', 3, 2, 1],
+      ['missing picture', 2, 2, 0],
+    ] as const)('stops after %s and deletes only verified messages', async (fault, sends, expectedDeletes, left) => {
+      const { code, lines, deletes } = await check(fault);
       expect(code, lines.join('\n')).toBe(1);
       expect(lines.join('\n')).not.toContain('sensitive-test-value');
       expect(stand.sends).toBe(sends);
+      expect(deletes).toBe(expectedDeletes);
       expect(stand.messages).toHaveLength(left);
-      if (sends > left) expect(reads.at(-1)).toBe(404);
     });
   });
 
