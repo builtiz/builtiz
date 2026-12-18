@@ -9,6 +9,7 @@ import { overLimit, RULES, countText, type Network } from '@builtiz/connectors/r
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
+import type { ScheduleNetwork } from './site-demo-schedule';
 
 /**
  * The sample post the demo starts with. The sample product is Builtiz itself (Register 10 Dec, 11): every sample says
@@ -35,8 +36,8 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   discord: { name: '#releases', handle: '', avatarUrl: null },
 };
 
-/** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
-export const DEMO_TEXT_MAX = 3500;
+/** Textareas count UTF-16 units. Leave room for LinkedIn's full post plus 500 code points, at two units each. */
+export const DEMO_TEXT_MAX = (RULES.linkedin.text.max + 500) * 2;
 
 /** A network in the demo. The `soon` flag means "Preview only" and makes no timing promise. */
 export interface DemoNetwork {
@@ -141,12 +142,17 @@ export function overAdvice(network: Network): string {
   return `In Builtiz you can give ${RULES[network].name} its own, shorter words.`;
 }
 
-/**
- * The line under the demo's text: "303 characters · 1 link". Characters as people see them. At the box's limit (in
- * the browser's own units, as `maxLength` counts) it says why typing stops.
- */
+/** Explain why typing stops at the browser's limit, using the count people see. */
+export function demoTextLimitNotice(text: string): string {
+  // With one UTF-16 unit left, the browser can already refuse an emoji.
+  if (text.length === DEMO_TEXT_MAX - 1) return `${characters(countText('bluesky', text))}, almost at the demo limit`;
+  return text.length >= DEMO_TEXT_MAX ? `${characters(countText('bluesky', text))}, the most this demo takes` : '';
+}
+
+/** The line under the demo's text: "303 characters · 1 link", or why typing has stopped. */
 export function demoCountLine(text: string): string {
-  if (text.length >= DEMO_TEXT_MAX) return `${characters(countText('bluesky', text))}, the most this demo takes`;
+  const limitNotice = demoTextLimitNotice(text);
+  if (limitNotice) return limitNotice;
   // Links as X finds them (with or without https://), the network whose count they change most.
   const xCount = RULES.x.text.count;
   const links = typeof xCount === 'function' ? (xCount.links?.(text).length ?? 0) : markedParts(text).filter((part) => part.mark === 'link').length;
@@ -175,8 +181,8 @@ export interface DemoState extends DemoNetwork {
 }
 
 /** Each network's note for the words in the box, in the demo's order. */
-export function demoStates(text: string, networks: DemoNetwork[] = demoNetworks()): DemoState[] {
-  return networks.map((one) => ({ ...one, note: demoNote(one.network, text) }));
+export function demoStates(text: string, networks: DemoNetwork[] = demoNetworks(), versions: Pick<DemoState, 'network' | 'note'>[] = []): DemoState[] {
+  return networks.map((one) => ({ ...one, note: versions.find((version) => version.network === one.network)?.note ?? demoNote(one.network, text) }));
 }
 
 /** How many networks that are too long get their own pill before "{n} more". */
@@ -279,75 +285,105 @@ export function isSampleText(text: string): boolean {
   return DEMO_MOMENTS.some((moment) => moment.text === text);
 }
 
-/**
- * The demo's box and what "Put my words back" keeps, as plain rules (apps/web/CLAUDE.md, rule 5): a visitor's own
- * words are never lost. Any words in the box that are not a sample as written, and not empty, are the visitor's (an
- * edited sample too). Whatever replaces them (a chip, "Put the sample back", "Put my words back") first puts them in
- * `kept`, so every set of words the visitor wrote can be brought back.
- */
-export interface DemoBox {
+/** A reset follows the shared words while keeping the previous version available to undo. */
+export type DemoVersions = Partial<Record<ScheduleNetwork, string | { previous: string }>>;
+export const NO_VERSIONS: DemoVersions = {};
+
+interface DemoDraft {
   text: string;
-  /**
-   * The visitor's own words that something replaced, oldest first, each once. "Put my words back" brings back the
-   * newest; while the box holds other words of theirs, those go to the start of the list, so pressing it again goes
-   * through every set and loses none.
-   */
-  kept: readonly string[];
+  versions: DemoVersions;
+}
+
+/** The shared box and its network versions travel together when a visitor switches drafts. */
+export interface DemoBox extends DemoDraft {
+  /** Replaced drafts, oldest first. Each versioned draft has its own snapshot, even with identical shared words. */
+  kept: readonly DemoDraft[];
+  /** A sample's network edits return when that sample is chosen again. */
+  sampleVersions: Partial<Record<DemoMoment['id'], DemoVersions>>;
   /** The sample last put in the box: "Put the sample back" restores this one. */
   moment: DemoMoment['id'];
 }
 
 export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
 
-export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, kept: [], moment: 'release' };
+export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, versions: NO_VERSIONS, kept: [], sampleVersions: {}, moment: 'release' };
 
 /** True when the box holds the visitor's own words: not a sample as written, and not empty. */
 export function isOwnText(text: string): boolean {
   return !isSampleText(text) && text.trim() !== '';
 }
 
-/** `kept` with the box's words added last, when they are the visitor's own and not held already. */
-function keeping(box: DemoBox): readonly string[] {
-  return isOwnText(box.text) && !box.kept.includes(box.text) ? [...box.kept, box.text] : box.kept;
+function hasVersions(draft: DemoDraft): boolean {
+  return Object.keys(draft.versions).length > 0;
+}
+
+function isOwnDraft(draft: DemoDraft): boolean {
+  return isOwnText(draft.text) || (!isSampleText(draft.text) && hasVersions(draft));
+}
+
+/** Text alone can match a held draft only when neither draft has network edits. */
+function sameWords(first: DemoDraft, second: DemoDraft): boolean {
+  return first.text === second.text && !hasVersions(first) && !hasVersions(second);
+}
+
+function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
+  if (!isOwnDraft(box) || kept.some((draft) => sameWords(box, draft))) return kept;
+  const draft = { text: box.text, versions: box.versions };
+  return newest ? [...kept, draft] : [draft, ...kept];
+}
+
+function sampleEdits(box: DemoBox): DemoBox['sampleVersions'] {
+  const sample = DEMO_MOMENTS.find((moment) => moment.text === box.text);
+  return sample ? { ...box.sampleVersions, [sample.id]: box.versions } : box.sampleVersions;
+}
+
+function chooseSample(box: DemoBox, sample: DemoMoment, kept: readonly DemoDraft[]): DemoBox {
+  const sampleVersions = sampleEdits(box);
+  return { text: sample.text, versions: sampleVersions[sample.id] ?? NO_VERSIONS, kept, sampleVersions, moment: sample.id };
 }
 
 export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
   switch (action.type) {
-    case 'typed':
-      // Held words stay held while the visitor types: typing may pass through the same words on its way elsewhere.
+    case 'typed': {
+      if (action.text === box.text) return box;
+      const sample = DEMO_MOMENTS.find((moment) => moment.text === action.text);
+      if (sample) {
+        // Typing over the shared words does not erase edits made in the separate network fields.
+        const kept = hasVersions(box) ? holdDraft(box, box.kept, true) : box.kept;
+        return { ...chooseSample(box, sample, kept), moment: box.moment };
+      }
+      if (isSampleText(box.text)) {
+        return { ...box, text: action.text, versions: NO_VERSIONS, sampleVersions: sampleEdits(box) };
+      }
+      // Typing changes the current draft without taking a snapshot out of the history.
       return { ...box, text: action.text };
+    }
     case 'moment':
-      return { text: action.moment.text, kept: keeping(box), moment: action.moment.id };
+      return chooseSample(box, action.moment, holdDraft(box, box.kept, true));
     case 'putSampleBack': {
       const moment = DEMO_MOMENTS.find((one) => one.id === box.moment) ?? DEMO_MOMENTS[0]!;
-      return { text: moment.text, kept: keeping(box), moment: moment.id };
+      return chooseSample(box, moment, holdDraft(box, box.kept, true));
     }
     case 'putWordsBack': {
-      // A held set that is the box's own text now would change nothing: the newest other one comes back.
-      const at = box.kept.findLastIndex((one) => one !== box.text);
+      const at = box.kept.findLastIndex((draft) => !sameWords(box, draft));
       if (at === -1) return box;
       const back = box.kept[at]!;
       const rest = box.kept.filter((_, index) => index !== at);
-      // Words of the visitor's in the box now go to the start, so the next press brings back an older set, not these.
-      const held = isOwnText(box.text) && box.text !== back && !rest.includes(box.text) ? [box.text, ...rest] : rest;
-      return { ...box, text: back, kept: held };
+      // Put the current draft at the start so the next press can reach an older draft.
+      return { ...box, ...back, kept: holdDraft(box, rest, false), sampleVersions: sampleEdits(box) };
     }
   }
 }
 
-/**
- * The link under the box: put the visitor's words back ("other" while the box holds words of theirs too), put the
- * sample back, or none (the sample as it was).
- */
+/** The link under the shared box. */
 export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putOtherWordsBack' | 'putSampleBack' | null {
-  // A held set equal to the box's text is not counted: the link would bring back what is already there.
-  if (box.kept.some((one) => one !== box.text)) return isOwnText(box.text) ? 'putOtherWordsBack' : 'putWordsBack';
+  if (box.kept.some((draft) => !sameWords(box, draft))) return isOwnDraft(box) ? 'putOtherWordsBack' : 'putWordsBack';
   const moment = DEMO_MOMENTS.find((one) => one.id === box.moment);
   return moment && box.text === moment.text ? null : 'putSampleBack';
 }
 
-/** The box after a reload: a sample a browser put back is not typing; anything else the visitor typed is theirs. */
+/** The box after a reload: a sample a browser put back is not typing. */
 export function demoBoxFromEarly(typed: string): DemoBox {
   const moment = DEMO_MOMENTS.find((one) => one.text === typed);
-  return { text: typed, kept: [], moment: moment?.id ?? 'release' };
+  return { ...DEMO_BOX_START, text: typed, moment: moment?.id ?? 'release' };
 }

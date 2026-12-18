@@ -41,6 +41,8 @@ export interface NetworkProblem {
   links?: boolean;
   /** For `counted`: the posts with links are used up and this one has images, which count as a link: it goes without them (and without its link, with `links`). */
   withImages?: boolean;
+  /** On X, posts with images draw from the same allowance as posts with links. */
+  imagesShareLinkLimit?: true;
   /** `counted` by the person's plan, not by the account's own count: said in the plan's words. */
   plan?: boolean;
   /** True when the post will not go there (the count leaves it out). */
@@ -65,7 +67,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   checked: 'true' | 'false' | 'mixed';
   /** Only for a network that is on. */
   problem: NetworkProblem | null;
-  /** The few words under the mark: "12 over", "No words", "Reconnect". */
+  /** The short reason shown in Preview and in the rail unless the tile needs a shorter label. */
   tag: string | null;
   /** True when the network has words of its own. */
   own: boolean;
@@ -73,7 +75,7 @@ export interface RailNetwork<T extends RailAccount = RailAccount> {
   left: number;
   /** Its state in words, after its name: for screen readers and the hint line under the marks. */
   state: string;
-  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links. The count starts again …"). */
+  /** What the post uses of an allowance there, as a sentence ("This is post 1 of your 25 X posts with links or images. The count starts again …"). */
   uses: string | null;
 }
 
@@ -102,7 +104,17 @@ export function problemOf<T extends RailAccount>(network: SocialNetwork, pressed
     if (first.image) return { kind: 'images', image: first.image, by: first.image.kind === 'text_too_long' ? first.image.length - first.image.max : 0, leftOut: true, sentence, accounts };
     if (first.details) return { kind: 'details', by: 0, leftOut: true, sentence, accounts };
     // Left out by the network's own count of the account's posts (X's allowance or daily cap), not by the words.
-    if (by <= 0 && first.account.leftOut) return { kind: 'counted', by: 0, leftOut: true, sentence, accounts, ...(first.account.leftOutLinks ? { links: true } : {}), ...(first.account.leftOutImages ? { withImages: true } : {}), ...(first.account.leftOutPlan ? { plan: true } : {}) };
+    if (by <= 0 && first.account.leftOut) {
+      const links = first.account.leftOutLinks;
+      const withImages = network === 'x' && first.account.leftOutImages;
+      return {
+        kind: 'counted', by: 0, leftOut: true, sentence, accounts,
+        ...(links ? { links: true } : {}),
+        ...(withImages ? { withImages: true } : {}),
+        ...(network === 'x' && (links || withImages) ? { imagesShareLinkLimit: true } : {}),
+        ...(first.account.leftOutPlan ? { plan: true } : {}),
+      };
+    }
     return { kind: own && wordsFor(network, draft).trim() === '' ? 'empty' : 'over', by: Math.max(by, 0), leftOut: true, sentence, accounts };
   }
   if (free.some((account) => account.state === 'needs_reconnecting')) {
@@ -116,13 +128,26 @@ const TAG: Record<NetworkProblem['kind'], (problem: NetworkProblem) => string> =
   empty: () => 'No words',
   reconnect: () => 'Reconnect',
   // The plan's words are one wording everywhere (docs/ui-copy.md): never a count of posts left.
-  counted: (problem) => (problem.plan ? 'Not covered by your plan' : problem.links || problem.withImages ? 'No posts with links left' : 'No posts left'),
+  counted: (problem) => {
+    if (problem.plan) return 'Not covered by your plan';
+    if (problem.imagesShareLinkLimit) return 'Link or image limit';
+    return problem.links ? 'Link limit' : 'No posts left';
+  },
   images: (problem) => imageTag(problem.image!),
   details: () => 'Choose',
 };
 
 /** The few words of a problem itself ("129 over"), whoever it leaves out. */
 export const problemTag = (problem: NetworkProblem) => TAG[problem.kind](problem);
+
+/** The tile has room for a shorter label. Preview and confirmation use the descriptive tag. */
+export function railTileTag({ on, problem, tag }: Pick<RailNetwork, 'on' | 'problem' | 'tag'>): string | null {
+  if (problem?.kind === 'counted' && problem.accounts.length === on) {
+    if (problem.plan) return 'Plan';
+    if (problem.links || problem.withImages) return 'Limit';
+  }
+  return tag;
+}
 
 /** One entry per connected network, in one fixed order, from the chips (lib/post-targets.ts `chipStates`). */
 export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>[], draft: Words, posts: readonly RailPost[] = []): RailNetwork<T>[] {
@@ -141,7 +166,7 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
     // What the post uses of an allowance there, said where it is spent (X's posts with links).
     const uses = goes.map((account) => account.uses).find(Boolean) ?? null;
     const some = !!problem?.leftOut && problem.accounts.length < on;
-    const tag = !problem ? null : some ? `${number(problem.accounts.length)} left out` : TAG[problem.kind](problem);
+    const tag = !problem ? null : some ? `${number(problem.accounts.length)} left out` : problemTag(problem);
     const state =
       on === 0
         ? `Off · ${accountsWords(total)}`
@@ -153,7 +178,16 @@ export function railNetworks<T extends RailAccount>(chips: readonly ChipState<T>
 function stateWords(problem: NetworkProblem | null, left: number, own: boolean): string {
   if (problem?.kind === 'images') return imageTag(problem.image!).toLowerCase();
   if (problem?.kind === 'details') return 'choices to make';
-  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : problem.kind === 'counted' ? (problem.plan ? 'not covered by your plan' : problem.links || problem.withImages ? 'no posts with links left' : 'no posts left') : 'needs reconnecting';
+  if (problem?.kind === 'counted') {
+    if (problem.links || problem.withImages) {
+      const limit = problem.imagesShareLinkLimit
+        ? 'monthly limit reached for posts with links or images'
+        : 'monthly limit reached for posts with links';
+      return problem.plan ? `not covered by your plan · ${limit}` : limit;
+    }
+    return problem.plan ? 'not covered by your plan' : 'no posts left';
+  }
+  if (problem) return problem.kind === 'over' ? `${number(problem.by)} over` : problem.kind === 'empty' ? 'its version is empty' : 'needs reconnecting';
   return `${number(left)} left${own ? ' · own words' : ''}`;
 }
 

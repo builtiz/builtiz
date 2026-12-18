@@ -2,13 +2,15 @@
 
 import { cn } from '@/lib/utils';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check } from 'lucide-react';
+import { CalendarClock, Check, ChevronDown } from 'lucide-react';
+import { DemoSchedule } from './demo-schedule';
+import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, showSchedule } from '@/lib/site-demo-schedule';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -59,7 +61,12 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // The box's words, the visitor's own words held while a sample is in it, and the sample last chosen (lib/site-demo.ts
   // `demoBox`, where the rule that never loses the visitor's words lives, with its tests).
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
-  const text = boxState.text;
+  const { text, versions } = boxState;
+  const [scheduling, setScheduling] = useState(false);
+  const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
+  const toggleSchedule = useRef<HTMLButtonElement>(null);
+  const [reviewing, setReviewing] = useState(false);
+  const posts = scheduling ? schedulePosts(text, versions) : [];
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
   const changed = useRef(false);
@@ -81,10 +88,17 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [chosen, setChosen] = useState<Network | null>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const overview = demoOverview(demoStates(text, networks));
-  const shownFirst = chosen ?? overview.first;
+  const states = demoStates(text, networks, posts);
+  const overview = demoOverview(states);
+  const scheduleNote = overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
+    ? 'All three posts in your schedule preview fit.'
+    : '';
+  const summary = [demoTextLimitNotice(text), demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
+  const shownFirst = chosen ?? posts[0]?.network ?? overview.first;
   // One card on a phone; from 1024 px up to three: the chosen one, then the next in the list's order.
-  const cardStates = [overview.all.find((one) => one.network === shownFirst)!, ...overview.all.filter((one) => one.network !== shownFirst)].slice(0, 3);
+  const cardStates = [...new Set([shownFirst, ...posts.map((post) => post.network), ...overview.all.map((one) => one.network)])]
+    .slice(0, 3)
+    .map((network) => overview.all.find((one) => one.network === network)!);
   const firstRow = useRef<HTMLButtonElement>(null);
   const focusRow = useRef(false);
   const choose = (network: Network) => {
@@ -143,9 +157,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // Read the notes once typing rests, never on each key.
   useEffect(() => {
     if (!changed.current) return;
-    const timer = window.setTimeout(() => setSaid(demoSummary(text)), SAY_AFTER_MS);
+    const timer = window.setTimeout(() => setSaid(summary), SAY_AFTER_MS);
     return () => window.clearTimeout(timer);
-  }, [text]);
+  }, [summary, text]);
 
   // The lines run from the box's right edge to each card's left edge, only while the cards sit to the right.
   const measure = useCallback(() => {
@@ -172,7 +186,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
 
   useLayoutEffect(() => {
     measure();
-  }, [measure, text, shownFirst, open, query]);
+  }, [measure, text, shownFirst, open, query, scheduling, versions]);
 
   useEffect(() => {
     const watcher = new ResizeObserver(() => measure());
@@ -191,6 +205,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (action.type === 'typed') countTyped();
     changed.current = true;
     setChosen(null);
+    setReviewing(false);
     setBoxState(next);
     flow();
     if (focus) box.current?.focus();
@@ -225,9 +240,14 @@ export function Demo({ intro }: { intro: ReactNode }) {
           ref={writeCard}
           className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-7 sm:pt-6 sm:pb-4"
         >
-          <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
-            Type your own post
-          </label>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+            <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
+              Type your own post
+            </label>
+            <span aria-hidden="true" className="text-body font-medium text-ink-secondary lg:hidden" data-numbers="">
+              {text.trim() ? `Fits ${overview.fits} of ${overview.all.length} previews` : null}
+            </span>
+          </div>
           <textarea
             id={BOX_ID}
             ref={box}
@@ -252,18 +272,38 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 Put the sample back
               </button>
             ) : (
-              <span>{`Shown on ${networks.length} networks`}</span>
+              <span className="hidden lg:inline">{`${networks.length} network previews`}</span>
             )}
           </div>
         </div>
         <p id="demo-kept" className="mt-4 text-body text-muted-foreground">
           No account needed. Nothing you type here is sent or kept.
         </p>
+        {showSchedule ? (
+          <button
+            type="button"
+            ref={toggleSchedule}
+            aria-expanded={scheduling}
+            aria-controls={scheduling ? 'demo-schedule' : undefined}
+            className={cn('mt-4 flex min-h-12 w-full items-center gap-3 rounded-2xl bg-card px-4 py-2 text-left text-lead font-semibold shadow-card ring-1 ring-input-edge/40', PRESSABLE)}
+            onClick={() => {
+              setScheduling(!scheduling);
+              setChosen(null);
+              setReviewing(false);
+              flow();
+            }}
+          >
+            <CalendarClock aria-hidden="true" className="size-5 shrink-0" />
+            {scheduling ? 'Hide schedule' : 'Try a schedule'}
+            <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
+          </button>
+        ) : null}
       </div>
 
       <div className="min-w-0 lg:pt-2">
         <h2 className="sr-only">Your post on each network</h2>
         <p className="text-promise font-bold text-foreground sm:text-statement">{overview.line}</p>
+        {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
         {overview.over.length > 0 ? (
           <ul className="mt-4 flex flex-wrap gap-2" aria-label="The networks it is too long for">
             {overview.over.slice(0, DEMO_PILLS).map((one) => (
@@ -364,7 +404,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 </div>
                 <Preview
                   network={one.network}
-                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, text) }}
+                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, previewText(one.network, text, posts)) }}
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
                 {one.soon || note.tone === 'over' || note.note ? (
@@ -382,8 +422,35 @@ export function Demo({ intro }: { intro: ReactNode }) {
             );
           })}
         </ul>
-        <p className="mt-8 text-xs text-muted-foreground lg:text-right">{`These are sample posts about Builtiz itself, not posts from its accounts. The cards look close to each network, but they are not the networks' own screens.`}</p>
+        <p className="mt-8 text-xs text-muted-foreground lg:text-right">The preview cards use example accounts.</p>
       </div>
+
+      {scheduling ? (
+        <DemoSchedule
+          onClose={() => {
+            setScheduling(false);
+            setReviewing(false);
+            setChosen(null);
+            toggleSchedule.current?.focus();
+          }}
+          posts={posts}
+          time={time}
+          onTime={setTime}
+          reviewing={reviewing}
+          onReview={setReviewing}
+          onChoose={setChosen}
+          onChange={(network, words, typed) => {
+            if (typed) countTyped();
+            changed.current = true;
+            setChosen(network);
+            setBoxState((current) => ({
+              ...current,
+              versions: changeVersion(current.versions, network, words, previewText(network, text, posts)),
+            }));
+            flow();
+          }}
+        />
+      ) : null}
 
       <svg ref={lines} aria-hidden="true" className="demo-lines pointer-events-none absolute inset-0 hidden size-full overflow-visible lg:block">
         {paths.map((d, index) => (

@@ -499,6 +499,8 @@ describe('X before Schedule: the link allowance and the daily cap', () => {
     // Words alone, beside them, use nothing.
     expect(await asked('plain words', 0, pictured)).toEqual({ kind: 'fits' });
     const used = many(25, 'a photo', new Date('2026-11-01T00:00:00Z')).map((post) => ({ ...post, imageCount: 1 }));
+    // A post with both a link and an image takes only the last remaining shared slot.
+    expect(await asked('a photo and builtiz.com', 1, used.slice(0, -1))).toMatchObject({ kind: 'fits', uses: { used: 25, of: 25 } });
     // Left out for its images alone: said, so the fix offered is posting it without them.
     expect(await asked('a photo', 1, used)).toMatchObject({ kind: 'left_out', problem: 'allowance_used', images: 'alone' });
     // A link beside the images: both must go, so the answer says so.

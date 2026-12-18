@@ -138,7 +138,7 @@ export function QuietLink({ onClick, children }: { onClick: () => void; children
   );
 }
 
-function FixButtons({ one, chosenNetworks, onFix }: { one: RailNetwork<SocialAccount>; chosenNetworks: number; onFix: PanelActions['onFix'] }) {
+export function FixButtons({ one, chosenNetworks, onFix }: { one: RailNetwork<SocialAccount>; chosenNetworks: number; onFix: PanelActions['onFix'] }) {
   const fixes = fixesFor(one, chosenNetworks);
   if (fixes.length === 0) return null;
   return (

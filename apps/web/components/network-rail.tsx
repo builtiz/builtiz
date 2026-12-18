@@ -6,7 +6,7 @@ import { AlertTriangle, Bookmark, Check, ChevronDown, Search, X } from 'lucide-r
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { allNone, allWords, hintWords, leftOutOf, leftOutWords, marksBetween, type RailNetwork } from '../lib/network-rail';
+import { allNone, allWords, hintWords, leftOutOf, leftOutWords, marksBetween, railTileTag, type RailNetwork } from '../lib/network-rail';
 import { createPointerDrag } from '../lib/pointer-drag';
 import { firstFound, nothingMatches, searchHelps, searchRail, type Found } from '../lib/rail-search';
 import { choiceSummary, sameIds, type ShownChoice } from '../lib/saved-choices-store';
@@ -359,8 +359,8 @@ export function NetworkRail({
           </div>
           {/* The network under the pointer or the keyboard, with its state; a tooltip here would cover the next mark. */}
           {hint || defaultHint ? (
-            <p className="flex h-5 items-end px-2 text-xs text-muted-foreground">
-              <span className={`truncate ${hint ? 'text-ink-secondary' : ''}`}>{hint ?? defaultHint}</span>
+            <p className="flex min-h-5 items-end px-2 pt-1 text-xs text-muted-foreground">
+              <span className={`wrap-anywhere ${hint ? 'text-ink-secondary' : ''}`}>{hint ?? defaultHint}</span>
             </p>
           ) : null}
           {below}
@@ -470,6 +470,7 @@ function Mark({
   const selectedCount = `${one.on}/${one.total}`;
   const on = painted ?? one.on > 0;
   const red = on && painted === undefined && !!one.problem;
+  const tag = railTileTag(one);
   const hint = `${name} · ${one.state}`;
   // While the pointer or the keyboard is on this mark, its hint follows its state: a press that turns it on no
   // longer leaves "TikTok · Off" under the marks (seen on the first live TikTok post, 15 Dec).
@@ -512,12 +513,12 @@ function Mark({
         onFocus={() => showHint('focus', true)}
         onBlur={() => showHint('focus', false)}
         onClick={(event) => onPress(event.shiftKey)}
-        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${one.tag && on ? 'gap-1' : 'gap-1.5'}`}
+        className={`flex h-[66px] w-full flex-col items-center justify-center rounded-[10px] px-0.5 ${tag && on ? 'gap-1' : 'gap-1.5'}`}
       >
         <span className="relative flex">
           <NetworkIcon
             network={one.network}
-            className={`${one.tag && on ? 'size-6' : 'size-7'} transition-[filter,opacity] duration-150 ${on ? '' : 'opacity-60 grayscale group-hover/mark:opacity-90 group-hover/mark:grayscale-0'}`}
+            className={`${tag && on ? 'size-6' : 'size-7'} transition-[filter,opacity] duration-150 ${on ? '' : 'opacity-60 grayscale group-hover/mark:opacity-90 group-hover/mark:grayscale-0'}`}
           />
           {on ? (
             <span
@@ -532,7 +533,7 @@ function Mark({
           {/* Tight, with little padding: "Mastodon" in medium weight is 57 px, and a tile at 1280 px wide is 61. */}
           <span className={`w-full truncate text-center text-xs leading-4 tracking-tight ${on ? 'font-medium text-foreground' : 'text-muted-foreground'}`}>{name}</span>
           {/* What to fix, in rose, under the name: "12 over", "No words", "Reconnect". */}
-          {one.tag && on ? <span className={`w-full truncate text-center text-xs leading-4 font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>{one.tag}</span> : null}
+          {tag && on ? <span className={`w-full truncate text-center text-xs leading-4 font-medium ${red ? 'text-not-posted-foreground' : 'text-muted-foreground'}`}>{tag}</span> : null}
         </span>
         <span className="sr-only">{`${name}, ${one.state}. Enter opens its accounts.`}</span>
       </button>
