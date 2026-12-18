@@ -1,6 +1,11 @@
+import { readAccountWith } from './current-account';
+import { listPosts, readEngagement } from './posts-api';
+import { refusedForNotSignedIn } from './refused';
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
 import { changePostTime, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
+
+vi.mock('./refused', () => ({ refusedForNotSignedIn: vi.fn() }));
 
 const input = {
   revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
@@ -16,7 +21,34 @@ function reply(status: number, body: object) {
   vi.stubGlobal('fetch', request);
   return request;
 }
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.mocked(refusedForNotSignedIn).mockClear();
+  readAccountWith(() => null);
+});
+
+it.each([
+  ['posted history', () => listPosts('posted', null, 'owner')],
+  ['engagement', () => readEngagement('post', 'owner')],
+] as const)('keeps a late %s refusal from ending the next account’s session', async (_label, read) => {
+  let account = 'owner';
+  readAccountWith(() => account);
+  reply(401, { message: 'Sign in to use Builtiz.' });
+
+  const pending = read();
+  account = 'next-owner';
+
+  await expect(pending).rejects.toMatchObject({ status: 401 });
+  expect(refusedForNotSignedIn).not.toHaveBeenCalled();
+});
+
+it('reports an engagement refusal when the same account is still signed in', async () => {
+  readAccountWith(() => 'owner');
+  reply(401, { message: 'Sign in to use Builtiz.' });
+
+  await expect(readEngagement('post', 'owner')).rejects.toMatchObject({ status: 401 });
+  expect(refusedForNotSignedIn).toHaveBeenCalledOnce();
+});
 
 it('sends the original hold and the proposed time only to guarded recovery for this account', async () => {
   const answer = { posts: [replacement] };

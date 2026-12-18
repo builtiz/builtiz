@@ -1691,6 +1691,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The list this item is in, for the folded list's button. */
   const inList = firstPost ? listOf(firstPost) : 'drafts';
   const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
+  const writingDraft = pane.editable && !panel && !backTo;
   /** Where the sheets from the foot sit: over the composer, so a narrow pane on a wide window keeps them in it. */
   const sheetPlace = () => {
     const box = composerBox.current?.getBoundingClientRect();
@@ -1723,7 +1724,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               </Link>
             </Button>
           ) : null}
-          <h2 className="hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block">{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
+          <h2 className={`hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block ${writingDraft ? 'text-ink-secondary' : ''}`}>{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
         </div>
         <div className="flex min-w-0 items-center justify-end gap-2">
           {/* Saved, Saving…, Not saved yet, Offline, or the post's state in its own colour (lib/save-state.ts). */}
@@ -1977,7 +1978,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
+              className={`w-full bg-transparent text-display tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground ${writingDraft ? 'font-bold' : 'font-semibold'}`}
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">
@@ -1988,7 +1989,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* The tab line is always there with two networks or more; the words are the open tab's panel. */}
           {showTabs ? (
             // Arrow keys move between tabs; Enter, Space or a click opens one, so the keyboard is never pulled into the words.
-            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="mt-4 flex flex-col gap-0">
+            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className={`flex flex-col gap-0 ${writingDraft ? 'mt-3' : 'mt-4'}`}>
               {tabLine}
               {activeTab !== 'shared' ? (
                 sharedInTab ? (

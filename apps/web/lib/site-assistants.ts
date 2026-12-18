@@ -134,23 +134,23 @@ export const ASSISTANTS: readonly Assistant[] = [
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
-    // Grok CLI 2.0.21 read .cursor/mcp.json in an isolated project and home directory on 16 Dec.
+    // On 17 Dec, Grok's Terminal UI 2.0.21 read both .cursor/mcp.json files and preferred the project entry.
     // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
-    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the builtiz entry under "mcpServers". Keep any existing entries.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
-    steps: [{ words: 'Grok Build opens Builtiz to sign in. Sign in, choose what Grok Build may do, and press Allow.', copy: null }],
+    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the builtiz entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    steps: [{ words: 'Open Customize, then "MCPs", and find builtiz. If prompted to sign in to Builtiz, follow the prompt, choose what Grok Build may do, and press Allow.', copy: null }],
     source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-16' },
   },
   {
     id: 'vs-code',
     name: 'VS Code',
-    // UNTESTED.
+    // VS Code 1.151.0's bundled desktop CLI wrote editor-managed settings on 17 Dec. Copilot Global sign-in is untested.
     lastTested: null,
     step: {
-      words: 'Select Copilot in VS Code. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
+      words: 'Open a local project folder in VS Code and select Copilot. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
       copy: ADDRESS,
     },
-    steps: [{ words: 'VS Code asks you to sign in to Builtiz. Sign in, choose what VS Code may do, and press Allow.', copy: null }],
+    steps: [{ words: 'When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
     source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-16' },
   },
   {

@@ -1,0 +1,487 @@
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from './traffic.ts';
+
+const RELEASE_TITLE = 'Sample release notes';
+const FIELD_GUIDE_TITLE = 'Sample field guide';
+const RELEASE_BLUESKY_URL = 'https://bsky.app/profile/sample-studio.test/post/sample-release';
+const RELEASE_MASTODON_URL = 'https://sample-mastodon.test/@studio/123';
+const RELEASE_LINKEDIN_URL = 'https://www.linkedin.com/feed/update/urn:li:share:1000/';
+const GUIDE_URL = 'https://bsky.app/profile/sample-lab.test/post/sample-guide';
+
+const studio = { id: 'sample-studio', network: 'bluesky', handle: 'sample-studio.test', name: 'Sample Studio', state: 'connected' };
+const team = { id: 'sample-team', network: 'linkedin', handle: '', name: 'Sample Team', state: 'connected' };
+const lab = { id: 'sample-lab', network: 'bluesky', handle: 'sample-lab.test', name: 'Sample Lab', state: 'connected' };
+
+function samplePosts(includeMastodon = false) {
+  const now = Date.now();
+  function delivery(id: string, draftId: string, title: string, excerpt: string, socialAccount: typeof studio, url: string, hoursAgo: number) {
+    return {
+      id, draftId, title, excerpt, state: 'posted', publishAt: new Date(now - (hoursAgo + 1) * 3_600_000).toISOString(),
+      postedAt: new Date(now - hoursAgo * 3_600_000).toISOString(), network: socialAccount.network, socialAccount,
+      url, problem: null, changed: false, scheduledBy: null,
+    };
+  }
+
+  const mastodon = { id: 'sample-mastodon', network: 'mastodon', handle: 'studio@sample-mastodon.test', name: 'Sample Studio', state: 'connected' };
+  const posts = [
+    delivery('sample-release-bluesky', 'sample-release', RELEASE_TITLE, 'Sample Bluesky release excerpt', studio, RELEASE_BLUESKY_URL, 2),
+    delivery('sample-release-linkedin', 'sample-release', RELEASE_TITLE, 'Sample LinkedIn release excerpt', team, RELEASE_LINKEDIN_URL, 3),
+    delivery('sample-guide-bluesky', 'sample-guide', FIELD_GUIDE_TITLE, 'Sample maple tree field guide', lab, GUIDE_URL, 26),
+  ];
+  if (includeMastodon) {
+    posts.push(delivery('sample-release-mastodon', 'sample-release', RELEASE_TITLE, 'Sample Mastodon release excerpt', mastodon, RELEASE_MASTODON_URL, 4));
+  }
+  return posts;
+}
+
+async function servePosted(page: Page, answer: () => { status?: number; json: object }) {
+  await page.route((url) => url.pathname === '/api/posts/deliveries' && url.searchParams.has('from') && url.searchParams.has('to'), (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill(answer());
+  });
+}
+
+async function screenshot(page: Page, name: string) {
+  const directory = process.env.BUILTIZ_ANALYTICS_SCREENSHOTS;
+  if (!directory) return;
+  await mkdir(directory, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(directory, name + '.png'), fullPage: true, animations: 'disabled' });
+}
+
+const summary = (page: Page, title: string) => page.locator('summary').filter({ hasText: title });
+const csv = (page: Page) => page.getByRole('button', { name: 'Export CSV' });
+
+test('keeps the same matching version in the totals, network chart and export', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  await page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true }).fill('Bluesky release excerpt');
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  await expect(totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd')).toHaveText('1');
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  await expect(chart.getByRole('button')).toHaveCount(1);
+  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('');
+  const download = page.waitForEvent('download');
+  await csv(page).click();
+  const contents = await readFile(await (await download).path(), 'utf8');
+  expect(contents).toContain(RELEASE_BLUESKY_URL);
+  expect(contents).not.toContain(RELEASE_LINKEDIN_URL);
+});
+
+test('groups deliveries, shows their versions, and filters the downloaded history', async ({ page, traffic }) => {
+  const posts = samplePosts();
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.goto('/analytics');
+
+  await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toBeVisible();
+  const release = summary(page, RELEASE_TITLE);
+  const guide = summary(page, FIELD_GUIDE_TITLE);
+  await expect(release).toHaveCount(1);
+  await expect(guide).toBeVisible();
+  await release.press('Enter');
+  await expect(page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`)).toBeVisible();
+  await expect(page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`)).toBeVisible();
+  await screenshot(page, 'analytics-desktop');
+
+  const network = page.getByRole('combobox', { name: 'Network', exact: true });
+  await network.selectOption({ label: 'LinkedIn' });
+  await expect(release).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await network.selectOption({ label: 'Bluesky' });
+  await expect(guide).toBeVisible();
+
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  const labOption = account.locator('option').filter({ hasText: /Sample Lab|sample-lab\.test/i });
+  await expect(labOption).toHaveCount(1);
+  await account.selectOption({ value: (await labOption.getAttribute('value'))! });
+  await expect(release).toHaveCount(0);
+  await expect(guide).toBeVisible();
+
+  const search = page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true });
+  await search.fill('release');
+  await expect(guide).toHaveCount(0);
+  await search.fill('maple tree');
+  await expect(guide).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('7');
+  await expect(guide).toBeVisible();
+  await expect(account).toHaveValue('sample-lab');
+  await expect(network).toHaveValue('bluesky');
+  const download = page.waitForEvent('download');
+  await csv(page).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toMatch(/\.csv$/i);
+  const contents = await readFile(await saved.path(), 'utf8');
+  expect(contents).toContain(FIELD_GUIDE_TITLE);
+  expect(contents).toContain(GUIDE_URL);
+  expect(contents).not.toContain(RELEASE_TITLE);
+
+  const requests = traffic.sent.filter(({ url }) => /\/api\/posts\/deliveries\?/.test(url));
+  expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET']);
+});
+
+test('keeps a compatible account selected across network controls and clears it on a different network', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  const network = page.getByRole('combobox', { name: 'Network', exact: true });
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  const blueskyBar = chart.getByRole('button', { name: /Bluesky/ });
+  const release = summary(page, RELEASE_TITLE);
+  const guide = summary(page, FIELD_GUIDE_TITLE);
+  const studioLink = page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`);
+  const labLink = page.locator(`a[href="${GUIDE_URL}"]`);
+  const teamLink = page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`);
+
+  await expect(release).toBeVisible();
+  await expect(guide).toBeVisible();
+  await account.selectOption(studio.id);
+  await release.click();
+  const studioScope = async (networkValue: string) => {
+    await expect(network).toHaveValue(networkValue);
+    await expect(account).toHaveValue(studio.id);
+    await expect(deliveries).toHaveText('1');
+    await expect(studioLink).toBeVisible();
+    await expect(teamLink).toHaveCount(0);
+    await expect(guide).toHaveCount(0);
+  };
+  await studioScope('');
+  await blueskyBar.click();
+  await studioScope('bluesky');
+  await blueskyBar.click();
+  await studioScope('');
+  await network.selectOption('bluesky');
+  await studioScope('bluesky');
+  await network.selectOption({ label: 'All networks' });
+  await studioScope('');
+
+  const studioDownload = page.waitForEvent('download');
+  await csv(page).click();
+  const studioCsv = await readFile(await (await studioDownload).path(), 'utf8');
+  expect(studioCsv).toContain(RELEASE_BLUESKY_URL);
+  expect(studioCsv).not.toContain(RELEASE_LINKEDIN_URL);
+  expect(studioCsv).not.toContain(GUIDE_URL);
+
+  await account.selectOption(lab.id);
+  await expect(deliveries).toHaveText('1');
+  await expect(release).toHaveCount(0);
+  await guide.click();
+  await expect(labLink).toBeVisible();
+  await network.selectOption('bluesky');
+  await expect(account).toHaveValue(lab.id);
+  await expect(labLink).toBeVisible();
+  const labDownload = page.waitForEvent('download');
+  await csv(page).click();
+  const labCsv = await readFile(await (await labDownload).path(), 'utf8');
+  expect(labCsv).toContain(GUIDE_URL);
+  expect(labCsv).not.toContain(RELEASE_BLUESKY_URL);
+  expect(labCsv).not.toContain(RELEASE_LINKEDIN_URL);
+
+  await network.selectOption('linkedin');
+  await expect(account).toHaveValue('');
+  await expect(deliveries).toHaveText('1');
+  await expect(guide).toHaveCount(0);
+  await release.click();
+  await expect(teamLink).toBeVisible();
+  await expect(studioLink).toHaveCount(0);
+});
+
+test('waits for fresh totals and export when returning to 30 days before the 7-day read finishes', async ({ page }) => {
+  const requests: URL[] = [];
+  let finishWeek!: () => void;
+  let finishMonth!: () => void;
+  let markWeekFinished!: () => void;
+  const weekFinished = new Promise<void>((resolve) => { markWeekFinished = resolve; });
+  const weekPending = new Promise<void>((resolve) => { finishWeek = resolve; });
+  const monthPending = new Promise<void>((resolve) => { finishMonth = resolve; });
+  const posts = samplePosts();
+  const releaseOnly = posts.filter((post) => post.draftId === 'sample-release');
+  const guideOnly = posts.filter((post) => post.draftId === 'sample-guide');
+
+  await page.route((url) => url.pathname === '/api/posts/deliveries' && url.searchParams.has('from') && url.searchParams.has('to'), async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    requests.push(new URL(route.request().url()));
+    if (requests.length === 1) return route.fulfill({ json: { posts, total: posts.length, next: null } });
+    if (requests.length === 2) {
+      await weekPending;
+      // The app may have canceled the stale request by the time it is released.
+      try {
+        await route.fulfill({ json: { posts: releaseOnly, total: releaseOnly.length, next: null } });
+      } catch {
+        // A canceled request may no longer take a response.
+      } finally {
+        markWeekFinished();
+      }
+      return;
+    }
+    await monthPending;
+    await route.fulfill({ json: { posts: guideOnly, total: guideOnly.length, next: null } });
+  });
+
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period', exact: true });
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
+  try {
+    await expect(period).toHaveValue('30');
+    await expect(deliveries).toHaveText('3');
+    await expect(csv(page)).toBeEnabled();
+
+    await period.selectOption('7');
+    await expect.poll(() => requests.length).toBe(2);
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+
+    await period.selectOption('30');
+    await expect.poll(() => requests.length).toBe(3);
+    expect(requests[1]!.searchParams.get('from')).not.toBe(requests[0]!.searchParams.get('from'));
+    expect(requests[2]!.searchParams.get('from')).toBe(requests[0]!.searchParams.get('from'));
+    expect(requests[2]!.searchParams.get('to')).toBe(requests[0]!.searchParams.get('to'));
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+    await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+    await expect(summary(page, FIELD_GUIDE_TITLE)).toHaveCount(0);
+
+    finishWeek();
+    await weekFinished;
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+    finishMonth();
+    await expect(deliveries).toHaveText('1');
+    await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
+    await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+    const download = page.waitForEvent('download');
+    await csv(page).click();
+    const contents = await readFile(await (await download).path(), 'utf8');
+    expect(contents).toContain(GUIDE_URL);
+    expect(contents).not.toContain(RELEASE_BLUESKY_URL);
+    expect(contents).not.toContain(RELEASE_LINKEDIN_URL);
+  } finally {
+    finishWeek();
+    finishMonth();
+  }
+});
+
+test('shows a retry on a failed read and the empty state once a read succeeds', async ({ page, traffic }) => {
+  let failed = true;
+  await servePosted(page, () => failed
+    ? { status: 503, json: { message: 'Sample outage' } }
+    : { json: { posts: [], total: 0, next: null } });
+
+  await page.goto('/analytics');
+  const retry = page.getByRole('button', { name: 'Try again', exact: true });
+  const empty = page.getByText('No posts in this period', { exact: true });
+  await expect(retry).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(page.getByText('0', { exact: true })).toHaveCount(0);
+  await expect(csv(page).and(page.locator(':enabled'))).toHaveCount(0);
+  await screenshot(page, 'analytics-error');
+
+  failed = false;
+  await retry.click();
+  await expect(empty).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await screenshot(page, 'analytics-empty');
+
+  const posts = samplePosts();
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  expect(traffic.sent.filter(({ url }) => /\/api\/posts\/deliveries\?/.test(url))).toHaveLength(3);
+});
+
+for (const width of [375, 320]) {
+  test(`fits the populated delivery list in ${width} px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+    await page.goto('/analytics');
+
+    await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+    await summary(page, RELEASE_TITLE).click();
+    await expect(page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const search = page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true });
+    await expect(search).toBeVisible();
+    const box = await search.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    await screenshot(page, `analytics-${width}`);
+    if (width === 320) {
+      const period = page.getByRole('combobox', { name: 'Period', exact: true });
+      await period.selectOption('custom');
+      const followingFields = [
+        page.getByRole('combobox', { name: 'Network', exact: true }),
+        page.getByRole('combobox', { name: 'Account', exact: true }),
+        search,
+        page.getByLabel('From', { exact: true }),
+        page.getByLabel('Through', { exact: true }),
+      ];
+      // Opening a post can scroll the first field above the viewport. Compare each field to its predecessor.
+      await expect(period).toBeVisible();
+      const first = (await period.boundingBox())!;
+      let bottom = first.y + first.height;
+      for (const field of followingFields) {
+        await expect(field).toBeVisible();
+        const fieldBox = (await field.boundingBox())!;
+        expect(fieldBox.x).toBeCloseTo(first.x, 0);
+        expect(fieldBox.width).toBeCloseTo(first.width, 0);
+        expect(fieldBox.y).toBeGreaterThanOrEqual(bottom);
+        bottom = fieldBox.y + fieldBox.height;
+      }
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    expect(traffic.sent.some(({ url }) => /\/api\/posts\/deliveries\?/.test(url))).toBe(true);
+  });
+}
+
+test('asks for Bluesky counts on demand and distinguishes zero, missing and temporarily unavailable data', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  const reads: string[] = [];
+  await page.route('**/api/posts/*/engagement', (route) => {
+    reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    if (reads.length === 1) return route.fulfill({ json: { status: 'available', likes: 27, replies: 0, reposts: 5, quotes: null } });
+    if (reads.length === 2) return route.fulfill({ status: 429, json: {} });
+    if (reads.length === 3) return route.fulfill({ json: { status: 'available', network: 'mastodon', favourites: 999, replies: 0, boosts: 5, acceptedQuotes: 7 } });
+    return route.fulfill({ json: { status: 'unavailable' } });
+  });
+  await page.goto('/analytics');
+  await summary(page, RELEASE_TITLE).click();
+  const check = page.getByRole('button', { name: 'Show Bluesky stats', exact: true });
+  await expect(check).toHaveCount(1);
+  expect(reads).toHaveLength(0);
+  await check.click();
+  const report = page.getByRole('status').filter({ hasText: 'All-time counts on Bluesky' });
+  for (const [label, count] of [['Likes', '27'], ['Replies', '0'], ['Reposts', '5'], ['Quotes', 'Unavailable']] as const) {
+    await expect(report.locator('dl > div').filter({ hasText: label }).locator('dd')).toContainText(count);
+  }
+  await screenshot(page, 'analytics-engagement');
+  const refresh = page.getByRole('button', { name: 'Refresh counts' });
+  await refresh.click();
+  await expect(page.getByText('Wait a minute before checking again.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toBeVisible();
+  await refresh.click();
+  await expect(page.getByText('We couldn’t get the latest counts. Try again later.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toBeVisible();
+  await expect(page.getByText('999', { exact: true })).toHaveCount(0);
+  await refresh.click();
+  await expect(page.getByText('Bluesky counts aren’t available for this post.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toHaveCount(0);
+  expect(reads).toEqual(Array(4).fill('GET /api/posts/sample-release-bluesky/engagement'));
+});
+
+test('shows only the requested Mastodon delivery counts and keeps the last read through an outage', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await servePosted(page, () => ({ json: { posts: samplePosts(true), total: 2, next: null } }));
+  const reads: string[] = [];
+  const mastodon = { status: 'available', network: 'mastodon', favourites: 12, replies: 0, boosts: 3, acceptedQuotes: null };
+  await page.route('**/api/posts/*/engagement', (route) => {
+    reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    if (reads.length === 1) return route.fulfill({ json: { status: 'available', likes: 999, replies: 1, reposts: 5, quotes: null } });
+    if (reads.length === 2) return route.fulfill({ json: mastodon });
+    if (reads.length === 3) return route.fulfill({ status: 503, json: {} });
+    if (reads.length === 4) return route.fulfill({ json: { ...mastodon, acceptedQuotes: 2 } });
+    return route.fulfill({ json: { status: 'unavailable' } });
+  });
+
+  await page.goto('/analytics');
+  await summary(page, RELEASE_TITLE).click();
+  const showMastodon = page.getByRole('button', { name: 'Show Mastodon stats', exact: true });
+  const showBluesky = page.getByRole('button', { name: 'Show Bluesky stats', exact: true });
+  const refresh = page.getByRole('button', { name: 'Refresh counts', exact: true });
+  const report = page.getByRole('status').filter({ hasText: 'Current counts from your Mastodon address' });
+  const previous = page.getByText('Last known counts from your Mastodon address', { exact: true });
+  const unavailable = page.getByText('Mastodon counts aren’t available for this post.', { exact: true });
+  const error = page.getByText('We couldn’t get the latest counts. Try again later.', { exact: true });
+  await expect(showMastodon).toBeVisible();
+  await expect(showBluesky).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Show .* stats$/ })).toHaveCount(2);
+  expect(reads).toHaveLength(0);
+
+  await showMastodon.click();
+  await expect(error).toBeVisible();
+  await expect(page.getByText('999', { exact: true })).toHaveCount(0);
+  await expect(report).toHaveCount(0);
+
+  await showMastodon.click();
+  for (const [label, count] of [['Favorites', '12'], ['Replies', '0'], ['Boosts', '3'], ['Accepted quotes', 'Unavailable']] as const) {
+    await expect(report.locator('dl > div').filter({ hasText: label }).locator('dd')).toContainText(count);
+  }
+  await expect(report.locator('dt')).toHaveText(['Favorites', 'Replies', 'Boosts', 'Accepted quotes']);
+  await expect(page.getByText('Mastodon, @studio@sample-mastodon.test', { exact: true })).toBeVisible();
+  await screenshot(page, 'analytics-mastodon-320');
+  await expect(showBluesky).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  await refresh.click();
+  await expect(error).toBeVisible();
+  await expect(previous).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+
+  await refresh.click();
+  await expect(report.locator('dl > div').filter({ hasText: 'Accepted quotes' }).locator('dd')).toHaveText('2');
+  await expect(error).toHaveCount(0);
+
+  await refresh.click();
+  await expect(unavailable).toBeVisible();
+  await expect(previous).toHaveCount(0);
+  await expect(report).toHaveCount(0);
+  expect(reads).toEqual(Array(5).fill('GET /api/posts/sample-release-mastodon/engagement'));
+});
+
+test('selects a custom day, rejects inverted ranges and restores the full report', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period' });
+  await page.getByRole('button', { name: /, [1-9]+ delivered/ }).first().click();
+  await expect(period).toHaveValue('custom');
+  const from = page.getByLabel('From', { exact: true });
+  const through = page.getByLabel('Through', { exact: true });
+  await expect(from).toHaveValue(await through.inputValue());
+  await through.fill('2000-01-01');
+  await expect(page.getByText('Choose up to 90 days ending today or earlier.')).toBeVisible();
+  await expect(csv(page)).toBeDisabled();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(period).toHaveValue('30');
+  await expect(csv(page)).toBeEnabled();
+});
+
+test('chooses a day with deliveries from the native picker while keeping the full chart visible', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  const posts = samplePosts();
+  // Separate the days regardless of the runner's time zone or the hour the test runs.
+  const now = Date.now();
+  posts.forEach((post, index) => {
+    const age = index === 2 ? 50 : 2;
+    post.postedAt = new Date(now - age * 3_600_000).toISOString();
+    post.publishAt = post.postedAt;
+  });
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Delivery day', exact: true });
+  await period.selectOption('90');
+  await expect(picker.locator('option')).toHaveText(['Choose a day', / · 2 delivered$/, / · 1 delivered$/]);
+  await expect(picker).toHaveValue('');
+  await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
+  const earlier = (await picker.locator('option').last().getAttribute('value'))!;
+  await picker.selectOption(earlier);
+  await expect(period).toHaveValue('custom');
+  await expect(page.getByLabel('From', { exact: true })).toHaveValue(earlier);
+  await expect(page.getByLabel('Through', { exact: true })).toHaveValue(earlier);
+  await expect(picker).toHaveValue(earlier);
+  await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
+  await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(picker).toHaveValue('');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+});

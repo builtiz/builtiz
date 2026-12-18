@@ -484,42 +484,41 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
   'grok-build': {
     lead: 'Ask Grok Build, once called Cursor, to draft a post about what you built. You approve it in Builtiz.',
     limits: [
-      'Grok Build reads the file in your home folder for every project. A file in one project counts for that project only. The file keeps its Cursor name.',
-      'Cloud agents use a separate configuration.',
+      'This setup is for the desktop Agents Window. Cloud agents use their own configuration.',
     ],
     prompts: [
       'Draft a launch post for the feature in this folder, for Bluesky and X.',
       'Save a draft that sums up today\'s commits in three sentences.',
       'Which of my drafts in Builtiz are not scheduled yet?',
     ],
-    disconnect: 'Remove the builtiz entry from this project’s .cursor/mcp.json file.',
+    disconnect: 'Remove the builtiz entry from the .cursor/mcp.json file where you added it. Check the file in your home folder too if Builtiz still appears. Restart Grok Build after editing the file.',
     faq: [
-      { q: 'Should I add it for one project or all of them?', a: 'Add it in your home folder to have it everywhere, or in one project to keep it there.' },
+      { q: 'Should I add it for one project or all of them?', a: 'Use ~/.cursor/mcp.json for every project, or .cursor/mcp.json inside one project. If both files have a builtiz entry, Grok Build uses the project entry in that project.' },
       // Grok Build's page, read 8 Dec 2026 (docs.grok.com/build/agents-window/mcp): "Hosted Cloud Agents don't read
       // ~/.cursor/mcp.json. They use the servers configured at cursor.com/agents and your team's servers."
       { q: 'Does it work in cloud agents?', a: 'Not from the file in your home folder. Cloud agents use the servers set up for them in your Grok Build account.' },
       { q: 'I use Cursor. Is this the same?', a: 'Yes. Cursor is now called Grok Build, from the same maker. It still reads ~/.cursor/mcp.json.' },
       { q: 'Will Grok Build post without asking?', a: 'Builtiz tells it to ask you first in its chat. Builtiz cannot see that chat, so you can also unschedule any post in Builtiz.' },
-      { q: 'How does it sign in?', a: 'Grok Build opens Builtiz in your browser the first time, where you choose what it may do.' },
+      { q: 'How does it sign in?', a: 'Follow the sign-in prompt from Grok Build. On the Builtiz page, choose what it may do and press Allow.' },
     ],
   },
   'vs-code': {
     lead: 'Ask Copilot in VS Code to draft a post about your latest change. You approve it in Builtiz.',
     limits: [
-      'Builtiz works with Copilot in VS Code. An organization can turn servers like it off for its members.',
-      'Copilot Global shares the connection settings with compatible Copilot apps on this computer.',
+      'Your organization can turn off custom servers in Copilot.',
+      'Copilot Global shares the server settings with compatible Copilot apps on the same host. Each app may ask you to sign in.',
     ],
     prompts: [
       'Draft a post about the issue we closed today, for Mastodon.',
       'Save a draft announcing version 2.4 with the three biggest changes.',
       'Schedule my draft about dark mode for Friday morning.',
     ],
-    disconnect: 'In VS Code, find builtiz in your servers, open its "…" menu and press "Uninstall".',
+    disconnect: 'In the Command Palette, run "Chat: Open Customizations" and select "MCP Servers". Open the "…" menu beside builtiz and select "Uninstall" if offered. You can also remove its entry from the Copilot Global configuration file.',
     faq: [
-      { q: 'Do I need Copilot?', a: 'Yes. Builtiz works with Copilot in VS Code.' },
+      { q: 'Where does Copilot Global save the server?', a: 'Copilot saves it under mcpServers in ~/.copilot/mcp-config.json. If you set COPILOT_HOME, it uses mcp-config.json in that folder. The VS Code command code --add-mcp saves to the editor’s own configuration.' },
       { q: 'My organization blocks it. What now?', a: 'Ask whoever runs Copilot for your organization to allow it. Builtiz cannot change that setting.' },
       { q: 'Does it post on its own?', a: 'It saves drafts for you to approve. Before it schedules, Builtiz tells it to wait for your yes in the chat.' },
-      { q: 'Why does VS Code ask me to sign in?', a: 'Builtiz needs to know who you are, then you choose what VS Code may do. It happens once.' },
+      { q: 'Why does Copilot ask me to sign in?', a: 'Builtiz needs your account and your choice of permissions. If Copilot asks again, check that it opens Builtiz before allowing access.' },
     ],
   },
   antigravity: {
