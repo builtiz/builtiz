@@ -176,7 +176,7 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean): Promise<ToolAnswer> {
   const { db, appUrl } = deps;
   const tool = now ? 'post_now' : 'schedule_post';
-  const nothing = now ? 'Nothing was posted.' : 'Nothing was scheduled.';
+  const nothing = now ? 'Nothing new was posted.' : 'Nothing was scheduled.';
   const draftLink = `${appUrl}/drafts/${args.draftId.toLowerCase()}`;
   if (!assistant.canPost) {
     return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} The person can schedule the draft in Builtiz: ${draftLink}`);
@@ -313,6 +313,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       }
       return undefined;
     }
+    if (moved.length !== ids.length || rows.length !== ids.length) return checkPost();
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
   const earlier = await repeat(db);
@@ -504,13 +505,23 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (first) return first;
       // Only the social accounts this call named, and what a network's own check left out.
       const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
-      const live = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold' || post.state === 'posting' || post.state === 'checking');
-      const when = live[0] ? cityTime(new Date(live[0].publishAt), timeZone) : undefined;
       const left = (result.leftOut ?? []).map((one) => one.reason).join(' ');
-      const already = when
-        ? `This draft is already scheduled for ${when} on ${list(live.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`
-        : `This draft was already posted on those social accounts. ${nothing}`;
-      return refused(left ? `${already} ${left}` : already);
+      const answer = (sentence: string) => refused(left ? `${sentence} ${left}` : sentence);
+      if (mine.some((post) => post.state === 'checking')) {
+        return answer(`Builtiz is still checking whether an earlier post went out. ${nothing} Check the post in Builtiz: ${draftLink}`);
+      }
+      if (mine.some((post) => post.state === 'posting')) {
+        return answer(`Builtiz is already posting this draft. ${nothing} Check the post in Builtiz: ${draftLink}`);
+      }
+      const waiting = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold');
+      if (waiting.length > 0) {
+        const when = cityTime(new Date(waiting[0]!.publishAt), timeZone);
+        return answer(`This draft is already scheduled for ${when} on ${list(waiting.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`);
+      }
+      if (mine.length > 0 && mine.every((post) => post.state === 'posted')) {
+        return answer(`This draft was already posted on those social accounts. ${nothing}`);
+      }
+      return checkPost();
     }
     case 'changed_elsewhere':
       return refused(`This draft changed after you read it. ${nothing} Read it again with get_draft, show the person the newest words, and send its revision.`);
