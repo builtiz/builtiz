@@ -8,7 +8,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { oneAtATime, smallCopy } from './convert.js';
 import { fitsInAccount, newSmallKey, refuse, uploadKey } from './media.js';
 import { FILE_CALL_MS, ObjectTooLarge, type Storage } from './storage.js';
-import { VideoRefused, type VideoConverter, type VideoFacts } from './video-facts.js';
+import { VideoRefused, type ConvertedVideo, type VideoConverter, type VideoFacts } from './video-facts.js';
 
 /**
  * A person's video, from upload to the one file Builtiz stores (the video base,
@@ -56,7 +56,7 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
     }
     if (!arrived) return refuse(db, storage, id, 'upload_missing');
     let facts: VideoFacts | null;
-    let stored: VideoFacts;
+    let stored: ConvertedVideo;
     const output = join(folder, 'stored.mp4');
     try {
       facts = await converter.probe(input, signal);
@@ -77,7 +77,7 @@ export async function checkVideo({ db, storage, converter }: VideoDeps, id: stri
 
     // The video's small copy, for tiles and previews: its first frame as a picture. A video is kept without one.
     const frame = join(folder, 'frame.jpg');
-    const small = (await converter.poster(output, frame, signal).catch(() => false)) ? await oneAtATime(async () => smallCopy(await readFile(frame))).catch(() => null) : null;
+    const small = (await converter.poster(output, frame, signal, stored.syntheticVideoLead).catch(() => false)) ? await oneAtATime(async () => smallCopy(await readFile(frame))).catch(() => null) : null;
     const storageKey = `videos/${randomUUID()}.mp4`;
     const smallKey = small ? newSmallKey(small) : null;
     const keys = [storageKey, ...(smallKey ? [smallKey] : [])];

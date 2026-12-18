@@ -445,6 +445,35 @@ describe('a video’s first frame, for its small copy', () => {
     expect(await smallCopy(await readFile(at('wide.jpg')))).toMatchObject({ contentType: 'image/jpeg', width: 640, height: 360 });
   });
 
+  it('skips only the synthetic video lead when making a poster', async () => {
+    for (const blackOpening of [false, true]) {
+      const original = at(`poster-source-${blackOpening}.mp4`);
+      const input = at(`poster-delayed-${blackOpening}.mp4`);
+      const output = at(`poster-stored-${blackOpening}.mp4`);
+      const poster = at(`poster-${blackOpening}.jpg`);
+      execFileSync('ffmpeg', [
+        '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=96x64:rate=30:duration=1',
+        '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=1', '-filter_threads', '1',
+        ...(blackOpening ? ['-vf', "drawbox=x=0:y=0:w=iw:h=ih:color=black:t=fill:enable='eq(n,0)'"] : []),
+        '-c:v', 'libx264', '-threads', '1', '-bf', '0', '-c:a', 'aac', original,
+      ]);
+      execFileSync('ffmpeg', [
+        '-v', 'error', '-itsoffset', '0.03', '-i', original, '-i', original,
+        '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', input,
+      ]);
+
+      const stored = await converter.convert(input, output, (await converter.probe(input))!);
+      expect(stored.syntheticVideoLead).toBe(true);
+      expect(firstPixel(output)).toEqual([0, 0, 0]);
+      expect(await converter.poster(output, poster, undefined, stored.syntheticVideoLead)).toBe(true);
+      const [red, green, blue] = await sharp(poster).resize(1, 1).raw().toBuffer();
+      if (blackOpening) expect(red).toBeLessThan(10);
+      else expect(red).toBeGreaterThan(200);
+      expect(green).toBeLessThan(10);
+      expect(blue).toBeLessThan(10);
+    }
+  });
+
   it('answers false, and does not throw, for a file with no picture to read', async () => {
     await writeFile(at('nothing.mp4'), 'just some words');
     expect(await converter.poster(at('nothing.mp4'), at('nothing.jpg'))).toBe(false);

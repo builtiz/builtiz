@@ -222,12 +222,14 @@ export function ffmpegConverter(): VideoConverter {
       // timelines. Allow a small difference for rounding, resampling and the last frame.
       if ((await stat(output)).size >= OUTPUT_BYTES_MAX) throw new VideoRefused('too_large');
       if (Math.abs(made.durationMs - facts.durationMs) > 250) throw new VideoRefused('not_a_video');
-      return shown(made);
+      return videoLead ? { ...shown(made), syntheticVideoLead: true as const } : shown(made);
     },
-    async poster(video, output, signal) {
-      // One frame, the first, as a JPEG no larger than the small copy needs. The stored MP4 is Builtiz's own file,
-      // read under the same limits as a person's.
-      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease", '-q:v', '3', '-f', 'image2', '-c:v', 'mjpeg', output], POSTER_MS, signal).catch(() => null);
+    async poster(video, output, signal, syntheticVideoLead) {
+      // Skip only the frame the converter inserted. The person's first frame may be intentionally black.
+      // The stored MP4 is read under the same limits as the original.
+      const scale = "scale=w='min(1280,iw)':h='min(1280,ih)':force_original_aspect_ratio=decrease";
+      const filter = syntheticVideoLead ? `select='eq(n,1)',${scale}` : scale;
+      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', video, '-map', '0:v:0', '-frames:v', '1', '-vf', filter, '-q:v', '3', '-f', 'image2', '-c:v', 'mjpeg', output], POSTER_MS, signal).catch(() => null);
       return result !== null && !result.timedOut && result.code === 0;
     },
   };

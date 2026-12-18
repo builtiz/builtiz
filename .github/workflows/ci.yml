@@ -276,3 +276,8 @@ jobs:
         with:
           persist-credentials: false
       - run: docker build -t builtiz-api:ci .
+      - name: Check silent video playback with the worker's FFmpeg
+        run: >-
+          docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m
+          -v "$PWD/scripts/check-worker-video.mjs:/app/scripts/check-worker-video.mjs:ro"
+          builtiz-api:ci node scripts/check-worker-video.mjs
