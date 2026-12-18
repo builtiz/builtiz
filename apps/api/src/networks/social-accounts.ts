@@ -629,7 +629,7 @@ export async function markNeedsReconnecting(
   socialAccountId: string,
   problem: Extract<Problem, 'needs_reconnecting' | 'account_cannot_post'>,
   /** The sign-in the network refused. When the stored one is no longer it, the person reconnected meanwhile: nothing is marked. */
-  refused?: { secrets: Secrets; keys: TokenKeys },
+  refused?: { secrets: Secrets; keys: TokenKeys } | { encryptedSecrets: string },
   /** Told after the change is saved, only when the account went from connected to needing a reconnect. */
   onMarked?: (socialAccountId: string) => void,
   /** Only while the sign-in's end date has passed: a reconnect that set a new one meanwhile is left alone. */
@@ -648,7 +648,10 @@ export async function markNeedsReconnecting(
     await tx.select({ id: socialAccounts.id }).from(socialAccounts).where(eq(socialAccounts.id, socialAccountId)).for('update');
     if (refused) {
       const [stored] = await tx.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
-      if (stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets)) return 'replaced' as const;
+      const replaced = 'encryptedSecrets' in refused
+        ? stored?.secrets !== refused.encryptedSecrets
+        : stored && readStored(refused.keys, socialAccountId, stored.secrets) !== JSON.stringify(refused.secrets);
+      if (replaced) return 'replaced' as const;
     }
     if (onlyStoredUnder !== undefined) {
       const [stored] = await tx.select({ secrets: socialAccountSecrets.secrets }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, socialAccountId)).for('update');
@@ -910,6 +913,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
   let unread = 0;
   let notInUse = 0;
   for (const { id, network } of due) {
+    let attemptedSignIn: string | undefined;
     try {
       const keys = networks.keys;
       await inTransaction(db, async ({ db: tx }) => {
@@ -929,6 +933,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
           .where(and(eq(socialAccountSecrets.socialAccountId, id), dueForQuietRenewal()))
           .for('update', { of: socialAccountSecrets, skipLocked: true });
         if (!stored) return;
+        attemptedSignIn = stored.secrets;
         const readable = readStored(keys, account.id, stored.secrets);
         if (readable === undefined) throw await unreadableAs(tx, keys, account.id, stored.secrets);
         const secrets = JSON.parse(readable) as Secrets;
@@ -946,15 +951,22 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         if (error instanceof KeyNotInUse) notInUse += 1;
         continue;
       }
+      if (attemptedSignIn === undefined) {
+        console.error(`[social-accounts] a quiet renewal could not read the sign-in: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
+        continue;
+      }
+      // A reconnect can commit after rollback. Each sign-in save encrypts it anew, even with the same credentials.
       if (error instanceof SignInEnded) {
-        await markNeedsReconnecting(db, id, error.problem, undefined, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined);
-        ended += 1;
+        if (await markNeedsReconnecting(db, id, error.problem, { encryptedSecrets: attemptedSignIn }, networks.onNeedsReconnecting, false, error.moved ? PLACE_MOVED : undefined)) ended += 1;
       } else {
         // Tried again tomorrow, so an account that keeps failing never stands in front of the others.
         // On a network whose details are read again from 25 days (`profileDays`), that pick runs once the sign-in is a day
         // old: the try is counted from now, or it would run at every sweep.
         const retryAt = networks.connectors[network].rules.profileDays !== undefined ? sql`now()` : sql`${socialAccountSecrets.renewedAt} + interval '1 day'`;
-        await db.update(socialAccountSecrets).set({ renewedAt: retryAt }).where(eq(socialAccountSecrets.socialAccountId, id));
+        const updated = await db.update(socialAccountSecrets).set({ renewedAt: retryAt })
+          .where(and(eq(socialAccountSecrets.socialAccountId, id), eq(socialAccountSecrets.secrets, attemptedSignIn)))
+          .returning({ id: socialAccountSecrets.socialAccountId });
+        if (updated.length === 0) continue;
         console.error(`[social-accounts] a quiet renewal failed and will be tried again in 1 day: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
       }
     }

@@ -225,6 +225,47 @@ describe('keeping a TikTok sign-in alive', () => {
     const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
     expect(account!.status).toBe('needs_reconnecting');
   });
+
+  it.each(['refused', 'temporarily failed'] as const)('leaves a reconnect alone after a %s renewal', async (failure) => {
+    const person = await api.person();
+    const id = (await startAndPress(person)).landed.searchParams.get('connected')!;
+    const post = await seedPost(handle, {
+      accountId: person.accountId, socialAccountId: id, network: 'tiktok', text: 'One photo',
+      publishAt: new Date(Date.now() + DAY), status: 'scheduled',
+    });
+    await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, id));
+    const refresh = failure === 'refused'
+      ? undefined
+      : vi.spyOn(networks.connectors.tiktok, 'refresh').mockRejectedValueOnce(new Error('temporary TikTok failure'));
+    if (failure === 'refused') stand.liveRefreshTokens.clear();
+    const readSignIn = () => handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
+    const inTransaction = dbModule.inTransaction;
+    let reconnected: typeof socialAccountSecrets.$inferSelect | undefined;
+    // Let the real reconnect commit after rollback releases the locks, before the sweep handles the failure.
+    const transaction = vi.spyOn(dbModule, 'inTransaction').mockImplementationOnce(async (db, run) => {
+      try {
+        return await inTransaction(db, run);
+      } finally {
+        expect((await startAndPress(person, 'Allow', { socialAccountId: id })).landed.searchParams.get('connected')).toBe(id);
+        [reconnected] = await readSignIn();
+      }
+    });
+    try {
+      const result = await renewQuietSignIns(handle.db, networks);
+      expect(reconnected).toBeDefined();
+      const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(account!.status).toBe('connected');
+      const [stored] = await readSignIn();
+      expect(stored?.renewedAt).toEqual(reconnected?.renewedAt);
+      expect(stored?.secrets === reconnected?.secrets).toBe(true);
+      const [scheduled] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
+      expect(scheduled!.status).toBe('scheduled');
+      expect(result).toEqual({ renewed: 0, ended: 0, unread: 0 });
+    } finally {
+      transaction.mockRestore();
+      refresh?.mockRestore();
+    }
+  });
 });
 
 describe("the account's choices for TikTok's tab", () => {

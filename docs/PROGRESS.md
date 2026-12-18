@@ -61,7 +61,7 @@ As of 18 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **17 Dec · Assistant destinations.** Schedule and Post now from an assistant require the exact social accounts in the request. Refresh the tool list if a client still treats the list as optional. Attach media in Builtiz. Unsupported media fields on draft and send requests are refused. If the post changes before the assistant receives its answer or retries, check the post in Builtiz before asking again. Retrying a send checks the earlier request again under the draft lock. Unscheduling checks the destination after locking the post.
 
-- **Background jobs.** A worker rechecks each sign-in under lock before refreshing it. A second worker skips a sign-in the first one already renewed. The backup sweep waits 168 hours after the original file was removed. Tests check the millisecond before expiry and the cutoff itself across both daylight saving changes.
+- **Background jobs.** A worker rechecks each sign-in under lock before refreshing it. A second worker skips a sign-in the first one already renewed. A failed attempt cannot put a newer connection on hold. The backup sweep waits 168 hours after the original file was removed. Tests check the millisecond before expiry and the cutoff itself across both daylight saving changes.
 
 - **Image delivery tests.** Two-frame GIFs exercise uploads to local stand-ins for LinkedIn, Mastodon, X, Telegram and Discord. Eight tests check that a refused account change preserves the scheduled post, its attachments and its publishing job. Playback on the networks still needs a live check.
 
