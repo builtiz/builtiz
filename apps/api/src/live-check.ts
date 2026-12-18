@@ -38,7 +38,7 @@ function loopbackOrigin(value: string): string | undefined {
 
 const configuredStandIn = process.env.BLUESKY_DEV_URL;
 const devUrl = configuredStandIn ? loopbackOrigin(configuredStandIn) : undefined;
-if (configuredStandIn && (!devUrl || process.env.NODE_ENV === 'production')) {
+if (configuredStandIn !== undefined && (!devUrl || process.env.NODE_ENV === 'production')) {
   console.log('BLUESKY_DEV_URL needs a loopback origin such as http://127.0.0.1:4010 and is for local tests only. Nothing was posted.');
   process.exit(2);
 }

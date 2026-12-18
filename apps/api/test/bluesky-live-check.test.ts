@@ -144,7 +144,7 @@ describe('Bluesky live check with a stubbed connector', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
-  it.each(['https://remote.test', 'http://127.0.0.1:4010/path', 'http://127.0.0.1:4010?x=y', 'http://127.1:4010'])(
+  it.each(['', 'https://remote.test', 'http://127.0.0.1:4010/path', 'http://127.0.0.1:4010?x=y', 'http://127.1:4010'])(
     'refuses test server %s before connecting', async (devUrl) => {
       expect((await run(['--post'], { devUrl })).code).toBe(2);
       expect(connector.connect).not.toHaveBeenCalled();
