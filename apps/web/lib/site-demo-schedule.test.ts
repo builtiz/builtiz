@@ -2,8 +2,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Demo } from '@/components/site/demo';
-import { demoOverview, demoStates, DEMO_MOMENTS, SAMPLE_POST } from './site-demo';
-import { changeVersion, NO_VERSIONS, previewText, schedulePosts, showSchedule, switchDraft } from './site-demo-schedule';
+import { demoBox, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
+import { changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
 
 it('shows the live phone summary before the shared box, with one announcement', () => {
   const markup = renderToStaticMarkup(createElement(Demo, { intro: null }));
@@ -27,13 +27,14 @@ it('offers three distinct, short release versions on live networks only', () => 
 });
 
 it('keeps shared words live except where a network has its own', () => {
-  const edited = changeVersion(NO_VERSIONS, 'bluesky', 'Short version');
-  const next = switchDraft(edited, 'First', 'Second', true);
-  const posts = schedulePosts('Second', next);
+  const first = demoBox(DEMO_BOX_START, { type: 'typed', text: 'First' });
+  const edited = editVersion(first, 'bluesky', 'Short version');
+  const next = demoBox(edited, { type: 'typed', text: 'Second' });
+  const posts = schedulePosts(next.text, next.versions);
   expect(posts.map((post) => post.text)).toEqual(['Short version', 'Second', 'Second']);
   expect(previewText('threads', 'Second', posts)).toBe('Second');
   expect(previewText('bluesky', 'Second', posts)).toBe('Short version');
-  const reset = changeVersion(next, 'bluesky', null);
+  const reset = changeVersion(next.versions, 'bluesky', null);
   const restored = schedulePosts('Second', reset)[0]!;
   expect(restored).toMatchObject({ text: 'Second', previous: 'Short version', own: false });
   expect(schedulePosts('Second', changeVersion(reset, 'bluesky', restored.previous!))[0]?.text).toBe('Short version');
@@ -41,24 +42,25 @@ it('keeps shared words live except where a network has its own', () => {
 });
 
 it('restores sample and visitor edits independently as the visitor goes back and forth', () => {
-  const sample = changeVersion(NO_VERSIONS, 'linkedin', 'Edited sample');
-  const personal = switchDraft(sample, SAMPLE_POST, 'My release', true);
-  expect(schedulePosts('My release', personal).every((post) => post.text === 'My release')).toBe(true);
-  const updated = changeVersion(personal, 'discord', 'For the channel');
-  const back = switchDraft(updated, 'My release', SAMPLE_POST, false);
-  expect(schedulePosts(SAMPLE_POST, back)[1]?.text).toBe('Edited sample');
-  const restored = switchDraft(back, SAMPLE_POST, 'My release', false);
-  expect(schedulePosts('My release', restored).map((post) => post.text)).toEqual(['My release', 'My release', 'For the channel']);
+  const sample = editVersion(DEMO_BOX_START, 'linkedin', 'Edited sample');
+  const personal = demoBox(sample, { type: 'typed', text: 'My release' });
+  expect(schedulePosts(personal.text, personal.versions).every((post) => post.text === 'My release')).toBe(true);
+  const updated = editVersion(personal, 'discord', 'For the channel');
+  const back = demoBox(updated, { type: 'putSampleBack' });
+  expect(schedulePosts(back.text, back.versions)[1]?.text).toBe('Edited sample');
+  const restored = demoBox(back, restore);
+  expect(schedulePosts(restored.text, restored.versions).map((post) => post.text)).toEqual(['My release', 'My release', 'For the channel']);
 });
 
 it('does not take a held version while typing a longer draft that starts with the same words', () => {
-  const first = changeVersion(NO_VERSIONS, 'discord', 'Just for Discord');
-  const sample = switchDraft(first, 'Hi', SAMPLE_POST, false);
-  const prefix = switchDraft(sample, SAMPLE_POST, 'Hi', true);
-  const longer = switchDraft(prefix, 'Hi', 'Hi, all', true);
-  expect(schedulePosts('Hi, all', longer).every((post) => post.text === 'Hi, all')).toBe(true);
-  const back = switchDraft(longer, 'Hi, all', 'Hi', false);
-  expect(schedulePosts('Hi', back)[2]?.text).toBe('Just for Discord');
+  const first = editVersion(demoBox(DEMO_BOX_START, { type: 'typed', text: 'Hi' }), 'discord', 'Just for Discord');
+  const sample = demoBox(first, { type: 'putSampleBack' });
+  const prefix = demoBox(sample, { type: 'typed', text: 'Hi' });
+  const longer = demoBox(prefix, { type: 'typed', text: 'Hi, all' });
+  expect(schedulePosts(longer.text, longer.versions).every((post) => post.text === 'Hi, all')).toBe(true);
+  const back = demoBox(longer, restore);
+  expect(back.text).toBe('Hi');
+  expect(schedulePosts(back.text, back.versions)[2]?.text).toBe('Just for Discord');
 });
 
 it('distinguishes a prewritten example from a visitor edit, including after undo', () => {
@@ -79,4 +81,40 @@ it('uses network counts and blocks blank or long words but allows folds', () => 
   expect(posts.map((post) => post.problem)).toEqual(['1 character over', null, 'Add some text.']);
   expect(posts[1]?.note.tone).toBe('folds');
   expect(schedulePosts('😀'.repeat(1001), NO_VERSIONS)[2]?.problem).toBe('2 characters over');
+});
+
+function editVersion(box: DemoBox, network: Parameters<typeof changeVersion>[1], text: string) {
+  return { ...box, versions: changeVersion(box.versions, network, text) };
+}
+
+const fix = { type: 'moment', moment: DEMO_MOMENTS[1]! } as const;
+const restore = { type: 'putWordsBack' } as const;
+
+it('restores all three handwritten versions even when the shared box was empty', () => {
+  let draft = demoBox(DEMO_BOX_START, { type: 'typed', text: '' });
+  draft = editVersion(draft, 'bluesky', 'My Bluesky post');
+  draft = editVersion(draft, 'linkedin', 'My LinkedIn post');
+  draft = editVersion(draft, 'discord', 'My Discord post');
+  const sample = demoBox(draft, fix);
+  expect(demoBoxLink(sample)).toBe('putWordsBack');
+  const back = demoBox(sample, restore);
+  expect(back.text).toBe('');
+  const posts = schedulePosts(back.text, back.versions);
+  expect(posts.map((post) => post.text)).toEqual(['My Bluesky post', 'My LinkedIn post', 'My Discord post']);
+  expect(posts.every((post) => !post.problem)).toBe(true);
+});
+
+it('restores each draft that had the same shared words and different network versions', () => {
+  const typed = { type: 'typed', text: 'Same title' } as const;
+  let draft = demoBox(DEMO_BOX_START, typed);
+  draft = editVersion(draft, 'discord', 'First Discord');
+  draft = demoBox(demoBox(draft, fix), typed);
+  draft = editVersion(draft, 'discord', 'Second Discord');
+  const newest = demoBox(demoBox(draft, fix), restore);
+  expect(schedulePosts(newest.text, newest.versions)[2]?.text).toBe('Second Discord');
+  expect(demoBoxLink(newest)).toBe('putOtherWordsBack');
+  const oldest = demoBox(newest, restore);
+  expect(schedulePosts(oldest.text, oldest.versions)[2]?.text).toBe('First Discord');
+  const again = demoBox(oldest, restore);
+  expect(schedulePosts(again.text, again.versions)[2]?.text).toBe('Second Discord');
 });

@@ -1,6 +1,6 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS } from './site-claims';
-import { demoNote, DEMO_MOMENTS, isSampleText, type DemoMoment } from './site-demo';
+import { demoNote, DEMO_MOMENTS, type DemoMoment, type DemoVersions } from './site-demo';
 
 export const SCHEDULE_NETWORKS = ['bluesky', 'linkedin', 'discord'] as const;
 export const showSchedule = SCHEDULE_NETWORKS.every((network) => HOSTED_NETWORKS[network] === 'live');
@@ -31,38 +31,16 @@ const EXAMPLES: Record<DemoMoment['id'], Record<ScheduleNetwork, string>> = {
   },
 };
 
-// A reset follows the shared words while keeping the previous version available to undo.
-type Edits = Partial<Record<ScheduleNetwork, string | { previous: string }>>;
-export interface DemoVersions {
-  edits: Edits;
-  // Only switch entries when changing drafts, never for each keystroke.
-  others: ReadonlyMap<string, Edits>;
-}
-
-export const NO_VERSIONS: DemoVersions = { edits: {}, others: new Map() };
-
-export function switchDraft(versions: DemoVersions, before: string, after: string, typed: boolean): DemoVersions {
-  if (before === after) return versions;
-  if (typed && !isSampleText(before) && !isSampleText(after)) return versions;
-  const others = new Map(versions.others);
-  if (Object.keys(versions.edits).length) others.set(before, versions.edits);
-  // A new draft may start with the exact words of an earlier one. Only "Put my words back" restores its edits.
-  if (typed && !isSampleText(after)) return { edits: {}, others };
-  const edits = others.get(after) ?? {};
-  others.delete(after);
-  return { edits, others };
-}
-
 export function changeVersion(versions: DemoVersions, network: ScheduleNetwork, text: string | null, currentText = ''): DemoVersions {
-  const edit = versions.edits[network];
+  const edit = versions[network];
   const previous = typeof edit === 'string' ? edit : edit?.previous ?? currentText;
-  return { ...versions, edits: { ...versions.edits, [network]: text ?? { previous } } };
+  return { ...versions, [network]: text ?? { previous } };
 }
 
 export function schedulePosts(shared: string, versions: DemoVersions) {
   const moment = DEMO_MOMENTS.find((example) => example.text === shared);
   return SCHEDULE_NETWORKS.map((network) => {
-    const edit = versions.edits[network];
+    const edit = versions[network];
     const example = moment ? EXAMPLES[moment.id][network] : undefined;
     const version = typeof edit === 'string' ? edit : edit === undefined ? example : undefined;
     const text = version ?? shared;

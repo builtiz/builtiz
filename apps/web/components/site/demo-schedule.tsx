@@ -13,7 +13,7 @@ type Props = {
   reviewing: boolean;
   onReview: (reviewing: boolean) => void;
   onChoose: (network: ScheduleNetwork) => void;
-  onChange: (network: ScheduleNetwork, text: string | null) => void;
+  onChange: (network: ScheduleNetwork, text: string | null, typed: boolean) => void;
 };
 
 export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange }: Props) {
@@ -94,7 +94,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   rows={4}
                   value={text}
                   maxLength={DEMO_TEXT_MAX}
-                  onChange={(event) => onChange(network, event.currentTarget.value)}
+                  onChange={(event) => onChange(network, event.currentTarget.value, true)}
                   onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) finish(); }}
                   className="block w-full resize-y rounded-xl border border-input-edge p-3 text-base leading-6"
                 />
@@ -108,7 +108,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   </span>
                   {active && (own || previous !== undefined) ? (
                     <button type="button" className="min-h-11 rounded-sm text-link underline underline-offset-4 hover:text-foreground" onClick={() => {
-                      onChange(network, previous ?? null);
+                      onChange(network, previous ?? null, false);
                     }}>{own ? 'Use main post' : 'Undo reset'}</button>
                   ) : null}
                 </div>

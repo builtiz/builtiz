@@ -43,7 +43,7 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Free Profile Kit.** Write and edit profile text for ten networks, crop pictures and banners, save a local kit and download two AI writing skills. No sign-up or account access is required. Updating a public profile remains manual.
 
-- **Homepage scheduling preview.** Visitors can edit three versions and review a posting time without signing in. The preview labels the sample versions, shows which posts need text and never schedules a delivery. Next, check whether first-time visitors understand what each account would receive.
+- **Homepage scheduling preview.** Visitors can edit three versions and review a posting time without signing in. The preview labels the sample versions, shows which posts need text and never schedules a delivery. When visitors switch examples, they can restore their own drafts with all network versions, including drafts without shared text. Next, check whether first-time visitors understand what each account would receive.
 
 - **Public guides and pricing.** Browse network and assistant guides separately. Compare two versions of one update, choose how your assistant can help and see the allowance for X on each plan. Networks in preview stay separate.
 

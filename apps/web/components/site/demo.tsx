@@ -4,7 +4,7 @@ import { cn } from '@/lib/utils';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Check, ChevronDown } from 'lucide-react';
 import { DemoSchedule } from './demo-schedule';
-import { changeVersion, NO_VERSIONS, previewText, SAMPLE_TIMES, schedulePosts, showSchedule, switchDraft } from '@/lib/site-demo-schedule';
+import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, showSchedule } from '@/lib/site-demo-schedule';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
@@ -61,12 +61,11 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // The box's words, the visitor's own words held while a sample is in it, and the sample last chosen (lib/site-demo.ts
   // `demoBox`, where the rule that never loses the visitor's words lives, with its tests).
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
-  const text = boxState.text;
+  const { text, versions } = boxState;
   const [scheduling, setScheduling] = useState(false);
   const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
   const toggleSchedule = useRef<HTMLButtonElement>(null);
   const [reviewing, setReviewing] = useState(false);
-  const [versions, setVersions] = useState(NO_VERSIONS);
   const posts = scheduling ? schedulePosts(text, versions) : [];
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
@@ -206,7 +205,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (action.type === 'typed') countTyped();
     changed.current = true;
     setChosen(null);
-    setVersions((current) => switchDraft(current, text, next.text, action.type === 'typed'));
     setReviewing(false);
     setBoxState(next);
     flow();
@@ -441,10 +439,14 @@ export function Demo({ intro }: { intro: ReactNode }) {
           reviewing={reviewing}
           onReview={setReviewing}
           onChoose={setChosen}
-          onChange={(network, words) => {
+          onChange={(network, words, typed) => {
+            if (typed) countTyped();
             changed.current = true;
             setChosen(network);
-            setVersions((current) => changeVersion(current, network, words, previewText(network, text, posts)));
+            setBoxState((current) => ({
+              ...current,
+              versions: changeVersion(current.versions, network, words, previewText(network, text, posts)),
+            }));
             flow();
           }}
         />
