@@ -70,8 +70,14 @@ for (const [surface, start] of [
   });
 }
 
-for (const [surface, width, delayed] of [['desktop', 1280, false], ['phone', 320, false], ['desktop', 1280, true]] as const) {
-  test(`fixing X's allowance by keyboard keeps LinkedIn's shared words and image on ${surface}${delayed ? ' with a delayed link check' : ''}`, async ({ page }) => {
+for (const [surface, width, delayed, linkedInScheduled] of [
+  ['desktop', 1280, false, false],
+  ['phone', 320, false, false],
+  ['desktop', 1280, true, false],
+  ['desktop', 1280, false, true],
+] as const) {
+  const scenario = delayed ? ' with a delayed link check' : linkedInScheduled ? ' with LinkedIn already scheduled' : '';
+  test(`fixing X's allowance by keyboard keeps LinkedIn's shared words and image on ${surface}${scenario}`, async ({ page }) => {
     const x = randomUUID();
     const linkedIn = randomUUID();
     const id = randomUUID();
@@ -85,11 +91,21 @@ for (const [surface, width, delayed] of [['desktop', 1280, false], ['phone', 320
       mediaChoices?: Record<string, { mode: string }>;
       media?: unknown;
     };
+    const title = 'Release notes';
+    const media = [{ id: image, contentType: 'image/png', kind: 'image', description: 'Calendar', width: 64, height: 64, bytes: 100, url: '/sample.png' }];
+    const posts = linkedInScheduled ? [{
+      id: randomUUID(), draftId: id, title, text: shared,
+      state: 'scheduled', publishAt: new Date(Date.now() + 86_400_000).toISOString(), postedAt: null,
+      network: 'linkedin', socialAccount: { id: linkedIn, network: 'linkedin', handle: 'maya', name: 'Maya', state: 'connected' },
+      url: null, problem: null, changed: false, scheduledBy: null, media,
+    }] : [];
+    // A saved choice may name only X while the existing LinkedIn post keeps its account locked.
     const draft = {
-      id, title: 'Release notes', text: delayed ? edited : shared, versions: {} as Record<string, string>, socialAccountIds: [x, linkedIn],
-      revision: 1, createdAt: at, updatedAt: at, posts: [],
+      id, title, text: delayed ? edited : shared, versions: {} as Record<string, string>,
+      socialAccountIds: linkedInScheduled ? [x] : [x, linkedIn],
+      revision: 1, createdAt: at, updatedAt: at, posts,
       mediaChoices: {} as Record<string, { mode: string }>,
-      media: [{ id: image, contentType: 'image/png', kind: 'image', description: 'Calendar', width: 64, height: 64, bytes: 100, url: '/sample.png' }],
+      media,
     };
     const writes: Write[] = [];
     const checks: { socialAccountId: string; text: string; imageCount: number }[] = [];
@@ -153,7 +169,7 @@ for (const [surface, width, delayed] of [['desktop', 1280, false], ['phone', 320
 
     await expect.poll(() => checks.filter((check) => check.socialAccountId === x).at(-1))
       .toMatchObject({ text: edited, imageCount: 0 });
-    await expect(page.getByRole('button', { name: 'Schedule on 2 networks' })).toBeEnabled();
+    if (!linkedInScheduled) await expect(page.getByRole('button', { name: 'Schedule on 2 networks' })).toBeEnabled();
     await expect.poll(() => draft.versions).toEqual({ x: edited });
     expect(draft.text).toBe(shared);
     expect(draft.mediaChoices).toEqual({ x: { mode: 'none' } });

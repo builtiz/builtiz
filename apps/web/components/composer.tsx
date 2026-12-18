@@ -205,7 +205,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
   const accounts = useMemo(() => {
     // Another network chosen too: used-up posts with links are fixed by a version of their own without the link.
-    const chosenNetworks = new Set(social.accounts.filter((account) => targets.chosen.includes(account.id)).map((account) => account.network));
+    const chosenNetworks = new Set(chipStates(social.accounts, targets.chosen, posts).filter((chip) => chip.pressed).map((chip) => chip.account.network));
     const chosenElsewhere = (network: SocialNetwork) => [...chosenNetworks].some((other) => other !== network);
     return checks.size === 0
         ? social.accounts
@@ -216,7 +216,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
             return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== 'alone', leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== undefined, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
           });
-  }, [checks, social.accounts, zone.shown, targets.chosen]);
+  }, [checks, social.accounts, zone.shown, targets.chosen, posts]);
   // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.
   const full = useMemo(() => fullMonth(targets.chosen, checks), [checks, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
@@ -1105,7 +1105,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (returnToWords) {
         const snap = saver.snapshot();
         const chosen = targets.choice.chosen();
-        const sharesElsewhere = social.accounts.some((account) => account.network !== 'x' && chosen.includes(account.id));
+        const sharesElsewhere = chipStates(social.accounts, chosen, snap.posts).some(
+          ({ account, pressed }) => pressed && account.network !== 'x',
+        );
         const count = RULES.x.text.count;
         const hasLink = typeof count === 'function' && (count.links?.(snap.text.normalize('NFC')).length ?? 0) > 0;
         // The allowance check can lag behind typing. Use the current link so the person can remove it on X alone.
