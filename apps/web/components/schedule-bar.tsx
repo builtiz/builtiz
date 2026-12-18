@@ -129,6 +129,7 @@ export function ScheduleBar({
   onUnschedule,
   chosen,
   onTimeShown,
+  scheduledTime,
   onTimeEdit,
   reviewConflict,
   full = null,
@@ -182,7 +183,8 @@ export function ScheduleBar({
   onUnschedule: () => void;
   /** The pending time, a reason it cannot be used, or null when no change was requested. */
   chosen: { current: number | string | null };
-  onTimeEdit: (changed: boolean) => void;
+  scheduledTime: LocalTime | null;
+  onTimeEdit: (fields: LocalTime) => void;
   reviewConflict: string | null;
   /** Told the time the fields show whenever it changes, so a check before Schedule asks about that day. */
   onTimeShown?: (at: number | null) => void;
@@ -192,7 +194,8 @@ export function ScheduleBar({
   const { from, to } = useMemo(() => upcomingRange(today, zone), [today, zone]);
   const upcoming = useCalendarRange(from, to);
   /** What the person typed in the fields. Until they do, the fields follow the offered time (or the post's). */
-  const [typed, setTyped] = useState<LocalTime | null>(null);
+  const [draftTime, setDraftTime] = useState<LocalTime | null>(null);
+  const typed = post ? scheduledTime : draftTime;
   const [problem, setProblem] = useState<string | null>(null);
   const [pressed, setPressed] = useState(false);
   const timeRef = useRef<HTMLInputElement>(null);
@@ -216,7 +219,7 @@ export function ScheduleBar({
   const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem, zone, now });
   // Preserve a time the user chose even if it can no longer be used. Leaving the editor must not
   // turn a change of both text and time into an offer to apply just the text.
-  chosen.current = fields.timeChanged ? (fields.refusal ?? fields.at) : null;
+  if (post) chosen.current = fields.timeChanged ? (fields.refusal ?? fields.at) : null;
   const refusal = reviewConflict ?? fields.refusal;
   const shownAt = fields.refusal ? null : fields.at;
   useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
@@ -227,8 +230,8 @@ export function ScheduleBar({
   // A refused time is not "not changed yet": the red line says why, and the line under it the time the post keeps.
   const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged && !fields.refusal });
   const type = (next: LocalTime) => {
-    if (post) onTimeEdit(timeFields({ post, askedAt, offeredAt: open, typed: next, pressed: false, problem: null, zone, now }).timeChanged);
-    setTyped(next);
+    if (post) onTimeEdit(next);
+    else setDraftTime(next);
     setProblem(null);
     setPressed(false);
   };
@@ -329,7 +332,11 @@ export function ScheduleBar({
         </p>
         <div className={BUTTONS}>
           {retiming && updateIdle ? (
-            <Button variant="ghost" className={`${BIG} flex-none text-ink-secondary`} onClick={onKeepTime}>
+            <Button variant="ghost" className={`${BIG} flex-none text-ink-secondary`} onClick={() => {
+              setProblem(null);
+              setPressed(false);
+              onKeepTime();
+            }}>
               Keep this time
             </Button>
           ) : null}

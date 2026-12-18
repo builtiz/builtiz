@@ -131,6 +131,7 @@ test('a draft opened before another tab schedules it requires a fresh look at th
     insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${place}');
     commit;`);
   const otherTab = await context.newPage();
+  const draftApi = `/api/drafts/${draft}`;
   let releaseSave: () => void = () => {};
   const holdSave = new Promise<void>((resolve) => { releaseSave = resolve; });
   try {
@@ -139,13 +140,18 @@ test('a draft opened before another tab schedules it requires a fresh look at th
     const edit = page.getByRole('textbox', { name: 'Text', exact: true });
     const update = page.getByRole('button', { name: 'Update post', exact: true });
     const reviewProblem = page.getByText(/refresh the page and check which accounts/i).filter({ visible: true }).last();
-    await expect(edit).toHaveValue('Words before scheduling.');
+    await expect(edit).toHaveAttribute('contenteditable', 'true');
+    await expect(edit).toHaveText('Words before scheduling.');
     await expect(update).toHaveCount(0);
-    await page.route(`**/api/drafts/${draft}`, async (route) => {
+    await expect(otherTab.getByRole('textbox', { name: 'Text', exact: true })).toHaveText('Words before scheduling.');
+    // Both tabs share kept text. Hold saves from either tab until the second tab schedules the earlier revision.
+    await context.route(`**${draftApi}`, async (route) => {
       if (route.request().method() === 'PATCH') await holdSave;
       await route.continue();
     });
+    const saving = page.waitForRequest((request) => request.url().endsWith(draftApi) && request.method() === 'PATCH');
     await edit.fill('The first tab saved different words.');
+    await saving;
     const schedule = await otherTab.evaluate(async ({ draft, place, account }) => {
       const response = await fetch(`/api/drafts/${draft}/schedule`, {
         method: 'POST',
@@ -171,6 +177,7 @@ test('a draft opened before another tab schedules it requires a fresh look at th
     await expect(update).toBeEnabled();
   } finally {
     releaseSave();
+    await context.unroute(`**${draftApi}`);
     await otherTab.close();
     sql(`begin;
       delete from posts where draft_id = '${draft}';
