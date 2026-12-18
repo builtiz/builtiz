@@ -69,3 +69,88 @@ for (const [surface, start] of [
     await expect.poll(() => writes).toEqual([{ revision: 1, text: draft.text, title: draft.title, mediaChoices: { x: { mode: 'none' } } }]);
   });
 }
+
+for (const [surface, width] of [['desktop', 1280], ['phone', 320]] as const) {
+  test(`fixing X's allowance by keyboard keeps LinkedIn's shared words and image on ${surface}`, async ({ page }) => {
+    const x = randomUUID();
+    const linkedIn = randomUUID();
+    const id = randomUUID();
+    const image = randomUUID();
+    const at = new Date().toISOString();
+    const shared = 'We added a calendar. See https://builtiz.com';
+    const edited = 'We added a calendar.';
+    type Write = {
+      text: string;
+      versions?: Record<string, string>;
+      mediaChoices?: Record<string, { mode: string }>;
+      media?: unknown;
+    };
+    const draft = {
+      id, title: 'Release notes', text: shared, versions: {} as Record<string, string>, socialAccountIds: [x, linkedIn],
+      revision: 1, createdAt: at, updatedAt: at, posts: [],
+      mediaChoices: {} as Record<string, { mode: string }>,
+      media: [{ id: image, contentType: 'image/png', kind: 'image', description: 'Calendar', width: 64, height: 64, bytes: 100, url: '/sample.png' }],
+    };
+    const writes: Write[] = [];
+    const checks: { socialAccountId: string; text: string; imageCount: number }[] = [];
+    await page.setViewportSize({ width, height: 840 });
+    await page.route('**/sample.png', route => route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>' }));
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts: [[x, 'x'], [linkedIn, 'linkedin']].map(([account, network]) => ({
+        id: account, network, networkAccountId: '12345', handle: 'maya', name: 'Maya', state: 'connected',
+        connectedAt: at, onHold: 0, problem: null, signInEndsAt: null, textMax: null, senderName: null, avatarUrl: null,
+      })),
+      turnedOn: true, offered: ['x', 'linkedin'], counted: ['x'], onTestNetwork: 0, images: true, videos: false,
+    } }));
+    await page.route(`**/api/drafts/${id}`, route => {
+      if (route.request().method() === 'PATCH') {
+        const body = route.request().postDataJSON() as Write;
+        writes.push(body);
+        draft.text = body.text;
+        if (body.versions) draft.versions = { ...draft.versions, ...body.versions };
+        if (body.mediaChoices) draft.mediaChoices = body.mediaChoices;
+        draft.revision++;
+      }
+      return route.fulfill({ json: draft });
+    });
+    await page.route(`**/api/drafts/${id}/schedule-check`, route => {
+      const { places } = route.request().postDataJSON() as { places: typeof checks };
+      checks.push(...places);
+      return route.fulfill({ json: { places: places.map(({ socialAccountId, text, imageCount }) => {
+        const linked = text.includes('https://');
+        const leftOut = socialAccountId === x && (imageCount || linked)
+          ? { problem: 'allowance_used', images: imageCount ? (linked ? 'and_link' : 'alone') : undefined, until: null }
+          : null;
+        return { socialAccountId, leftOut, uses: null };
+      }) } });
+    });
+
+    await page.goto(`/drafts/${id}`);
+    if (surface === 'phone') await page.getByRole('button', { name: /Posting to · 1 left out/ }).press('Enter');
+    await page.getByRole('button', { name: '1 left out. Show why' }).press('Enter');
+    const fix = page.getByRole('button', { name: 'Post on X without images' });
+    await expect(fix).toBeVisible();
+    expect(checks).toContainEqual(expect.objectContaining({ socialAccountId: x, text: shared, imageCount: 1 }));
+    await fix.press('Enter');
+
+    const editor = page.getByRole('textbox', { name: 'X text', exact: true });
+    await expect(editor).toBeFocused();
+    await expect(editor).toHaveText(shared);
+    await expect(page.getByRole('checkbox', { name: /Image 1/ })).not.toBeChecked();
+    await editor.press('ControlOrMeta+A');
+    await editor.pressSequentially(edited);
+
+    await expect.poll(() => checks.filter((check) => check.socialAccountId === x).at(-1))
+      .toMatchObject({ text: edited, imageCount: 0 });
+    await expect(page.getByRole('button', { name: 'Schedule on 2 networks' })).toBeEnabled();
+    await expect.poll(() => draft.versions).toEqual({ x: edited });
+    expect(draft.text).toBe(shared);
+    expect(draft.mediaChoices).toEqual({ x: { mode: 'none' } });
+    expect(writes.every((body) => body.text === shared && body.media === undefined)).toBe(true);
+
+    // LinkedIn still uses the shared words and the draft image. It needs no separate tab.
+    await page.getByRole('tab', { name: /^Shared words\b/ }).press('Enter');
+    await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toHaveText(shared);
+    await expect(page.getByRole('button', { name: /^Image 1 of 1/ })).toBeVisible();
+  });
+}
