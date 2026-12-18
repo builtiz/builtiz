@@ -45,6 +45,7 @@ interface Probed {
   height: number;
   rotated: boolean;
   fps: number;
+  videoEnd: number | null;
   videoDelay: number;
   video: string;
   pixels: string;
@@ -116,6 +117,10 @@ async function probed(path: string, signal?: AbortSignal): Promise<Probed | null
   const rotation = Number((video.side_data_list as Array<{ rotation?: number }> | undefined)?.find((side) => side.rotation !== undefined)?.rotation ?? 0);
   const videoStart = Number(video.start_time);
   const fileStart = Number(said.format?.start_time);
+  // The same WebM can start at zero or at +7 ms depending on which muxer
+  // compensated for the negative Opus pre-roll. Neither is a black opening.
+  const opusLead = audio?.codec_name === 'opus' && fileStart < 0 && videoStart <= -fileStart;
+  const videoEnd = videoStart - fileStart + Number(video.duration);
   const audioEnd = Number(audio?.start_time) - fileStart + Number(audio?.duration);
   return {
     durationMs,
@@ -124,9 +129,8 @@ async function probed(path: string, signal?: AbortSignal): Promise<Probed | null
     height,
     rotated: Math.abs(rotation) % 180 === 90,
     fps: rate(video.avg_frame_rate),
-    // A video starting at zero has no gap to fill. Negative audio pre-roll (e.g.
-    // Opus in WebM) must not replace its poster with a synthetic black frame.
-    videoDelay: Number.isFinite(videoStart) && videoStart > 0 && Number.isFinite(fileStart) ? Math.max(0, videoStart - fileStart) : 0,
+    videoEnd: Number.isFinite(videoEnd) && videoEnd > 0 ? videoEnd : null,
+    videoDelay: !opusLead && Number.isFinite(videoStart) && videoStart > 0 && Number.isFinite(fileStart) ? Math.max(0, videoStart - fileStart) : 0,
     video: String(video.codec_name ?? ''),
     pixels: String(video.pix_fmt ?? ''),
     transfer: typeof video.color_transfer === 'string' ? video.color_transfer : undefined,
@@ -197,30 +201,51 @@ export function ffmpegConverter(): VideoConverter {
       // Trim only AAC padding, using that track's own end time. The container duration can
       // be inaccurate and must never decide how many of the person's frames to keep.
       const audioTrim = facts.audio === 'aac' && facts.audioEnd !== null ? `,atrim=end=${facts.audioEnd}` : '';
-      const convert = !videoLead && storable(facts) && (await canCopyTimeline(input))
-        ? ['-c', 'copy']
-        : [
-            '-vf',
-            `scale=w='min(${LONGEST_SIDE},iw)':h='min(${LONGEST_SIDE},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2${facts.fps > FPS_MAX || facts.fps === 0 ? ',fps=30' : ''},format=yuv420p${videoLead}`,
-            // libx264 writes the input's TV captions (A53) back into the picture unless told not to.
-            ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-a53cc', '0', '-threads', '1'],
-            // Avoid frame reordering and encode any initial audio gap as silence. Without edit
-            // lists, retaining the AAC encoder's negative-time priming packet delays playback.
-            '-bf', '0',
-            ...(videoLead ? ['-fps_mode', 'passthrough', '-enc_time_base', '1:90000'] : []),
-            ...(facts.audio ? ['-af', `aresample=48000:first_pts=0${audioTrim}`, '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-bsf:a', "noise=drop='lt(pts,0)'"] : []),
-          ];
-      // Remove camera and encoder notes (SEI) from both copied and encoded video.
-      const mux = ['-bsf:v', 'filter_units=remove_types=6', '-movflags', '+faststart', '-use_editlist', '0'];
-      const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-filter_threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), ...mux, '-f', 'mp4', output], CONVERT_MS, signal);
-      // Converting it would take longer than Builtiz gives one video: trying again would take as long.
-      if (result.timedOut) throw new VideoRefused('video_too_slow');
-      if (result.code !== 0) throw new Error(`ffmpeg stopped (${result.code ?? 'killed'}): ${result.err.trim().slice(0, 300)}`);
-      const made = await probed(output, signal);
-      if (!made) throw new Error('the converted video could not be read');
-      // FFmpeg can return success at a size limit. Reject incomplete files and conflicting
-      // timelines. Allow a small difference for rounding, resampling and the last frame.
-      if ((await stat(output)).size >= OUTPUT_BYTES_MAX) throw new VideoRefused('too_large');
+      const deadline = performance.now() + CONVERT_MS;
+      const encode = async (resample: boolean) => {
+        // On a delayed track FFmpeg 5 also subtracts the initial delay from the
+        // last packet. Restore at most that gap, stopping at the video track's
+        // end, not the end of any longer audio. Never bypass the source edits.
+        const hold = videoLead && facts.videoEnd !== null
+          ? `,tpad=stop_mode=clone:stop_duration=${facts.videoDelay},trim=duration=${facts.videoEnd - facts.videoDelay}` : '';
+        const cadence = resample ? `,setpts=PTS-STARTPTS,fps=30${hold}`
+          : facts.fps > FPS_MAX || facts.fps === 0 ? ',fps=30' : '';
+        const convert = !resample && !videoLead && storable(facts) && (await canCopyTimeline(input))
+          ? ['-c', 'copy']
+          : [
+              '-vf',
+              `scale=w='min(${LONGEST_SIDE},iw)':h='min(${LONGEST_SIDE},ih)':force_original_aspect_ratio=decrease:force_divisible_by=2${cadence},format=yuv420p${videoLead}`,
+              // libx264 writes the input's TV captions (A53) back into the picture unless told not to.
+              ...['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '23', '-maxrate', '8M', '-bufsize', '16M', '-profile:v', 'high', '-a53cc', '0', '-threads', '1'],
+              // Avoid frame reordering and encode any initial audio gap as silence. Without edit
+              // lists, retaining the AAC encoder's negative-time priming packet delays playback.
+              '-bf', '0',
+              ...(videoLead ? ['-fps_mode', 'passthrough', '-enc_time_base', '1:90000'] : []),
+              ...(facts.audio ? ['-af', `aresample=48000:first_pts=0${audioTrim}`, '-c:a', 'aac', '-b:a', '128k', '-ac', '2', '-bsf:a', "noise=drop='lt(pts,0)'"] : []),
+            ];
+        // Remove camera and encoder notes (SEI) from both copied and encoded video.
+        const mux = ['-bsf:v', 'filter_units=remove_types=6', '-movflags', '+faststart', '-use_editlist', '0'];
+        const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) throw new VideoRefused('video_too_slow');
+        const result = await run('ffmpeg', ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y', ...SAFE, '-threads', '1', '-filter_threads', '1', '-max_pixels', String(VIDEO_MAX_PIXELS), '-i', input, ...keep, ...convert, '-t', String(OUTPUT_SECONDS_MAX), '-fs', String(OUTPUT_BYTES_MAX), ...mux, '-f', 'mp4', output], remaining, signal);
+        // Converting it would take longer than Builtiz gives one video: trying again would take as long.
+        if (result.timedOut) throw new VideoRefused('video_too_slow');
+        if (result.code !== 0) throw new Error(`ffmpeg stopped (${result.code ?? 'killed'}): ${result.err.trim().slice(0, 300)}`);
+        const made = await probed(output, signal);
+        if (!made) throw new Error('the converted video could not be read');
+        // FFmpeg can return success at a size limit. Reject incomplete files and conflicting
+        // timelines. Allow a small difference for rounding, resampling and the last frame.
+        if ((await stat(output)).size >= OUTPUT_BYTES_MAX) throw new VideoRefused('too_large');
+        return made;
+      };
+      // FFmpeg 5 can discard a held final frame's duration, even when longer audio
+      // masks the loss. Only then sample through the decoded end, within the same
+      // time budget. A mismatch in the container duration alone never triggers this.
+      const lostEnd = (made: Probed) => facts.videoEnd !== null && made.videoEnd !== null
+        && facts.videoEnd - made.videoEnd > 0.25;
+      let made = await encode(false);
+      if (lostEnd(made) && facts.videoEnd !== null && facts.videoEnd <= OUTPUT_SECONDS_MAX) made = await encode(true);
+      if (lostEnd(made)) throw new VideoRefused('not_a_video');
       if (Math.abs(made.durationMs - facts.durationMs) > 250) throw new VideoRefused('not_a_video');
       return videoLead ? { ...shown(made), syntheticVideoLead: true as const } : shown(made);
     },
