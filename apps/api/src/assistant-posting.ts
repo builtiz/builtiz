@@ -176,7 +176,8 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean): Promise<ToolAnswer> {
   const { db, appUrl } = deps;
   const tool = now ? 'post_now' : 'schedule_post';
-  const nothing = now ? 'Nothing new was posted.' : 'Nothing was scheduled.';
+  const nothing = now ? 'Nothing was posted.' : 'Nothing was scheduled.';
+  const nothingNew = now ? 'Nothing new was posted.' : nothing;
   const draftLink = `${appUrl}/drafts/${args.draftId.toLowerCase()}`;
   if (!assistant.canPost) {
     return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} The person can schedule the draft in Builtiz: ${draftLink}`);
@@ -247,7 +248,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     });
     if (!before) return undefined;
     if (before.hash === implicit) {
-      return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
+      return refused(`Builtiz received an earlier request without a list of accounts. ${nothingNew} Check the post in Builtiz before trying again: ${draftLink}`);
     }
     if (!matches(before)) return checkPost();
     const saved = before.answer as StoredScheduleAnswer | { pending: true };
@@ -314,7 +315,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       return undefined;
     }
     if (moved.length !== ids.length || rows.length !== ids.length) return checkPost();
-    return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
+    return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothingNew} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
   const earlier = await repeat(db);
   if (earlier) return earlier;
@@ -451,7 +452,17 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     },
   };
 
-  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, deps.readFirst);
+  const readEarlier = deps.readFirst;
+  const readFirst: ReadFirst | undefined = now && readEarlier
+    ? async (...input) => {
+        const read = await readEarlier(...input);
+        if ('refusal' in read && read.refusal.outcome === undefined) {
+          return { refusal: { ...read.refusal, outcome: nothingNew } };
+        }
+        return read;
+      }
+    : readEarlier;
+  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, readFirst);
   if (repeatAtWrite) return repeatAtWrite;
   switch (result.kind) {
     case 'created': {
@@ -507,11 +518,16 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
       const left = (result.leftOut ?? []).map((one) => one.reason).join(' ');
       const answer = (sentence: string) => refused(left ? `${sentence} ${left}` : sentence);
+      const unclear = mine.find((post) => post.state === 'checking' && post.problem === 'unclear');
+      if (unclear) {
+        const name = RULES[unclear.network].name;
+        return answer(`Builtiz couldn't confirm an earlier post on ${name}. ${nothingNew} Ask the person to look on ${name}, then say in Builtiz whether the post is there: ${draftLink}`);
+      }
       if (mine.some((post) => post.state === 'checking')) {
-        return answer(`Builtiz is still checking whether an earlier post went out. ${nothing} Check the post in Builtiz: ${draftLink}`);
+        return answer(`Builtiz is still checking whether an earlier post went out. ${nothingNew} Check the post in Builtiz: ${draftLink}`);
       }
       if (mine.some((post) => post.state === 'posting')) {
-        return answer(`Builtiz is already posting this draft. ${nothing} Check the post in Builtiz: ${draftLink}`);
+        return answer(`Builtiz is already posting this draft. ${nothingNew} Check the post in Builtiz: ${draftLink}`);
       }
       const waiting = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold');
       if (waiting.length > 0) {
@@ -519,14 +535,15 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         return answer(`This draft is already scheduled for ${when} on ${list(waiting.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`);
       }
       if (mine.length > 0 && mine.every((post) => post.state === 'posted')) {
-        return answer(`This draft was already posted on those social accounts. ${nothing}`);
+        return answer(`This draft was already posted on those social accounts. ${nothingNew}`);
       }
       return checkPost();
     }
     case 'changed_elsewhere':
       return refused(`This draft changed after you read it. ${nothing} Read it again with get_draft, show the person the newest words, and send its revision.`);
-    case 'not_found':
     case 'not_yet':
+      return refused(scheduleRefusal(result, nothingNew));
+    case 'not_found':
     case 'refused':
       return refused(scheduleRefusal(result, nothing));
   }

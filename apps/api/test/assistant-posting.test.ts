@@ -493,19 +493,25 @@ describe('post_now', () => {
 
     const second = await tool(claude.token, 'post_now', draft.reviewed);
     expect(second.isError).toBe(true);
-    expect(second.text).toContain('Builtiz is still checking whether an earlier post went out.');
+    expect(second.text).toContain("Builtiz couldn't confirm an earlier post on Mastodon. Nothing new was posted. Ask the person to look on Mastodon, then say in Builtiz whether the post is there:");
+    expect(second.text).not.toContain('still checking');
     expect(second.text).not.toContain('already scheduled');
     expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'unconfirmed' }]);
   });
 
-  it.each(['publishing', 'posted'] as const)('describes an earlier %s post without denying the delivery', async (status) => {
+  it.each(['publishing', 'unconfirmed', 'posted'] as const)('describes an earlier %s post without denying the delivery', async (status) => {
     const { claude, draft } = await ready();
     const first = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     expect(first.isError, first.text).toBe(false);
     await handle.db.update(posts).set({ status }).where(eq(posts.draftId, draft.id));
     const answer = await tool(claude.token, 'post_now', draft.reviewed);
     expect(answer.isError).toBe(true);
-    expect(answer.text).toContain(status === 'publishing' ? 'Builtiz is already posting this draft.' : 'This draft was already posted');
+    const messages = {
+      publishing: 'Builtiz is already posting this draft.',
+      unconfirmed: 'Builtiz is still checking whether an earlier post went out.',
+      posted: 'This draft was already posted',
+    };
+    expect(answer.text).toContain(messages[status]);
     expect(answer.text).toContain('Nothing new was posted.');
     expect(await livePosts(draft.id)).toMatchObject([{ status }]);
   });
