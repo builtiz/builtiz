@@ -224,13 +224,14 @@ export function reviewScheduled(draftId: string | null, posts: readonly Post[]):
   return { draftId, reviewed, times };
 }
 
-/** Keep the destinations the editor showed when the changes were made, including across a draft save. */
+/** Keep the destinations the editor showed when the changes were made, even if no copies were scheduled before the save. */
 export function keepScheduledReview(previous: ScheduledReview | null, current: ScheduledReview, unapplied: boolean): ScheduledReview {
-  return unapplied && previous?.draftId === current.draftId && previous.reviewed.length > 0 ? previous : current;
+  return unapplied && previous?.draftId === current.draftId ? previous : current;
 }
 
 export const REVIEW_TIMES = 'The time was not changed. Check the accounts and their current times before you try again.';
 export const REVIEW_ACCOUNTS = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
+export const UNCONFIRMED_UPDATE = "Builtiz couldn't confirm the update. Open the post to check its text and time.";
 
 /** A reviewed post may already have started. No new or moved post can take its place. */
 export function stillReviewed(posts: readonly Post[], reviewed: readonly ReviewedDestination[], times?: ReadonlyMap<string, string>): boolean {
@@ -256,7 +257,7 @@ export async function updateWholePost(deps: WholePostDeps, saver: Pick<DraftSave
   try {
     return { ok: true, value: await deps.api.updateDraft(draftId, saved.revision, reviewed) };
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, 'Builtiz did not answer. The post was not changed. Try again.') };
+    return { ok: false, message: deps.sentenceOf(problem, UNCONFIRMED_UPDATE) };
   }
 }
 
@@ -272,7 +273,7 @@ export async function updateAndMoveReviewed(deps: WholePostDeps, draftId: string
   try {
     return { ok: true, value: await deps.api.updateAndMoveDraft(draftId, revision, new Date(at).toISOString(), checked) };
   } catch (problem) {
-    return { ok: false, message: deps.sentenceOf(problem, "Builtiz couldn't confirm the update. Open the post to check its text and time.") };
+    return { ok: false, message: deps.sentenceOf(problem, UNCONFIRMED_UPDATE) };
   }
 }
 

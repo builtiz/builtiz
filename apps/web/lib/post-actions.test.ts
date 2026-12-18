@@ -1051,6 +1051,40 @@ it('updates text and time together and keeps the new text when undoing the time'
   }, 'owner');
 });
 
+it.each([
+  ['loses its response', 0],
+  ['receives an unconfirmed success receipt', 502],
+] as const)('asks the person to check the post when a content-only update %s', async (_, status) => {
+  const { reviewScheduled } = await import('./post-rows');
+  const { updateWholeShown } = await import('./post-actions');
+  const post = postOf();
+  const snapshot = vi.fn(() => ({ id: post.draftId, posts: [post], revision: 7, saveState: 'saved' } as const));
+  const saver = { snapshot: snapshot as unknown as Parameters<typeof updateWholeShown>[0]['snapshot'], flush: vi.fn() };
+  const review = reviewScheduled(post.draftId, [post]);
+  updateDraftPosts.mockRejectedValue(new ApiRefusal(status, null));
+
+  expect(await updateWholeShown(saver, review, ZONE, 'owner')).toBe("Builtiz couldn't confirm the update. Open the post to check its text and time.");
+  expect(updateDraftPosts).toHaveBeenCalledExactlyOnceWith(post.draftId, 7, review.reviewed, 'owner');
+  expect(postChanged).not.toHaveBeenCalled();
+});
+
+it.each([
+  ['loses its response', 0],
+  ['receives an unconfirmed success receipt', 502],
+] as const)('asks the person to check the post when a deferred content-only update %s', async (_, status) => {
+  const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
+  const post = postOf();
+  const reviewed = [{ postId: post.id, socialAccountId: post.socialAccount!.id }];
+  updateDraftPosts.mockRejectedValue(new ApiRefusal(status, null));
+  offerWholeUpdateAfterLeaving({ draftId: post.draftId, revision: 7, reviewed, time: null }, ZONE, 'owner');
+  lastSaid()[1].action!.onClick();
+  await answered();
+
+  expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't confirm the update. Open the post to check its text and time.");
+  expect(updateDraftPosts).toHaveBeenCalledExactlyOnceWith(post.draftId, 7, reviewed, 'owner');
+  expect(postChanged).not.toHaveBeenCalled();
+});
+
 it('does not assume failure or fall back after an unanswered combined request', async () => {
   const { reviewScheduled } = await import('./post-rows');
   const { updateWholeShown } = await import('./post-actions');

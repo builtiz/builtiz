@@ -8,7 +8,7 @@ import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
-import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateAndMoveReviewed, updateWholePost, type MovedPost, type ReviewedScheduledTime, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
+import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNCONFIRMED_UPDATE, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateAndMoveReviewed, updateWholePost, type MovedPost, type ReviewedScheduledTime, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver, MediaSave } from './draft-saver';
 import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
@@ -810,7 +810,7 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
               const answer = await deps.api.updateDraft(offer.draftId, offer.revision, offer.reviewed);
               shown = answer.updated;
             } catch (refusal) {
-              problem = deps.sentenceOf(refusal, 'Builtiz did not answer. The post was not changed. Try again.');
+              problem = deps.sentenceOf(refusal, UNCONFIRMED_UPDATE);
             }
           }
           if (!problem && offer.time) {

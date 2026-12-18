@@ -120,6 +120,66 @@ test('scheduled edits and time changes stop when another tab moves the post', as
   }
 });
 
+test('a draft opened before another tab schedules it requires a fresh look at the account', async ({ page, context }) => {
+  const account = sql('select id from accounts order by created_at limit 1');
+  const place = randomUUID(), draft = randomUUID();
+  sql(`begin;
+    insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+      values ('${place}', '${account}', 'bluesky', 'did:plc:${place.replace(/-/g, '')}', 'another.test', 'Another');
+    insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'A draft in two tabs');
+    insert into draft_texts (draft_id, text) values ('${draft}', 'Words before scheduling.');
+    insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${place}');
+    commit;`);
+  const otherTab = await context.newPage();
+  let releaseSave: () => void = () => {};
+  const holdSave = new Promise<void>((resolve) => { releaseSave = resolve; });
+  try {
+    await page.goto(`/drafts/${draft}`);
+    await otherTab.goto(`/drafts/${draft}`);
+    const edit = page.getByRole('textbox', { name: 'Text', exact: true });
+    const update = page.getByRole('button', { name: 'Update post', exact: true });
+    const reviewProblem = page.getByText(/refresh the page and check which accounts/i).filter({ visible: true }).last();
+    await expect(edit).toHaveValue('Words before scheduling.');
+    await expect(update).toHaveCount(0);
+    await page.route(`**/api/drafts/${draft}`, async (route) => {
+      if (route.request().method() === 'PATCH') await holdSave;
+      await route.continue();
+    });
+    await edit.fill('The first tab saved different words.');
+    const schedule = await otherTab.evaluate(async ({ draft, place, account }) => {
+      const response = await fetch(`/api/drafts/${draft}/schedule`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': account },
+        body: JSON.stringify({ revision: 1, socialAccountIds: [place], publishAt: new Date(Date.now() + 86400000).toISOString() }),
+      });
+      return response.status;
+    }, { draft, place, account });
+    expect(schedule).toBe(201);
+    expect(sql(`select revision from drafts where id = '${draft}'`)).toBe('1');
+    releaseSave();
+    await expect.poll(() => sql(`select text from draft_texts where draft_id = '${draft}'`)).toBe('The first tab saved different words.');
+
+    await expect(reviewProblem).toBeVisible();
+    await expect(update).toBeDisabled();
+    await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+    await expect(page).toHaveURL(/\/calendar/);
+    await expect(reviewProblem).toBeVisible();
+    await expect(update).toHaveCount(0);
+    expect(sql(`select text from posts where draft_id = '${draft}'`)).toBe('Words before scheduling.');
+
+    await page.goto(`/drafts/${draft}`);
+    await expect(update).toBeEnabled();
+  } finally {
+    releaseSave();
+    await otherTab.close();
+    sql(`begin;
+      delete from posts where draft_id = '${draft}';
+      delete from drafts where id = '${draft}';
+      delete from social_accounts where id = '${place}';
+      commit;`);
+  }
+});
+
 for (const deferred of [false, true]) {
   test(`changing words and time together ${deferred ? 'after leaving' : 'in the editor'} refuses a stale time without changing the words`, async ({ page }) => {
     const account = sql('select id from accounts order by created_at limit 1');

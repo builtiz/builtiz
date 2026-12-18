@@ -239,9 +239,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
   const currentReview = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
-  const [previousReview, setPreviousReview] = useState(currentReview);
+  const [previousReview, setPreviousReview] = useState<typeof currentReview | null>(null);
   const review = keepScheduledReview(previousReview, currentReview, pane.changed);
-  if (review !== previousReview) setPreviousReview(review);
+  // An empty review belongs to a loaded draft. The loading screen has no destinations to review.
+  const shownReview = phase === 'ready' ? review : null;
+  if (shownReview !== previousReview) setPreviousReview(shownReview);
   // A draft save can also remount the time fields. Keep their review until the user chooses a time again.
   const [timeReview, setTimeReview] = useState<typeof review | null>(null);
   const chosenReview = timeReview?.draftId === draft.id ? timeReview : null;
