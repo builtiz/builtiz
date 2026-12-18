@@ -24,7 +24,7 @@ function samplePosts(includeMastodon = false) {
     };
   }
 
-  const mastodon = { id: 'sample-mastodon', network: 'mastodon', handle: '@studio@sample-mastodon.test', name: 'Sample Studio', state: 'connected' };
+  const mastodon = { id: 'sample-mastodon', network: 'mastodon', handle: 'studio@sample-mastodon.test', name: 'Sample Studio', state: 'connected' };
   const posts = [
     delivery('sample-release-bluesky', 'sample-release', RELEASE_TITLE, 'Sample Bluesky release excerpt', studio, RELEASE_BLUESKY_URL, 2),
     delivery('sample-release-linkedin', 'sample-release', RELEASE_TITLE, 'Sample LinkedIn release excerpt', team, RELEASE_LINKEDIN_URL, 3),
@@ -272,6 +272,8 @@ test('shows only the requested Mastodon delivery counts and keeps the last read 
     await expect(report.locator('dl > div').filter({ hasText: label }).locator('dd')).toContainText(count);
   }
   await expect(report.locator('dt')).toHaveText(['Favorites', 'Replies', 'Boosts', 'Accepted quotes']);
+  await expect(page.getByText('Mastodon, @studio@sample-mastodon.test', { exact: true })).toBeVisible();
+  await screenshot(page, 'analytics-mastodon-320');
   await expect(showBluesky).toBeVisible();
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 
