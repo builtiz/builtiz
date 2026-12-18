@@ -1,4 +1,4 @@
-import { connectors, type Outcome } from '@builtiz/connectors';
+import { classifyDiscordAnswer, connectors, type Outcome } from '@builtiz/connectors';
 import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -23,7 +23,7 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * them). Any of them Discord kept is deleted at once. It prints the limit headers Discord sends a webhook. A first
  * message that did not clearly post stops the run before any long one.
  * --images, once the one message posted, also sends ONE message with three pictures made on the spot (a JPEG, a PNG
- * and a GIF), each with its description, reads it back by its id (three files, their descriptions) and deletes it.
+ * and a GIF), reads back their types and descriptions in order, then deletes the message and checks it is gone.
  * --keep-seconds 60 waits before deleting, so the message can be seen. SOCIAL_ACCOUNT_ID names the channel: needed to
  * post on any database but this machine's, and when more than one is connected. With DISCORD_DEV_URL set it runs against the stand-in Discord instead.
  * A message whose answer is unclear is never sent again: the check stops and says so. The webhook is never printed.
@@ -55,7 +55,7 @@ const step = (name: string, ok: boolean, note = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${note ? `  (${note})` : ''}`);
 };
 const info = (name: string, note: string) => console.log(`INFO  ${name}  (${note})`);
-const said = (outcome: Outcome) => (outcome.kind === 'posted' ? outcome.url : `${outcome.kind}: ${outcome.detail}`);
+const said = (outcome: Outcome) => (outcome.kind === 'posted' ? outcome.url : outcome.kind);
 const api = devUrl ?? 'https://discord.com';
 
 const { db, pool } = createDb(databaseUrl, 1, 'builtiz-live-check');
@@ -86,14 +86,15 @@ try {
   console.log(`Channel: ${row.name || 'no name yet'} (${row.id}), Discord channel ${row.networkAccountId}.`);
   const secrets = await freshSecrets(db, networks, row);
   step('read the stored webhook', Boolean(secrets?.webhookId && secrets.webhookToken && secrets.channelId === row.networkAccountId));
-  if (!secrets) throw new Error('no webhook is stored for this channel');
+  if (!secrets?.guildId || failed) throw new Error('no matching webhook is stored for this channel');
+  const guildId = secrets.guildId;
   const hook = `${api}/api/v10/webhooks/${secrets.webhookId}/${secrets.webhookToken}`;
 
   // Get Webhook with Token: what the worker's check reads. The webhook must still post to the channel Builtiz has.
   const got = await base.http.request({ method: 'GET', url: hook, timeoutMs: 10_000, maxBytes: 100_000 });
   const read = got.status === 200 ? (JSON.parse(got.body.toString('utf8')) as { channel_id?: string; guild_id?: string; application_id?: string }) : {};
-  step('Discord has the webhook, for the same channel', got.status === 200 && read.channel_id === row.networkAccountId, `answered ${got.status}`);
-  if (got.status !== 200) throw new Error('the webhook is gone: reconnect the channel in Builtiz, then run this again');
+  step('Discord has the webhook, for the same channel', got.status === 200 && read.channel_id === row.networkAccountId && read.guild_id === guildId, `answered ${got.status}`);
+  if (failed) throw new Error('the webhook is missing or has moved: reconnect the channel in Builtiz, then run this again');
   await connector.refresh(asNetworkAccount(row), secrets, base);
   step("the worker's check accepts it", true);
 
@@ -103,6 +104,45 @@ try {
   }
 
   const ctx = { ...base, account: asNetworkAccount(row), secrets };
+  // A failed read must not strand a known test message. Only use the ID from the original send.
+  const getMessage = (id: string) => base.http.request({ method: 'GET', url: `${hook}/messages/${id}`, timeoutMs: 10_000, maxBytes: 200_000 });
+  const remove = async (id: string, label: string) => {
+    let confirmed = false;
+    try {
+      await connector.deletePost!(ctx, id);
+      const gone = await getMessage(id);
+      // A missing webhook or an intermediary's 404 says nothing about the message.
+      confirmed = gone.status === 404 && JSON.parse(gone.body.toString('utf8'))?.code === 10008;
+    } catch {
+      // Never include a webhook URL from the underlying error.
+    }
+    step(`delete ${label} and confirm it is gone`, confirmed, confirmed ? '' : 'Check the channel and delete the test message if it is there.');
+  };
+  const verify = async (posted: Extract<Outcome, { kind: 'posted' }>, text: string, media?: Awaited<ReturnType<typeof liveCheckImages>>) => {
+    try {
+      const back = await getMessage(posted.externalId);
+      const message = back.status === 200 ? JSON.parse(back.body.toString('utf8')) as {
+        id?: string; channel_id?: string; webhook_id?: string; content?: string; mentions?: unknown[]; mention_everyone?: boolean;
+        attachments?: Array<{ description?: string; content_type?: string }>;
+      } : null;
+      const same = !posted.thenReconnect && message?.id === posted.externalId && message.channel_id === row.networkAccountId && message.webhook_id === secrets.webhookId;
+      step('read the same message in the selected channel with the same words', same && message?.content === text, `answered ${back.status}`);
+      step('it pinged no one', message?.mention_everyone === false && Array.isArray(message.mentions) && message.mentions.length === 0);
+      if (media) {
+        const held = message?.attachments;
+        step('read all three pictures in order with their descriptions', Array.isArray(held) && held.length === media.length &&
+          held.every((file, at) => file?.description === media[at]!.description && file?.content_type === media[at]!.contentType));
+      }
+      if (!failed && keepSeconds > 0) {
+        console.log(`The message stays ${keepSeconds} seconds before it is deleted: ${posted.url}`);
+        await sleep(keepSeconds * 1000);
+      }
+    } catch {
+      step('read the test message back', false, 'No usable answer from Discord.');
+    } finally {
+      await remove(posted.externalId, media ? 'the message of pictures' : 'the text message');
+    }
+  };
   const text = `Builtiz live check ${new Date().toISOString()}. This message is deleted right away. @everyone is not pinged.`;
   const prepared = await connector.prepare(ctx, { text });
   if (!('prepared' in prepared)) throw new Error(`prepare was refused: ${prepared.detail}`);
@@ -120,30 +160,15 @@ try {
         ? '\nDiscord gave no clear answer. The message is not sent again. Look at the channel and delete the message starting "Builtiz live check" if it is there.'
         : '\nNothing was posted.',
     );
-    // The long sends below would only add to what the person must look at: the run stops here.
-    console.log('The run stops here: the long messages are not sent.');
-    process.exitCode = 1;
+    console.log('The run stops here. No more messages will be sent.');
   } else {
-    const message = await base.http.request({ method: 'GET', url: `${hook}/messages/${outcome.externalId}`, timeoutMs: 10_000, maxBytes: 200_000 });
-    const content = message.status === 200 ? (JSON.parse(message.body.toString('utf8')) as { content?: string; mentions?: unknown[]; mention_everyone?: boolean }) : {};
-    step('read it back by its id, the same words', message.status === 200 && content.content === text, `answered ${message.status}`);
-    step('it pinged no one', content.mention_everyone !== true && (content.mentions ?? []).length === 0);
-    if (keepSeconds > 0) {
-      console.log(`The message stays ${keepSeconds} seconds before it is deleted: ${outcome.url}`);
-      await sleep(keepSeconds * 1000);
-    }
-    try {
-      await connector.deletePost!(ctx, outcome.externalId);
-      const gone = await base.http.request({ method: 'GET', url: `${hook}/messages/${outcome.externalId}`, timeoutMs: 10_000, maxBytes: 100_000 });
-      step('delete the test message, and it is gone', gone.status === 404, `answered ${gone.status}`);
-    } catch (error) {
-      step('delete the test message', false, `${error instanceof Error ? error.message : 'unknown'}. Delete it by hand: ${outcome.url}`);
-    }
+    await verify(outcome, text);
   }
 
-  if (withImages && outcome.kind === 'posted') {
+  if (withImages && !failed) {
     const media = await liveCheckImages(['image/jpeg', 'image/png', 'image/gif']);
-    const ready = await connector.prepare(ctx, { text: `Builtiz live check ${new Date().toISOString()}: three pictures. Deleted right away.`, media });
+    const caption = `Builtiz live check ${new Date().toISOString()}: three pictures. Deleted right away.`;
+    const ready = await connector.prepare(ctx, { text: caption, media });
     if (!('prepared' in ready)) throw new Error(`prepare was refused: ${ready.detail}`);
     const whilePictures = () => {
       console.log('\nStopped while posting the pictures. Look at the channel and delete the message of three pictures if it is there.');
@@ -154,48 +179,42 @@ try {
     process.off('SIGINT', whilePictures);
     step('post one message with three pictures, once', pictures.kind === 'posted', said(pictures));
     if (pictures.kind === 'posted') {
-      const back = await base.http.request({ method: 'GET', url: `${hook}/messages/${pictures.externalId}`, timeoutMs: 10_000, maxBytes: 200_000 });
-      const held = back.status === 200 ? ((JSON.parse(back.body.toString('utf8')) as { attachments?: Array<{ description?: string; content_type?: string }> }).attachments ?? []) : [];
-      step('read it back: three files, each with its description', held.length === 3 && held.every((file, at) => file.description === media[at]!.description), `${held.length} files: ${held.map((file) => file.content_type).join(', ')}`);
-      if (keepSeconds > 0) {
-        console.log(`The message stays ${keepSeconds} seconds before it is deleted: ${pictures.url}`);
-        await sleep(keepSeconds * 1000);
-      }
-      await connector.deletePost!(ctx, pictures.externalId).then(
-        () => step('delete the message of pictures', true),
-        (error: unknown) => step('delete the message of pictures', false, `${error instanceof Error ? error.message : 'unknown'}. Delete it by hand: ${pictures.url}`),
-      );
+      await verify(pictures, caption, media);
     } else if (pictures.kind === 'unknown') {
       console.log('Discord gave no clear answer. Look at the channel and delete the message of three pictures if it is there.');
     }
   }
 
-  if (limits && outcome.kind === 'posted') {
+  if (limits && !failed) {
     console.log('If this stops early, delete any message of rockets or of "a" in the channel by hand.');
     /** One long send. A message Discord kept is deleted at once, whatever the step expected, and said if it could not be. */
     const sendLong = async (name: string, content: string) => {
       const answer = await base.http.request({ method: 'POST', url: `${hook}?wait=true`, json: { content, allowed_mentions: { parse: [] } }, timeoutMs: 20_000, maxBytes: 200_000 });
-      const id = answer.status === 200 ? (JSON.parse(answer.body.toString('utf8')) as { id?: string }).id : undefined;
-      if (id) {
-        const removed = await base.http.request({ method: 'DELETE', url: `${hook}/messages/${id}`, timeoutMs: 10_000, maxBytes: 100_000 }).catch(() => null);
-        step(`delete the message of ${name}`, removed?.status === 204, removed ? `answered ${removed.status}` : `no answer: delete the message of ${name} by hand`);
+      const receipt = classifyDiscordAnswer(answer, { guildId, channelId: row.networkAccountId }, new Date());
+      if (receipt.kind === 'posted') {
+        await remove(receipt.externalId, `the message of ${name}`);
+        if (failed || receipt.thenReconnect) throw new Error('Check the channel before another send.');
+      } else if (answer.status !== 400 || receipt.kind !== 'rejected' || receipt.problem !== 'too_long') {
+        throw new Error('No clear answer. Check the channel for a test message before another send.');
       }
       return answer;
     };
     // 1,000 rockets: 2,000 as Builtiz counts (UTF-16), 1,000 as a person sees them. Discord must take it.
     const fits = await sendLong('1,000 rockets', '🚀'.repeat(1000));
-    const headers = Object.entries(fits.headers).filter(([name]) => name.startsWith('x-ratelimit')).map(([name, value]) => `${name}=${value}`).join(' ');
+    const headers = Object.entries(fits.headers).filter(([name, value]) => ['x-ratelimit-limit', 'x-ratelimit-remaining', 'x-ratelimit-reset', 'x-ratelimit-reset-after'].includes(name) && /^\d+(?:\.\d+)?$/.test(value)).map(([name, value]) => `${name}=${value}`).join(' ');
     console.log(`Limit headers on a webhook send: ${headers || 'none'}`);
     step('2,000 as Builtiz counts, with emoji: Discord takes it', fits.status === 200, `answered ${fits.status}`);
+    if (failed) throw new Error('The first length check failed.');
     // 1,001 rockets: 2,002 UTF-16 units, 1,001 characters. Whether Discord takes it says how Discord counts: by
     // characters (it takes it, and Builtiz's count is safe but strict) or by UTF-16 units (it refuses).
     const rockets = await sendLong('1,001 rockets', '🚀'.repeat(1001));
-    info('1,001 rockets (2,002 UTF-16 units)', rockets.status === 200 ? 'Discord takes it: it counts characters, not UTF-16 units' : `Discord refuses: ${rockets.status} ${rockets.body.toString('utf8').slice(0, 200)}`);
+    info('1,001 rockets (2,002 UTF-16 units)', rockets.status === 200 ? 'Discord takes it: it counts characters, not UTF-16 units' : 'Discord refuses this length');
     const over = await sendLong('2,001 "a"', 'a'.repeat(2001));
-    step('2,001 plain characters: Discord refuses, nothing kept', over.status === 400, `answered ${over.status} ${over.body.toString('utf8').slice(0, 200)}`);
+    step('2,001 plain characters: Discord refuses, nothing kept', over.status === 400, `answered ${over.status}`);
   }
-} catch (error) {
-  step('the run stopped early', false, error instanceof Error ? error.message : 'unknown');
+} catch {
+  // Request and parsing errors can include the webhook URL or a response body.
+  step('the run stopped early', false, posting ? 'Check the channel for any remaining test messages.' : 'Check the connection in Builtiz.');
 } finally {
   await pool.end();
 }

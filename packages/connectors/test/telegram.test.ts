@@ -28,6 +28,11 @@ const base: BaseContext = { http, resolveTxt: async () => [], now: () => new Dat
 const answer = (status: number, value: unknown = {}): HttpAnswer => ({ status, headers: {}, body: Buffer.from(JSON.stringify(value)) });
 const channel = { networkAccountId: '-1001234567890', handle: 'builtiz_news' };
 const now = new Date('2026-12-08T10:00:00Z');
+const receipt = (messageId: number, group?: string) => ({
+  message_id: messageId,
+  chat: { id: Number(channel.networkAccountId) },
+  ...(group === undefined ? {} : { media_group_id: group }),
+});
 
 describe('how Telegram counts characters', () => {
   it('counts UTF-16 units, so an emoji is 2 and the count is never below what a person sees', () => {
@@ -47,8 +52,38 @@ describe('how Telegram counts characters', () => {
 
 describe('what each answer to a sendMessage means', () => {
   it('a sent message is posted, with its address', () => {
-    const outcome = classifyTelegramSend(answer(200, { ok: true, result: { message_id: 7 } }), channel, now);
+    const outcome = classifyTelegramSend(answer(200, { ok: true, result: receipt(7) }), channel, now);
     expect(outcome).toEqual({ kind: 'posted', externalId: '-1001234567890:7', url: 'https://t.me/builtiz_news/7' });
+  });
+
+  it.each([
+    ['zero message ID', receipt(0)],
+    ['negative message ID', receipt(-7)],
+    ['missing chat', { message_id: 7 }],
+    ['different chat', { ...receipt(7), chat: { id: -1001234567891 } }],
+    ['array for a single send', [receipt(7), receipt(8)]],
+  ])('keeps a single send uncertain with %s', (_label, result) => {
+    expect(classifyTelegramSend(answer(200, { ok: true, result }), channel, now, 1).kind).toBe('unknown');
+  });
+
+  it.each([
+    ['single object for an album', receipt(7)],
+    ['too few messages', [receipt(7)]],
+    ['too many messages', [receipt(7), receipt(8), receipt(9)]],
+    ['a zero message ID', [receipt(7), receipt(0)]],
+    ['a repeated message ID', [receipt(7), receipt(7)]],
+    ['a different chat', [receipt(7), { ...receipt(8), chat: { id: -1001234567891 } }]],
+    ['different group IDs', [receipt(7, 'first'), receipt(8, 'second')]],
+    ['a missing group ID on one message', [receipt(7, 'first'), receipt(8)]],
+  ])('keeps a two-image send uncertain with %s', (_label, result) => {
+    expect(classifyTelegramSend(answer(200, { ok: true, result }), channel, now, 2).kind).toBe('unknown');
+  });
+
+  it.each([undefined, 'album-id'])('keeps the first message link for a complete album with group ID %s', (group) => {
+    const reply = answer(200, { ok: true, result: [receipt(7, group), receipt(8, group)] });
+    const expected = { kind: 'posted', externalId: '-1001234567890:7', url: 'https://t.me/builtiz_news/7' };
+    expect(classifyTelegramSend(reply, channel, now, 2)).toEqual(expected);
+    expect(classifyTelegramSend(reply, channel, now).kind).toBe('unknown');
   });
 
   it('gives a private channel the members-only address, and a small group none', () => {
@@ -191,6 +226,20 @@ describe('Telegram against a stand-in', () => {
     if (outcome.kind !== 'posted') throw new Error('not posted');
     await connector.deletePost!(call, outcome.externalId);
     expect(stand.messagesIn(news.id)).toBe(0);
+  });
+
+  it('matches an album receipt against the number of prepared photos', async () => {
+    const call = await ctx();
+    const photo = { id: 'sample', description: '', bytes: Buffer.from('sample'), contentType: 'image/png', width: 100, height: 100 };
+    const result = await connector.prepare(call, { text: 'Three photos', media: [photo, photo, photo] });
+    if (!('prepared' in result)) throw new Error('not prepared');
+    const messages = [1, 2].map((message_id) => ({ message_id, chat: { id: news.id }, media_group_id: 'sample-album' }));
+    const request = async () => answer(200, { ok: true, result: messages });
+    expect(await connector.publish({ ...call, http: { request } }, result.prepared, 'key')).toMatchObject({ kind: 'unknown' });
+    messages.push({ message_id: 3, chat: { id: news.id }, media_group_id: 'sample-album' });
+    expect(await connector.publish({ ...call, http: { request } }, result.prepared, 'key')).toEqual({
+      kind: 'posted', externalId: `${news.id}:1`, url: 'https://t.me/builtiz_news/1',
+    });
   });
 
   it('formatted words go without their marks, with bold and italic as entities and no parse_mode', async () => {
