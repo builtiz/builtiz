@@ -999,7 +999,142 @@ describe('unschedule_post', () => {
   });
 });
 
+describe('races with a change of destination', () => {
+  it('refuses to unschedule a post moved to an account the assistant cannot use', async () => {
+    const { person, claude, draft } = await ready();
+    const destination = await socialAccount(person, 'other.test');
+    const made = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
+    expect(made.isError, made.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    const { pending } = await inTransaction(handle.db, async ({ db: tx }) => {
+      // Keep the destination update uncommitted until the tool reaches the row.
+      await tx.update(posts).set({ socialAccountId: destination }).where(eq(posts.id, post!.id));
+      const { rows } = await tx.execute<{ pid: number }>(sql`select pg_backend_pid() as pid`);
+      const blocker = rows[0]!.pid;
+      const pending = tool(claude.token, 'unschedule_post', { id: post!.id });
+      await waitFor(async () => {
+        const { rows } = await handle.pool.query('select 1 from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [blocker]);
+        if (rows.length > 0) return true;
+      }, 2_000, 20);
+      return { pending };
+    });
+
+    const answer = await pending;
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toMatch(/^Claude may not change posts on @other\.test on Bluesky\. Nothing was changed\./);
+    expect(await livePosts(draft.id)).toEqual([expect.objectContaining({ id: post!.id, status: 'scheduled', socialAccountId: destination })]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'))).toHaveLength(0);
+  });
+});
+
 describe('races with Disconnect and repeats', () => {
+  it('a repeat reports the current reason when a post stays on hold', async () => {
+    const { person, social, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const settled = async () => {
+      await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_plan' }).where(eq(posts.draftId, draft.id));
+      return true;
+    };
+    const first = await scheduleForAssistant({ db: handle.db, queue, mailer: api.mailer, appUrl: api.config.appUrl, settled }, assistant, args, false);
+    expect(first.sentence).toContain("the person's plan does not cover it");
+    const [post] = await livePosts(draft.id);
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
+    await handle.db.update(posts).set({ problem: 'needs_reconnecting' }).where(eq(posts.id, post!.id));
+
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'on_hold', problem: 'needs_reconnecting' }]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+    expect(again.text).not.toContain('plan does not cover it');
+    expect(again.text).toMatch(/needs reconnecting|Check the post in Builtiz/);
+  });
+
+  it('a repeat confirms the same scheduled post when its time is now less than five minutes away', async () => {
+    const { claude, draft } = await ready();
+    const publishAt = new Date(Date.now() + 8 * 60_000).toISOString();
+    const args = { ...draft.reviewed, publishAt };
+    const first = await tool(claude.token, 'schedule_post', args);
+    expect(first.isError, first.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    const sent = api.mailer.sent.length;
+    // Advance only the API clock. The post and the saved answer still exist in the database.
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(publishAt) - 4 * 60_000);
+    const again = await tool(claude.token, 'schedule_post', args).finally(() => {
+      clock.mockRestore();
+    });
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'scheduled' }]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+    expect(api.mailer.sent).toHaveLength(sent);
+    expect(again).toEqual(first);
+  });
+
+  it('an in-flight duplicate cannot recreate a scheduled post after the person moves it back to drafts', async () => {
+    const { person, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(0.5) };
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const deps = { db: handle.db, queue, mailer: api.mailer, appUrl: api.config.appUrl };
+    let releaseFirst!: () => void;
+    let releaseSecond!: () => void;
+    const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+    const secondGate = new Promise<void>((resolve) => { releaseSecond = resolve; });
+    const readFirst = vi.fn(async () => {
+      await firstGate;
+      return { absent: [] };
+    });
+    const readSecond = vi.fn(async () => {
+      await secondGate;
+      return { absent: [] };
+    });
+    const first = scheduleForAssistant({ ...deps, readFirst }, assistant, args, false);
+    let second: typeof first | undefined;
+    try {
+      await waitFor(async () => readFirst.mock.calls[0], 5_000, 10);
+      second = scheduleForAssistant({ ...deps, readFirst: readSecond }, assistant, args, false);
+      // Both calls passed the preliminary lookup without seeing a saved answer.
+      await waitFor(async () => readSecond.mock.calls[0], 5_000, 10);
+      releaseFirst();
+      const done = await first;
+      expect(done.refused, done.sentence).toBeUndefined();
+      const [post] = await livePosts(draft.id);
+      const undoNotices = () => api.mailer.sent.filter((message) => message.to === person.email && message.text.includes('/undo/'));
+      expect(undoNotices()).toHaveLength(1);
+      await person.agent.post(`/api/posts/${post!.id}/cancel`).set('x-builtiz-client', 'web').expect((answer) => expect(answer.status).toBeLessThan(300));
+      expect(await livePosts(draft.id)).toHaveLength(0);
+
+      releaseSecond();
+      const again = await second;
+      expect.soft(await livePosts(draft.id)).toHaveLength(0);
+      expect.soft(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+      expect.soft(undoNotices()).toHaveLength(1);
+      expect(again.refused, again.sentence).toBe(true);
+    } finally {
+      releaseFirst();
+      releaseSecond();
+      await Promise.allSettled(second ? [first, second] : [first]);
+    }
+  });
+
+  it('a repeat of a restored post never promises an Undo email that was withheld', async () => {
+    const { person, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(0.5) };
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const settled = async () => {
+      const [post] = await livePosts(draft.id);
+      await person.agent.post(`/api/posts/${post!.id}/cancel`).set('x-builtiz-client', 'web').expect((answer) => expect(answer.status).toBeLessThan(300));
+      return true;
+    };
+    const first = await scheduleForAssistant({ db: handle.db, queue, mailer: api.mailer, appUrl: api.config.appUrl, settled }, assistant, args, false);
+    expect(first.refused, first.sentence).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    const [original] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, draft.id));
+    await person.agent.post(`/api/posts/${original!.id}/restore`).expect(200);
+
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(await livePosts(draft.id)).toMatchObject([{ id: original!.id, status: 'scheduled' }]);
+    expect(api.mailer.sent.filter((message) => message.to === person.email && message.text.includes('/undo/'))).toHaveLength(0);
+    expect(again.text).not.toContain('emailing the person');
+  });
+
   it('a Disconnect that holds the assistant\'s row while a schedule waits wins: nothing is written', async () => {
     const { claude, draft } = await ready();
     const client = await handle.pool.connect();

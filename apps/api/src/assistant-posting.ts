@@ -67,6 +67,12 @@ export interface ToolAnswer {
   refused?: boolean;
 }
 
+type StoredScheduleAnswer = ToolAnswer & {
+  destinations?: Record<string, string | null>;
+  holdProblems?: Record<string, string | null>;
+  undoWithheld?: boolean;
+};
+
 const refused = (sentence: string): ToolAnswer => ({ sentence, refused: true });
 
 /** The same call: the tool and its arguments, with keys in one order, hashed. */
@@ -151,7 +157,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   }
   // Changing a draft's selected accounts does not change its revision. Never fill in the audience from the draft.
   if (!args.socialAccountIds?.length) return refused(`${nothing} Send the exact \`socialAccountIds\` the person approved.`);
-  // The time, before anything is read: a time sooner than Post now's wait is refused (use Post now).
+  // Check the shape of a timed request before looking for a saved answer.
   let at: Date | 'now' = 'now';
   if (!now) {
     if (args.publishAt === undefined) return refused(`The request had no time in it. ${nothing} Send \`publishAt\`, or use post_now.`);
@@ -159,11 +165,6 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       return refused(`Builtiz couldn't read the time. ${nothing} Send \`publishAt\` as a date and time with its offset, like \`2027-01-12T09:05:00-08:00\`.`);
     }
     at = new Date(args.publishAt);
-    const reason = refuseTime(at);
-    if (reason) return refused(reason.startsWith('That time has passed') ? `That time has passed. ${nothing} Send a later \`publishAt\`, or use post_now.` : `That time is more than a year away. ${nothing} Send a time within a year.`);
-    if (at.getTime() < Date.now() + ASSISTANT_POST_NOW_MINUTES * 60_000) {
-      return refused(`That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away. ${nothing} Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes, and the person can undo it until then.`);
-    }
   } else if (args.publishAt !== undefined) {
     return refused(`post_now has no time. ${nothing} Use schedule_post to choose a time.`);
   }
@@ -179,7 +180,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   // The older action has no account list to compare. Never let a retry override an Undo.
   const implicit = requestHash(tool, { draftId: args.draftId.toLowerCase(), revision: args.revision, publishAt: args.publishAt });
   // Only the rows this request wrote. Read their approval and destination together, without replacement account details.
-  const currentPosts = (ids: string[]) => db
+  const currentPosts = (reader: Database | TxDatabase, ids: string[]) => reader
     .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, approvedAt: posts.approvedAt })
     .from(posts)
     .where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, args.draftId.toLowerCase()), inArray(posts.id, ids)));
@@ -189,8 +190,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
    * was moved back since: by this assistant's own unschedule_post, the call is a new request; by anyone else (the
    * person's Undo or Unschedule), it is refused, so a host sending it again never posts what the person stopped.
    */
-  const repeat = async (): Promise<ToolAnswer | undefined> => {
-    const [before] = await db
+  const repeat = async (reader: Database | TxDatabase): Promise<ToolAnswer | undefined> => {
+    const [before] = await reader
       .select({ hash: assistantActions.requestHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
       .where(and(eq(assistantActions.assistantId, assistant.id), inArray(assistantActions.requestHash, [hash, implicit]), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
@@ -200,12 +201,12 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     if (before.hash === implicit) {
       return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
     }
-    const { destinations, ...stored } = before.answer as ToolAnswer & { destinations?: Record<string, string | null> };
+    const { destinations, holdProblems, undoWithheld, ...stored } = before.answer as StoredScheduleAnswer;
     const confirmed = (stored.data?.posts as Array<{ id: string; state: string; publishAt: string }> | undefined) ?? [];
     const ids = confirmed.map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
     if (ids.length === 0) return checkPost();
-    const rows = await currentPosts(ids);
+    const rows = await currentPosts(reader, ids);
     // A move keeps the post ID. Never repeat the old destination or name its replacement, even if the assistant
     // was allowed both. Before we stored the pairs, only a single explicit target proves which account it was.
     for (const row of rows) {
@@ -215,6 +216,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // Both timestamps start at the same transaction's now(). Update post renews the approval, even for images.
       if (!original || account !== row.socialAccountId || original.state !== row.status) return checkPost();
       if (original.publishAt !== row.publishAt.toISOString() || row.approvedAt.getTime() !== before.createdAt.getTime()) return checkPost();
+      if (row.status === 'on_hold' && holdProblems?.[row.id] !== row.problem) return checkPost();
     }
     const moved = ids.filter((id) => {
       const row = rows.find((one) => one.id === id);
@@ -222,18 +224,27 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     });
     if (moved.length === 0) {
       // Still as answered: the stored words. Once one started, posted or failed, its state now, never "not posted yet".
-      if (rows.every((row) => row.status === 'scheduled' || row.status === 'on_hold')) return stored;
+      if (rows.every((row) => row.status === 'scheduled' || row.status === 'on_hold')) return undoWithheld ? checkPost() : stored;
       return refused(`You already asked for this, and Builtiz did it. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} Its post may be posting or posted now: read it with get_draft, or the person can see it in Builtiz: ${draftLink}`);
     }
-    const own = await db
+    const own = await reader
       .select({ postId: assistantActions.postId })
       .from(assistantActions)
       .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved), gt(assistantActions.createdAt, before.createdAt)));
     if (moved.every((id) => own.some((row) => row.postId === id))) return undefined;
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
-  const earlier = await repeat();
+  const earlier = await repeat(db);
   if (earlier) return earlier;
+
+  // Only new requests need enough lead time. A repeat can ask about a post that is already due.
+  if (at !== 'now') {
+    const reason = refuseTime(at);
+    if (reason) return refused(reason.startsWith('That time has passed') ? `That time has passed. ${nothing} Send a later \`publishAt\`, or use post_now.` : `That time is more than a year away. ${nothing} Send a time within a year.`);
+    if (at.getTime() < Date.now() + ASSISTANT_POST_NOW_MINUTES * 60_000) {
+      return refused(`That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away. ${nothing} Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes, and the person can undo it until then.`);
+    }
+  }
 
   const draft = await readDraft(db, assistant.accountId, args.draftId.toLowerCase());
   if (!draft) return refused(`Builtiz couldn't find this draft. It may have been deleted. ${nothing}`);
@@ -259,8 +270,14 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   let writtenLeftOut: ScheduleLeftOut[] = [];
   let storedAs: string | undefined;
   let approvalTime: number | undefined;
+  let repeatAtWrite: ToolAnswer | undefined;
   // Kept only in the action record, outside the tool's public data, including when the plan changes the answer.
   let destinations: Record<string, string | null> = {};
+  const receipt = (answer: ToolAnswer): StoredScheduleAnswer => ({
+    ...answer,
+    destinations,
+    holdProblems: Object.fromEntries(writtenPosts.filter((post) => post.state === 'on_hold').map((post) => [post.id, post.problem])),
+  });
   const by: ScheduledBy = {
     assistantId: assistant.id,
     postNowSeconds: ASSISTANT_POST_NOW_MINUTES * 60,
@@ -273,6 +290,10 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         .for('share');
       if (!live) return { reason: 'This AI assistant is no longer connected to Builtiz.', more: 'Connect Builtiz again in your AI assistant.' };
       if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
+      // The draft lock makes this check and the action insert take turns. A slower duplicate must see the first
+      // action even if its posts have since been moved back to drafts and there is room for a new one.
+      repeatAtWrite = await repeat(tx);
+      if (repeatAtWrite) return { reason: repeatAtWrite.sentence };
       // The 5-minute floor again by the database's clock, after any wait for the draft's lock: the API's clock can run ahead.
       if (at !== 'now') {
         // The same clock says whether it is due within the hour, so it gets the email and its Undo.
@@ -336,7 +357,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         draftId: draft.id,
         postId: written[0]?.id ?? null,
         outcome: now ? 'posting_soon' : 'scheduled',
-        answer: { ...stored, destinations },
+        answer: receipt(stored),
       }).returning({ id: assistantActions.id, createdAt: assistantActions.createdAt });
       storedAs = action!.id;
       approvalTime = action!.createdAt.getTime();
@@ -344,6 +365,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   };
 
   const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, deps.readFirst);
+  if (repeatAtWrite) return repeatAtWrite;
   switch (result.kind) {
     case 'created': {
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
@@ -352,7 +374,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // answer, and the one kept for the same call again, say the posts as they stand after it. A settle that did
       // not run to its end proves nothing: the answer then says the plan is still being checked, never "Scheduled".
       if (deps.settled || deps.changed) {
-        const rows = await currentPosts(writtenPosts.map((post) => post.id));
+        const rows = await currentPosts(db, writtenPosts.map((post) => post.id));
         const settled: Post[] = [];
         for (const post of writtenPosts) {
           const row = rows.find((one) => one.id === post.id);
@@ -362,13 +384,17 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
           settled.push({ ...post, state: row.status, problem: POST_PROBLEMS.find((problem) => problem === row.problem) ?? null });
         }
         if (settled.length !== writtenPosts.length) {
-          stored = checkPost();
           // Keep Undo for any remaining post, without repeating a time or account that may have changed.
-          if (!rows.some((row) => row.status === 'scheduled' || row.status === 'on_hold')) undo = undefined;
+          if (undo && !rows.some((row) => row.status === 'scheduled' || row.status === 'on_hold')) {
+            undo = undefined;
+            // If the person restores a canceled row, the saved schedule must not promise the withheld email.
+            if (storedAs && stored) await db.update(assistantActions).set({ answer: { ...receipt(stored), undoWithheld: true } }).where(eq(assistantActions.id, storedAs));
+          }
+          stored = checkPost();
         } else if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
           writtenPosts = settled;
           stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, !ran);
-          if (storedAs) await db.update(assistantActions).set({ answer: { ...stored, destinations } }).where(eq(assistantActions.id, storedAs));
+          if (storedAs) await db.update(assistantActions).set({ answer: receipt(stored) }).where(eq(assistantActions.id, storedAs));
         }
       }
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
@@ -378,7 +404,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     }
     case 'existing': {
       // The same call at the same moment: the first one's answer, now that it is written.
-      const first = await repeat();
+      const first = await repeat(db);
       if (first) return first;
       // Only the social accounts this call named, and what a network's own check left out.
       const mine = result.posts.filter((post) => post.socialAccount && targets.includes(post.socialAccount.id));
@@ -521,7 +547,13 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       .for('share');
     if (!live) return refused(gone);
     if (!live.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
-    const post = await readPost(tx, assistant.accountId, id);
+    // A destination change can hold the post lock. Wait for it before reading the destination and checking access.
+    const [locked] = await tx
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(eq(posts.accountId, assistant.accountId), eq(posts.id, id)))
+      .for('no key update');
+    const post = locked && await readPost(tx, assistant.accountId, id);
     if (!post) return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
     if (!post.socialAccount) return refused(`This post has no social account, so ${assistant.name} can't change it. Nothing was changed. The person can unschedule it in Builtiz.`);
     const [allowed] = await tx
