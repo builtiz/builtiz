@@ -28,6 +28,9 @@ for (const width of [320, 375, 390, 1280]) {
     await edit.press('Enter');
     await expect(field).toHaveValue('  ');
     await field.fill(own);
+    // Enabling the button must not fade from disabled opacity into the new review label.
+    await expect(review).toBeEnabled();
+    expect(await review.evaluate((button) => getComputedStyle(button).transitionProperty)).not.toMatch(/\b(?:all|opacity)\b/);
     await pane.getByRole('button', { name: 'Use main post' }).click();
     await expect(field).toHaveValue(first);
     await pane.getByRole('button', { name: 'Undo reset' }).click();

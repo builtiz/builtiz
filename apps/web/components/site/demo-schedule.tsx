@@ -131,7 +131,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
         </div>
       ) : null}
       {!reviewing && blocked ? <p className="mt-3 text-body text-not-posted-foreground">Add any missing text and shorten any posts over their limit before reviewing.</p> : null}
-      <Button type="button" variant="secondary" size="hero" disabled={!reviewing && blocked} className="mt-4 w-full px-4 sm:w-auto" onClick={() => review(!reviewing)}>
+      <Button type="button" variant="secondary" size="hero" disabled={!reviewing && blocked} className="mt-4 w-full px-4 transition-colors sm:w-auto" onClick={() => review(!reviewing)}>
         {reviewing ? 'Back to editing' : <>Review schedule <ArrowRight aria-hidden="true" /></>}
       </Button>
     </section>
