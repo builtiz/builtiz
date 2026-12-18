@@ -694,14 +694,27 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       // Only a press in Builtiz reads the network first (read-before-new-post.ts): waiting would never help here.
       case 'needs_read':
         return refused(`Builtiz has to check ${RULES[result.network].name} for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.`);
-      case 'too_late':
+      case 'too_late': {
+        if (result.post.state === 'checking') {
+          const link = `${appUrl}/drafts/${result.post.draftId}`;
+          if (result.post.problem === 'unclear') {
+            const name = RULES[result.post.network].name;
+            return refused(`Builtiz couldn't confirm whether this post went out on ${name}. Nothing was changed. Ask the person to look on ${name}, then say in Builtiz whether the post is there: ${link}`);
+          }
+          return refused(`Builtiz is checking whether this post went out. Nothing was changed. Check the post in Builtiz: ${link}`);
+        }
         return refused(result.post.state === 'posted' ? 'This post was posted. Nothing was changed.' : 'Builtiz is posting this now. Nothing was changed.');
+      }
       case 'done': {
         // One social account: the same post may still wait on others, and the answer says where.
         const others = (await readPostsOfDraft(tx, assistant.accountId, result.draftId)).filter((one) => one.state === 'scheduled' || one.state === 'on_hold');
         const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle, one.socialAccount?.name)))}.` : '';
+        const where = placeName(post.network, post.socialAccount.handle, post.socialAccount.name);
+        const moved = post.problem === 'not_on_network'
+          ? `Moved the post on ${where} back to drafts. Ask the person to check ${RULES[post.network].name} before trying to post it again.`
+          : `Unscheduled the post on ${where}.`;
         const answer: ToolAnswer = {
-          sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing will post there.${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
+          sentence: `${moved}${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
           data: { post: { id, state: 'unscheduled' }, draftId: result.draftId, link: `${appUrl}/drafts/${result.draftId}` },
         };
         const [canceled] = await tx.select({ version: postVersion }).from(posts)

@@ -991,7 +991,7 @@ describe('unschedule_post', () => {
     const [post] = await livePosts(draft.id);
     const done = await tool(claude.token, 'unschedule_post', { id: post!.id });
     expect(done.isError, done.text).toBe(false);
-    expect(done.text).toBe(`Unscheduled the post on @ada.test on Bluesky. Nothing will post there. Its draft is in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(done.text).toBe(`Unscheduled the post on @ada.test on Bluesky. Its draft is in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
     expect(await livePosts(draft.id)).toHaveLength(0);
     const actions = await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'));
     expect(actions.map((one) => one.outcome)).toEqual(['unscheduled']);
@@ -1035,6 +1035,40 @@ describe('unschedule_post', () => {
     const many = await person.agent.post('/api/drafts/schedule-many').send({ items: [{ id: draft.id, revision: draft.revision, publishAt: inHours(3), socialAccountIds: [mastodon] }] }).expect(200);
     expect(many.body.results).toEqual([{ id: draft.id, outcome: 'refused', reason: 'Builtiz couldn\'t check whether the post that failed is on Mastodon. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Mastodon, then press "It\'s on Mastodon" or "It\'s not there".' }]);
     expect(await rows()).toEqual([['unconfirmed', 'unclear']]);
+  });
+
+  it('keeps the earlier delivery uncertain when unscheduling after the person marks it missing', async () => {
+    const { person, claude, draft } = await ready();
+    const scheduled = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    await handle.db.update(posts).set({ status: 'unconfirmed', problem: 'unclear' }).where(eq(posts.id, post!.id));
+    await handle.db.insert(publishAttempts).values({ postId: post!.id, phase: 'done', armedAt: new Date(Date.now() - 16 * 60_000), outcome: 'unknown' });
+    const settled = await person.agent.post(`/api/posts/${post!.id}/settle`).set('x-builtiz-client', 'web').send({ posted: false }).expect(200);
+    expect(settled.body).toMatchObject({ state: 'failed', problem: 'not_on_network' });
+
+    const answer = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    expect(answer.isError, answer.text).toBe(false);
+    expect(answer.text).toBe(`Moved the post on @ada.test on Bluesky back to drafts. Ask the person to check Bluesky before trying to post it again. Its draft is in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'))).toMatchObject([{ outcome: 'unscheduled' }]);
+  });
+
+  it.each(['unclear', null] as const)('explains what to do when unscheduling a post whose delivery is being checked (%s)', async (problem) => {
+    const { claude, draft } = await ready();
+    const scheduled = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    await handle.db.update(posts).set({ status: 'unconfirmed', problem }).where(eq(posts.id, post!.id));
+
+    const answer = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    const link = `${api.config.appUrl}/drafts/${draft.id}`;
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toBe(problem === 'unclear'
+      ? `Builtiz couldn't confirm whether this post went out on Bluesky. Nothing was changed. Ask the person to look on Bluesky, then say in Builtiz whether the post is there: ${link}`
+      : `Builtiz is checking whether this post went out. Nothing was changed. Check the post in Builtiz: ${link}`);
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'unconfirmed', problem }]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'))).toHaveLength(0);
   });
 
   it('refuses a post on an account it may not post to, and one that is posting', async () => {
