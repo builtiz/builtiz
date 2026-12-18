@@ -16,7 +16,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type ReviewedDestination, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -87,6 +87,31 @@ function readRevision(value: unknown, nothing: string): number {
     throw new BadRequestException(`The request did not say which save of the draft it means. ${nothing} Send \`revision\` as the number from your last read.`);
   }
   return value;
+}
+
+const REVIEW_AGAIN = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
+
+function readUpdate(body: unknown, nothing: string): { revision: number; reviewed: ReviewedDestination[] } {
+  const input = fields(body, `The request had no draft in it. ${nothing} Send \`revision\` and \`reviewed\` as a JSON object.`);
+  const revision = readRevision(input.revision, nothing);
+  // Older pages send only a revision. Compare an empty review under lock so a missing or unowned post still gives 404.
+  if (input.reviewed === undefined) return { revision, reviewed: [] };
+  const invalid = `Builtiz couldn't read which accounts you checked. ${nothing} Send \`reviewed\` with a post ID and social account ID for each post, once each.`;
+  if (!Array.isArray(input.reviewed) || input.reviewed.length === 0) throw new BadRequestException(invalid);
+  // A draft can have only one live post per account, including the test network.
+  const seenPosts = new Set<string>();
+  const seenAccounts = new Set<string | null>();
+  const reviewed = input.reviewed.map((value: unknown) => {
+    const pair = fields(value, invalid);
+    if (typeof pair.postId !== 'string' || !UUID.test(pair.postId)) throw new BadRequestException(invalid);
+    const postId = pair.postId.toLowerCase();
+    const socialAccountId = readSocialAccount(pair.socialAccountId, nothing);
+    if (socialAccountId === undefined || seenPosts.has(postId) || seenAccounts.has(socialAccountId)) throw new BadRequestException(invalid);
+    seenPosts.add(postId);
+    seenAccounts.add(socialAccountId);
+    return { postId, socialAccountId };
+  });
+  return { revision, reviewed };
 }
 
 /**
@@ -413,12 +438,13 @@ export class PostsController {
   @HttpCode(200)
   async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
     const nothing = 'The post was not changed.';
-    const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
+    const { revision, reviewed } = readUpdate(body, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
+    const result = await updateText(this.db, currentAccount(request), id.toLowerCase(), revision, reviewed, this.check);
     // New words may drop a link, which frees a place among the plan's X posts with links.
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'review_required') throw new ConflictException(REVIEW_AGAIN);
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
@@ -453,9 +479,9 @@ export class PostsController {
   @HttpCode(200)
   async updateDraft(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<UpdatedPosts> {
     const nothing = 'The post was not changed.';
-    const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
+    const { revision, reviewed } = readUpdate(body, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
+    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, reviewed, this.check);
     if (result.kind === 'done') {
       const also = await this.also(request);
       // A post that took the new words and that the settle then held or released is answered as it stands now, in
@@ -467,6 +493,7 @@ export class PostsController {
       return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
     }
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'review_required') throw new ConflictException(REVIEW_AGAIN);
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }

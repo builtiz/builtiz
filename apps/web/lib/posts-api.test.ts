@@ -1,6 +1,6 @@
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { recoverMissedPost } from './posts-api';
+import { recoverMissedPost, updateDraftPosts } from './posts-api';
 
 const input = {
   revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
@@ -46,5 +46,22 @@ it.each([
 ] as const)('treats an ambiguous %i answer as unconfirmed', async (status, posts) => {
   const request = reply(status, { posts });
   await expect(recoverMissedPost('draft', input, 'owner')).rejects.toMatchObject({ status: 502, sentence: null });
+  expect(request).toHaveBeenCalledOnce();
+});
+
+it('binds the saved revision to the reviewed posts and accounts, including the test network', async () => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social' }, { postId: 'test', socialAccountId: null }];
+  const answer = { updated: [replacement], kept: [] };
+  const request = reply(200, answer);
+  await expect(updateDraftPosts('draft', 3, reviewed, 'owner')).resolves.toEqual(answer);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify({ revision: 3, reviewed }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it('does not retry an update after the revision or destinations changed', async () => {
+  const request = reply(409, { message: 'Review the post again.' });
+  await expect(updateDraftPosts('draft', 3, [{ postId: 'old', socialAccountId: 'social' }], 'owner')).rejects.toMatchObject({ status: 409 });
   expect(request).toHaveBeenCalledOnce();
 });

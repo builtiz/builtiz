@@ -875,3 +875,17 @@ describe('"Cancel post" while posts are about to be posted', () => {
     expect(postRemoved).not.toHaveBeenCalled();
   });
 });
+
+it('uses only the accounts reviewed before leaving and stops before changing time on a conflict', async () => {
+  const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
+  const reviewed = [{ postId: 'post', socialAccountId: 'first' }];
+  const time = { at: NOW + HOUR, posts: [{ id: 'post', from: new Date(NOW + 2 * HOUR).toISOString() }] };
+  offerWholeUpdateAfterLeaving({ draftId: 'd', revision: 7, reviewed, time }, ZONE, 'owner');
+  m.openPosts = [postOf({ id: 'post', draftId: 'd' })];
+  updateDraftPosts.mockRejectedValue(new ApiRefusal(409, 'Review the accounts again.'));
+  lastSaid()[1].action!.onClick();
+  await answered();
+  expect(updateDraftPosts).toHaveBeenCalledExactlyOnceWith('d', 7, reviewed, 'owner');
+  expect(changePostTime).not.toHaveBeenCalled();
+  expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
+});

@@ -473,7 +473,7 @@ describe('Update post (editing a scheduled post in place)', () => {
     expect(saved.body.posts[0]).toMatchObject({ text: 'First words', changed: true });
     expect((await postRow(post.id)).text).toBe('First words');
 
-    const updated = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(200);
+    const updated = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: saved.body.revision }).expect(200);
     expect(updated.body).toMatchObject({ text: 'Better words', changed: false, publishAt: post.publishAt, state: 'scheduled' });
     const row = await postRow(post.id);
     expect(row.text).toBe('Better words');
@@ -484,7 +484,7 @@ describe('Update post (editing a scheduled post in place)', () => {
     const post = await schedulePost(me, { text: 'One', publishAt: inMinutes(30) });
     const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Two' }).expect(200);
-    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(409);
+    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: draft.revision }).expect(409);
     expect(response.body.message).toMatch(/The post was not changed/);
     expect((await postRow(post.id)).text).toBe('One');
   });
@@ -493,9 +493,9 @@ describe('Update post (editing a scheduled post in place)', () => {
     const post = await schedulePost(me, { text: 'Fine', publishAt: inMinutes(30) });
     let draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     draft = (await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'y'.repeat(SHORT_TEXT_LIMIT + 1) }).expect(200)).body;
-    await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(400);
+    await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: draft.revision }).expect(400);
     draft = (await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: '' }).expect(200)).body;
-    await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: draft.revision }).expect(400);
+    await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: draft.revision }).expect(400);
     expect((await postRow(post.id)).text).toBe('Fine');
   });
 
@@ -504,7 +504,7 @@ describe('Update post (editing a scheduled post in place)', () => {
     const draft = (await me.agent.get(`/api/drafts/${post.draftId}`).expect(200)).body;
     const saved = await me.agent.patch(`/api/drafts/${post.draftId}`).send({ revision: draft.revision, text: 'Too late edit' }).expect(200);
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, post.id));
-    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: saved.body.revision }).expect(409);
+    const response = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: null }], revision: saved.body.revision }).expect(409);
     expect(response.body.message).toMatch(/The earlier text was posted\. Your changes were not\.|Builtiz is posting this now/);
     expect((await postRow(post.id)).text).toBe('Original');
   });

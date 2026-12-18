@@ -919,7 +919,7 @@ describe('the webhook and its job', () => {
     expect(await read(waiting[2]!.id)).toMatchObject({ status: 'on_hold', problem: 'needs_plan' });
     // The first post's new words have no link: its place among the linked posts is free.
     const revision = await withWords(waiting[0]!.draftId, 'first, without its link');
-    const updated = await maya.agent.post(`/api/drafts/${waiting[0]!.draftId}/update`).send({ revision });
+    const updated = await maya.agent.post(`/api/drafts/${waiting[0]!.draftId}/update`).send({ reviewed: [{ postId: waiting[0]!.id, socialAccountId: waiting[0]!.socialAccountId }], revision });
     expect(updated.status, JSON.stringify(updated.body)).toBe(200);
     expect(updated.body.updated).toEqual([expect.objectContaining({ id: waiting[0]!.id, state: 'scheduled', text: 'first, without its link' })]);
     expect(updated.body.alsoChanged).toEqual([expect.objectContaining({ id: waiting[2]!.id, state: 'scheduled', problem: null })]);

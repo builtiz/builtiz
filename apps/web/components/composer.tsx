@@ -54,7 +54,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { postRows, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { postRows, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -92,7 +92,7 @@ import { useScheduleChecks } from '../lib/use-schedule-checks';
 import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, stillUploading, whatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
-import { clearTimedMessages, say } from '../lib/toasts';
+import { clearTimedMessages, failureToast, say } from '../lib/toasts';
 import { headerState, savedAgain } from '../lib/save-state';
 import { useOnline } from '../lib/use-online';
 import { SaveStateMark } from './save-state';
@@ -238,6 +238,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
+  const review = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
@@ -766,7 +767,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const onUpdate = useCallback(
     async (at: number | null): Promise<string | null> => {
       const id = saver.snapshot().id;
-      if (!id || updating) return null;
+      if (!id || id !== review.draftId || updating) return null;
       // A file still uploading is not in the post yet: Update post waits for it, as Schedule does.
       if (uploadingRef.current > 0) {
         setActionProblem(stillUploading(uploadingRef.current, 'Nothing was changed.'));
@@ -776,24 +777,31 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(true);
       const snap = saver.snapshot();
       if (wholePane(snap).changed) {
-        const problem = await updateWholeShown(saver, id, zone.shown, owner, at === null);
+        const problem = await updateWholeShown(saver, review, zone.shown, owner, at === null);
         if (problem) {
           setUpdating(false);
           setActionProblem(problem);
           return null;
         }
       }
-      const problem = at === null ? null : await changeWholeTimeWithUndo(wholePane(saver.snapshot()).waiting, at, zone.shown, owner);
+      const waiting = wholePane(saver.snapshot()).waiting;
+      const problem = at === null
+        ? null
+        : stillReviewed(waiting, review.reviewed)
+          ? await changeWholeTimeWithUndo(waiting, at, zone.shown, owner)
+          : 'The time was not changed. Check which accounts will get the post before you change the time.';
       setUpdating(false);
       return problem;
     },
-    [owner, saver, updating, zone.shown],
+    [owner, review, saver, updating, zone.shown],
   );
 
   // Leaving a post whose waiting posts lack the newest words: a message that stays offers "Update post", so edits
   // never silently stay out of the post. Opening the post again takes the message away.
-  const leaving = useRef({ zone: zone.shown, owner });
-  leaving.current = { zone: zone.shown, owner };
+  const leaving = useRef({ zone: zone.shown, owner, review });
+  useLayoutEffect(() => {
+    leaving.current = { zone: zone.shown, owner, review };
+  }, [zone.shown, owner, review]);
   const openId = exists ? draft.id : null;
   useEffect(() => {
     if (openId) dismissWholeUnapplied(openId);
@@ -803,16 +811,19 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const left_ = useRef(false);
   useEffect(() => {
     left_.current = false;
-    const offerAfterSave = () => {
-      // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
-      if (!left_.current) return;
-      // ScheduleBar writes the latest choice as the fields change. The draft revision comes from the completed save.
-      const offer = wholeLeavingOffer(saver.snapshot(), chosenTime.current, Date.now());
-      if (offer) offerWholeUpdateAfterLeaving(offer, leaving.current.zone, leaving.current.owner);
-    };
+    const chosen = chosenTime;
     return () => {
       left_.current = true;
-      void saver.flush().then(offerAfterSave);
+      // The revision comes from the completed save. The accounts and time come from the last screen the person saw.
+      const shown = leaving.current;
+      const at = chosen.current;
+      void saver.flush().then(() => {
+        // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
+        if (!left_.current || !theSession().stillSignedInAs(shown.owner)) return;
+        const offer = wholeLeavingOffer(saver.snapshot(), at, Date.now(), shown.review);
+        if (typeof offer === 'string') return failureToast(offer);
+        if (offer) offerWholeUpdateAfterLeaving(offer, shown.zone, shown.owner);
+      });
     };
   }, [saver]);
 

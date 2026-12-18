@@ -479,8 +479,8 @@ describe('bold and italic on Telegram (Register 13 Dec, 51)', () => {
       const postId = scheduled.body.posts[0].id as string;
       expect(await row(postId)).toMatchObject({ formatted: false });
       const edited = await person.agent.patch(`/api/drafts/${draft.id}`).send({ revision: scheduled.body.draft?.revision ?? draft.revision, text: '**bold** words', formatted: true }).expect(200);
-      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ revision: edited.body.revision }).expect(200);
-      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: edited.body.revision }).expect(200);
+      if (how === 'post') await person.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId }], revision: edited.body.revision }).expect(200);
+      else await person.agent.post(`/api/drafts/${draft.id}/update`).send({ reviewed: [{ postId, socialAccountId }], revision: edited.body.revision }).expect(200);
       expect(await row(postId)).toMatchObject({ formatted: true, text: '**bold** words' });
     }
   });

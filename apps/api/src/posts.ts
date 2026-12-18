@@ -1,4 +1,4 @@
-import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ScheduleLeftOut } from '@builtiz/contracts';
+import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, ScheduleLeftOut } from '@builtiz/contracts';
 import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES, tagsOver } from '@builtiz/connectors/rules';
 import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
@@ -856,7 +856,14 @@ export async function restore(
   }));
 }
 
-export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' };
+export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' } | { kind: 'review_required' };
+
+/** Only the locked, still scheduled rows take new words. A reviewed post that already started keeps its old words. */
+function reviewedPosts(rows: readonly { id: string; socialAccountId: string | null; status: string }[], reviewed: readonly ReviewedDestination[]): boolean {
+  if (reviewed.length === 0) return false;
+  const accounts = new Map(reviewed.map(({ postId, socialAccountId }) => [postId, socialAccountId]));
+  return rows.every((row) => row.status !== 'scheduled' || accounts.get(row.id) === row.socialAccountId);
+}
 
 /**
  * Update post: the new approval of an edited scheduled post. The draft's words at the revision the person
@@ -864,17 +871,18 @@ export type UpdateResult = ChangeResult | { kind: 'changed_elsewhere' };
  * for this to finish and then posts the new words; or the claim came first, and this is refused with the
  * outcome sentence for an edit that came too late.
  */
-export async function updateText(db: Database, accountId: string, id: string, revision: number, check?: CheckPlace): Promise<UpdateResult> {
+export async function updateText(db: Database, accountId: string, id: string, revision: number, reviewed: readonly ReviewedDestination[], check?: CheckPlace): Promise<UpdateResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx }): Promise<UpdateResult> => {
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, draftId: posts.draftId, network: posts.network, text: posts.text, textMax: socialAccounts.textMax })
+      .select({ id: posts.id, status: posts.status, draftId: posts.draftId, network: posts.network, socialAccountId: posts.socialAccountId, text: posts.text, textMax: socialAccounts.textMax })
       .from(posts)
       .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update', { of: posts });
     if (!row) return { kind: 'not_found' };
+    if (reviewed.length !== 1 || !reviewedPosts([row], reviewed)) return { kind: 'review_required' };
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const network = row.network === 'fake' ? 'test' : (row.network as PostNetwork);
@@ -1122,6 +1130,7 @@ export type UpdateDraftResult =
   | { kind: 'done'; updated: Post[]; kept: Post[] }
   | { kind: 'not_found' }
   | { kind: 'changed_elsewhere' }
+  | { kind: 'review_required' }
   | ({ kind: 'refused' } & Refusal)
   /** No post was still waiting: every one had started or posted. */
   | { kind: 'too_late'; post: Post };
@@ -1132,7 +1141,7 @@ export type UpdateDraftResult =
  * posts the new words, or came first and that post is kept. All or nothing: if one network's words do not fit,
  * the answer names it and no post changes.
  */
-export async function updateDraftPosts(db: Database, accountId: string, draftId: string, revision: number, check?: CheckPlace): Promise<UpdateDraftResult> {
+export async function updateDraftPosts(db: Database, accountId: string, draftId: string, revision: number, reviewed: readonly ReviewedDestination[], check?: CheckPlace): Promise<UpdateDraftResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx }): Promise<UpdateDraftResult> => {
     // Locked first, as Schedule does: a save of newer words waits until the words of this revision are copied.
     const [draft] = await tx
@@ -1142,12 +1151,13 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       .for('update');
     if (!draft) return { kind: 'not_found' };
     const rows = await tx
-      .select({ id: posts.id, status: posts.status, network: posts.network, text: posts.text, textMax: socialAccounts.textMax })
+      .select({ id: posts.id, status: posts.status, network: posts.network, socialAccountId: posts.socialAccountId, text: posts.text, textMax: socialAccounts.textMax })
       .from(posts)
       .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update', { of: posts });
     if (rows.length === 0) return { kind: 'not_found' };
+    if (!reviewedPosts(rows, reviewed)) return { kind: 'review_required' };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const waiting = rows.filter((row) => row.status === 'scheduled');
     if (waiting.length === 0) {

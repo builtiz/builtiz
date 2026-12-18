@@ -4,7 +4,7 @@
  * Update post, Change time), each naming any account that had already started and so stayed as it was.
  */
 
-import type { DraftVersions, MovedToDrafts, Post, UpdatedPosts } from '@builtiz/contracts';
+import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, tryAgainLabel, type ActionApi, type ActionDeps, type Result } from './schedule-actions';
@@ -138,7 +138,7 @@ export interface WholePostApi {
   /** POST /api/drafts/:id/cancel. */
   cancelDraft(draftId: string): Promise<MovedToDrafts>;
   /** POST /api/drafts/:id/update. */
-  updateDraft(draftId: string, revision: number): Promise<UpdatedPosts>;
+  updateDraft(draftId: string, revision: number, reviewed: readonly ReviewedDestination[]): Promise<UpdatedPosts>;
 }
 
 export type WholePostDeps = Omit<ActionDeps, 'api'> & { api: WholePostApi & Pick<ActionApi, 'restore' | 'changeTime'> };
@@ -207,15 +207,35 @@ export async function undoWholeMove(deps: WholePostDeps, canceled: readonly stri
   return { restored, problem: restored.length === canceled.length ? null : UNDO_NOT_EVERY_ACCOUNT };
 }
 
+/** The scheduled copies on screen. Saving can re-read the draft and replace its posts, even after a lost answer. */
+export interface ScheduledReview {
+  draftId: string | null;
+  reviewed: readonly ReviewedDestination[];
+}
+
+export function reviewScheduled(draftId: string | null, posts: readonly Post[]): ScheduledReview {
+  const reviewed = posts.filter((post) => post.state === 'scheduled').map((post) => ({ postId: post.id, socialAccountId: post.socialAccount?.id ?? null }));
+  return { draftId, reviewed };
+}
+
+const REVIEW_ACCOUNTS = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
+
+/** A reviewed post may already have started. No new or moved post can take its place. */
+export function stillReviewed(posts: readonly Post[], reviewed: readonly ReviewedDestination[]): boolean {
+  const accounts = new Map(reviewed.map(({ postId, socialAccountId }) => [postId, socialAccountId]));
+  return posts.every((post) => post.state !== 'scheduled' || accounts.get(post.id) === (post.socialAccount?.id ?? null));
+}
+
 /** Update post for the whole post: what was typed is saved first; then every post still scheduled takes its network's words. */
-export async function updateWholePost(deps: WholePostDeps, saver: Pick<DraftSaver, 'flush' | 'snapshot'>, draftId: string): Promise<Result<UpdatedPosts>> {
+export async function updateWholePost(deps: WholePostDeps, saver: Pick<DraftSaver, 'flush' | 'snapshot'>, { draftId, reviewed }: ScheduledReview): Promise<Result<UpdatedPosts>> {
   await saver.flush();
   const saved = saver.snapshot();
-  if (saved.saveState !== 'saved' || saved.revision === null || saved.id !== draftId) {
+  if (!draftId || saved.saveState !== 'saved' || saved.revision === null || saved.id !== draftId) {
     return { ok: false, message: "Builtiz couldn't save this draft, so the post was not changed. Try again." };
   }
+  if (!reviewed.length || !stillReviewed(saved.posts, reviewed)) return { ok: false, message: REVIEW_ACCOUNTS };
   try {
-    return { ok: true, value: await deps.api.updateDraft(draftId, saved.revision) };
+    return { ok: true, value: await deps.api.updateDraft(draftId, saved.revision, reviewed) };
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, 'Builtiz did not answer. The post was not changed. Try again.') };
   }
@@ -348,11 +368,13 @@ export function wholePane(draft: PaneDraft): WholePane {
 
 /**
  * Leaving a post whose waiting posts lack the newest words, or with a time chosen in the fields but not applied:
- * what "Update post" in the message that follows sends, or null when nothing waits. Words are offered only once
- * saved, by their revision; a time only while it can still be used, and only from the time each post had.
+ * what "Update post" in the message that follows sends, a refusal if the accounts changed, or null when nothing
+ * waits. Words are offered only once saved, by their revision. A time is offered only while it can still be used,
+ * and only from the time each post had.
  */
 export interface WholeLeavingOffer {
   draftId: string;
+  reviewed: readonly ReviewedDestination[];
   revision: number | null;
   time: { at: number; posts: { id: string; from: string }[] } | null;
 }
@@ -361,13 +383,16 @@ export function wholeLeavingOffer(
   draft: PaneDraft & { id: string | null; revision: number | null; saveState: string },
   chosenAt: number | null,
   now: number,
-): WholeLeavingOffer | null {
+  { draftId, reviewed }: ScheduledReview,
+): WholeLeavingOffer | typeof REVIEW_ACCOUNTS | null {
   const pane = wholePane(draft);
-  if (!draft.id || pane.waiting.length === 0) return null;
+  if (!draft.id || draft.id !== draftId || pane.waiting.length === 0) return null;
   const revision = pane.changed && draft.saveState === 'saved' && draft.revision !== null ? draft.revision : null;
   const moving = chosenAt === null || refuseTime(chosenAt, now) !== null ? [] : pane.waiting.filter((post) => Date.parse(post.publishAt) !== chosenAt);
   const time = moving.length > 0 && chosenAt !== null ? { at: chosenAt, posts: moving.map((post) => ({ id: post.id, from: post.publishAt })) } : null;
-  return revision === null && time === null ? null : { draftId: draft.id, revision, time };
+  if (revision === null && time === null) return null;
+  if (!stillReviewed(pane.waiting, reviewed)) return REVIEW_ACCOUNTS;
+  return { draftId: draft.id, revision, reviewed, time };
 }
 
 /** The line over posts about to be posted (their time is here, or Post now was pressed): on which networks, and whether the line offers "Don't post". */

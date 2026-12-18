@@ -2,13 +2,13 @@
 
 import { withoutTikTok } from './tiktok-tab';
 import { RULES } from '@builtiz/connectors/rules';
-import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type ReviewedDestination, type SocialNetwork } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateDraftPosts } from './posts-api';
-import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
+import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateWholePost, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import type { DraftSaver, MediaSave } from './draft-saver';
 import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
@@ -78,7 +78,7 @@ export function wholePostActionsFor(owner: string | null): WholePostDeps {
   const deps = actionsFor(owner);
   const whole = ownedBy(owner, () => (theSession().stillSignedInAs(owner) ? owner : null), {
     cancelDraft: (draftId: string) => rereadWhenRefused(cancelDraft(draftId, owner), owner),
-    updateDraft: (draftId: string, revision: number) => updateDraftPosts(draftId, revision, owner),
+    updateDraft: (draftId: string, revision: number, reviewed: readonly ReviewedDestination[]) => updateDraftPosts(draftId, revision, reviewed, owner),
   });
   return { ...deps, api: { ...whole, restore: deps.api.restore, changeTime: deps.api.changeTime } };
 }
@@ -637,8 +637,8 @@ export async function moveWholeToDraftsWithUndo(draftId: string, owner: string |
 }
 
 /** Update post for the whole post: every waiting post takes its network's newest words; any that started is named. */
-export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapshot'>, draftId: string, zone: string, owner: string | null, say_ = true): Promise<string | null> {
-  const result = await updateWholePost(wholePostActionsFor(owner), saver, draftId);
+export async function updateWholeShown(saver: Pick<DraftSaver, 'flush' | 'snapshot'>, review: ScheduledReview, zone: string, owner: string | null, say_ = true): Promise<string | null> {
+  const result = await updateWholePost(wholePostActionsFor(owner), saver, review);
   if (!result.ok) return result.message;
   for (const post of result.value.updated) changed(post, owner);
   const first = result.value.updated[0];
@@ -745,7 +745,7 @@ export function offerWholeUpdateAfterLeaving(offer: WholeLeavingOffer, zone: str
           let shown: Post[] = [];
           if (offer.revision !== null) {
             try {
-              const answer = await deps.api.updateDraft(offer.draftId, offer.revision);
+              const answer = await deps.api.updateDraft(offer.draftId, offer.revision, offer.reviewed);
               shown = answer.updated;
             } catch (refusal) {
               problem = deps.sentenceOf(refusal, 'Builtiz did not answer. The post was not changed. Try again.');

@@ -402,7 +402,7 @@ describe('an X post with images counts as a post with a link', () => {
     const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
     await used(25);
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
-    const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision });
+    const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(refused.body.message).toContain('without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
@@ -413,7 +413,7 @@ describe('an X post with images counts as a post with a link', () => {
     const [post] = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201)).body.posts;
     await used(25);
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
-    const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ revision: pictured.revision });
+    const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
     expect(refused.body.message).toContain('without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);

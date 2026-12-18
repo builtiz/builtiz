@@ -809,7 +809,7 @@ describe('plans through the API and the worker', () => {
     const [dX] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
     expect((await maya.agent.patch(`/api/drafts/${madeX.id}`).send({ title: '', text: 'now with https://builtiz.com', revision: dX!.revision })).status).toBe(200);
     const [dX2] = await handle.db.select().from(drafts).where(eq(drafts.id, madeX.id));
-    const linked = await maya.agent.post(`/api/posts/${onX}/update`).send({ revision: dX2!.revision });
+    const linked = await maya.agent.post(`/api/posts/${onX}/update`).send({ reviewed: [{ postId: onX, socialAccountId: x }], revision: dX2!.revision });
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
     expect(JSON.stringify(linked.body)).toContain('posts with links');
     await onPlans([[maya, 'free']]);
@@ -846,12 +846,12 @@ describe('plans through the API and the worker', () => {
     // New words without a link: never refused for the plan's count of posts.
     expect((await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'other plain words', revision: d!.revision })).status).toBe(200);
     const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
-    expect((await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d2!.revision })).status).toBe(200);
+    expect((await maya.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: x }], revision: d2!.revision })).status).toBe(200);
     // With a link, past Builder's 25: refused, before the month's count is asked.
     const [d2b] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
     expect((await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'see https://builtiz.com', revision: d2b!.revision })).status).toBe(200);
     const [d3] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
-    const linked = await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d3!.revision });
+    const linked = await maya.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: x }], revision: d3!.revision });
     expect(linked.status, JSON.stringify(linked.body)).toBe(400);
     expect(JSON.stringify(linked.body)).toContain('posts with links');
     // 30 more waiting, later than all: 156 on Builder's 150. The next edit is saved, and the latest 6 wait for the plan.
@@ -860,7 +860,7 @@ describe('plans through the API and the worker', () => {
     const [d4] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
     expect((await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'plain again', revision: d4!.revision })).status).toBe(200);
     const [d5] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
-    const edited = await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d5!.revision });
+    const edited = await maya.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: x }], revision: d5!.revision });
     expect(edited.status, JSON.stringify(edited.body)).toBe(200);
     expect(edited.body).toMatchObject({ state: 'scheduled', text: 'plain again' });
     expect((await heldForPlan(maya)).map((row) => row.publishAt.toISOString())).toEqual([0, 1, 2, 3, 4, 5].map((i) => new Date(lateFrom.getTime() - i * 60_000).toISOString()));
@@ -886,13 +886,13 @@ describe('plans through the API and the worker', () => {
     const masto = await account(maya, 'mastodon', 'maya', 'disconnected');
     const made = await draft(maya, 'first words');
     const at = ahead();
-    await handle.db.insert(posts).values([
+    const reviewed = await handle.db.insert(posts).values([
       { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: sky, network: 'bluesky', status: 'scheduled' },
       waiting === 'on_hold'
         ? { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: masto, network: 'mastodon', status: 'on_hold' as const, problem: 'disconnected' }
         : // Its answer lost while the account could not be read: the reconnect asks Mastodon again.
           { accountId: maya.accountId, draftId: made.id, text: 'first words', publishAt: at, socialAccountId: masto, network: 'mastodon', status: 'unconfirmed' as const, problem: 'unclear', lastError: UNREADABLE },
-    ]);
+    ]).returning({ postId: posts.id, socialAccountId: posts.socialAccountId });
     const saved = expectStatus(await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'new words', revision: made.revision }), 200).body as { revision: number };
     const connection = { account: { networkAccountId: 'mastodon-maya', handle: 'maya', name: '', serverUrl: 'https://mastodon.example' }, secrets: { token: 'x' }, signInEndsAt: null };
     const waitingForPlan = async (n: number) => {
@@ -916,7 +916,7 @@ describe('plans through the API and the worker', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     const reconnect = saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', connection);
     await waitingForPlan(1);
-    const update = updateDraftPosts(handle.db, maya.accountId, made.id, saved.revision, placeChecker(networks));
+    const update = updateDraftPosts(handle.db, maya.accountId, made.id, saved.revision, reviewed, placeChecker(networks));
     await new Promise((resolve) => setTimeout(resolve, 300));
     release();
     await blocker;
@@ -947,7 +947,7 @@ describe('plans through the API and the worker', () => {
       const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, draftId));
       expectStatus(await maya.agent.patch(`/api/drafts/${draftId}`).send({ title: '', text, revision: d!.revision }), 200);
       const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, draftId));
-      return maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d2!.revision });
+      return maya.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: x }], revision: d2!.revision });
     };
     // Adding a link the post lacked: X needs a plan, never "used all your X posts with links".
     const added = await edit(plain.id, plainPost, 'now https://builtiz.com');
@@ -982,7 +982,7 @@ describe('plans through the API and the worker', () => {
     const [d] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
     expectStatus(await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'still mine https://builtiz.com', revision: d!.revision }), 200);
     const [d2] = await handle.db.select().from(drafts).where(eq(drafts.id, made.id));
-    expect((await maya.agent.post(`/api/posts/${postId}/update`).send({ revision: d2!.revision })).status).toBe(200);
+    expect((await maya.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: x }], revision: d2!.revision })).status).toBe(200);
   });
 
   it("Post now counts the month of the database's clock, never the server's: a server clock in another month changes nothing", async () => {

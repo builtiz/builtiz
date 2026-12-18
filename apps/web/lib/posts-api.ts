@@ -11,6 +11,7 @@ import {
   isUpdatedPosts,
   type MovedToDrafts,
   type Post,
+  type ReviewedDestination,
   type ScheduleLeftOut,
   type PostCounts,
   type PostPage,
@@ -120,8 +121,8 @@ export const cancelDraft = async (draftId: string, account?: string | null): Pro
   noted(await readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts), account);
 
 /** Update post for the whole post: every post still scheduled takes the draft's words at `revision` for its own network. */
-export const updateDraftPosts = async (draftId: string, revision: number, account?: string | null): Promise<UpdatedPosts> =>
-  noted(await readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision } }, account), isUpdatedPosts), account);
+export const updateDraftPosts = async (draftId: string, revision: number, reviewed: readonly ReviewedDestination[], account?: string | null): Promise<UpdatedPosts> =>
+  noted(await readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision, reviewed } }, account), isUpdatedPosts), account);
 
 /** One page of a list. `search`: only posts whose words or title hold these words; `total` still counts the whole list. */
 export async function listPosts(view: PostView, after: string | null = null, account?: string | null, search = ''): Promise<PostPage> {

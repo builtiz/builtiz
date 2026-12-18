@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
+import { reviewScheduled, updateWholePost, wholeLeavingOffer, type WholePostDeps } from './post-rows';
 import { choiceChange, choicesFor, chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, formattedChange, sameChoices, sameMedia, type KeptText, type SaverDeps } from './draft-saver';
 
 /** A checked image, as the API answers one on a draft. */
@@ -941,6 +942,34 @@ function postOf(id: string, account: string | null, more: Partial<Post> = {}): P
 }
 
 describe("a draft's posts, kept by id", () => {
+  it('recovers a lost save without approving a move that arrived with the recovered revision', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'first')] });
+    await saver.open('a');
+    saver.change({ text: 'Only for the first account' });
+    const save = server.api.save;
+    server.api.save = async (...args) => {
+      await save(...args);
+      throw new Problem(502);
+    };
+    await saver.flush();
+    server.api.save = save;
+    expect(saver.snapshot().saveState).toBe('failed');
+    const saved = server.drafts.get('a')!;
+    server.put({ ...saved, revision: saved.revision + 1, posts: [postOf('p1', 'second')] });
+    const review = reviewScheduled('a', saver.snapshot().posts);
+    const updateDraft = vi.fn();
+    const deps: WholePostDeps = {
+      api: { updateDraft, cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
+      now: Date.now,
+      sentenceOf: (_, fallback) => fallback,
+    };
+    expect(await updateWholePost(deps, saver, review)).toMatchObject({ ok: false });
+    expect(saver.snapshot()).toMatchObject({ revision: 3, saveState: 'saved', text: 'Only for the first account', posts: [postOf('p1', 'second')] });
+    expect(wholeLeavingOffer(saver.snapshot(), null, Date.now(), review)).toEqual(expect.stringContaining('accounts'));
+    expect(updateDraft).not.toHaveBeenCalled();
+  });
+
   it('shows every live post the API answers, oldest first', async () => {
     const { saver, server } = setup();
     server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky'), postOf('p2', 'other')] });

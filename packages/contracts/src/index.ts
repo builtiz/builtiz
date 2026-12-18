@@ -298,6 +298,12 @@ export interface MovedToDrafts {
   alsoChanged?: Post[];
 }
 
+/** Which account the person reviewed for a scheduled post. Only a test post has a null account. */
+export interface ReviewedDestination {
+  postId: string;
+  socialAccountId: string | null;
+}
+
 /** The answer to Update post for a whole post: the posts that took the new words, and those left as they were. */
 export interface UpdatedPosts {
   updated: Post[];

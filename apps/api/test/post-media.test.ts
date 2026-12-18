@@ -149,8 +149,8 @@ describe('a change to the draft\'s images after Schedule', () => {
 
     const edited = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: back.revision, media: [{ id: c, description: 'New' }, { id: a, description: 'Image 1' }] }).expect(200)).body as contracts.Draft;
     // Update post names the revision the person saw.
-    await http().post(`/api/posts/${post!.id}/update`).send({ revision: back.revision }).expect(409);
-    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ revision: edited.revision }).expect(200)).body as contracts.Post;
+    await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: back.revision }).expect(409);
+    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: edited.revision }).expect(200)).body as contracts.Post;
     expect(updated.media!.map((one) => [one.id, one.description])).toEqual([[c, 'New'], [a, 'Image 1']]);
     expect(updated.changed).toBe(false);
   });
@@ -165,12 +165,13 @@ describe('a change to the draft\'s images after Schedule', () => {
     // Images added afterwards: X cannot take them, so nothing is updated until X is told to post the words alone.
     const pictured = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: [{ id: a, description: '' }, { id: b, description: '' }] }).expect(200)).body as contracts.Draft;
     expect(pictured.posts.map((post) => post.changed)).toEqual([true, true]);
-    const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ revision: pictured.revision }).expect(400);
+    const reviewed = pictured.posts.map((item) => ({ postId: item.id, socialAccountId: item.socialAccount?.id ?? null }));
+    const refused = await http().post(`/api/drafts/${draft.id}/update`).send({ reviewed, revision: pictured.revision }).expect(400);
     expect(refused.body.message).toBe("Builtiz can't post images on X yet. The post was not changed. Post the words alone on X, or leave it out.");
     expect(await handle.db.select().from(postMedia)).toHaveLength(0);
     const alone = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: pictured.revision, mediaChoices: { x: { mode: 'none' } } }).expect(200)).body as contracts.Draft;
     expect(alone.posts.map((post) => [post.network, post.changed])).toEqual([['test', true], ['x', false]]);
-    const updated = (await http().post(`/api/drafts/${draft.id}/update`).send({ revision: alone.revision }).expect(200)).body as contracts.UpdatedPosts;
+    const updated = (await http().post(`/api/drafts/${draft.id}/update`).send({ reviewed, revision: alone.revision }).expect(200)).body as contracts.UpdatedPosts;
     expect(updated.updated.map((post) => [post.network, idsOf(post), post.changed])).toEqual([['test', [a, b], false], ['x', [], false]]);
   });
 
@@ -261,10 +262,10 @@ describe('images and no words', () => {
     const draft = await draftWith([a]);
     const [post] = (await scheduleOn(draft, null).expect(201)).body.posts as contracts.Post[];
     const wordless = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, text: '' }).expect(200)).body as contracts.Draft;
-    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ revision: wordless.revision }).expect(200)).body as contracts.Post;
+    const updated = (await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: wordless.revision }).expect(200)).body as contracts.Post;
     expect(updated.text).toBe('');
     const bare = (await http().patch(`/api/drafts/${draft.id}`).send({ revision: wordless.revision, media: [] }).expect(200)).body as contracts.Draft;
-    expect((await http().post(`/api/posts/${post!.id}/update`).send({ revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
+    expect((await http().post(`/api/posts/${post!.id}/update`).send({ reviewed: [{ postId: post!.id, socialAccountId: null }], revision: bare.revision }).expect(400)).body.message).toContain('Write something first.');
   });
 });
 
