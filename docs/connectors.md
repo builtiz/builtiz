@@ -421,7 +421,9 @@ LinkedIn's own tests (`apps/api/test/linkedin.test.ts`, `packages/connectors/tes
 
 Bluesky's own tests (`apps/api/test/social-accounts.test.ts`, `packages/connectors/test/rules.test.ts`): each row of its error map, counting in six scripts, links, mentions and hashtags by byte, the link preview, a used key, and that no app password or pass is in a log line or stored unencrypted.
 
-**Against real Bluesky** (29 Nov 2026, the hosted API, the brand account): `pnpm --filter @builtiz/api run bluesky-live-check` runs the same connector against a real account (post with a key, read it back, send the same key again, renew, delete) and prints pass or fail per step. Every step passed. What real Bluesky answered:
+**Running the check today.** Without `--post` the command exits before sign-in. Use a test account. The command checks the original record and its revision before trying the same key again. It deletes only an unchanged record with the expected text and revision. If the result is unclear, check the profile before another run. For a local test, set `BLUESKY_DEV_URL` to the stand-in’s loopback origin and use test credentials.
+
+**Against real Bluesky** (29 Nov 2026, the hosted API, the brand account): `pnpm --filter @builtiz/api run bluesky-live-check -- --post` runs the same connector against a real account (post with a key, read it back, send the same key again, renew, delete) and prints pass or fail per step. Every step passed. What real Bluesky answered:
 
 - **A used key:** `500 InternalServerError`, with no words that name the key. No second record was written, and the post was still there under its one key. Builtiz reads that answer as unclear and settles it by reading the key back, as the error map already did from Bluesky's published server code.
 - **A key never used** reads as absent; a sign-in renews; the test post deletes.

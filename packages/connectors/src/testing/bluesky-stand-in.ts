@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 
@@ -8,6 +9,9 @@ import type { AddressInfo } from 'node:net';
  * of every record it stored, so a test can count what "Bluesky" really has.
  * It is never used in production.
  */
+
+/** Stable stand-in identifier for this version of the record. This is a hash of the test JSON. */
+const recordCid = (record: Record<string, unknown>) => createHash('sha256').update(JSON.stringify(record)).digest('hex');
 
 /** What the next create call does. */
 export type CreateStep =
@@ -264,12 +268,16 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           if (stand.recordsOf(String(repo), String(rkey)) > 0) return send(res, 500, { error: 'InternalServerError', message: 'Internal Server Error' });
           stand.records.push({ did: String(repo), rkey: String(rkey), record: record as Record<string, unknown> });
           if (step === 'lost_reply') return void req.socket.destroy();
-          return send(res, 200, { uri: `at://${String(repo)}/app.bsky.feed.post/${String(rkey)}`, cid: 'bafyrei', validationStatus: 'valid' });
+          return send(res, 200, { uri: `at://${String(repo)}/app.bsky.feed.post/${String(rkey)}`, cid: recordCid(record as Record<string, unknown>), validationStatus: 'valid' });
         }
         case 'com.atproto.repo.deleteRecord': {
           if (!bearer(req, 'access')) return send(res, 400, { error: 'ExpiredToken', message: 'Token has expired' });
-          const { repo, rkey } = input();
+          const { repo, rkey, swapRecord } = input();
           const at = stand.records.findIndex((r) => r.did === String(repo) && r.rkey === String(rkey));
+          const record = stand.records[at];
+          if (swapRecord !== undefined && (!record || swapRecord !== recordCid(record.record))) {
+            return send(res, 400, { error: 'InvalidSwap', message: 'Record changed' });
+          }
           if (at >= 0) stand.records.splice(at, 1);
           return send(res, 200, {});
         }
@@ -287,7 +295,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           const all = stand.records.filter((r) => r.did === did && (cursor === null || r.rkey < cursor)).sort((a, b) => (a.rkey < b.rkey ? 1 : -1));
           const page = all.slice(0, limit);
           return send(res, 200, {
-            records: page.map((r) => ({ uri: `at://${did}/app.bsky.feed.post/${r.rkey}`, cid: 'bafyrei', value: r.record })),
+            records: page.map((r) => ({ uri: `at://${did}/app.bsky.feed.post/${r.rkey}`, cid: recordCid(r.record), value: r.record })),
             ...(page.length > 0 ? { cursor: page.at(-1)!.rkey } : {}),
           });
         }
@@ -300,7 +308,7 @@ export async function startBlueskyStandIn(options: { port?: number; accessSecond
           const rkey = url.searchParams.get('rkey') ?? '';
           const record = stand.records.find((r) => r.did === did && r.rkey === rkey);
           return record
-            ? send(res, 200, { uri: `at://${did}/app.bsky.feed.post/${rkey}`, value: record.record })
+            ? send(res, 200, { uri: `at://${did}/app.bsky.feed.post/${rkey}`, cid: recordCid(record.record), value: record.record })
             : send(res, 400, { error: 'RecordNotFound', message: `Could not locate record: at://${did}/app.bsky.feed.post/${rkey}` });
         }
         default:
