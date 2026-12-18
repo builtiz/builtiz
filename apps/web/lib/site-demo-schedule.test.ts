@@ -2,8 +2,11 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Demo } from '@/components/site/demo';
-import { demoBox, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
-import { changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
+import { RULES } from '@builtiz/connectors/rules';
+import { liveNetworkNames } from './site-claims';
+import { siteMap } from './site-map';
+import { demoBox, demoNetworks, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
+import { SCHEDULE_NETWORKS, changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
 
 it('shows the live phone summary before the shared box, with one announcement', () => {
   const markup = renderToStaticMarkup(createElement(Demo, { intro: null }));
@@ -23,6 +26,32 @@ it('offers three distinct, short release versions on live networks only', () => 
     const versions = schedulePosts(sample.text, NO_VERSIONS);
     expect(versions.every((post) => !post.problem)).toBe(true);
     expect(new Set(versions.map((post) => post.text)).size).toBe(3);
+  }
+});
+
+it('keeps every sample, link and schedule card consistent with what visitors can use', () => {
+  const cards = demoNetworks().map((card) => card.network);
+  for (const network of SCHEDULE_NETWORKS) expect(cards).toContain(network);
+
+  const texts = DEMO_MOMENTS.flatMap(({ text }) => [text, ...schedulePosts(text, NO_VERSIONS).map((post) => post.text)]);
+  const live = liveNetworkNames();
+  // The milestone sample explicitly says six and lists all six names.
+  expect(live).toHaveLength(6);
+  const milestone = DEMO_MOMENTS.find((sample) => sample.id === 'milestone')!;
+  const list = schedulePosts(milestone.text, NO_VERSIONS).find((post) => post.network === 'discord')!.text;
+  for (const name of live) expect(list).toContain(name);
+
+  const pages = siteMap().map((page) => page.href);
+  for (const text of texts) {
+    const words = text.split(/[^a-zA-Z]+/);
+    for (const { name } of Object.values(RULES)) {
+      if (words.includes(name)) expect(live, text).toContain(name);
+    }
+    for (const [link] of text.matchAll(/https?:\/\/[^\s]+/g)) {
+      const url = new URL(link);
+      expect(url.origin).toBe('https://builtiz.com');
+      expect(pages, text).toContain(url.pathname);
+    }
   }
 });
 
