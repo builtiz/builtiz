@@ -70,7 +70,22 @@ function Activity({ report, focusDay }: { report: Report; focusDay: (day: string
   );
 }
 
-function BlueskyCounts({ id, owner }: { id: string; owner: string }) {
+const countWords = {
+  bluesky: {
+    show: 'Show Bluesky stats',
+    current: 'All-time counts on Bluesky',
+    previous: 'Last known counts on Bluesky',
+    unavailable: 'Bluesky counts aren’t available for this post.',
+  },
+  mastodon: {
+    show: 'Show Mastodon stats',
+    current: 'Current counts from your Mastodon address',
+    previous: 'Last known counts from your Mastodon address',
+    unavailable: 'Mastodon counts aren’t available for this post.',
+  },
+};
+
+function PostCounts({ id, network, owner }: { id: string; network: keyof typeof countWords; owner: string }) {
   const [result, setResult] = useState<PostEngagement | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -80,8 +95,13 @@ function BlueskyCounts({ id, owner }: { id: string; owner: string }) {
     setError('');
     try {
       const answer = await readEngagement(id, owner);
-      if (theSession().stillSignedInAs(owner)) setResult(answer);
+      if (!theSession().stillSignedInAs(owner)) return;
+      if (answer.status === 'available' && ('network' in answer ? answer.network : 'bluesky') !== network) {
+        throw new ApiRefusal(502, null);
+      }
+      setResult(answer);
     } catch (problem) {
+      if (!theSession().stillSignedInAs(owner)) return;
       setError(problem instanceof ApiRefusal && problem.status === 429
         ? 'Wait a minute before checking again.'
         : 'We couldn’t get the latest counts. Try again later.');
@@ -89,22 +109,28 @@ function BlueskyCounts({ id, owner }: { id: string; owner: string }) {
       setLoading(false);
     }
   }
+  const words = countWords[network];
+  const counts = result?.status === 'available'
+    ? 'network' in result
+      ? [['Favorites', result.favourites], ['Replies', result.replies], ['Boosts', result.boosts], ['Accepted quotes', result.acceptedQuotes]] as const
+      : [['Likes', result.likes], ['Replies', result.replies], ['Reposts', result.reposts], ['Quotes', result.quotes]] as const
+    : null;
+
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
       <Button variant="outline" size="sm" disabled={loading} onClick={check}>
-        {loading ? 'Checking…' : result ? 'Refresh counts' : 'Show Bluesky stats'}
+        {loading ? 'Checking…' : result ? 'Refresh counts' : words.show}
       </Button>
       <div role="status" className="min-w-0 flex-1 basis-56">
-        {result?.status === 'available' ? <>
-          <p className="text-xs text-ink-secondary">{error ? 'Last known' : 'All-time'} counts on Bluesky</p>
+        {counts ? <>
+          <p className="text-xs text-ink-secondary">{loading || error ? words.previous : words.current}</p>
           <dl className="mt-1 flex flex-wrap gap-x-5 gap-y-2">
-            {([['Likes', result.likes], ['Replies', result.replies], ['Reposts', result.reposts], ['Quotes', result.quotes]] as const)
-              .map(([label, count]) => <div key={label} className="flex flex-col-reverse">
-                <dt className="text-xs text-ink-secondary">{label}</dt>
-                <dd className="font-semibold tabular-nums">{count === null ? <><span aria-hidden>—</span><span className="sr-only">Unavailable</span></> : count.toLocaleString('en-US')}</dd>
-              </div>)}
+            {counts.map(([label, count]) => <div key={label} className="flex flex-col-reverse">
+              <dt className="text-xs text-ink-secondary">{label}</dt>
+              <dd className="font-semibold tabular-nums">{count === null ? <><span aria-hidden>—</span><span className="sr-only">Unavailable</span></> : count.toLocaleString('en-US')}</dd>
+            </div>)}
           </dl>
-        </> : result && !error ? <p>Bluesky counts aren’t available for this post.</p> : null}
+        </> : result && !loading && !error ? <p>{words.unavailable}</p> : null}
         {error && <p>{error}</p>}
       </div>
     </div>
@@ -137,7 +163,8 @@ function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string;
               {url && <a className="mt-2 inline-flex items-center gap-1 font-medium text-link underline" href={url} rel="noopener noreferrer" target="_blank">
                 Open on {RULES[post.network].name}<ExternalLink aria-hidden className="size-3.5" />
               </a>}
-              {post.network === 'bluesky' && <BlueskyCounts id={post.id} owner={owner} />}
+              {(post.network === 'bluesky' || post.network === 'mastodon') &&
+                <PostCounts key={post.network} id={post.id} network={post.network} owner={owner} />}
             </div>
           );
         })}

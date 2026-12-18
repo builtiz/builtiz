@@ -127,3 +127,64 @@ it('limits a concurrent burst per account and keeps another account’s own allo
   await other.agent.get(path(otherId)).expect(200);
   expect(upstream).toHaveBeenCalledTimes(13);
 });
+
+const MASTODON_ID = '114511234567890123';
+const MASTODON_SERVER = 'https://social.example';
+const statusView = {
+  id: MASTODON_ID, account: { id: '24', acct: 'alice' }, visibility: 'public', reblog: null,
+  uri: `${MASTODON_SERVER}/users/alice/statuses/${MASTODON_ID}`,
+  favourites_count: 0, replies_count: 3, reblogs_count: 7, content: 'Private upstream detail',
+};
+
+async function mastodonDelivery(person: TestPerson, serverUrl = MASTODON_SERVER) {
+  const [account] = await handle.db.insert(socialAccounts).values({
+    accountId: person.accountId, network: 'mastodon', networkAccountId: '24@social.example',
+    handle: 'alice@social.example', serverUrl, status: 'disconnected',
+  }).returning({ id: socialAccounts.id });
+  return fixture(person, { network: 'mastodon', externalId: MASTODON_ID, socialAccountId: account!.id });
+}
+
+it('gets only public Mastodon counts from the stored home server without forwarding credentials', async () => {
+  const id = await mastodonDelivery(owner);
+  upstream.mockResolvedValueOnce(reply(200, statusView));
+  await other.agent.get(path(id)).expect(404);
+  expect(upstream).not.toHaveBeenCalled();
+  const result = await owner.agent.get(path(id) + '?serverUrl=https://elsewhere.example&statusId=99')
+    .expect('cache-control', 'private, no-store').expect(200);
+  expect(result.body).toEqual({ status: 'available', network: 'mastodon', favourites: 0, replies: 3, boosts: 7, acceptedQuotes: null });
+  expect(isPostEngagement(result.body)).toBe(true);
+  expect(isPostEngagement({ ...result.body, acceptedQuotes: -1 })).toBe(false);
+  expect(isPostEngagement({ ...ANSWER, network: 'mastodon' })).toBe(false);
+  expect(isPostEngagement({ ...ANSWER, network: 'other' })).toBe(false);
+  expect(upstream).toHaveBeenCalledOnce();
+  const request = upstream.mock.calls[0]![0];
+  expect(request.url).toBe(`${MASTODON_SERVER}/api/v1/statuses/${MASTODON_ID}`);
+  expect(request.method).toBe('GET');
+  expect(Object.keys(request.headers ?? {}).map(key => key.toLowerCase())).not.toContain('authorization');
+});
+
+it('never uses a post link or user input as the server for a Mastodon lookup', async () => {
+  const id = await mastodonDelivery(owner, '');
+  const missing = await owner.agent.get(path(id) + '?serverUrl=https://example.net').expect(200);
+  expect(missing.body).toEqual({ status: 'unavailable' });
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('keeps unavailable Mastodon posts distinct from temporary failures', async () => {
+  const id = await mastodonDelivery(owner);
+  upstream.mockResolvedValueOnce(reply(404, {})).mockResolvedValueOnce(reply(503, statusView));
+  const missing = await owner.agent.get(path(id)).expect(200);
+  expect(missing.body).toEqual({ status: 'unavailable' });
+  const failed = await owner.agent.get(path(id)).expect(503);
+  expect(failed.text).not.toContain(statusView.content);
+  expect(failed.text).not.toContain(MASTODON_SERVER);
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+
+it('shares one lookup limit across both networks', async () => {
+  const sky = await fixture(owner);
+  const mastodon = await mastodonDelivery(owner);
+  for (let i = 0; i < 12; i++) await owner.agent.get(path(sky)).expect(200);
+  await owner.agent.get(path(mastodon)).expect(429);
+  expect(upstream).toHaveBeenCalledTimes(12);
+});

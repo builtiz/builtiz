@@ -692,6 +692,7 @@ export interface PostPage {
 
 /** Public engagement on a confirmed delivery. Null means the network supplied no count for that metric. */
 export type PostEngagement =
+  | { status: 'available'; network: 'mastodon'; favourites: number | null; replies: number | null; boosts: number | null; acceptedQuotes: number | null }
   | { status: 'available'; likes: number | null; replies: number | null; reposts: number | null; quotes: number | null }
   | { status: 'unavailable' };
 
@@ -872,7 +873,11 @@ export interface PostCounts {
 export function isPostEngagement(value: unknown): value is PostEngagement {
   if (!isRecord(value)) return false;
   if (value.status === 'unavailable') return true;
-  return value.status === 'available' && [value.likes, value.replies, value.reposts, value.quotes].every(
+  if (value.status !== 'available' || ('network' in value && value.network !== 'mastodon')) return false;
+  const counts = value.network === 'mastodon'
+    ? [value.favourites, value.replies, value.boosts, value.acceptedQuotes]
+    : [value.likes, value.replies, value.reposts, value.quotes];
+  return counts.every(
     count => count === null || (typeof count === 'number' && Number.isSafeInteger(count) && count >= 0),
   );
 }

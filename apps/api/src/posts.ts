@@ -130,10 +130,14 @@ export async function readPost(db: Reader, accountId: string, id: string): Promi
   return row ? (await withMedia(db, [toPost(row)]))[0] : undefined;
 }
 
-/** A confirmed Bluesky delivery belonging to this account. Its network ID stays on the server. */
-export async function readPostForEngagement(db: Reader, accountId: string, id: string): Promise<{ externalId: string | null } | undefined> {
-  const [row] = await db.select({ externalId: posts.externalId }).from(posts)
-    .where(and(ownPost(accountId, id), eq(posts.network, 'bluesky'), eq(posts.status, 'posted'), isNotNull(posts.postedAt)));
+/** A confirmed delivery. Mastodon status IDs are local to the publishing account's server. */
+export async function readPostForEngagement(db: Reader, accountId: string, id: string) {
+  const [row] = await db.select({
+    network: posts.network, externalId: posts.externalId,
+    serverUrl: socialAccounts.serverUrl, networkAccountId: socialAccounts.networkAccountId, handle: socialAccounts.handle,
+  }).from(posts)
+    .leftJoin(socialAccounts, and(eq(socialAccounts.id, posts.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, posts.network)))
+    .where(and(ownPost(accountId, id), inArray(posts.network, ['bluesky', 'mastodon']), eq(posts.status, 'posted'), isNotNull(posts.postedAt)));
   return row;
 }
 

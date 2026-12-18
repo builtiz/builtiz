@@ -6,6 +6,7 @@ import { expect, test } from './traffic.ts';
 const RELEASE_TITLE = 'Sample release notes';
 const FIELD_GUIDE_TITLE = 'Sample field guide';
 const RELEASE_BLUESKY_URL = 'https://bsky.app/profile/sample-studio.test/post/sample-release';
+const RELEASE_MASTODON_URL = 'https://sample-mastodon.test/@studio/123';
 const RELEASE_LINKEDIN_URL = 'https://www.linkedin.com/feed/update/urn:li:share:1000/';
 const GUIDE_URL = 'https://bsky.app/profile/sample-lab.test/post/sample-guide';
 
@@ -13,7 +14,7 @@ const studio = { id: 'sample-studio', network: 'bluesky', handle: 'sample-studio
 const team = { id: 'sample-team', network: 'linkedin', handle: '', name: 'Sample Team', state: 'connected' };
 const lab = { id: 'sample-lab', network: 'bluesky', handle: 'sample-lab.test', name: 'Sample Lab', state: 'connected' };
 
-function samplePosts() {
+function samplePosts(includeMastodon = false) {
   const now = Date.now();
   function delivery(id: string, draftId: string, title: string, excerpt: string, socialAccount: typeof studio, url: string, hoursAgo: number) {
     return {
@@ -23,11 +24,16 @@ function samplePosts() {
     };
   }
 
-  return [
+  const mastodon = { id: 'sample-mastodon', network: 'mastodon', handle: '@studio@sample-mastodon.test', name: 'Sample Studio', state: 'connected' };
+  const posts = [
     delivery('sample-release-bluesky', 'sample-release', RELEASE_TITLE, 'Sample Bluesky release excerpt', studio, RELEASE_BLUESKY_URL, 2),
     delivery('sample-release-linkedin', 'sample-release', RELEASE_TITLE, 'Sample LinkedIn release excerpt', team, RELEASE_LINKEDIN_URL, 3),
     delivery('sample-guide-bluesky', 'sample-guide', FIELD_GUIDE_TITLE, 'Sample maple tree field guide', lab, GUIDE_URL, 26),
   ];
+  if (includeMastodon) {
+    posts.push(delivery('sample-release-mastodon', 'sample-release', RELEASE_TITLE, 'Sample Mastodon release excerpt', mastodon, RELEASE_MASTODON_URL, 4));
+  }
+  return posts;
 }
 
 async function servePosted(page: Page, answer: () => { status?: number; json: object }) {
@@ -200,6 +206,7 @@ test('asks for Bluesky counts on demand and distinguishes zero, missing and temp
     reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
     if (reads.length === 1) return route.fulfill({ json: { status: 'available', likes: 27, replies: 0, reposts: 5, quotes: null } });
     if (reads.length === 2) return route.fulfill({ status: 429, json: {} });
+    if (reads.length === 3) return route.fulfill({ json: { status: 'available', network: 'mastodon', favourites: 999, replies: 0, boosts: 5, acceptedQuotes: 7 } });
     return route.fulfill({ json: { status: 'unavailable' } });
   });
   await page.goto('/analytics');
@@ -218,9 +225,70 @@ test('asks for Bluesky counts on demand and distinguishes zero, missing and temp
   await expect(page.getByText('Wait a minute before checking again.')).toBeVisible();
   await expect(page.getByText('Last known counts on Bluesky')).toBeVisible();
   await refresh.click();
+  await expect(page.getByText('We couldn’t get the latest counts. Try again later.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toBeVisible();
+  await expect(page.getByText('999', { exact: true })).toHaveCount(0);
+  await refresh.click();
   await expect(page.getByText('Bluesky counts aren’t available for this post.')).toBeVisible();
   await expect(page.getByText('Last known counts on Bluesky')).toHaveCount(0);
-  expect(reads).toEqual(Array(3).fill('GET /api/posts/sample-release-bluesky/engagement'));
+  expect(reads).toEqual(Array(4).fill('GET /api/posts/sample-release-bluesky/engagement'));
+});
+
+test('shows only the requested Mastodon delivery counts and keeps the last read through an outage', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 820 });
+  await servePosted(page, () => ({ json: { posts: samplePosts(true), total: 2, next: null } }));
+  const reads: string[] = [];
+  const mastodon = { status: 'available', network: 'mastodon', favourites: 12, replies: 0, boosts: 3, acceptedQuotes: null };
+  await page.route('**/api/posts/*/engagement', (route) => {
+    reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    if (reads.length === 1) return route.fulfill({ json: { status: 'available', likes: 999, replies: 1, reposts: 5, quotes: null } });
+    if (reads.length === 2) return route.fulfill({ json: mastodon });
+    if (reads.length === 3) return route.fulfill({ status: 503, json: {} });
+    if (reads.length === 4) return route.fulfill({ json: { ...mastodon, acceptedQuotes: 2 } });
+    return route.fulfill({ json: { status: 'unavailable' } });
+  });
+
+  await page.goto('/analytics');
+  await summary(page, RELEASE_TITLE).click();
+  const showMastodon = page.getByRole('button', { name: 'Show Mastodon stats', exact: true });
+  const showBluesky = page.getByRole('button', { name: 'Show Bluesky stats', exact: true });
+  const refresh = page.getByRole('button', { name: 'Refresh counts', exact: true });
+  const report = page.getByRole('status').filter({ hasText: 'Current counts from your Mastodon address' });
+  const previous = page.getByText('Last known counts from your Mastodon address', { exact: true });
+  const unavailable = page.getByText('Mastodon counts aren’t available for this post.', { exact: true });
+  const error = page.getByText('We couldn’t get the latest counts. Try again later.', { exact: true });
+  await expect(showMastodon).toBeVisible();
+  await expect(showBluesky).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Show .* stats$/ })).toHaveCount(2);
+  expect(reads).toHaveLength(0);
+
+  await showMastodon.click();
+  await expect(error).toBeVisible();
+  await expect(page.getByText('999', { exact: true })).toHaveCount(0);
+  await expect(report).toHaveCount(0);
+
+  await showMastodon.click();
+  for (const [label, count] of [['Favorites', '12'], ['Replies', '0'], ['Boosts', '3'], ['Accepted quotes', 'Unavailable']] as const) {
+    await expect(report.locator('dl > div').filter({ hasText: label }).locator('dd')).toContainText(count);
+  }
+  await expect(report.locator('dt')).toHaveText(['Favorites', 'Replies', 'Boosts', 'Accepted quotes']);
+  await expect(showBluesky).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+
+  await refresh.click();
+  await expect(error).toBeVisible();
+  await expect(previous).toBeVisible();
+  await expect(unavailable).toHaveCount(0);
+
+  await refresh.click();
+  await expect(report.locator('dl > div').filter({ hasText: 'Accepted quotes' }).locator('dd')).toHaveText('2');
+  await expect(error).toHaveCount(0);
+
+  await refresh.click();
+  await expect(unavailable).toBeVisible();
+  await expect(previous).toHaveCount(0);
+  await expect(report).toHaveCount(0);
+  expect(reads).toEqual(Array(5).fill('GET /api/posts/sample-release-mastodon/engagement'));
 });
 
 test('selects a custom day, rejects inverted ranges and restores the full report', async ({ page }) => {

@@ -1,4 +1,4 @@
-import { readBlueskyEngagement } from '@builtiz/connectors';
+import { readBlueskyEngagement, readMastodonEngagement } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
 import {
   BadRequestException,
@@ -465,6 +465,14 @@ export class PostsController {
       throw new HttpException({ message: TOO_MANY_REQUESTS }, HttpStatus.TOO_MANY_REQUESTS);
     }
 
+    if (post.network === 'mastodon') {
+      if (!post.serverUrl || !post.networkAccountId) return { status: 'unavailable' };
+      const result = await readMastodonEngagement(this.networks.base.http, post.serverUrl, post.externalId, post.networkAccountId, post.handle);
+      if (result.kind === 'unavailable') throw new ServiceUnavailableException("Builtiz couldn't read this post's counts from Mastodon. Try again in 1 minute.");
+      if (result.kind !== 'available') return { status: 'unavailable' };
+      const { favourites, replies, boosts, acceptedQuotes } = result;
+      return { status: 'available', network: 'mastodon', favourites, replies, boosts, acceptedQuotes };
+    }
     const batch = await readBlueskyEngagement(this.networks.base.http, [post.externalId]);
     if (batch.kind === 'unavailable') throw new ServiceUnavailableException("Builtiz couldn't read this post's counts from Bluesky. Try again in 1 minute.");
     const counts = batch.posts.get(post.externalId);
