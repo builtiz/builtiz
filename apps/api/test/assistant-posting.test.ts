@@ -1342,6 +1342,50 @@ describe('races with Disconnect and repeats', () => {
     expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(account === 'same' ? 1 : 2);
   });
 
+  it.each(['moved', 'moved then canceled', 'moved then reselected', 'moved then reselected with legacy receipt'] as const)('cannot recreate the original destination after a web replacement was %s', async (change) => {
+    const { person, social, claude, draft } = await ready();
+    const other = await socialAccount(person, 'other.test');
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    expect((await tool(claude.token, 'schedule_post', args)).isError).toBe(false);
+    const [original] = await livePosts(draft.id);
+    expect((await tool(claude.token, 'unschedule_post', { id: original!.id })).isError).toBe(false);
+
+    await person.agent.post(`/api/drafts/${draft.id}/schedule`).set('x-builtiz-client', 'web')
+      .send({ revision: draft.revision, publishAt: inHours(4), socialAccountIds: [social] }).expect(201);
+    const [replacement] = await livePosts(draft.id);
+    await person.agent.patch(`/api/posts/${replacement!.id}`).set('x-builtiz-client', 'web')
+      .send({ socialAccountId: other }).expect(200);
+    if (change === 'moved then canceled') {
+      await person.agent.post(`/api/posts/${replacement!.id}/cancel`).set('x-builtiz-client', 'web').expect(200);
+    }
+
+    if (change.includes('reselected')) {
+      const selected = await person.agent.put(`/api/drafts/${draft.id}/social-accounts`).set('x-builtiz-client', 'web')
+        .send({ socialAccountIds: [other, social] }).expect(200);
+      expect(selected.body.revision).toBe(draft.revision);
+      if (change.includes('legacy')) {
+        await handle.db.update(assistantActions).set({ answer: sql`${assistantActions.answer} - 'selectionVersion'` })
+          .where(eq(assistantActions.tool, 'unschedule_post'));
+      }
+    }
+
+    const retried = await tool(claude.token, 'schedule_post', args);
+    expect(retried.isError, retried.text).toBe(true);
+    expect(retried.text).toContain('Check the post in Builtiz');
+    expect(retried.data).toEqual({});
+    expect((await livePosts(draft.id)).map((post) => post.id)).toEqual(change === 'moved then canceled' ? [] : [replacement!.id]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+
+    // A new time or a deliberate repeat outside the receipt window still uses the explicitly reviewed account.
+    if (change === 'moved then canceled') {
+      await handle.db.update(assistantActions).set({ createdAt: sql`now() - interval '11 minutes'` })
+        .where(eq(assistantActions.tool, 'schedule_post'));
+    }
+    const fresh = await tool(claude.token, 'schedule_post', change === 'moved then canceled' ? args : { ...args, publishAt: inHours(5) });
+    expect(fresh.isError, fresh.text).toBe(false);
+    expect((await livePosts(draft.id)).filter((post) => post.socialAccountId === social)).toHaveLength(1);
+  });
+
   it.each(['current', 'legacy'] as const)('web schedule and cancellation queued before assistant unschedule prevent its retry (%s receipt)', async (receipt) => {
     const { person, social, claude, draft } = await ready();
     const args = { ...draft.reviewed, publishAt: inHours(3) };

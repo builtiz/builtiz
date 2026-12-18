@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/connectors/rules';
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
+import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, draftSocialAccounts, drafts, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, desc, eq, gt, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, notInArray, notLike, or, sql } from 'drizzle-orm';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
@@ -87,6 +87,16 @@ async function destinationHistory(reader: Database | TxDatabase, accountId: stri
     fingerprint: sql<string>`encode(sha256(convert_to(coalesce(string_agg(${posts.id}::text || ':' || ${postVersion}, ',' order by ${posts.id}), ''), 'UTF8')), 'hex')`,
   }).from(posts).where(and(eq(posts.accountId, accountId), eq(posts.draftId, draftId), eq(posts.socialAccountId, socialAccountId)));
   return history!;
+}
+
+// Moving a replacement off this account can make its post history look unchanged. The draft's account
+// selection still changes, even if the person later chooses that account again without revising the words.
+async function selectionVersion(reader: Database | TxDatabase, accountId: string, draftId: string, socialAccountId: string) {
+  const [selection] = await reader.select({ version: sql<string>`${draftSocialAccounts}.xmin::text` })
+    .from(draftSocialAccounts)
+    .innerJoin(drafts, eq(draftSocialAccounts.draftId, drafts.id))
+    .where(and(eq(drafts.accountId, accountId), eq(draftSocialAccounts.draftId, draftId), eq(draftSocialAccounts.socialAccountId, socialAccountId)));
+  return selection?.version;
 }
 
 const refused = (sentence: string): ToolAnswer => ({ sentence, refused: true });
@@ -273,6 +283,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         postId: assistantActions.postId,
         version: sql<string | null>`${assistantActions.answer}->>'canceledVersion'`,
         history: sql<string | null>`${assistantActions.answer}->>'destinationHistory'`,
+        selectionVersion: sql<string | null>`${assistantActions.answer}->>'selectionVersion'`,
       })
       .from(assistantActions)
       .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved)));
@@ -285,7 +296,17 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // A partial receipt only records newly written posts, so it can't prove the person left the other targets alone.
       if (!targets.every((target) => rows.some((row) => row.socialAccountId === target))) return checkPost();
 
+      if (cancellations.some(({ receipt }) => receipt.selectionVersion === null)) {
+        // A receipt without the choice version cannot distinguish another post on an unrelated account
+        // from a replacement moved there. Only allow a repeat when there is no unrecorded post at all.
+        const [other] = await reader.select({ id: posts.id }).from(posts)
+          .where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, explicit.draftId), notInArray(posts.id, ids)))
+          .limit(1);
+        if (other) return checkPost();
+      }
       for (const canceled of cancellations) {
+        const version = await selectionVersion(reader, assistant.accountId, explicit.draftId, canceled.account);
+        if (!version || (canceled.receipt.selectionVersion !== null && version !== canceled.receipt.selectionVersion)) return checkPost();
         const history = await destinationHistory(reader, assistant.accountId, explicit.draftId, canceled.account);
         // Older receipts only prove the canceled row. Any sibling makes their destination history ambiguous.
         if (canceled.receipt.history === null ? history.count !== 1 : history.fingerprint !== canceled.receipt.history) return checkPost();
@@ -658,7 +679,8 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
         const [canceled] = await tx.select({ version: postVersion }).from(posts)
           .where(and(eq(posts.accountId, assistant.accountId), eq(posts.id, id)));
         const history = await destinationHistory(tx, assistant.accountId, result.draftId, post.socialAccount.id);
-        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer: { ...answer, canceledVersion: canceled!.version, destinationHistory: history.fingerprint } });
+        const choice = await selectionVersion(tx, assistant.accountId, result.draftId, post.socialAccount.id);
+        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer: { ...answer, canceledVersion: canceled!.version, destinationHistory: history.fingerprint, selectionVersion: choice ?? null } });
         return answer;
       }
     }
