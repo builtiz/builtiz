@@ -4,6 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **In this branch, video conversion** — The worker writes fast-start MP4s without edit lists for Instagram and YouTube. Local checks cover trimmed frames, delayed audio and video, variable frame rates, phone rotation, poster selection and inconsistent durations. The image job checks a silent recording with a long final frame using the production converter.
 - **In this branch** — Review every selected account from Write or an assistant. A signed-in review checks the full saved versions and settings before scheduling them together. Compatible clients can display a read-only card. All clients receive a link. Assistants can reuse saved files, check times, read delivery results and undo eligible scheduled posts. The local browser flow uses a test account. Inline card checks use a simulated client.
 - **In this branch** — Analytics can compare periods and switch between daily and weekly counts. Assistants can read publishing totals and check supported post counts. Public Bluesky and Mastodon counts accumulate only as posts are checked, at most once per hour per delivery.
 

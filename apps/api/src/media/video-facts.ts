@@ -9,6 +9,11 @@ export interface VideoFacts {
   height: number;
 }
 
+export interface ConvertedVideo extends VideoFacts {
+  /** The worker inserted a black frame before the first frame of the person's video. */
+  syntheticVideoLead?: true;
+}
+
 /** A video Builtiz will not keep, for a reason trying again cannot change. */
 export class VideoRefused extends Error {
   constructor(readonly problem: MediaProblem) {
@@ -25,11 +30,11 @@ export interface VideoConverter {
    * Converts `input` to the stored MP4 at `output`, and answers the stored file's facts. `VideoRefused` when the
    * video cannot be kept (trying again would not help); any other error is a failure the queue tries again.
    */
-  convert(input: string, output: string, facts: VideoFacts, signal?: AbortSignal): Promise<VideoFacts>;
+  convert(input: string, output: string, facts: VideoFacts, signal?: AbortSignal): Promise<ConvertedVideo>;
   /**
-   * Writes the first frame of the stored video at `video` as a picture at `output`, for the video's small copy.
+   * Writes the first real frame of the stored video at `video` as a picture at `output`, for the video's small copy.
    * False when no frame could be read: the video is kept without one. Never throws for the video's own faults.
    */
-  poster(video: string, output: string, signal?: AbortSignal): Promise<boolean>;
+  poster(video: string, output: string, signal?: AbortSignal, syntheticVideoLead?: true): Promise<boolean>;
 }
 
