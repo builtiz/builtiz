@@ -1,6 +1,6 @@
 # Connectors: how Builtiz posts to a network
 
-As of 16 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92), Discord, YouTube (#180), TikTok (#181, #188, #189) and Instagram (#193) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
+As of 18 Dec 2026. How to add a network, the contract and the shared suite; what each network's documentation says, and the sources, are in `docs/connectors-research.md`. The framework, the Bluesky connector (the Connect Bluesky slice) and the LinkedIn connector with the sign-in round trip (the Connect LinkedIn slice) are built, and so is the shared base for X, Mastodon and Threads (below). Mastodon, Threads (#44), X (#46), Telegram (#92), Discord, YouTube (#180), TikTok (#181, #188, #189) and Instagram (#193) are built. What is true of the code is in `docs/architecture.md`, "Social accounts and networks".
 
 ## What it does
 
@@ -100,7 +100,8 @@ Built 27 Nov 2026 (`packages/connectors/src/mastodon/`), read from docs.joinmast
 
 | Answer to a post | Means |
 |---|---|
-| 200 with a post | Posted; its `url` is kept |
+| 200 with a status ID, the connected account as author and the requested attachment IDs in order | Posted. Keep its safe link when available. |
+| 200 without that evidence | Ask the person to check. Finding the same words would not confirm the author and uploads. |
 | 401 | The sign-in is checked once; then reconnect (on hold) |
 | 403 "outside the authorized scopes" | Reconnect |
 | 403 otherwise (disabled, pending approval) | The account cannot post (on hold) |
@@ -109,7 +110,7 @@ Built 27 Nov 2026 (`packages/connectors/src/mastodon/`), read from docs.joinmast
 | 422 "not finished processing" (a GIF) | Not sent: tried again with the same uploads |
 | 422 otherwise, 400, 404, 410 | Refused |
 | 429 | Wait until `X-RateLimit-Reset`, at least a minute; 5 minutes when it names none |
-| 5xx, a 200 that is not a post, a cut connection | Unclear: read back by its words. A server can show a post some time after it stored it, so the read a minute later may say "not there" of a post that is: before Schedule again replaces a post failed that way, or Move to drafts sets it aside, it is read once more, and the person is asked when that read fails (`readAgainBeforeNewPost`, Register 13 Dec 2026, 27 and 42) |
+| 5xx or a cut connection | Unclear: read back by its words. A server can show a post some time after it stored it, so the read a minute later may say "not there" of a post that is: before Schedule again replaces a post failed that way, or Move to drafts sets it aside, it is read once more, and the person is asked when that read fails (`readAgainBeforeNewPost`, Register 13 Dec 2026, 27 and 42) |
 | A connection that never opened | Not sent |
 
 **Tests:** the shared suite against a stand-in Mastodon (`testing/mastodon-stand-in.ts`; its "pass ended" is a 401 until the next check, which Mastodon does not do on its own), `packages/connectors/test/mastodon.test.ts` (the count, every answer, connect, the key's hour, reading back) and `apps/api/test/mastodon.test.ts` (connect by address through the API, a second person on one server, Deny, a reconnect as someone else, Disconnect, and a lost reply settled two hours later with one post). `pnpm --filter @builtiz/api run mastodon-stand-in` runs it for a demo (port 4650, `MASTODON_DEV_URL`).
@@ -211,8 +212,8 @@ Built 8 Dec 2026 (`packages/connectors/src/discord/`) against a stand-in (`testi
 
 | Discord answers | Builtiz does |
 |---|---|
-| 200 with a message id | Posted, at `https://discord.com/channels/{guild}/{channel}/{id}` |
-| 200 without an id, 204, 5xx, a cut answer | Unclear: the person is asked; never sent again |
+| 200 naming this webhook, the channel and message, with a distinct attachment ID per file sent | Posted at `https://discord.com/channels/{guild}/{channel}/{id}` |
+| Incomplete or conflicting 200, 204, 5xx or a cut answer | Ask the person to check. No automatic second send. If the same webhook confirms a move, require reconnection even when the attachment list is incomplete. |
 | 429, 20016 slowmode, 20028 or 20029 write limits | Waits `retry_after` (or `Retry-After`), never under a minute |
 | 404 with 10015 Unknown webhook (that code only) | Needs reconnecting at once: Discord asks that a 404 webhook is never called again |
 | 401, 403 or 404 with none of Discord's codes (from in front of Discord: a block of Builtiz's address, an edge page) | Waits an hour, nothing marked; after 24 such tries of one post (`EDGE_TRIES`), Discord is held for everyone and the owner told once (`held_by_builtiz`: "Builtiz can't post on Discord right now") |

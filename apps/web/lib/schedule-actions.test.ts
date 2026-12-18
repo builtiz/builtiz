@@ -65,9 +65,27 @@ describe('Change time, Move to drafts and Undo', () => {
     expect(await moveToDrafts(deps, 'p1')).toEqual({ ok: false, message: posting });
   });
 
-  it('say plainly that Undo did not work when there was no answer', async () => {
+  it('asks the person to check when a Move to drafts reply is missing', async () => {
+    const { deps } = setUp({ cancel: async () => Promise.reject(new Error('offline')) });
+    expect(await moveToDrafts(deps, 'p1')).toEqual({
+      ok: false, uncertain: true, message: "Builtiz couldn't confirm the move to drafts. Open the post to check its status.",
+    });
+  });
+
+  it('asks the person to check after an uncertain Undo of Move to drafts', async () => {
     const { deps } = setUp({ restore: async () => Promise.reject(new Error('offline')) });
-    expect(await undoMoveToDrafts(deps, 'p1')).toEqual({ ok: false, message: "Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again." });
+    expect(await undoMoveToDrafts(deps, 'p1')).toEqual({
+      ok: false, uncertain: true, message: "Builtiz couldn't confirm the undo. Open the post to check its status.",
+    });
+  });
+
+  it('returns the confirmed restored post or the API’s refusal', async () => {
+    const { deps, calls } = setUp();
+    expect(await undoMoveToDrafts(deps, 'p1')).toEqual({ ok: true, value: post() });
+    expect(calls).toEqual(['restore p1']);
+    const message = 'The post was not scheduled again.';
+    const { deps: refused } = setUp({ restore: async () => Promise.reject(new Refused(message)) });
+    expect(await undoMoveToDrafts(refused, 'p1')).toEqual({ ok: false, message });
   });
 });
 

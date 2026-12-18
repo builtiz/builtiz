@@ -232,6 +232,27 @@ test.describe('Approvals', () => {
     await expect(group(page, 'ready')).toHaveCount(4);
   });
 
+  test('a lost Undo reply reloads Approvals without sending a second request', async ({ page }) => {
+    await page.goto('/approvals');
+    await expect(rows(page)).toHaveCount(6);
+    await row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` }).click();
+    await expect(message(page)).toContainText('Scheduled 1 post.');
+    expect(postsOf(ALONE)).toBe(1);
+    let writes = 0;
+    await page.route('**/api/posts/cancel-many', async (route) => {
+      writes++;
+      const committed = await route.fetch();
+      expect(committed.ok()).toBe(true);
+      await route.abort('failed');
+    });
+    await message(page).getByRole('button', { name: 'Undo' }).click();
+    await expect(page.getByText("Builtiz couldn't confirm the undo. Check Scheduled before trying again.")).toBeVisible();
+    await expect(row(page, ALONE)).toBeVisible();
+    await expect(menuCount(page)).toHaveText('6');
+    expect(postsOf(ALONE)).toBe(0);
+    expect(writes).toBe(1);
+  });
+
   test('one row is deleted at once, and its Undo brings it back to the list and the count', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(6);

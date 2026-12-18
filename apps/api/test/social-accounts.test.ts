@@ -377,7 +377,8 @@ describe('posting to Bluesky', () => {
     expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'once' } }, key)).kind).toBe('posted');
     expect((await connector.publish(ctx, { record: { $type: 'app.bsky.feed.post', text: 'twice' } }, key)).kind).toBe('unknown');
     expect(stand.recordsOf(builder.did, key)).toBe(1);
-    expect(await connector.findPost(ctx, byKey(key))).toMatchObject({ url: `https://bsky.app/profile/${builder.did}/post/${key}` });
+    expect(await connector.findPost(ctx, { ...byKey(key), text: 'twice' })).toBe('cannot_check');
+    expect(await connector.findPost(ctx, { ...byKey(key), text: 'once' })).toMatchObject({ url: `https://bsky.app/profile/${builder.did}/post/${key}` });
     expect(await connector.findPost(ctx, byKey(connector.newPostKey()))).toBe('absent');
     stand.failReads(1);
     await expect(connector.findPost(ctx, byKey(key))).rejects.toThrow();

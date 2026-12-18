@@ -838,7 +838,7 @@ describe('Schedule again when one chosen place cannot be set aside yet', () => {
     await handle.db.update(publishAttempts).set({ outcome: 'unknown' }).where(eq(publishAttempts.postId, byNetwork(scheduled, 'bluesky').id));
     const jobs = await jobCount();
     const answer = expectStatus(await schedule(person, await readDraft(person, made.id), [linkedin, bluesky]), 409);
-    expect(answer.body.message).toBe('Builtiz is still making sure this post was not posted. Nothing was scheduled. Try again in 15 minutes.');
+    expect(answer.body.message).toBe('The earlier post may still appear. Nothing new was sent or scheduled. Check your social account again in 15 minutes.');
     expect((await row(byNetwork(scheduled, 'linkedin').id)).status).toBe('failed');
     expect(await handle.db.select().from(posts)).toHaveLength(2);
     expect(await jobCount()).toBe(jobs);

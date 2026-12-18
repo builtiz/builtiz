@@ -54,7 +54,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { couldStillAppear, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -753,10 +753,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** "Add to this post" or "Try again on LinkedIn": that one account alone. */
   const onOne = useCallback(
-    async (account: TargetAccount, at: number | 'now') => {
+    async (account: TargetAccount, at: number | 'now', checkAgain = false) => {
       if (addingTo) return;
-      // TikTok goes only from a check that shows its declaration: the same check, for this one account.
-      if (account.network === 'tiktok') {
+      // Check the destination again before a possible duplicate, or when TikTok requires its declaration.
+      if (checkAgain || account.network === 'tiktok') {
         setActionProblem(null);
         // Its choices not made yet: said here, with nothing to agree to.
         const fit = whatFits([account], words, posts);
@@ -1877,7 +1877,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               onTryAgain={(post) => {
                 const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
                 // Every press answers: an account no longer here says so instead of doing nothing.
-                if (account) void onOne(account, 'now');
+                if (account) void onOne(account, 'now', couldStillAppear(post));
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}

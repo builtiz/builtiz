@@ -3,7 +3,7 @@ import type { Post } from '@builtiz/contracts';
 import { ApiRefusal } from './posts-api';
 import { clearUndoOffers, undoFor } from './undo-offers';
 import { NO_ANSWER, STILL_MOVING } from './calendar-moves';
-import { NOT_POSTED_IN_DRAFTS, reviewTime, scheduledSentence } from './schedule-actions';
+import { UNCONFIRMED_MOVE_TO_DRAFTS, UNCONFIRMED_UNDO_MOVE, NOT_POSTED_IN_DRAFTS, reviewTime, scheduledSentence } from './schedule-actions';
 import { UNDO_NOT_EVERY_ACCOUNT } from './post-rows';
 import { TIME_PASSED, TIME_TOO_SOON, TOO_FAR } from './schedule-times';
 
@@ -101,7 +101,7 @@ vi.mock('./social-accounts-store', () => ({ loadSocialAccounts: (...args: unknow
 const NOW = Date.parse('2026-11-24T19:00:00Z');
 const HOUR = 3_600_000;
 const ZONE = 'UTC';
-const NOT_YOURS = 'You are signed in to another account now. Nothing was changed.';
+const NOT_YOURS = 'You are signed in to another account now. Switch back to check the post.';
 
 // Module state (one Undo per post, one move per post) outlives a test: each test uses posts of its own.
 let made = 0;
@@ -150,6 +150,7 @@ beforeEach(() => {
   vi.stubGlobal('window', globalThis);
   vi.setSystemTime(NOW);
   m.signedIn = 'owner';
+  openDraftId.mockReturnValue(null);
   m.openPosts = [];
   m.order = [];
   for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, postAsPlanned, cancelDraft, updateDraftPosts, updateAndMoveDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
@@ -388,12 +389,53 @@ describe('the answer to "Did it reach its network?"', () => {
     expect(say).toHaveBeenCalledWith('Marked as posted on LinkedIn.', { tone: 'worked' });
   });
 
-  it('"It\'s not there" marks it not posted, and says nothing was posted', async () => {
+  it('"It\'s not there" records the answer without claiming to know delivery', async () => {
     const { settleShown } = await import('./post-actions');
     const post = postOf({ state: 'checking' as Post['state'] });
     settlePost.mockResolvedValue({ ...post, state: 'failed' });
     await settleShown(post, false, 'LinkedIn', 'owner');
-    expect(say).toHaveBeenCalledWith('Marked as not posted. Nothing was posted.', { tone: 'worked' });
+    expect(say).toHaveBeenCalledWith('Marked as not posted.', { tone: 'worked' });
+  });
+
+  it.each([true, false])('reads the committed answer after the reply is lost (%s) without sending it again', async (posted) => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf({ state: 'checking' });
+    const saved = { ...post, state: posted ? 'posted' : 'failed' };
+    settlePost.mockRejectedValue(new Error('lost reply'));
+    readPost.mockResolvedValue(saved);
+    await settleShown(post, posted, 'Bluesky', 'owner');
+    expect(settlePost).toHaveBeenCalledTimes(1);
+    expect(readPost).toHaveBeenCalledWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, saved);
+    expect(say).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenCalledWith(expect.stringContaining("couldn't confirm"));
+  });
+
+  it('does not show a late check to a different owner', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf();
+    settlePost.mockRejectedValue(new Error('lost reply'));
+    const read = later<Post>();
+    readPost.mockReturnValue(read.promise);
+    const result = settleShown(post, true, 'Bluesky', 'owner');
+    await answered();
+    expect(readPost).toHaveBeenCalledTimes(1);
+    m.signedIn = 'other';
+    read.resolve(post);
+    await result;
+    expect(postChanged).not.toHaveBeenCalled();
+    expect(failureToast).not.toHaveBeenCalled();
+    expect(say).not.toHaveBeenCalled();
+  });
+
+  it('ignores an unrelated row on a follow-up read', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf();
+    settlePost.mockRejectedValue(new Error('lost reply'));
+    readPost.mockResolvedValue(postOf());
+    await settleShown(post, false, 'Bluesky', 'owner');
+    expect(postChanged).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenCalledTimes(1);
   });
 
   it('an answer not saved says so, in the API words when it gave some', async () => {
@@ -401,7 +443,7 @@ describe('the answer to "Did it reach its network?"', () => {
     const post = postOf({ state: 'checking' as Post['state'] });
     settlePost.mockRejectedValueOnce(new Error('offline'));
     await settleShown(post, true, 'LinkedIn', 'owner');
-    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't save your answer. Nothing was changed. Try again in 1 minute.");
+    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't confirm your answer. Check the post before answering again.");
     settlePost.mockRejectedValueOnce(new ApiRefusal(409, 'This post was already marked. Nothing was changed.'));
     await settleShown(post, true, 'LinkedIn', 'owner');
     expect(failureToast).toHaveBeenLastCalledWith('This post was already marked. Nothing was changed.');
@@ -446,12 +488,12 @@ describe('"Post as planned" on a post Builtiz paused', () => {
     expect(say).not.toHaveBeenCalled();
   });
 
-  it('not saved and not readable (offline), it says nothing was changed', async () => {
+  it('a missing reply and failed read do not rule out a schedule', async () => {
     const { postAsPlannedShown } = await import('./post-actions');
     postAsPlanned.mockRejectedValueOnce(new Error('offline'));
     readPost.mockRejectedValueOnce(new Error('offline'));
     expect(await postAsPlannedShown(paused(), 'owner')).toBe(false);
-    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't schedule this post. Nothing was changed. Try again in 1 minute.");
+    expect(failureToast).toHaveBeenLastCalledWith("Builtiz couldn't confirm the schedule. Check the post before trying again.");
   });
 });
 
@@ -537,16 +579,38 @@ describe('one account taken off a post', () => {
     expect(draftReturned).toHaveBeenCalledTimes(1);
   });
 
-  it('an Undo that fails says the post is in drafts, and chooses nothing again', async () => {
+  it('a conflicting Undo rereads the replacement once, without repeating the write', async () => {
     const { takeAccountOff } = await import('./post-actions');
     const post = postOf();
     const screen = screenOf([post, postOf({ draftId: post.draftId })]);
     cancelPost.mockResolvedValue({ draftId: post.draftId });
     await takeAccountOff(post, 'Bluesky', 'owner', screen);
+    const replacement = { ...post, id: 'replacement' };
+    openDraftId.mockReturnValue(post.draftId);
+    readDraft.mockResolvedValue({ id: post.draftId, posts: [replacement] });
+    restorePost.mockRejectedValue(new ApiRefusal(409, 'Check the post.'));
+    lastSaid()[1].undo!();
+    await answered();
+    expect(setOpenDraftPosts).toHaveBeenCalledWith(post.draftId, [replacement]);
+    expect(restorePost).toHaveBeenCalledTimes(1);
+    expect(failureToast).toHaveBeenCalledWith('Check the post.');
+  });
+
+  it('a lost Undo reply rereads the draft without another restore or guessing the selection', async () => {
+    const { takeAccountOff } = await import('./post-actions');
+    const post = postOf();
+    const screen = screenOf([post, postOf({ draftId: post.draftId })]);
+    cancelPost.mockResolvedValue({ draftId: post.draftId });
+    await takeAccountOff(post, 'Bluesky', 'owner', screen);
+    openDraftId.mockReturnValue(post.draftId);
+    readDraft.mockResolvedValue({ id: post.draftId, posts: [post] });
     restorePost.mockRejectedValue(new Error('offline'));
     lastSaid()[1].undo!();
     await answered();
-    expect(failureToast).toHaveBeenCalledWith("Builtiz couldn't undo this. The post is in your drafts. Open it and schedule it again.");
+    expect(failureToast).toHaveBeenCalledWith(UNCONFIRMED_UNDO_MOVE);
+    expect(restorePost).toHaveBeenCalledTimes(1);
+    expect(setOpenDraftPosts).toHaveBeenCalledWith(post.draftId, [post]);
+    expect(loadDrafts).toHaveBeenCalledWith(true);
     expect(screen.choose).not.toHaveBeenCalled();
   });
 });
@@ -605,7 +669,7 @@ describe('Move to drafts for the whole post', () => {
     readDraft.mockResolvedValue({ id: post.draftId, title: '', text: 'Hello', updatedAt: new Date(NOW).toISOString(), posts: [] });
     await moveWholeToDraftsWithUndo(post.draftId, 'owner', 'unschedule');
     await answered();
-    expect(lastSaid()[0]).toBe('Unscheduled. Nothing was posted.');
+    expect(lastSaid()[0]).toBe('Unscheduled.');
     expect(draftReturned).toHaveBeenCalledTimes(1);
   });
 
@@ -619,17 +683,22 @@ describe('Move to drafts for the whole post', () => {
       if (id === first.id) return first;
       throw new Error('offline');
     });
+    openDraftId.mockReturnValue(first.draftId);
+    readDraft.mockResolvedValue({ id: first.draftId, posts: [first, second] });
     lastSaid()[1].undo!();
     await answered();
     expect(postChanged).toHaveBeenCalledWith(first, true, 'owner');
-    expect(failureToast).toHaveBeenCalledWith(UNDO_NOT_EVERY_ACCOUNT);
+    expect(setOpenDraftPosts).toHaveBeenCalledWith(first.draftId, [first, second]);
+    expect(restorePost).toHaveBeenCalledTimes(2);
+    expect(failureToast).toHaveBeenCalledWith(expect.stringContaining("couldn't confirm the undo"));
   });
 
   it('refused: a failure message, and nothing leaves the screen', async () => {
     const { moveWholeToDraftsWithUndo } = await import('./post-actions');
     cancelDraft.mockRejectedValue(new Error('offline'));
     expect(await moveWholeToDraftsWithUndo('d-x', 'owner')).toBe(false);
-    expect(failureToast).toHaveBeenCalledWith('Builtiz did not answer. Nothing was changed. Try again.');
+    expect(failureToast).toHaveBeenCalledWith(UNCONFIRMED_MOVE_TO_DRAFTS);
+    expect(loadDrafts).toHaveBeenCalledWith(true);
     expect(postRemoved).not.toHaveBeenCalled();
     expect(say).not.toHaveBeenCalled();
   });

@@ -1092,6 +1092,26 @@ describe('unschedule_post', () => {
     expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'))).toHaveLength(0);
   });
 
+  it('asks the person to look when a post could still appear after an assistant tries to unschedule it', async () => {
+    const { person, claude, draft } = await ready();
+    const scheduled = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    await handle.db.update(posts).set({ status: 'failed', problem: 'not_on_network' }).where(eq(posts.id, post!.id));
+    await handle.db.execute(sql`insert into publish_attempts (post_id, phase, claimed_at, armed_at) values (${post!.id}, 'sending', now(), now())`);
+
+    const answer = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toBe('This post may still appear. Nothing was changed. Ask the person to check their social account again in 15 minutes.');
+    const bulk = await cancelMany(handle.db, person.accountId, [post!.id]);
+    expect(bulk).toEqual({
+      canceled: [],
+      kept: [{ id: post!.id, reason: 'This post may still appear. Nothing was changed. Check your social account again in 15 minutes.' }],
+    });
+    const [kept] = await handle.db.select().from(posts).where(eq(posts.id, post!.id));
+    expect(kept?.status).toBe('failed');
+  });
+
   it('refuses a post on an account it may not post to, and one that is posting', async () => {
     const person = await api.person();
     const allowed = await socialAccount(person, 'ada.test');
@@ -1362,6 +1382,61 @@ describe('races with Disconnect and repeats', () => {
       releaseRead();
       releaseSettle();
       await Promise.allSettled(original ? [duplicate, original] : [duplicate]);
+    }
+  });
+
+  it.each([
+    ['schedule_post', 0], ['schedule_post', 1], ['post_now', 0], ['post_now', 1],
+  ] as const)('a delayed %s cannot recreate a post unscheduled while it waited (%i prior cancellations)', async (name, priorCancellations) => {
+    const { person, claude, draft } = await ready();
+    const now = name === 'post_now';
+    const args = now ? draft.reviewed : { ...draft.reviewed, publishAt: inHours(0.5) };
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const scheduleAndUnschedule = async () => {
+      const scheduled = await tool(claude.token, name, args);
+      expect(scheduled.isError, scheduled.text).toBe(false);
+      const [post] = await livePosts(draft.id);
+      const canceled = await tool(claude.token, 'unschedule_post', { id: post!.id });
+      expect(canceled.isError, canceled.text).toBe(false);
+    };
+    if (priorCancellations) await scheduleAndUnschedule();
+
+    let releaseRead!: () => void;
+    const readGate = new Promise<void>((resolve) => { releaseRead = resolve; });
+    const readFirst = vi.fn(async () => {
+      await readGate;
+      return { absent: [] };
+    });
+    const schedulePublish = vi.fn(queue.schedulePublish);
+    const delayed = scheduleForAssistant({
+      db: handle.db, queue: { schedulePublish }, mailer: api.mailer, appUrl: api.config.appUrl, readFirst,
+    }, assistant, args, now);
+    try {
+      await waitFor(async () => readFirst.mock.calls[0], 5_000, 10);
+      await scheduleAndUnschedule();
+      const undoNotices = () => api.mailer.sent.filter((message) => message.to === person.email && message.text.includes('/undo/'));
+      const emailCount = api.mailer.sent.length;
+      const countAt = new Date(Date.now() + 60_000);
+      const countBefore = await assistantPostsToday(handle.db, person.accountId, countAt);
+
+      releaseRead();
+      const repeat = await delayed;
+
+      expect.soft(repeat.refused, repeat.sentence).toBe(true);
+      expect.soft(repeat.sentence).toContain('Check the post in Builtiz');
+      expect.soft(repeat.data).toBeUndefined();
+      expect.soft((await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.draftId, draft.id))).map((post) => post.status))
+        .toEqual(Array(priorCancellations + 1).fill('canceled'));
+      expect.soft(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, name))).toHaveLength(priorCancellations + 1);
+      expect.soft(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'unschedule_post'))).toHaveLength(priorCancellations + 1);
+      expect.soft(await handle.db.select().from(undoLinks).where(eq(undoLinks.draftId, draft.id))).toHaveLength(priorCancellations + 1);
+      expect.soft(undoNotices()).toHaveLength(priorCancellations + 1);
+      expect.soft(api.mailer.sent).toHaveLength(emailCount);
+      expect.soft(await assistantPostsToday(handle.db, person.accountId, countAt)).toBe(countBefore);
+      expect.soft(schedulePublish).not.toHaveBeenCalled();
+    } finally {
+      releaseRead();
+      await Promise.allSettled([delayed]);
     }
   });
 

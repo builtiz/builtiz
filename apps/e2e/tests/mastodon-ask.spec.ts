@@ -35,7 +35,7 @@ test.describe('a Mastodon post that failed as not found, when Mastodon cannot be
 
   const open = async (page: Page, title: string) => {
     await page.goto(`/drafts/${sql(`select draft_id from posts where text = '${title}'`)}`);
-    await expect(page.getByText('Builtiz checked, and Mastodon does not have this post.', { exact: false })).toBeVisible();
+    await expect(page.getByText('Builtiz couldn\'t find this post on Mastodon.', { exact: false })).toBeVisible();
   };
   const posts = (title: string) => sql(`select status || ' ' || coalesce(problem, '-') from posts where text = '${title}' order by created_at`);
   /** The row asks the person, with its two buttons, and no longer says the post failed. No reload: the screen read again by itself. */
@@ -43,14 +43,14 @@ test.describe('a Mastodon post that failed as not found, when Mastodon cannot be
     await expect(page.getByText("We don't know if this was posted on Mastodon. Check your profile there.")).toBeVisible();
     await expect(page.getByRole('button', { name: /It's on Mastodon/ })).toBeVisible();
     await expect(page.getByRole('button', { name: /It's not there/ })).toBeVisible();
-    await expect(page.getByText('Builtiz checked, and Mastodon does not have this post.', { exact: false })).toHaveCount(0);
+    await expect(page.getByText('Builtiz couldn\'t find this post on Mastodon.', { exact: false })).toHaveCount(0);
   };
 
   test('Post now is refused in a sentence, nothing new is made, and the row then asks whether it is there; "It\'s not there" lets it go ahead', async ({ page }) => {
     await open(page, 'Ask at post now');
     await page.getByRole('button', { name: 'Post now' }).click();
     await page.getByRole('dialog').getByRole('button', { name: /Post now on Mastodon/ }).click();
-    await expect(page.getByText(`${COULD_NOT_CHECK} Nothing was posted. ${WHERE_TO_ANSWER}`)).toBeVisible();
+    await expect(page.getByText(`${COULD_NOT_CHECK} Nothing new was posted. ${WHERE_TO_ANSWER}`)).toBeVisible();
     expect(posts('Ask at post now')).toBe('unconfirmed unclear');
     await asksThePerson(page);
     // The person looked, and it is not there: the old post is Failed for good, and a new press makes no read.

@@ -611,7 +611,27 @@ describe('a hostile server', () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
-  it('settles a post with an id Mastodon never makes as refused, and never takes such a post for ours', () => {
-    expect(mastodonOutcome(answer(200, { id: '1/../2', url: 'https://social.example/@maya/1' }), new Date(), { server: 'social.example' })).toMatchObject({ kind: 'rejected', problem: 'refused' });
+  it('does not tell someone to retry when a saved post has an unusable id', () => {
+    expect(mastodonOutcome(answer(200, { id: '1/../2', url: 'https://social.example/@maya/1' }), new Date(), { server: 'social.example' })).toMatchObject({ kind: 'unknown', needsConfirmation: true });
+  });
+});
+
+describe('Mastodon creation receipts', () => {
+  const account = { networkAccountId: '7@social.example', handle: 'maya@social.example', name: '', serverUrl: 'https://social.example' };
+  const status = { id: '12', account: { id: '7' }, media_attachments: [{ id: '8' }, { id: '9' }] };
+  const send = (change: object) => mastodonConnector({}).publish(
+    { ...base, account, secrets: {}, http: { request: async () => answer(200, { ...status, ...change }) } },
+    { text: 'Hello', mediaIds: ['8', '9'] }, 'k',
+  );
+  it('accepts the post on the correct account with both uploads', async () => {
+    expect(await send({})).toMatchObject({ kind: 'posted', externalId: '12' });
+  });
+  it.each([
+    { account: undefined }, { account: { id: '70' } }, { id: undefined },
+    { media_attachments: undefined }, { media_attachments: [null, { id: '9' }] },
+    { media_attachments: [{ id: '8' }] }, { media_attachments: [{ id: '9' }, { id: '8' }] },
+    { media_attachments: [{ id: '8' }, { id: '8' }] },
+  ])('requires a person to check a conflicting response (%j)', async (change) => {
+    expect(await send(change)).toMatchObject({ kind: 'unknown', needsConfirmation: true });
   });
 });

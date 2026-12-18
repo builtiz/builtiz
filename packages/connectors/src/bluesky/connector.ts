@@ -21,6 +21,8 @@ import { newTid, tidFloor } from './tid.js';
 
 /** Read 22 Nov 2026 from Bluesky's documentation and its published server code. */
 const COLLECTION = 'app.bsky.feed.post';
+/** New AT Protocol records use base32 CIDv1 with the DAG-CBOR codec and a SHA-256 digest. */
+const RECORD_CID = /^bafyrei[a-h][a-z2-7]{50}[aeimquy4]$/;
 /** One create call never waits longer than this. */
 const CREATE_TIMEOUT_MS = 20_000;
 const CALL_TIMEOUT_MS = 10_000;
@@ -328,16 +330,32 @@ export function blueskyConnector(config: BlueskyConfig = BLUESKY_DEFAULTS): Conn
       if (answer.status !== 200) throw new Error(`delete ${detail(answer)}`);
     },
 
-    async findPost(ctx, { postKey }): Promise<Found | 'absent'> {
+    async findPost(ctx, { postKey, text, imageCount = 0 }): Promise<Found | 'absent' | 'cannot_check'> {
       const url = new URL(xrpc(ctx.account, 'com.atproto.repo.getRecord'));
       url.searchParams.set('repo', ctx.account.networkAccountId);
       url.searchParams.set('collection', COLLECTION);
       url.searchParams.set('rkey', postKey);
       // This read needs no sign-in, so it works even when the account needs reconnecting.
       const answer = await ctx.http.request({ method: 'GET', url: url.toString(), timeoutMs: CALL_TIMEOUT_MS, maxBytes: 200_000 });
-      if (answer.status === 200) return found(ctx.account, postKey);
+      if (answer.status === 200) {
+        const expected = found(ctx.account, postKey);
+        const { uri, value } = body(answer) as { uri?: unknown; value?: { $type?: unknown; text?: unknown; createdAt?: unknown; embed?: { $type?: unknown; images?: unknown } } };
+        // getRecord may omit the CID. The exact URI and a recognizable post value still identify the record.
+        if (uri !== expected.externalId || value?.$type !== COLLECTION || typeof value.text !== 'string' ||
+            typeof value.createdAt !== 'string' || !Number.isFinite(Date.parse(value.createdAt))) {
+          throw new Error('read did not confirm the expected Bluesky record');
+        }
+        // A record exists at this key. A conflict needs human review, never another create.
+        if (value.text !== text) return 'cannot_check';
+        if (value.embed?.$type === 'app.bsky.embed.images') {
+          const images = value.embed.images;
+          if (!Array.isArray(images) || !imageCount || images.length !== imageCount ||
+            !images.every((file) => file?.image?.$type === 'blob' && typeof file.image.ref?.$link === 'string' && file.image.ref.$link.trim())) return 'cannot_check';
+        } else if (imageCount > 0) return 'cannot_check';
+        return expected;
+      }
       // Only this exact answer means "no such post". Anything else is a read that failed, and is tried again.
-      if (answer.status === 400 && errorName(answer) === 'RecordNotFound') return 'absent';
+      if (answer.status === 400 && body(answer).error === 'RecordNotFound') return 'absent';
       throw new Error(`read ${detail(answer)}`);
     },
 
@@ -406,7 +424,15 @@ function found(account: NetworkAccount, postKey: string): Found {
 export function classifyCreate(answer: HttpAnswer, account: NetworkAccount, postKey: string, now: Date): Outcome {
   const name = errorName(answer);
   const text = detail(answer);
-  if (answer.status >= 200 && answer.status < 300) return { kind: 'posted', ...found(account, postKey) };
+  if (answer.status >= 200 && answer.status < 300) {
+    const expected = found(account, postKey);
+    const { uri, cid } = body(answer);
+    if (uri === expected.externalId && typeof cid === 'string' && cid.length === 59 && RECORD_CID.test(cid)) {
+      return { kind: 'posted', ...expected };
+    }
+    // An incomplete or contradictory reply can still follow a write. Read the original key before doing anything else.
+    return { kind: 'unknown', detail: `answered ${answer.status} without confirming the expected Bluesky record` };
+  }
   if (answer.status === 429) return { kind: 'limited', retryAt: retryAt(answer, now), detail: text };
   // 408, 409 and 425 can come from something between us and Bluesky after the request was passed on: check first.
   if (answer.status >= 500 || answer.status === 408 || answer.status === 409 || answer.status === 425) return { kind: 'unknown', detail: text };
