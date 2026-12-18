@@ -1,3 +1,5 @@
+import { RULES } from '@builtiz/connectors/rules';
+import { reviewMarks, reviewWordmark } from './assistant-review-marks.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 
 export const DRAFT_REVIEW_RESOURCE_URI = 'ui://builtiz/draft-review.html';
@@ -30,45 +32,92 @@ export function draftReviewCardHtml(appUrl: string): string {
 <meta name="referrer" content="no-referrer">
 <title>Review a Builtiz draft</title>
 <style>
-  :root { color-scheme: light dark; font: 15px/1.5 system-ui, sans-serif; }
-  :root[data-theme=light] { color-scheme: light; }
-  :root[data-theme=dark] { color-scheme: dark; }
-  body { margin: 0; color: CanvasText; }
-  main { padding: 16px; max-width: 660px; margin: 0 auto; }
-  h1 { font-size: 1.3rem; line-height: 1.2; }
-  h2 { font-size: 1rem; }
-  h1, h2, p { margin: 0; }
-  section, details, .link-box { margin-top: 12px; }
-  #status { margin-top: 8px; }
-  .mark { color: light-dark(#952d00, #ff9870); font-weight: 750; font-size: .85rem; }
-  details { border: 1px solid light-dark(#bbb9b5, #716d69); border-radius: 12px; padding: 10px 12px; }
-  summary { cursor: pointer; font-weight: 650; }
-  .version { white-space: pre-wrap; margin: 8px 0; }
-  ul, ol { margin: 4px 0 0; padding-inline-start: 22px; }
-  dl { margin: 6px 0 0; }
-  dt { font-weight: 650; }
-  dd { margin: 0 0 5px; overflow-wrap: anywhere; }
-  p, li, summary, h1, input { overflow-wrap: anywhere; }
-  button, input { font: inherit; border-radius: 8px; padding: 7px 10px; }
-  button { cursor: pointer; color: CanvasText; background: Canvas; border: 1px solid currentColor; }
-  input { display: block; width: 100%; box-sizing: border-box; }
-  :focus-visible { outline: 2px solid Highlight; outline-offset: 4px; }
+  :root { color-scheme:light dark; font:15px/1.5 system-ui,sans-serif;
+    --ink:light-dark(#1b1d22,#f5f6fa); --soft:light-dark(#555d70,#b8c0ce);
+    --line:light-dark(#dfe2ea,#414550); --paper:light-dark(white,#202228);
+    --canvas:light-dark(#f2f3f7,#17191e); --warn:light-dark(#665200,#f9dc87); --warm:light-dark(#fbf3c8,#41361a);
+    --ok:light-dark(#1e6b45,#81dfaf); --good:light-dark(#e5f5ec,#19382c);
+  }
+  :root[data-theme=light]{color-scheme:light}
+  :root[data-theme=dark]{color-scheme:dark}
+  *{box-sizing:border-box}
+  body,h1,h2,p,ul,ol,dl,dd{margin:0}
+  body{color:var(--ink);overflow-wrap:anywhere}
+  main{max-width:720px;margin:auto;padding:18px;border-radius:18px;background:var(--canvas);border:1px solid var(--line)}
+  header,footer,.identity,.tabs,.account,.timing{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+  header,footer{justify-content:space-between}
+  header svg{display:block;width:81px}
+  h1{font-size:1.29rem;letter-spacing:-.035em;line-height:1.25;margin:17px 0 6px;text-wrap:balance}
+  h2{font-size:1rem}
+  #status,.flag{background:var(--warm);color:var(--warn);border-radius:999px;padding:4px 10px;font-weight:650;font-size:.81rem}
+  #status.ready{background:var(--good);color:var(--ok)}
+  .timing,.note,.handle,footer,.attachments{font-size:.87rem;color:var(--soft)}
+  .timing{gap:6px}
+  .timing span:first-child::after{content:' ·';font-weight:700}
+  .timing span:last-child{font-weight:550}
+  .account.solo-x{min-width:39px;justify-content:center}
+  .mastodon .author,.threads .author{display:block}
+  .mastodon .version{margin-top:12px}
+  .threads .author{letter-spacing:-.02em}
+  .note{margin-top:5px}
+  button,input{font:inherit;color:inherit;border-radius:10px;border:1px solid var(--line);background:var(--paper);padding:8px 12px}
+  button{cursor:pointer;font-weight:650;font-size:.87rem}
+  button:hover{border-color:var(--soft)}
+  button:focus-visible,input:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+  .tabs{margin:16px 0 10px;gap:6px}
+  .account{flex-wrap:nowrap;gap:6px;position:relative;min-height:38px;padding:7px 10px;max-width:100%;background:transparent}
+  .account[aria-pressed=true]{background:var(--paper);border-color:var(--ink);box-shadow:0 1px 3px #0001}
+  .account svg,.badge svg{width:17px;height:17px;flex-shrink:0}
+  .account[data-alert=true]::after{content:'!';position:absolute;right:-4px;top:-6px;background:#fbdb75;color:#403500;border:2px solid var(--canvas);font:bold 11px/15px system-ui;width:15px;border-radius:50%}
+  article{border:1px solid var(--line);border-radius:14px;padding:16px;margin-top:10px;background:var(--paper);box-shadow:0 1px 2px #14192a08}
+  .identity{flex-wrap:nowrap;gap:10px}
+  .avatar{display:grid;place-items:center;background:light-dark(#dce5fe,#384765);color:light-dark(#364a85,#e2ebff);border-radius:50%;width:41px;height:41px;font-size:.9rem;font-weight:750;flex-shrink:0}
+  .author{font-weight:700;font-size:.98rem;line-height:1.35}
+  .badge{display:flex;gap:6px;align-items:center;color:var(--soft);font-size:.83rem;margin-left:auto}
+  .version{white-space:pre-wrap;margin-top:12px;line-height:1.5;unicode-bidi:plaintext}
+  .highlight{color:light-dark(#1263ac,#83c5ff)}
+  .feed .version{margin:3px 0 0 51px}
+  .feed .handle{display:inline;margin-left:6px;font-weight:400}
+  .linkedin .avatar{border-radius:8px}
+  .linkedin .version{font-size:.95rem}
+  .telegram{background:light-dark(#e2eff7,#192e3e);padding:12px}
+  .telegram .bubble{padding:13px 15px;border-radius:14px 14px 14px 3px;background:var(--paper);max-width:94%}
+  .telegram .author{color:light-dark(#146798,#87cdf8)}
+  .discord .author{color:light-dark(#4752c4,#a7afff)}
+  .discord .version{margin-left:51px;margin-top:2px}
+  .media-first .version{font-size:.94rem}
+  .attachments{margin:12px 0 4px;padding:10px 12px;border:1px dashed var(--line);border-radius:10px;background:var(--canvas)}
+  ol,ul{padding-left:19px}
+  .warning{border-radius:10px;background:var(--warm);color:var(--warn);padding:10px 12px;margin-top:12px;font-size:.89rem}
+  .warning>p,.attachments>p,dt{font-weight:650}
+  section,dl{margin-top:9px}
+  dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:.88rem}
+  .inline{padding:3px 0;background:none;border:none;color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+  footer{margin-top:14px}
+  #open{color:#111;background:#ff4f00;border:1px solid #ff4f00;box-shadow:0 1px 2px #ff4f0059;font-weight:750;padding:10px 16px;font-size:.94rem}
+  #open:hover{background:#ff641e}
+  #copy-link,input{width:100%}
+  #link-status:empty{display:none}
+  [hidden]{display:none!important}
+  @media(max-width:470px){main{padding:12px}article{padding:12px}.account{padding:6px 9px}.feed .version,.discord .version{margin:10px 0 0}.feed .handle{display:block;margin-left:0}.badge span{display:none}.telegram .bubble{max-width:none}#open{width:100%}footer{justify-content:center}}
 </style>
 </head>
 <body>
 <main>
-  <p class="mark">Builtiz</p>
+  <header>${reviewWordmark}<span id="status" role="status">Waiting for the draft.</span></header>
   <h1 id="title">Review draft</h1>
-  <p id="status" role="status">Waiting for the draft.</p>
+  ${Object.entries(reviewMarks).map(([key, svg]) => '<template id="logo-' + key + '">' + svg + '</template>').join('')}
   <div id="review"></div>
-  <div id="link-box" class="link-box" hidden>
+  <footer id="link-box" hidden>
+    <span>Preview only · Nothing sent</span>
     <button type="button" id="open" hidden>Open draft in Builtiz</button>
     <div id="copy-link" hidden>
       <label for="draft-link">Draft link</label>
       <input id="draft-link" type="text" readonly>
     </div>
-    <p id="link-status" role="status"></p>
-  </div>
+
+  </footer>
+  <p id="link-status" role="status"></p>
 </main>
 <script>
 (() => {
@@ -166,6 +215,143 @@ export function draftReviewCardHtml(appUrl: string): string {
     }
   }
 
+  const folds = ${JSON.stringify({ linkedin: RULES.linkedin.preview?.fold, instagram: RULES.instagram.preview?.fold })};
+  function mark(parent, key, index) {
+    const template = document.getElementById('logo-' + key);
+    if (!template) return;
+    const svg = template.content.firstElementChild.cloneNode(true);
+    const gradient = svg.querySelector('linearGradient');
+    if (gradient) {
+      const old = gradient.id;
+      gradient.id += '-' + index;
+      for (const node of [svg, ...svg.querySelectorAll('[fill]')]) {
+        if (node.getAttribute('fill') === 'url(#' + old + ')') node.setAttribute('fill', 'url(#' + gradient.id + ')');
+      }
+    }
+    parent.append(svg);
+  }
+
+  function words(parent, network, value) {
+    const version = add(parent, 'p');
+    version.className = 'version';
+    const fold = Object.hasOwn(folds, network) && folds[network];
+    const letters = Array.from(value);
+    const paint = copy => {
+      version.replaceChildren();
+      for (const bit of copy.split(/(#[\p{L}\p{N}_]+|https?:\/\/[^\s<>]+)/gu)) {
+        if (bit.startsWith('#') || /^https?:\/\//.test(bit)) add(version, 'span', bit).className = 'highlight';
+        else version.append(bit);
+      }
+    };
+    if (!fold || letters.length <= fold) return paint(value);
+    let stop = fold;
+    for (let i = fold; i > fold - 30; --i) {
+      if (/\s/.test(letters[i])) { stop = i; break; }
+    }
+    const more = add(parent, 'button');
+    more.className = 'inline';
+    function expand(full) {
+      paint(full ? value : letters.slice(0, stop).join('').trimEnd() + '…');
+      more.textContent = full ? 'Show less' : 'See more';
+      more.setAttribute('aria-expanded', String(full));
+    }
+    more.onclick = () => expand(more.getAttribute('aria-expanded') !== 'true');
+    expand(false);
+  }
+
+  function showAccounts(destinations) {
+    if (!destinations.length) return;
+    const tabs = add(review, 'nav');
+    tabs.className = 'tabs';
+    tabs.setAttribute('aria-label', 'Preview by account');
+    const panels = add(review, 'div');
+    const choices = destinations.map((destination, index) => {
+      const key = Object.hasOwn(names, destination.network) ? destination.network : 'unknown';
+      const network = names[key] || 'Account';
+      const name = text(destination.name);
+      const handle = text(destination.handle);
+      const identity = [network, name, handle === name ? '' : handle].filter(Boolean).join(' · ');
+      const issues = items(destination.blockers).filter(value => typeof value === 'string');
+      const button = add(tabs, 'button');
+      button.className = 'account';
+      button.dataset.alert = String(issues.length > 0);
+      button.title = identity;
+      button.setAttribute('aria-label', identity + (issues.length ? ' · Needs attention' : ''));
+      mark(button, key, 'button-' + index);
+      const repeated = destinations.some((other, i) => i !== index && other.network === destination.network);
+      if (key === 'x' && !repeated) button.classList.add('solo-x');
+      else add(button, 'span', repeated ? network + ' · ' + (handle || name || index + 1) : network);
+
+      const article = add(panels, 'article');
+      article.className = key;
+      article.id = 'preview-' + index;
+      article.setAttribute('aria-label', identity + ' preview');
+      button.setAttribute('aria-controls', article.id);
+      const bubble = add(article, 'div');
+      bubble.className = 'bubble';
+      const feed = ['bluesky', 'threads', 'x'].includes(key);
+      if (feed) article.classList.add('feed');
+      const top = add(bubble, 'div');
+      top.className = 'identity';
+      const author = name || handle || network;
+      const initials = author.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
+      const avatar = add(top, 'span', initials);
+      avatar.className = 'avatar';
+      avatar.setAttribute('aria-hidden','true');
+      const label = add(top, 'div');
+      add(label, 'span', author).className = 'author';
+      if (handle && handle !== author) {
+        const prefix = ['bluesky','x','threads','instagram','tiktok','mastodon','telegram'].includes(key) && !handle.startsWith('@') ? '@' : '';
+        add(label, feed ? 'span' : 'p', prefix + handle).className = 'handle';
+      }
+      const badge = add(top, 'div');
+      badge.className = 'badge';
+      mark(badge, key, 'post-' + index);
+      if (key !== 'x') add(badge, 'span', network);
+      const media = items(destination.media).filter(Boolean);
+      function attachments() {
+        if (!media.length) return;
+        const box = add(bubble, 'div');
+        box.className = 'attachments';
+        showList(box, 'Attachments', media.map(file => {
+          const kind = text(file.kind);
+          const label = kind ? kind[0].toUpperCase() + kind.slice(1) : 'Attachment';
+          return text(file.alt) ? label + ' · ' + file.alt : label;
+        }), true);
+        add(box, 'small', 'Open the draft to view the media.');
+      }
+      const mediaFirst = ['instagram','youtube','tiktok'].includes(key);
+      if (mediaFirst) { article.classList.add('media-first'); attachments(); }
+      if (key === 'youtube' && text(destination.youtube?.videoTitle)) add(bubble, 'h2', destination.youtube.videoTitle);
+      if (typeof destination.text === 'string') words(bubble, key, destination.text);
+      if (!mediaFirst) attachments();
+      if (key === 'youtube') showYoutubeSettings(bubble, destination.youtube);
+      if (issues.length) {
+        const warning = add(article, 'div');
+        warning.className = 'warning';
+        showList(warning, 'Check before posting', issues);
+      }
+      return { button, article, blocked: issues.length > 0 };
+    });
+    const all = choices.length > 1 ? add(tabs,'button','Show all') : null;
+    if (all) all.className = 'inline';
+    const first = choices.find(choice => choice.blocked) || choices[0];
+    let selected = first;
+    let showingAll = false;
+    function select(choice) {
+      showingAll = !choice;
+      if (choice) selected = choice;
+      choices.forEach(entry => {
+        entry.article.hidden = !!choice && entry !== choice;
+        entry.button.setAttribute('aria-pressed', String(choice === entry));
+      });
+      if (all) all.textContent = choice ? 'Show all' : 'Show one';
+    }
+    choices.forEach(choice => choice.button.onclick = () => select(choice));
+    if (all) all.onclick = () => select(showingAll ? selected : null);
+    select(first);
+  }
+
   function render(result) {
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
@@ -174,39 +360,23 @@ export function draftReviewCardHtml(appUrl: string): string {
     status.textContent = !result || !Array.isArray(result.destinations)
       ? 'Draft review unavailable. Check the reply in this chat.'
       : (count === 1 ? '1 destination' : count + ' destinations') + (result.ready === true ? ' · Ready to review' : ' · Needs attention');
+    status.classList.toggle('ready', result?.ready === true);
     const postNow = result?.mode === 'now';
     const time = postNow ? 'Post now' : proposedTime(result);
     if (time) {
       const timing = add(review, 'section');
-      add(timing, 'h2', 'Proposed time');
-      add(timing, 'p', time);
-      if (postNow) add(timing, 'p', 'Posting starts after a 5-minute wait following confirmation. You can undo it during that time.');
+      timing.className = 'timing';
+      add(timing, 'span', 'Proposed time');
+      add(timing, 'span', time);
+      if (postNow) add(review, 'p', 'Posting starts after a 5-minute wait following confirmation. You can undo it during that time.').className = 'note';
     }
     const blockers = items(result?.blockers).filter(value => typeof value === 'string');
     if (blockers.length) {
       const issues = add(review, 'section');
+      issues.className = 'warning';
       showList(issues, 'Check before posting', blockers);
     }
-    for (const destination of destinations) {
-      const details = add(review, 'details');
-      const name = text(destination.name);
-      const handle = text(destination.handle);
-      const network = Object.hasOwn(names, destination.network) ? names[destination.network] : 'Account';
-      add(details, 'summary', [network, name, handle === name ? '' : handle].filter(Boolean).join(' · '));
-      const issues = items(destination.blockers).filter(value => typeof value === 'string');
-      details.open = count === 1 || issues.length > 0;
-      if (typeof destination.text === 'string') {
-        add(details, 'p', destination.text).className = 'version';
-      }
-      if (destination.network === 'youtube') showYoutubeSettings(details, destination.youtube);
-      const attachments = items(destination.media).filter(Boolean);
-      showList(details, 'Attachments', attachments.map(attachment => {
-        const kind = text(attachment.kind);
-        const label = kind ? kind[0].toUpperCase() + kind.slice(1) : 'Attachment';
-        return text(attachment.alt) ? label + ' · ' + attachment.alt : label;
-      }), true);
-      showList(details, 'Check before posting', issues);
-    }
+    showAccounts(destinations);
     link.value = result ? draftUrl(result) : '';
     document.getElementById('link-box').hidden = !link.value;
     open.hidden = !canOpenLinks;

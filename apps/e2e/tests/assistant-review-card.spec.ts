@@ -92,7 +92,7 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
   await expect(card.getByText(/Dec 22, 2026.*9:30:00 AM PST/)).toBeVisible();
   await expect(card.getByText('Connect this account again.')).toBeVisible();
-  await card.getByText('Bluesky · Builtiz · @builtiz.test', { exact: true }).click();
+  await card.getByRole('button', { name: 'Bluesky · Builtiz · @builtiz.test' }).click();
   await expect(card.locator('.version').first()).toHaveJSProperty('textContent', launchText);
   await expect(card.getByText('Image · Orange Builtiz logo')).toBeVisible();
   await expect(page.locator('#opened')).toHaveText('');
@@ -135,8 +135,8 @@ for (const visibility of ['private', 'public'] as const) {
         youtube: { videoTitle: '  Builtiz walkthrough  ', visibility, madeForKids: isPublic, ...(isPublic ? { madeWithAi: true } : {}) },
       }],
     }, true);
-    const channel = card.locator('details', { hasText: 'YouTube · Builtiz · @builtiz' });
-    await channel.locator('summary').press('Enter');
+    const channel = card.getByRole('article', { name: /YouTube/ });
+    await card.getByRole('button', { name: /YouTube · Builtiz/ }).press('Enter');
     await expect(card.getByRole('heading', { name: 'Video settings' })).toHaveCount(1);
     await expect(channel.locator('dd')).toHaveText(['Builtiz walkthrough', isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
   });
@@ -145,4 +145,40 @@ for (const visibility of ['private', 'public'] as const) {
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);
   await expect(card.getByText(/Dec 22, 2026.*5:30:00 PM UTC/)).toBeVisible();
+});
+
+test('keeps blocked accounts visible and switches previews without changing the selected destinations', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 740});
+  const card = await showCard(page, sample, true);
+  await expect(card.getByRole('img', {name: 'Builtiz'})).toBeVisible();
+  await expect(card.getByRole('button', {name: /^Discord/})).toHaveAttribute('aria-pressed', 'true');
+  await expect(card.getByRole('article')).toHaveCount(1);
+  await card.getByRole('button', {name: /^Bluesky/}).press('Enter');
+  await expect(card.getByRole('button', {name: /Discord.*Needs attention/})).toBeVisible();
+  await card.getByRole('button', {name: 'Show all'}).click();
+  await expect(card.getByRole('article')).toHaveCount(2);
+  await card.getByRole('button', {name: 'Show one'}).click();
+  await expect(card.getByRole('article', {name: /^Bluesky/})).toBeVisible();
+  await expect(card.locator('html')).toHaveAttribute('data-theme','dark');
+  await expect(card.locator('#open')).toHaveCSS('background-color', 'rgb(255, 79, 0)');
+  await card.locator('#open').click();
+  await expect(page.locator('#opened')).toHaveText(draftUrl);
+});
+
+test('distinguishes duplicate handles and reveals the entire folded caption', async ({page}) => {
+  await page.setViewportSize({width: 320, height: 720});
+  const text = 'Our Sunday schedule is changing. '.repeat(10) + '#ToolLibrary';
+  const account = {...sample.destinations[0]!, network: 'instagram', text};
+  const card = await showCard(page, {...sample, ready: true, destinations: [
+    account, {...account, handle: '@second.place', text: 'Second photo'},
+  ]}, true);
+  await expect(card.locator('.account svg')).toHaveCount(2);
+  await expect(card.locator('.version').first()).not.toHaveText(text);
+  await card.getByRole('button', {name:'See more'}).click();
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', text);
+  await expect(card.getByText('#ToolLibrary')).toBeVisible();
+  await card.getByRole('button', {name: /second.place/}).click();
+  await expect(card.getByText('Second photo')).toBeVisible();
+  expect(await card.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await expect(page.locator('#opened')).toHaveText('');
 });
