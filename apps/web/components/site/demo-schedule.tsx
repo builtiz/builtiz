@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarClock } from 'lucide-react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
-import { DEMO_TEXT_MAX } from '@/lib/site-demo';
+import { DEMO_TEXT_MAX, demoTextLimitNotice } from '@/lib/site-demo';
 import { SAMPLE_TIMES, type ScheduleNetwork, type SchedulePost } from '@/lib/site-demo-schedule';
 
 type Props = {
@@ -87,7 +87,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   autoComplete="off"
                   aria-label={`${name} post`}
                   aria-invalid={!!problem}
-                  aria-describedby={`note-${network}`}
+                  aria-describedby={`note-${network} limit-${network}`}
                   placeholder={`Write your ${name} post…`}
                   dir="auto"
                   spellCheck={false}
@@ -101,6 +101,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
               ) : !blank ? (
                 <p dir="auto" className="mt-1 text-lead leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
               ) : null}
+              {active ? <p id={`limit-${network}`} role="status" className="text-body text-ink-secondary">{demoTextLimitNotice(text)}</p> : null}
               {!reviewing ? (
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 text-body">
                   <span id={`note-${network}`} className={problem ? 'font-medium text-not-posted-foreground' : 'text-ink-secondary'}>

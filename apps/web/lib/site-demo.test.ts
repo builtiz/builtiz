@@ -137,8 +137,18 @@ describe('typedEarly', () => {
 });
 
 describe('demoCountLine at the limit', () => {
-  it('says why typing stops', () => {
-    expect(demoCountLine('a'.repeat(DEMO_TEXT_MAX))).toBe('3,500 characters, the most this demo takes');
+  it('leaves room for a full LinkedIn post and its overflow even when each code point takes two units', () => {
+    const post = '😀'.repeat(RULES.linkedin.text.max);
+    const overflow = post + '😀';
+    expect(overflow.length).toBeLessThan(DEMO_TEXT_MAX);
+    expect(demoCountLine(post)).toBe('3,000 characters');
+    expect(demoNote('linkedin', post).tone).toBe('folds');
+    expect(demoNote('linkedin', overflow).detail).toBe('1 character over');
+  });
+
+  it('says why typing stops using the visible count at the browser limit', () => {
+    expect(demoCountLine('a' + '😀'.repeat(DEMO_TEXT_MAX / 2 - 1))).toBe('3,500 characters, almost at the demo limit');
+    expect(demoCountLine('😀'.repeat(DEMO_TEXT_MAX / 2))).toBe('3,500 characters, the most this demo takes');
   });
 });
 

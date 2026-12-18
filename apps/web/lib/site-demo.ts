@@ -36,8 +36,8 @@ export const SAMPLE_ACCOUNTS: Partial<Record<Network, { name: string; handle: st
   discord: { name: '#releases', handle: '', avatarUrl: null },
 };
 
-/** The longest text the demo takes: LinkedIn's limit and a little more, so the over note can show. */
-export const DEMO_TEXT_MAX = 3500;
+/** Textareas count UTF-16 units. Leave room for LinkedIn's full post plus 500 code points, at two units each. */
+export const DEMO_TEXT_MAX = (RULES.linkedin.text.max + 500) * 2;
 
 /** A network in the demo. The `soon` flag means "Preview only" and makes no timing promise. */
 export interface DemoNetwork {
@@ -142,12 +142,17 @@ export function overAdvice(network: Network): string {
   return `In Builtiz you can give ${RULES[network].name} its own, shorter words.`;
 }
 
-/**
- * The line under the demo's text: "303 characters · 1 link". Characters as people see them. At the box's limit (in
- * the browser's own units, as `maxLength` counts) it says why typing stops.
- */
+/** Explain why typing stops at the browser's limit, using the count people see. */
+export function demoTextLimitNotice(text: string): string {
+  // With one UTF-16 unit left, the browser can already refuse an emoji.
+  if (text.length === DEMO_TEXT_MAX - 1) return `${characters(countText('bluesky', text))}, almost at the demo limit`;
+  return text.length >= DEMO_TEXT_MAX ? `${characters(countText('bluesky', text))}, the most this demo takes` : '';
+}
+
+/** The line under the demo's text: "303 characters · 1 link", or why typing has stopped. */
 export function demoCountLine(text: string): string {
-  if (text.length >= DEMO_TEXT_MAX) return `${characters(countText('bluesky', text))}, the most this demo takes`;
+  const limitNotice = demoTextLimitNotice(text);
+  if (limitNotice) return limitNotice;
   // Links as X finds them (with or without https://), the network whose count they change most.
   const xCount = RULES.x.text.count;
   const links = typeof xCount === 'function' ? (xCount.links?.(text).length ?? 0) : markedParts(text).filter((part) => part.mark === 'link').length;

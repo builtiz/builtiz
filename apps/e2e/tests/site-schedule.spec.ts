@@ -98,3 +98,47 @@ for (const width of [320, 375, 390, 1280]) {
     expect(errors).toEqual([]);
   });
 }
+
+test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Try a schedule' }).click();
+
+  const shared = page.getByLabel('Type your own post');
+  const pane = page.locator('#demo-schedule');
+  const linkedIn = pane.getByRole('textbox', { name: 'LinkedIn post' });
+  const valid = `${'😀'.repeat(2997)}END`;
+  const overflow = `${valid}😀`;
+  const capped = '😀'.repeat(3500);
+  const capNotice = '3,500 characters, the most this demo takes';
+
+  await shared.focus();
+  await shared.press('ControlOrMeta+A');
+  // Use the browser's input path so the textarea's native maxLength applies.
+  await page.keyboard.insertText(valid);
+  await expect(shared).toHaveValue(valid);
+  await page.keyboard.insertText('😀');
+  await expect(shared).toHaveValue(overflow);
+  await expect(pane.locator('#note-linkedin')).toHaveText('1 character over');
+
+  await shared.press('ControlOrMeta+A');
+  await page.keyboard.insertText(`${capped}X`);
+  await expect(shared).toHaveValue(capped);
+  await expect(page.locator('#demo-count')).toHaveText(capNotice);
+  await shared.fill('Short shared post');
+
+  await pane.getByRole('button', { name: 'Edit LinkedIn post' }).click();
+  await expect(linkedIn).toBeFocused();
+  await linkedIn.press('ControlOrMeta+A');
+  await page.keyboard.insertText(valid);
+  await expect(linkedIn).toHaveValue(valid);
+  await expect(linkedIn).toHaveAttribute('aria-invalid', 'false');
+  await page.keyboard.insertText('😀');
+  await expect(linkedIn).toHaveValue(overflow);
+  await expect(pane.locator('#note-linkedin')).toHaveText('1 character over');
+
+  await linkedIn.press('ControlOrMeta+A');
+  await page.keyboard.insertText(`${capped}X`);
+  await expect(linkedIn).toHaveValue(capped);
+  await expect(pane.getByRole('status')).toHaveText(capNotice);
+  await expect(shared).toHaveValue('Short shared post');
+});

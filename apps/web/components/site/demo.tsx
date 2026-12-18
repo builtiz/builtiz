@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -93,7 +93,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const scheduleNote = overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
     ? 'All three posts in your schedule preview fit.'
     : '';
-  const summary = [demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
+  const summary = [demoTextLimitNotice(text), demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
   const shownFirst = chosen ?? posts[0]?.network ?? overview.first;
   // One card on a phone; from 1024 px up to three: the chosen one, then the next in the list's order.
   const cardStates = [...new Set([shownFirst, ...posts.map((post) => post.network), ...overview.all.map((one) => one.network)])]
