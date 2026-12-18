@@ -4,6 +4,7 @@ import { connectStarts, drafts, media, posts, serverApps, socialAccounts, type D
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
+import { animatedGif } from './animated-gif.js';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
@@ -143,6 +144,19 @@ describe('a post with images on Mastodon', () => {
     expect(await send(postId(answer))).toBe('posted');
     expect([stand.creates, stand.uploads]).toEqual([1, 1]);
     expect(held('A GIF')).toEqual([['Moving']]);
+  });
+
+  it('waits for an animated GIF before posting it with a still, in order', async () => {
+    const gif = await animatedGif();
+    const still = { id: await stored(await flat(40, 40), 40, 40), description: 'Still' };
+    const answer = await scheduled('A GIF and a still', [{ id: await stored(gif, 40, 40, 'image/gif'), description: 'Moving' }, still]);
+    expect(answer.status, JSON.stringify(answer.body)).toBe(201);
+    expect(await send(postId(answer))).toBe('posted');
+    expect([stand.creates, stand.uploads]).toEqual([1, 2]);
+    expect(held('A GIF and a still')).toEqual([['Moving', still.description]]);
+    const [gifId, stillId] = stand.posts[0]!.mediaIds;
+    expect(stand.media.get(gifId!)).toMatchObject({ bytes: gif.length, contentType: 'image/gif', processing: 0 });
+    expect(stand.media.get(stillId!)).toMatchObject({ contentType: 'image/jpeg' });
   });
 
   it('an image over 10 MB is made smaller for Mastodon before it is uploaded', async () => {
