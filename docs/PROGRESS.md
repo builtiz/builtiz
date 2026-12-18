@@ -52,6 +52,8 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Free Profile Kit.** Write and edit profile and channel text for ten networks, check the selected field's length and preview the bio with a round picture crop. Download square pictures and banners separately from the saved kit. The free kit works in the browser without sign-up. Use the optional prompt or writing skills with your own assistant and apply changes on the network.
 
+- **Homepage scheduling preview.** Visitors can edit three versions and review a posting time without signing in. The preview labels the sample versions, shows which posts need text and never schedules a delivery. When visitors switch examples, they can restore their own drafts with all network versions, including drafts without shared text. Next, check whether first-time visitors understand what each account would receive.
+
 - **Public guides and pricing.** Browse network and assistant guides separately. Compare two versions of one update, choose how your assistant can help and see the allowance for X on each plan. Networks in preview stay separate.
 
 - **17 Dec · Assistant destinations.** Schedule and Post now from an assistant require the exact social accounts in the request. Refresh the tool list if a client still treats the list as optional. Attach media in Builtiz. Unsupported media fields on draft and send requests are refused. If the post changes before the assistant receives its answer or retries, check the post in Builtiz before asking again. Retrying a send checks the earlier request again under the draft lock. Unscheduling checks the destination after locking the post.
