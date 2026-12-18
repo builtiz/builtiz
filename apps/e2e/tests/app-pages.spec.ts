@@ -12,6 +12,7 @@ import { expect, isOwn, isPostHog, test, watchErrors } from './traffic.ts';
  */
 const ROUTES: Record<string, string> = {
   '/': '/',
+  '/analytics': '/analytics',
   '/approvals': '/approvals',
   '/calendar': '/calendar',
   // The list of drafts is the Write screen itself.

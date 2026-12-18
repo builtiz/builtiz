@@ -38,7 +38,7 @@ import { failureToast, say } from '../lib/toasts';
 import { AccountPicture } from './account-picture';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
-import { Section } from './section';
+import { Section, SectionBody, SectionHeader } from './section';
 import { TopBar } from './top-bar';
 import { NetworkTiles } from './network-tiles';
 
@@ -149,7 +149,7 @@ export function SocialAccountsScreen() {
     <>
       {/* No orange button here: each network's own Connect is in the list below, and none is the one main action. */}
       <TopBar title="Social accounts" />
-      <div className="flex w-full max-w-column flex-col gap-3">
+      <div className="flex w-full max-w-column flex-col gap-4">
         {status === 'ready' && !turnedOn ? (
           <Notice tone="note" role="status">
             {NOT_TURNED_ON}
@@ -203,7 +203,7 @@ export function SocialAccountsScreen() {
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
-            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="rounded-2xl px-4 py-1.5 sm:px-[22px]">
+            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="divide-y rounded-2xl px-4 py-1 sm:px-[22px]">
               {accounts.map((account) => (
                 <AccountRow
                   key={account.id}
@@ -229,10 +229,10 @@ export function SocialAccountsScreen() {
         </Section>
         {status === 'ready' && turnedOn ? (
           <Section aria-labelledby="connect-networks">
-            <div className="flex flex-col gap-3 px-4 py-4 sm:px-[22px]" onClickCapture={() => cancelProfileNavigation(owner)}>
-              <h2 id="connect-networks" className="text-sm font-semibold">{accounts.length === 0 ? 'Connect a social account' : 'Connect another'}</h2>
+            <SectionHeader titleId="connect-networks" title={accounts.length === 0 ? 'Connect a social account' : 'Connect another'} />
+            <SectionBody className="py-3 sm:px-[22px]" onClickCapture={() => cancelProfileNavigation(owner)}>
               <NetworkTiles />
-            </div>
+            </SectionBody>
           </Section>
         ) : null}
       </div>
@@ -366,15 +366,15 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
   const kind = place
     ? `${network} · ${place[0]!.toUpperCase()}${place.slice(1)}`
     : account.handle
-    ? account.name
-      ? `${account.name} · ${network}`
+    ? account.name && account.name !== account.handle
+      ? `${network} · ${account.name}`
       : network
     : account.network === 'telegram'
       ? `${network} · Private`
       : `${network} · Personal profile`;
   return (
-    <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg border-b py-3 last:border-b-0">
-      <div className="relative flex min-w-0 flex-1 basis-52 items-center gap-3 pointer-coarse:min-h-11">
+    <li data-account={account.id} tabIndex={-1} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3">
+      <div className="relative flex min-w-0 flex-1 basis-52 items-start gap-3 pointer-coarse:min-h-11">
         <AccountPicture
           key={retry?.attempt ?? 0}
           network={account.network}
@@ -387,7 +387,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
             else failureToast('This photo could not load. Try again later.');
           } : undefined}
         />
-        <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
           {profile ? (
             <a
               href={profile}
@@ -435,7 +435,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
               target="_blank"
               rel="noopener noreferrer"
               aria-label={`Open recent post on ${network} for ${name} in a new tab`}
-              className="inline-flex min-h-6 w-fit items-center gap-1 text-sm text-link underline underline-offset-2 hover:decoration-2 pointer-coarse:min-h-11"
+              className="relative inline-flex min-h-6 w-fit items-center gap-1 text-sm text-link underline underline-offset-2 hover:decoration-2 pointer-coarse:min-h-11"
             >
               Open recent post <ArrowUpRight className="size-4" aria-hidden="true" />
             </a>
@@ -443,10 +443,10 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
         </div>
       </div>
-      <span className="ml-auto flex flex-wrap items-center justify-end gap-2">
+      <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
         <Badge variant={words.needsYou || soon ? 'needs-you' : account.state === 'connected' ? 'posted' : 'secondary'}>{words.state}</Badge>
         {words.button && canConnect ? (
-          <Button variant="secondary" size="sm" data-reconnect className="pointer-coarse:h-11" aria-disabled={going || undefined} aria-label={going ? leavingWords(account.network) : `${words.button} ${shownName(account)}`} onClick={onReconnect}>
+          <Button variant="secondary" size="sm" data-reconnect className="h-auto min-h-7 max-w-full py-1 whitespace-normal [overflow-wrap:anywhere] pointer-coarse:min-h-11" aria-disabled={going || undefined} aria-label={going ? leavingWords(account.network) : `${words.button} ${shownName(account)}`} onClick={onReconnect}>
             {going ? leavingWords(account.network) : words.button}
           </Button>
         ) : null}

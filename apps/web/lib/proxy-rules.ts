@@ -52,7 +52,7 @@ export type Plan =
       kind: 'forward';
       path: string;
       hasBody: boolean;
-      search: 'none' | 'drafts-list' | 'posts-list' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
+      search: 'none' | 'drafts-list' | 'posts-list' | 'deliveries' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
       /**
        * The answers that are not JSON, each a stored file (`isStoredImage`): an image or video for its owner's screen
        * (`image`), or a post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
@@ -72,6 +72,7 @@ export function isStoredImage(contentType: string | null): boolean {
  */
 export const SEARCH_NAMES = {
   'drafts-list': ['q', 'after'],
+  deliveries: ['from', 'to'],
   'posts-list': ['view', 'after', 'q', 'from', 'to'],
   // The return from a network's sign-in page: its code and state, or why the person did not finish.
   'connect-return': ['code', 'state', 'error'],
@@ -201,6 +202,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'posts') {
     const [id, action, ...more] = rest;
     // How many posts each list holds: one light read, with no part of the address passed on.
+    if (id === 'deliveries' && action === undefined && more.length === 0) {
+      return method === 'GET' ? { kind: 'forward', path: '/api/posts/deliveries', hasBody: false, search: 'deliveries' } : POST_NOT_FOUND;
+    }
     if (id === 'counts' && action === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/posts/counts', hasBody: false, search: 'none' } : POST_NOT_FOUND;
     if (more.length > 0 || (id !== undefined && !UUID.test(id))) return POST_NOT_FOUND;
     // The list takes only which posts to show and where the last page ended, or the Calendar's range (`SEARCH_NAMES`).
@@ -211,6 +215,7 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       return POST_NOT_FOUND;
     }
     if (method === 'PATCH' && action === 'move-reviewed') return { kind: 'forward', path: `/api/posts/${id}/move-reviewed`, hasBody: true, search: 'none' };
+    if (action === 'engagement' && method === 'GET') return { kind: 'forward', path: `/api/posts/${id}/engagement`, hasBody: false, search: 'none' };
     if (method === 'POST' && POST_ACTIONS.has(action)) return { kind: 'forward', path: `/api/posts/${id}/${action}`, hasBody: true, search: 'none' };
     return POST_NOT_FOUND;
   }

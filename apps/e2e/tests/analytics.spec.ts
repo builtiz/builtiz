@@ -1,0 +1,198 @@
+import { mkdir, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import { expect, test } from './traffic.ts';
+
+const RELEASE_TITLE = 'Sample release notes';
+const FIELD_GUIDE_TITLE = 'Sample field guide';
+const RELEASE_BLUESKY_URL = 'https://bsky.app/profile/sample-studio.test/post/sample-release';
+const RELEASE_LINKEDIN_URL = 'https://www.linkedin.com/feed/update/urn:li:share:1000/';
+const GUIDE_URL = 'https://bsky.app/profile/sample-lab.test/post/sample-guide';
+
+const studio = { id: 'sample-studio', network: 'bluesky', handle: 'sample-studio.test', name: 'Sample Studio', state: 'connected' };
+const team = { id: 'sample-team', network: 'linkedin', handle: '', name: 'Sample Team', state: 'connected' };
+const lab = { id: 'sample-lab', network: 'bluesky', handle: 'sample-lab.test', name: 'Sample Lab', state: 'connected' };
+
+function samplePosts() {
+  const now = Date.now();
+  function delivery(id: string, draftId: string, title: string, excerpt: string, socialAccount: typeof studio, url: string, hoursAgo: number) {
+    return {
+      id, draftId, title, excerpt, state: 'posted', publishAt: new Date(now - (hoursAgo + 1) * 3_600_000).toISOString(),
+      postedAt: new Date(now - hoursAgo * 3_600_000).toISOString(), network: socialAccount.network, socialAccount,
+      url, problem: null, changed: false, scheduledBy: null,
+    };
+  }
+
+  return [
+    delivery('sample-release-bluesky', 'sample-release', RELEASE_TITLE, 'Sample Bluesky release excerpt', studio, RELEASE_BLUESKY_URL, 2),
+    delivery('sample-release-linkedin', 'sample-release', RELEASE_TITLE, 'Sample LinkedIn release excerpt', team, RELEASE_LINKEDIN_URL, 3),
+    delivery('sample-guide-bluesky', 'sample-guide', FIELD_GUIDE_TITLE, 'Sample maple tree field guide', lab, GUIDE_URL, 26),
+  ];
+}
+
+async function servePosted(page: Page, answer: () => { status?: number; json: object }) {
+  await page.route((url) => url.pathname === '/api/posts/deliveries' && url.searchParams.has('from') && url.searchParams.has('to'), (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    return route.fulfill(answer());
+  });
+}
+
+async function screenshot(page: Page, name: string) {
+  const directory = process.env.BUILTIZ_ANALYTICS_SCREENSHOTS;
+  if (!directory) return;
+  await mkdir(directory, { recursive: true });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: join(directory, name + '.png'), fullPage: true, animations: 'disabled' });
+}
+
+const summary = (page: Page, title: string) => page.locator('summary').filter({ hasText: title });
+const csv = (page: Page) => page.getByRole('button', { name: 'Export CSV' });
+
+test('groups deliveries, shows their versions, and filters the downloaded history', async ({ page, traffic }) => {
+  const posts = samplePosts();
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.goto('/analytics');
+
+  await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toBeVisible();
+  const release = summary(page, RELEASE_TITLE);
+  const guide = summary(page, FIELD_GUIDE_TITLE);
+  await expect(release).toHaveCount(1);
+  await expect(guide).toBeVisible();
+  await release.press('Enter');
+  await expect(page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`)).toBeVisible();
+  await expect(page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`)).toBeVisible();
+  await screenshot(page, 'analytics-desktop');
+
+  const network = page.getByRole('combobox', { name: 'Network', exact: true });
+  await network.selectOption({ label: 'LinkedIn' });
+  await expect(release).toBeVisible();
+  await expect(guide).toHaveCount(0);
+  await network.selectOption({ label: 'Bluesky' });
+  await expect(guide).toBeVisible();
+
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  const labOption = account.locator('option').filter({ hasText: /Sample Lab|sample-lab\.test/i });
+  await expect(labOption).toHaveCount(1);
+  await account.selectOption({ value: (await labOption.getAttribute('value'))! });
+  await expect(release).toHaveCount(0);
+  await expect(guide).toBeVisible();
+
+  const search = page.getByPlaceholder('Search posts');
+  await search.fill('release');
+  await expect(guide).toHaveCount(0);
+  await search.fill('maple tree');
+  await expect(guide).toBeVisible();
+
+  await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('7');
+  await expect(guide).toBeVisible();
+  await expect(account).toHaveValue('sample-lab');
+  await expect(network).toHaveValue('bluesky');
+  const download = page.waitForEvent('download');
+  await csv(page).click();
+  const saved = await download;
+  expect(saved.suggestedFilename()).toMatch(/\.csv$/i);
+  const contents = await readFile(await saved.path(), 'utf8');
+  expect(contents).toContain(FIELD_GUIDE_TITLE);
+  expect(contents).toContain(GUIDE_URL);
+  expect(contents).not.toContain(RELEASE_TITLE);
+
+  const requests = traffic.sent.filter(({ url }) => /\/api\/posts\/deliveries\?/.test(url));
+  expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET']);
+});
+
+test('shows a retry on a failed read and the empty state once a read succeeds', async ({ page, traffic }) => {
+  let failed = true;
+  await servePosted(page, () => failed
+    ? { status: 503, json: { message: 'Sample outage' } }
+    : { json: { posts: [], total: 0, next: null } });
+
+  await page.goto('/analytics');
+  const retry = page.getByRole('button', { name: 'Try again', exact: true });
+  const empty = page.getByText('No posts in this period', { exact: true });
+  await expect(retry).toBeVisible();
+  await expect(empty).toHaveCount(0);
+  await expect(page.getByText('0', { exact: true })).toHaveCount(0);
+  await expect(csv(page).and(page.locator(':enabled'))).toHaveCount(0);
+  await screenshot(page, 'analytics-error');
+
+  failed = false;
+  await retry.click();
+  await expect(empty).toBeVisible();
+  await expect(retry).toHaveCount(0);
+  await screenshot(page, 'analytics-empty');
+
+  const posts = samplePosts();
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  expect(traffic.sent.filter(({ url }) => /\/api\/posts\/deliveries\?/.test(url))).toHaveLength(3);
+});
+
+for (const width of [375, 320]) {
+  test(`fits the populated delivery list in ${width} px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 820 });
+    await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+    await page.goto('/analytics');
+
+    await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+    await summary(page, RELEASE_TITLE).click();
+    await expect(page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`)).toBeVisible();
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const search = page.getByPlaceholder('Search posts');
+    await expect(search).toBeVisible();
+    const box = await search.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.x).toBeGreaterThanOrEqual(0);
+    expect(box!.x + box!.width).toBeLessThanOrEqual(width);
+    await screenshot(page, `analytics-${width}`);
+    expect(traffic.sent.some(({ url }) => /\/api\/posts\/deliveries\?/.test(url))).toBe(true);
+  });
+}
+
+test('asks for Bluesky counts on demand and distinguishes zero, missing and temporarily unavailable data', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  const reads: string[] = [];
+  await page.route('**/api/posts/*/engagement', (route) => {
+    reads.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    if (reads.length === 1) return route.fulfill({ json: { status: 'available', likes: 27, replies: 0, reposts: 5, quotes: null } });
+    if (reads.length === 2) return route.fulfill({ status: 429, json: {} });
+    return route.fulfill({ json: { status: 'unavailable' } });
+  });
+  await page.goto('/analytics');
+  await summary(page, RELEASE_TITLE).click();
+  const check = page.getByRole('button', { name: 'Show Bluesky stats', exact: true });
+  await expect(check).toHaveCount(1);
+  expect(reads).toHaveLength(0);
+  await check.click();
+  const report = page.getByRole('status').filter({ hasText: 'All-time counts on Bluesky' });
+  for (const [label, count] of [['Likes', '27'], ['Replies', '0'], ['Reposts', '5'], ['Quotes', 'Unavailable']] as const) {
+    await expect(report.locator('dl > div').filter({ hasText: label }).locator('dd')).toContainText(count);
+  }
+  await screenshot(page, 'analytics-engagement');
+  const refresh = page.getByRole('button', { name: 'Refresh counts' });
+  await refresh.click();
+  await expect(page.getByText('Wait a minute before checking again.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toBeVisible();
+  await refresh.click();
+  await expect(page.getByText('Bluesky counts aren’t available for this post.')).toBeVisible();
+  await expect(page.getByText('Last known counts on Bluesky')).toHaveCount(0);
+  expect(reads).toEqual(Array(3).fill('GET /api/posts/sample-release-bluesky/engagement'));
+});
+
+test('selects a custom day, rejects inverted ranges and restores the full report', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period' });
+  await page.getByRole('button', { name: /, [1-9]+ delivered/ }).first().click();
+  await expect(period).toHaveValue('custom');
+  const from = page.getByLabel('From', { exact: true });
+  const through = page.getByLabel('Through', { exact: true });
+  await expect(from).toHaveValue(await through.inputValue());
+  await through.fill('2000-01-01');
+  await expect(page.getByText('Choose up to 90 days ending today or earlier.')).toBeVisible();
+  await expect(csv(page)).toBeDisabled();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(period).toHaveValue('30');
+  await expect(csv(page)).toBeEnabled();
+});

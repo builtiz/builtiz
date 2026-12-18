@@ -191,6 +191,12 @@ The composer was redesigned around the network as the unit (Direction A in the D
 | `DELETE /api/saved-choices/:id` | 204, or 404 with a sentence |
 | `GET /api/link-previews?url=` | The card a network will show for a link: `{ url, site, title, description, image }`, the picture as a `data:` address of at most 150 KB or null. Read through the guarded client (`networks/guarded-http.ts`), never an address inside our own network; http and https only, 2,048 characters at most; kept in memory per address (500 entries and about 8 MB in all: a card 10 minutes, a miss 2), and two reads of one page at once share one. Each account reads 30 new pages a minute and the server 16 at once; past that a 429 with a sentence. A page that cannot be read answers 404 with a sentence, and the web shows no card |
 
+### Analytics in the browser
+
+The signed-in `/analytics` screen reads one snapshot from `GET /api/posts/deliveries` for a window of up to 90 local days. It counts distinct drafts as posts and each confirmed destination as one delivery. It drops duplicate IDs, test rows and rows without a usable posting time. It groups by the actual posting day in the displayed time zone. The network, account and day filters narrow the versions in each group. A title or excerpt match keeps the other versions in that group. The API selects confirmed deliveries by posting time before it returns rows. Above 2,000 deliveries the screen requests a shorter date range and withholds totals and CSV export.
+
+**Bluesky counts.** Asking for a post’s stats calls `GET /api/posts/:id/engagement`. The API checks ownership and delivery before looking up the stored post URI through the public AppView. Only the URI goes to Bluesky. The API limits lookups to twelve per account per minute. It returns current likes, replies, reposts and quotes with private, no-store responses. A missing count stays unknown. An unavailable post, a failed read and a measured zero are distinct. Changing the date filter selects posts by delivery date. It never turns all-time counts into a historical series.
+
 ### The Calendar in the browser
 
 Built 21 Nov 2026 (decided that day: built by hand with no calendar or drag library). Since 22 Nov it has Day, Week and Month; the lists of posts are Write's filter (`/?view=scheduled|posted|failed`), and an old `view=list` address opens Write. Its rules are plain code with tests in `apps/web/lib`:

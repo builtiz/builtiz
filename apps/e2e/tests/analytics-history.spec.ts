@@ -1,0 +1,101 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { E2E } from '../ports.mjs';
+import { PERSON } from './person.ts';
+import { expect, test } from './traffic.ts';
+
+function sql(statement: string) {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  const url = new URL(database || 'postgres://localhost/invalid');
+  if (!['postgres:', 'postgresql:'].includes(url.protocol) ||
+      !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+      url.pathname !== `/${E2E.database}`) {
+    throw new Error('Analytics history fixtures require the isolated browser-test database.');
+  }
+  return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', statement]).toString().trim();
+}
+
+test('shows only confirmed publishing history for the signed-in customer', async ({ page, traffic }) => {
+  const owner = sql(`select memberships.account_id from memberships
+    join auth_users on auth_users.id = memberships.user_id where auth_users.email = '${PERSON.email}'`);
+  expect(owner).toMatch(/^[a-f0-9-]{36}$/);
+  const otherOwner = randomUUID();
+  const [bluesky, linkedin, otherPlace] = Array.from({ length: 3 }, () => randomUUID()) as [string, string, string];
+  const [release, checking, draftOnly, otherRelease] = Array.from({ length: 4 }, () => randomUUID()) as [string, string, string, string];
+  const blueskyPost = randomUUID();
+  const linkedinPost = randomUUID();
+  const otherPost = randomUUID();
+  const checkingPost = randomUUID();
+  const blueskyUrl = 'https://bsky.app/profile/history.test/post/3kvlh6kz5xg2x';
+  const linkedinUrl = 'https://www.linkedin.com/feed/update/urn:li:share:12345/';
+
+  try {
+    // These fictional destinations have no stored sign-in and no queued jobs. Only the SQL history is read.
+    sql(`begin;
+      insert into accounts (id) values ('${otherOwner}');
+      insert into social_accounts (id, account_id, network, network_account_id, handle, name, status) values
+        ('${bluesky}', '${owner}', 'bluesky', '${bluesky}', 'history.test', 'History Bluesky', 'disconnected'),
+        ('${linkedin}', '${owner}', 'linkedin', '${linkedin}', 'history-linkedin', 'History LinkedIn', 'disconnected'),
+        ('${otherPlace}', '${otherOwner}', 'bluesky', '${otherPlace}', 'another-history.test', 'Other History', 'disconnected');
+      insert into drafts (id, account_id, title) values
+        ('${release}', '${owner}', 'Analytics history release'),
+        ('${checking}', '${owner}', 'Analytics history still checking'),
+        ('${draftOnly}', '${owner}', 'Analytics history unsent draft'),
+        ('${otherRelease}', '${otherOwner}', 'Analytics history other customer');
+      insert into draft_texts (draft_id, text) values ('${draftOnly}', 'Saved words without a delivery.');
+      insert into posts (id, account_id, draft_id, text, network, status, publish_at, posted_at, social_account_id, url) values
+        ('${blueskyPost}', '${owner}', '${release}', 'Confirmed Bluesky version', 'bluesky', 'posted',
+          now() - interval '2 minutes', now(), '${bluesky}', '${blueskyUrl}'),
+        ('${linkedinPost}', '${owner}', '${release}', 'Confirmed LinkedIn version', 'linkedin', 'posted',
+          now() - interval '2 minutes', now(), '${linkedin}', '${linkedinUrl}'),
+        ('${checkingPost}', '${owner}', '${checking}', 'No confirmed delivery', 'bluesky', 'unconfirmed',
+          now(), null, '${bluesky}', null),
+        ('${otherPost}', '${otherOwner}', '${otherRelease}', 'Other account private words', 'bluesky', 'posted',
+          now() - interval '2 minutes', now(), '${otherPlace}', 'https://bsky.app/profile/another-history.test/post/3kvlh6kz5xg3x');
+      commit;`);
+
+    const postedList = page.waitForResponse((response) => {
+      const url = new URL(response.url());
+      return url.pathname === '/api/posts/deliveries' && url.searchParams.has('from') && url.searchParams.has('to') &&
+        response.request().method() === 'GET';
+    });
+    await page.goto('/analytics');
+    const response = await postedList;
+    expect(response.ok()).toBe(true);
+    const body: { posts: { id: string; draftId: string }[] } = await response.json();
+    expect(body.posts.filter((post) => post.draftId === release).map((post) => post.id).sort())
+      .toEqual([blueskyPost, linkedinPost].sort());
+    for (const excluded of [checking, draftOnly, otherRelease]) {
+      expect(body.posts.some((post) => post.draftId === excluded)).toBe(false);
+    }
+
+    await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
+    const summary = page.locator('summary').filter({ hasText: 'Analytics history release' });
+    await expect(summary).toHaveCount(1);
+    await expect(summary.getByText('2 deliveries', { exact: false })).toBeVisible();
+    await summary.click();
+    await expect(page.getByText('Confirmed Bluesky version', { exact: true })).toBeVisible();
+    await expect(page.getByText('Confirmed LinkedIn version', { exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Open on Bluesky' })).toHaveAttribute('href', blueskyUrl);
+    await expect(page.getByRole('link', { name: 'Open on LinkedIn' })).toHaveAttribute('href', linkedinUrl);
+    // A manually confirmed post can lack a network ID. This traverses the real proxy
+    // and controller but cannot make a provider request.
+    const counts = page.waitForResponse((response) => new URL(response.url()).pathname === `/api/posts/${blueskyPost}/engagement`);
+    await page.getByRole('button', { name: 'Show Bluesky stats' }).click();
+    const result = await counts;
+    expect(result.status()).toBe(200);
+    expect(result.headers()['cache-control']).toContain('no-store');
+    expect(await result.json()).toEqual({ status: 'unavailable' });
+    await expect(page.getByText('Bluesky counts aren’t available for this post.')).toBeVisible();
+    for (const title of ['Analytics history still checking', 'Analytics history unsent draft', 'Analytics history other customer']) {
+      await expect(page.getByText(title, { exact: true })).toHaveCount(0);
+    }
+    expect(traffic.sent.filter(({ method, url }) => method !== 'GET' && new URL(url).pathname === '/api/posts')).toHaveLength(0);
+  } finally {
+    sql(`begin;
+      delete from drafts where id in ('${release}', '${checking}', '${draftOnly}', '${otherRelease}');
+      delete from social_accounts where id in ('${bluesky}', '${linkedin}', '${otherPlace}');
+      delete from accounts where id = '${otherOwner}';
+      commit;`);
+  }
+});

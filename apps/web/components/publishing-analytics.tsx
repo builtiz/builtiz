@@ -1,0 +1,285 @@
+'use client';
+
+import type { PostEngagement, PostSummary } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
+import { BarChart3, ChevronDown, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import Link from 'next/link';
+import { useEffect, useMemo, useState } from 'react';
+import { rangeOf } from '../lib/calendar-dates';
+import { deliveryCsv, postLink, reportDates, reportFor, type DeliveryFilters } from '../lib/delivery-report';
+import { deliveryDay, loadDeliveries } from '../lib/publishing-analytics';
+import { ApiRefusal, readEngagement } from '../lib/posts-api';
+import { addDays } from '../lib/schedule-times';
+import { theSession } from '../lib/session-store';
+import { shownName } from '../lib/shown-name';
+import { useTimeZone } from '../lib/time-zone';
+import { NetworkIcon, NetworkMarks, placeWords } from './network-mark';
+import { TopBar } from './top-bar';
+import { Button } from './ui/button';
+import { Input } from './ui/input';
+import { NativeSelect } from './ui/native-select';
+
+const card = 'min-w-0 rounded-xl bg-card p-4 shadow-card md:p-5';
+const hint = 'text-sm text-ink-secondary';
+const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium';
+const dateLabel = (day: string) => new Date(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+type Report = NonNullable<ReturnType<typeof reportFor>>;
+
+function exportReport(report: Report, zone: string) {
+  const link = document.createElement('a');
+  link.download = `builtiz-deliveries-${report.start}-${report.end}.csv`;
+  link.href = URL.createObjectURL(new Blob([deliveryCsv(report.deliveries, zone)], { type: 'text/csv;charset=utf-8' }));
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+function Activity({ report, focusDay }: { report: Report; focusDay: (day: string) => void }) {
+  const peak = Math.max(...report.activity.map(([, count]) => count), 1);
+  const [highlight, setHighlight] = useState('');
+  const selected = report.activity.find(([day]) => day === highlight);
+  return (
+    <section className={card}>
+      <div className="flex flex-wrap items-baseline justify-between gap-1">
+        <h2 className="text-base font-semibold">Posting activity</h2>
+        <span className={hint}>{selected ? `${dateLabel(selected[0])} · ${selected[1]} delivered` : 'Select a day to see its posts'}</span>
+      </div>
+      <div className="mt-4 flex h-32 items-end" onMouseLeave={() => setHighlight('')} onBlur={() => setHighlight('')}>
+        {report.activity.map(([day, count]) => (
+          <button key={day} type="button" aria-label={`${dateLabel(day)}, ${count} delivered`}
+            disabled={!count} onMouseEnter={() => setHighlight(day)} onFocus={() => setHighlight(day)}
+            onClick={() => focusDay(day)} className="group flex h-full min-w-0 flex-1 items-end justify-center enabled:cursor-pointer">
+            <span style={{ height: count ? `${(count / peak) * 100}%` : 2 }}
+              className={`block w-4/5 max-w-9 rounded-t-sm ${count ? 'bg-foreground group-hover:bg-link group-focus-visible:bg-link' : 'bg-border'}`} />
+          </button>
+        ))}
+      </div>
+      <div className="mt-2 flex justify-between text-xs text-ink-secondary">
+        <span>{dateLabel(report.start)}</span>{report.start !== report.end && <span>{dateLabel(report.end)}</span>}
+      </div>
+    </section>
+  );
+}
+
+function BlueskyCounts({ id, owner }: { id: string; owner: string }) {
+  const [result, setResult] = useState<PostEngagement | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  async function check() {
+    if (loading || !theSession().stillSignedInAs(owner)) return;
+    setLoading(true);
+    setError('');
+    try {
+      const answer = await readEngagement(id, owner);
+      if (theSession().stillSignedInAs(owner)) setResult(answer);
+    } catch (problem) {
+      setError(problem instanceof ApiRefusal && problem.status === 429
+        ? 'Wait a minute before checking again.'
+        : 'We couldn’t get the latest counts. Try again later.');
+    } finally {
+      setLoading(false);
+    }
+  }
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
+      <Button variant="outline" size="sm" disabled={loading} onClick={check}>
+        {loading ? 'Checking…' : result ? 'Refresh counts' : 'Show Bluesky stats'}
+      </Button>
+      <div role="status" className="min-w-0 flex-1 basis-56">
+        {result?.status === 'available' ? <>
+          <p className="text-xs text-ink-secondary">{error ? 'Last known' : 'All-time'} counts on Bluesky</p>
+          <dl className="mt-1 flex flex-wrap gap-x-5 gap-y-2">
+            {([['Likes', result.likes], ['Replies', result.replies], ['Reposts', result.reposts], ['Quotes', result.quotes]] as const)
+              .map(([label, count]) => <div key={label} className="flex flex-col-reverse">
+                <dt className="text-xs text-ink-secondary">{label}</dt>
+                <dd className="font-semibold tabular-nums">{count === null ? <><span aria-hidden>—</span><span className="sr-only">Unavailable</span></> : count.toLocaleString('en-US')}</dd>
+              </div>)}
+          </dl>
+        </> : result && !error ? <p>Bluesky counts aren’t available for this post.</p> : null}
+        {error && <p>{error}</p>}
+      </div>
+    </div>
+  );
+}
+
+function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string; owner: string }) {
+  const first = posts[0]!;
+  const when = new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  return (
+    <details className="group border-t border-border">
+      <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 rounded-md py-3 hover:bg-muted">
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-sm font-semibold">{first.title || first.excerpt || 'Media post'}</h3>
+          <p className={hint}>{when.format(new Date(first.postedAt!))} · {posts.length === 1 ? '1 delivery' : `${posts.length} deliveries`}</p>
+        </div>
+        <NetworkMarks posts={posts} max={3} />
+        <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
+      </summary>
+      <div className="mb-4 grid gap-2">
+        {posts.map((post) => {
+          const url = postLink(post.url);
+          return (
+            <div key={post.id} className="min-w-0 rounded-lg bg-background p-3 text-sm [overflow-wrap:anywhere]">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2 font-semibold"><NetworkIcon network={post.network} className="size-4" />{placeWords(post)}</div>
+                <span className="text-xs text-ink-secondary">{when.format(new Date(post.postedAt!))}</span>
+              </div>
+              {post.excerpt && <p className="mt-2">{post.excerpt}</p>}
+              {url && <a className="mt-2 inline-flex items-center gap-1 font-medium text-link underline" href={url} rel="noopener noreferrer" target="_blank">
+                Open on {RULES[post.network].name}<ExternalLink aria-hidden className="size-3.5" />
+              </a>}
+              {post.network === 'bluesky' && <BlueskyCounts id={post.id} owner={owner} />}
+            </div>
+          );
+        })}
+      </div>
+    </details>
+  );
+}
+
+const EMPTY: PostSummary[] = [];
+
+type HistoryResult = { request: string } & (
+  | { status: 'ready'; rows: PostSummary[] }
+  | { status: 'failed' | 'too-many' }
+);
+
+function History({ owner, zone }: { owner: string; zone: string }) {
+  const [today, setToday] = useState(() => deliveryDay(new Date().toISOString(), zone));
+  const [generation, setGeneration] = useState(0);
+  const [data, setData] = useState<HistoryResult | null>(null);
+  const defaults: DeliveryFilters = { period: '30', start: addDays(today, -29), end: today, network: '', account: '', search: '' };
+  const [filters, setFilters] = useState(defaults);
+  const [selectedAccount, setSelectedAccount] = useState('');
+  const [limit, setLimit] = useState(10);
+  const update = (values: Partial<DeliveryFilters>) => {
+    setFilters((previous) => ({ ...previous, ...values }));
+    setLimit(10);
+  };
+  const bounds = reportDates(today, filters);
+  const { from, to } = bounds ? rangeOf([bounds.start, bounds.end], zone) : { from: null, to: null };
+  const request = `${from}/${to}/${generation}`;
+  useEffect(() => {
+    if (from === null || to === null) return;
+    let current = true;
+    const active = () => current && theSession().stillSignedInAs(owner);
+    void loadDeliveries(owner, active, from, to).then((rows) => {
+      if (active()) setData({ request, status: 'ready', rows });
+    }).catch((problem) => {
+      if (active()) setData({ request, status: problem instanceof ApiRefusal && problem.status === 400 ? 'too-many' : 'failed' });
+    });
+    return () => { current = false; };
+  }, [from, to, request, owner]);
+  const result = data?.request === request ? data : null;
+  const rows = result?.status === 'ready' ? result.rows : EMPTY;
+  const refresh = () => {
+    setToday(deliveryDay(new Date().toISOString(), zone));
+    setGeneration((previous) => previous + 1);
+  };
+  const report = useMemo(() => reportFor(rows, zone, today, filters), [rows, zone, today, filters]);
+  const networks = [...new Set(rows.map((post) => post.network))].sort();
+  const accounts = new Map<string, string>();
+  for (const post of rows) {
+    const account = post.socialAccount;
+    if (account && (!filters.network || filters.network === post.network)) accounts.set(account.id, `${RULES[post.network].name} · ${shownName(account)}`);
+  }
+  return (
+    <>
+      <TopBar title="Analytics">
+        <Button variant="ghost" onClick={refresh} disabled={!bounds || !result}><RefreshCw aria-hidden />Refresh</Button>
+      </TopBar>
+      <section className={card} aria-label="Filters">
+        <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+          <label className={field}>Period
+            <NativeSelect value={filters.period} onChange={(event) => update({ period: event.target.value as DeliveryFilters['period'] })}>
+              <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom dates</option>
+            </NativeSelect>
+          </label>
+          <label className={field}>Network
+            <NativeSelect value={filters.network} onChange={(event) => update({ network: event.target.value, account: '' })}>
+              <option value="">All networks</option>
+              {filters.network && !networks.some((n) => n === filters.network) &&
+                <option value={filters.network}>{RULES[filters.network as PostSummary['network']].name}</option>}
+              {networks.map((n) => <option key={n} value={n}>{RULES[n].name}</option>)}
+            </NativeSelect>
+          </label>
+          <label className={`${field} max-sm:col-span-2`}>Account
+            <NativeSelect value={filters.account} onChange={(event) => {
+              setSelectedAccount(event.target.selectedOptions[0]?.text ?? '');
+              update({ account: event.target.value });
+            }}>
+              <option value="">All accounts</option>
+              {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount}</option>}
+              {[...accounts].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+            </NativeSelect>
+          </label>
+          <label className={`${field} max-sm:col-span-2`}>Post
+            <span className="relative"><Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
+              <Input className="pl-9" type="search" placeholder="Search posts" value={filters.search} onChange={(event) => update({ search: event.target.value })} />
+            </span>
+          </label>
+          {filters.period === 'custom' && <>
+            <label className={field}>From<Input type="date" max={today} value={filters.start} onChange={(event) => update({ start: event.target.value })} /></label>
+            <label className={field}>Through<Input type="date" max={today} value={filters.end} onChange={(event) => update({ end: event.target.value })} /></label>
+          </>}
+        </div>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <span className={hint}>{report && `${dateLabel(report.start)} – ${dateLabel(report.end)} · `}{zone.replaceAll('_', ' ')}</span>
+          <div className="flex flex-wrap gap-1">
+            <Button variant="ghost" onClick={() => update(defaults)}>Reset filters</Button>
+            <Button variant="outline" disabled={!report?.deliveries.length} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>
+          </div>
+        </div>
+      </section>
+      {!report ? <p role="alert" className={card}>Choose up to 90 days ending today or earlier.</p> :
+        !result ? <p className={card} role="status">Loading posts…</p> :
+        result.status === 'failed' ? <div role="alert" className={card}>
+          <p>We couldn’t load your posts.</p>
+          <Button variant="outline" className="mt-3" onClick={refresh}>Try again</Button>
+        </div> :
+        result.status === 'too-many' ? <p role="alert" className={card}>Choose a shorter period to see up to 2,000 deliveries at a time.</p> :
+        !rows.length ? <div className={`${card} flex flex-col items-center gap-3 py-16 text-center`}>
+          <BarChart3 className="size-8 text-ink-secondary" aria-hidden />
+          <h2 className="text-lg font-semibold">No posts in this period</h2>
+          <p className={hint}>Choose other dates or write a post to get started.</p>
+          <Button asChild><Link href="/">Write a post</Link></Button>
+        </div> :
+        !report.groups.length ? <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
+          <p className={hint}>Try a different date range or clear your search.</p></div> :
+        <>
+          <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`} aria-live="polite">
+            {Object.entries({ 'Posts': report.groups.length, Deliveries: report.deliveries.length, Networks: report.networks.length, 'Days active': report.activeDays })
+              .map(([label, count]) => <div key={label}><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{count}</dd></div>)}
+          </dl>
+          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
+            <Activity report={report} focusDay={(day) => update({ period: 'custom', start: day, end: day })} />
+            <section className={card}>
+              <h2 className="text-base font-semibold">Deliveries by network</h2>
+              <p className={hint}>One post can reach several accounts.</p>
+              <div className="mt-2">
+                {report.networks.map(([network, count]) => (
+                  <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-sm hover:bg-muted" key={network}
+                    aria-pressed={filters.network === network} onClick={() => update({ network: network === filters.network ? '' : network, account: '' })}>
+                    <NetworkIcon network={network} className="size-4" />
+                    <span className="w-20 text-left">{RULES[network].name}</span>
+                    <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-ink-secondary" style={{ width: `${100 * count / report.deliveries.length}%` }} /></span>
+                    <strong className="w-8 text-right tabular-nums">{count}</strong>
+                  </button>
+                ))}
+              </div>
+            </section>
+          </div>
+          <section className={card}>
+            <h2 className="text-base font-semibold">Posts</h2>
+            <p className={`${hint} mb-3`}>Open a post to see what went to each account.</p>
+            {report.groups.slice(0, limit).map((group) => <PostGroup key={group[0]!.draftId} posts={group} zone={zone} owner={owner} />)}
+            {limit < report.groups.length && <Button variant="outline" onClick={() => setLimit(limit + 10)}>Show more posts</Button>}
+          </section>
+        </>}
+    </>
+  );
+}
+
+export function PublishingAnalytics() {
+  const { account, shown } = useTimeZone();
+  return account ? <History key={account + ':' + shown} owner={account} zone={shown} /> : null;
+}

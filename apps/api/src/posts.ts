@@ -10,7 +10,7 @@ import { nothingCanStillPost } from './late-success.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, postsBefore, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
-import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, count, desc, eq, gte, ilike, inArray, isNotNull, isNull, lt, ne, or, sql, type SQL } from 'drizzle-orm';
 import { copyToPost, imagesOfDraft, mediaOfPosts, readPostMedia, refuseImages } from './media/post-media.js';
 import { detailsOfDraft, refuseCharacters } from './networks/network-details.js';
 
@@ -128,6 +128,13 @@ function selectPosts(db: Reader) {
 export async function readPost(db: Reader, accountId: string, id: string): Promise<Post | undefined> {
   const [row] = await selectPosts(db).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
   return row ? (await withMedia(db, [toPost(row)]))[0] : undefined;
+}
+
+/** A confirmed Bluesky delivery belonging to this account. Its network ID stays on the server. */
+export async function readPostForEngagement(db: Reader, accountId: string, id: string): Promise<{ externalId: string | null } | undefined> {
+  const [row] = await db.select({ externalId: posts.externalId }).from(posts)
+    .where(and(ownPost(accountId, id), eq(posts.network, 'bluesky'), eq(posts.status, 'posted'), isNotNull(posts.postedAt)));
+  return row;
 }
 
 /**
@@ -1073,6 +1080,21 @@ export async function listPostsBetween(db: Reader, accountId: string, from: Date
     .orderBy(asc(posts.publishAt), asc(posts.id))
     .limit(RANGE_LIMIT + 1);
   return { posts: await withMedia(db, rows.slice(0, RANGE_LIMIT).map(toSummary)), complete: rows.length <= RANGE_LIMIT };
+}
+
+const DELIVERY_RANGE_LIMIT = 2_000;
+
+/** One snapshot of real deliveries in the period, ordered by when they posted. */
+export async function listDeliveries(db: Reader, accountId: string, from: Date, to: Date): Promise<PostPage | null> {
+  const rows = await selectPosts(db)
+    .where(and(
+      eq(posts.accountId, accountId), eq(posts.status, 'posted'), eq(socialAccounts.accountId, accountId),
+      inArray(posts.network, [...SOCIAL_NETWORKS]), gte(posts.postedAt, from), lt(posts.postedAt, to),
+    ))
+    .orderBy(desc(posts.postedAt), desc(posts.id))
+    .limit(DELIVERY_RANGE_LIMIT + 1);
+  if (rows.length > DELIVERY_RANGE_LIMIT) return null;
+  return { posts: rows.map(toSummary), total: new Set(rows.map(row => row.draftId)).size, next: null };
 }
 
 function toSummary(row: Row): PostSummary {
