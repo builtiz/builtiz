@@ -3,7 +3,8 @@ import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/c
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, desc, eq, gt, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, gte, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
@@ -69,6 +70,7 @@ export interface ToolAnswer {
 
 type StoredScheduleAnswer = ToolAnswer & {
   data?: { posts?: Array<{ id: string; state: string; publishAt: string }> };
+  canonicalHash?: string;
   destinations?: Record<string, string | null>;
   holdProblems?: Record<string, string | null>;
   undoWithheld?: boolean;
@@ -183,11 +185,13 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   };
   const literalHash = requestHash(tool, explicit);
   const publishAt = at === 'now' ? undefined : at.toISOString();
-  const hash = publishAt === undefined ? literalHash : TIMED_REQUEST_PREFIX + requestHash(tool, { ...explicit, publishAt });
+  const canonicalHash = publishAt === undefined ? undefined : TIMED_REQUEST_PREFIX + requestHash(tool, { ...explicit, publishAt });
+  // Keep the literal hash readable by the previous API during a rollout or rollback.
+  const savedCanonicalHash = sql<string | null>`${assistantActions.answer}->>'canonicalHash'`;
   // A host may retry an old, implicit-audience call with explicit IDs after refreshing its tool list.
   // The older action has no account list to compare. Never let a retry override an Undo.
   const implicit = requestHash(tool, { draftId: explicit.draftId, revision: args.revision, publishAt: args.publishAt });
-  const hashes = [...new Set([hash, literalHash, implicit])];
+  const hashes = canonicalHash === undefined ? [literalHash, implicit] : [canonicalHash, literalHash, implicit];
   // Only the rows this request wrote. Read their approval and destination together, without replacement account details.
   const currentPosts = (reader: Database | TxDatabase, ids: string[]) => reader
     .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, approvedAt: posts.approvedAt, version: postVersion })
@@ -206,15 +210,19 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     // An older hash used the timestamp exactly as written. Its time can be checked from the saved answer, but a
     // different spelling of that time cannot prove the old revision or targets. Ask the person to check the post.
     const matchesHash = inArray(assistantActions.requestHash, hashes);
-    const olderTimed = publishAt === undefined ? undefined : and(eq(assistantActions.draftId, explicit.draftId),
-      eq(assistantActions.tool, tool), notLike(assistantActions.requestHash, `${TIMED_REQUEST_PREFIX}%`));
+    const timedActions = canonicalHash === undefined ? undefined : and(
+      eq(assistantActions.draftId, explicit.draftId),
+      eq(assistantActions.tool, tool),
+      or(eq(savedCanonicalHash, canonicalHash), and(isNull(savedCanonicalHash), notLike(assistantActions.requestHash, `${TIMED_REQUEST_PREFIX}%`))),
+    );
     const recent = await reader
-      .select({ hash: assistantActions.requestHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
+      .select({ hash: assistantActions.requestHash, canonicalHash: savedCanonicalHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
-      .where(and(eq(assistantActions.assistantId, assistant.id), or(matchesHash, olderTimed), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
+      .where(and(eq(assistantActions.assistantId, assistant.id), or(matchesHash, timedActions), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
       .orderBy(desc(assistantActions.createdAt));
+    const matches = (action: (typeof recent)[number]) => hashes.includes(action.hash) || (canonicalHash !== undefined && action.canonicalHash === canonicalHash);
     const before = recent.find((action) => {
-      if (hashes.includes(action.hash)) return true;
+      if (matches(action)) return true;
       const savedPosts = (action.answer as StoredScheduleAnswer).data?.posts;
       return !savedPosts?.length || savedPosts.some((post) => post.publishAt === publishAt);
     });
@@ -222,10 +230,10 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     if (before.hash === implicit) {
       return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
     }
-    if (!hashes.includes(before.hash)) return checkPost();
+    if (!matches(before)) return checkPost();
     const saved = before.answer as StoredScheduleAnswer | { pending: true };
     if ('pending' in saved) return checkPost();
-    const { destinations, holdProblems, undoWithheld, ...stored } = saved;
+    const { canonicalHash: _canonicalHash, destinations, holdProblems, undoWithheld, ...stored } = saved;
     const confirmed = stored.data?.posts ?? [];
     const ids = confirmed.map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
@@ -258,7 +266,23 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     if (moved.every((id) => {
       const canceled = rows.find((row) => row.id === id && row.status === 'canceled');
       return canceled && own.some((row) => row.postId === id && row.version === canceled.version);
-    })) return undefined;
+    })) {
+      // A partial receipt only lists newly written posts. In particular, it cannot prove that the person
+      // left the other destinations alone. A retry would attempt all original targets, so ask them to check.
+      if (!targets.every((target) => rows.some((row) => row.socialAccountId === target))) return checkPost();
+
+      // A replacement can have its own ID without changing the draft revision. Under the draft lock, check
+      // for a replacement even if it has already been canceled and disappeared from the live posts.
+      const later = alias(posts, 'replacement');
+      const [replacement] = await reader.select({ id: later.id }).from(posts).innerJoin(later, and(
+        eq(later.accountId, posts.accountId),
+        eq(later.draftId, posts.draftId),
+        eq(later.socialAccountId, posts.socialAccountId),
+        ne(later.id, posts.id),
+        or(gte(later.createdAt, posts.canceledAt), gte(later.canceledAt, posts.canceledAt)),
+      )).where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, explicit.draftId), inArray(posts.id, moved))).limit(1);
+      return replacement ? checkPost() : undefined;
+    }
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
   const earlier = await repeat(db);
@@ -301,6 +325,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   let destinations: Record<string, string | null> = {};
   const receipt = (answer: ToolAnswer): StoredScheduleAnswer => ({
     ...answer,
+    ...(canonicalHash === undefined ? {} : { canonicalHash }),
     destinations,
     holdProblems: Object.fromEntries(writtenPosts.filter((post) => post.state === 'on_hold').map((post) => [post.id, post.problem])),
   });
@@ -378,12 +403,17 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         accountId: assistant.accountId,
         assistantId: assistant.id,
         tool,
-        requestHash: hash,
+        requestHash: literalHash,
         draftId: draft.id,
         postId: written[0]?.id ?? null,
         outcome: now ? 'posting_soon' : 'scheduled',
         // Repeats must see the action while the plan and Undo notice are still being checked.
-        answer: { pending: true },
+        answer: {
+          ...checkPost(),
+          data: { posts: written.map(({ id }) => ({ id })) },
+          pending: true,
+          ...(canonicalHash === undefined ? {} : { canonicalHash }),
+        },
       }).returning({ id: assistantActions.id, createdAt: assistantActions.createdAt });
       storedAs = action!.id;
       approvalTime = action!.createdAt.getTime();
