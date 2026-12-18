@@ -122,28 +122,45 @@ export function postAddress(account: Pick<NetworkAccount, 'networkAccountId' | '
   return '';
 }
 
+export type TelegramImageSend = {
+  method: 'sendPhoto' | 'sendAnimation' | 'sendMediaGroup';
+  messageCount: number;
+  bytes: Uint8Array;
+  contentType: string;
+};
+
+const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const positiveInteger = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
+
+function hasFile(value: unknown): boolean {
+  if (!value || typeof value !== 'object') return false;
+  const { file_id, file_unique_id, width, height } = value as Record<string, unknown>;
+  return nonblank(file_id) && nonblank(file_unique_id) && positiveInteger(width) && positiveInteger(height);
+}
+
 /** Confirm all the messages Telegram reports, then keep the first ID as the album's address. */
-function sentMessageId(result: unknown, chatId: string, expectedMessages: number): number | undefined {
-  const album = Array.isArray(result);
-  const messages: unknown[] = album ? result : [result];
-  if (messages.length !== expectedMessages || album !== (expectedMessages > 1)) return;
+function sentMessageId(result: unknown, chatId: string, send?: Pick<TelegramImageSend, 'method' | 'messageCount'>): number | undefined {
+  const album = send?.method === 'sendMediaGroup';
+  const messages = Array.isArray(result) ? result : [result];
+  if (Array.isArray(result) !== album || messages.length !== (send?.messageCount ?? 1)) return;
   if (album && (messages.length < 2 || messages.length > 10)) return;
 
   const ids = new Set<number>();
-  let albumGroup: unknown;
+  let albumGroup: string | undefined;
   for (const message of messages) {
     if (!message || typeof message !== 'object') return;
-    const { message_id: id, chat, media_group_id: group } = message as {
-      message_id?: unknown; chat?: { id?: unknown }; media_group_id?: unknown;
+    const { message_id: id, chat, media_group_id: group, photo, animation } = message as {
+      message_id?: unknown; chat?: { id?: unknown }; media_group_id?: unknown; photo?: unknown; animation?: unknown;
     };
     // Telegram can return 0 for a message that has been deferred and cannot yet be opened.
-    if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0 || ids.has(id)) return;
+    if (!positiveInteger(id) || ids.has(id)) return;
     if (typeof chat?.id !== 'number' || !Number.isSafeInteger(chat.id) || String(chat.id) !== chatId) return;
     if (album) {
-      if (group !== undefined && (typeof group !== 'string' || group.length === 0)) return;
-      if (ids.size === 0) albumGroup = group;
-      else if (group !== albumGroup) return;
+      if (!nonblank(group) || (albumGroup !== undefined && group !== albumGroup)) return;
+      albumGroup = group;
     }
+    if (send?.method === 'sendAnimation' && !hasFile(animation)) return;
+    if ((album || send?.method === 'sendPhoto') && (!Array.isArray(photo) || photo.length === 0 || !photo.every(hasFile))) return;
     ids.add(id);
   }
   return ids.values().next().value;
@@ -153,11 +170,11 @@ function sentMessageId(result: unknown, chatId: string, expectedMessages: number
  * What each answer to a send means. Telegram documents `ok`, `error_code` ("subject to change") and
  * `retry_after`, not its words; the words are read only where the code alone cannot tell.
  */
-export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAccount, 'networkAccountId' | 'handle'>, now: Date, expectedMessages = 1): Outcome {
+export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAccount, 'networkAccountId' | 'handle'>, now: Date, send?: Pick<TelegramImageSend, 'method' | 'messageCount'>): Outcome {
   const body = read(answer);
   const text = detail(answer);
   if (answer.status === 200) {
-    const id = body.ok === true ? sentMessageId(body.result, account.networkAccountId, expectedMessages) : undefined;
+    const id = body.ok === true ? sentMessageId(body.result, account.networkAccountId, send) : undefined;
     if (id !== undefined) {
       return { kind: 'posted', externalId: `${account.networkAccountId}:${id}`, url: postAddress(account, id) };
     }
@@ -199,7 +216,7 @@ export function classifyTelegramSend(answer: HttpAnswer, account: Pick<NetworkAc
  * animation; one photo a photo; 2 to 10 photos an album (`sendMediaGroup`), each item's file a part named in its
  * `media` as `attach://<name>`, with the words as the first item's caption. A post without words has no caption.
  */
-export async function imageSend(chatId: string, text: string, images: readonly TelegramImage[], entities: readonly MarkEntity[] = []): Promise<{ method: string; messageCount: number; bytes: Uint8Array; contentType: string }> {
+export async function imageSend(chatId: string, text: string, images: readonly TelegramImage[], entities: readonly MarkEntity[] = []): Promise<TelegramImageSend> {
   const caption: Record<string, string> = text === '' ? {} : { caption: text };
   // Bold and italic of a caption: a JSON field beside a single file, a list inside an album's first item.
   const marks = text === '' || entities.length === 0 ? {} : { caption_entities: entities };
@@ -499,7 +516,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
         const message = error instanceof Error ? error.message : String(error);
         return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
       }
-      return classifyTelegramSend(answer, ctx.account, ctx.now(), send ? send.messageCount : 1);
+      return classifyTelegramSend(answer, ctx.account, ctx.now(), send);
     },
 
     /** Used by the live check only. `keyOrId` is the post's id as Builtiz keeps it: `<chat>:<message>`. */

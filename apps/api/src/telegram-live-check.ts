@@ -1,4 +1,4 @@
-import { classifyTelegramSend, connectors, hideBotToken, type HttpAnswer, type Outcome } from '@builtiz/connectors';
+import { classifyTelegramSend, connectors, hideBotToken, type HttpAnswer, type Outcome, type TelegramImageSend } from '@builtiz/connectors';
 import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -74,10 +74,10 @@ const networks: Networks = { keys, offered: ['telegram'], connectors: all, base,
 const connector = all.telegram;
 
 /** The album as the worker prepares it: three pictures and a caption, as the one multipart body `prepare` builds. */
-async function prepareImages(ctx: Parameters<typeof connector.prepare>[0], caption: string): Promise<{ method: string; messageCount: number; bytes: Uint8Array; contentType: string }> {
+async function prepareImages(ctx: Parameters<typeof connector.prepare>[0], caption: string): Promise<TelegramImageSend> {
   const prepared = await connector.prepare(ctx, { text: caption, media: await liveCheckImages(['image/jpeg', 'image/png', 'image/jpeg']) });
   if (!('prepared' in prepared)) throw new Error(`prepare was refused: ${prepared.detail}`);
-  const send = prepared.prepared.send as { method: string; messageCount: number; bytes: Uint8Array; contentType: string } | undefined;
+  const send = prepared.prepared.send as TelegramImageSend | undefined;
   if (!send) throw new Error('prepare built no album');
   return send;
 }
@@ -202,14 +202,14 @@ async function run(accountId: string) {
     } finally {
       process.off('SIGINT', whileAlbum);
     }
-    const album = classifyTelegramSend(answer, account, new Date(), send.messageCount);
-    step('post one album of three pictures, once, answered with three messages', album.kind === 'posted', said(album));
+    const album = classifyTelegramSend(answer, account, new Date(), send);
+    step('post one album of three pictures, once, confirmed all three photos', album.kind === 'posted', said(album));
     if (album.kind !== 'posted') {
       if (album.kind === 'unknown') console.log('Telegram gave no clear answer. Look at the chat and delete the three pictures if they are there.');
       return;
     }
 
-    // Classification checked every message ID, its chat, and the exact number sent.
+    // Classification matched the chat, group, message IDs and photo evidence for the full album.
     const messages = read(answer).result as Array<{ message_id: number }>;
     if (keepSeconds > 0) {
       console.log(`The album stays ${keepSeconds} seconds before it is deleted: ${album.url || 'in the chat'}`);

@@ -421,7 +421,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
           message_id: message.messageId,
           date: Math.floor(at.getTime() / 1000),
           chat: chatJson(chat),
-          ...(message.file ? { [message.file.kind]: message.file.kind === 'photo' ? [{ file_id: `photo-${message.messageId}`, width: 90, height: 90 }] : { file_id: `gif-${message.messageId}` }, ...(message.text ? { caption: message.text } : {}) } : { text: message.text }),
+          ...(message.file ? { [message.file.kind]: message.file.kind === 'photo' ? [{ file_id: `photo-${message.messageId}`, file_unique_id: `unique-photo-${message.messageId}`, width: 90, height: 90 }] : { file_id: `gif-${message.messageId}`, file_unique_id: `unique-gif-${message.messageId}`, width: 90, height: 90, duration: 1 }, ...(message.text ? { caption: message.text } : {}) } : { text: message.text }),
           ...(mediaGroupId ? { media_group_id: mediaGroupId } : {}),
         });
         return ok(response, name === 'sendMediaGroup' ? sent.map(answer) : answer(sent[0]!));

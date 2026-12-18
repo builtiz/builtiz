@@ -53,7 +53,7 @@ describe('Telegram live check receipt handling', () => {
   const reply = (status: number, body: unknown): HttpAnswer => ({ status, headers: {}, body: Buffer.from(JSON.stringify(body)) });
   const ok = (result: unknown) => reply(200, { ok: true, result });
   const message = (id: number, chat = chatId) => ({ message_id: id, chat: { id: chat } });
-  const album = () => [21, 24, 30].map((id) => ({ ...message(id), media_group_id: 'test-group' }));
+  const album = () => [21, 24, 30].map((id) => ({ ...message(id), media_group_id: 'test-group', photo: [{ file_id: 'photo-id', file_unique_id: 'unique-photo', width: 90, height: 90 }] }));
   type Scenario = { me?: HttpAnswer; chat?: HttpAnswer; member?: HttpAnswer; updates?: HttpAnswer; lostReadback?: boolean; text?: HttpAnswer; images?: HttpAnswer; long?: HttpAnswer; lostLong?: boolean; failDelete?: number };
 
   async function run(scenario: Scenario, args = ['--post', '--images', '--length']) {
@@ -174,6 +174,12 @@ describe('Telegram live check receipt handling', () => {
 
   it('leaves all IDs alone when any album message is for another chat', async () => {
     const result = await run({ images: ok([album()[0], album()[1], message(30, chatId - 1)]) });
+    expect(result).toMatchObject({ calls: ['text', 'delete 10', 'album'], code: 1 });
+  });
+
+  it('stops before album cleanup when the response contains a text-only message in the same group', async () => {
+    const images = album().map((item) => item.message_id === 30 ? { ...item, photo: undefined, text: 'Only text' } : item);
+    const result = await run({ images: ok(images) });
     expect(result).toMatchObject({ calls: ['text', 'delete 10', 'album'], code: 1 });
   });
 
