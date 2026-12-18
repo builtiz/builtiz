@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -27,6 +27,58 @@ function clip(name: string, options: { seconds?: number; size?: string; codec?: 
 
 function described(path: string): { streams: Array<Record<string, unknown>>; format: { format_name: string; tags?: Record<string, string> } } {
   return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=format_name:format_tags:stream=codec_type,codec_name,codec_tag_string,width,height,pix_fmt,avg_frame_rate,nb_frames:stream_tags', '-of', 'json', path]).toString());
+}
+
+function mp4Boxes(path: string): string[] {
+  const result = spawnSync('ffprobe', ['-v', 'trace', '-show_entries', 'format=format_name', path], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(result.stderr);
+  return Array.from(result.stderr.matchAll(/type:'([^']+)' parent:'/g), ([, name]) => name!);
+}
+
+function expectFastStartWithoutEdits(path: string): void {
+  const boxes = mp4Boxes(path);
+  expect(boxes).not.toContain('elst');
+  expect(boxes.indexOf('moov')).toBeGreaterThanOrEqual(0);
+  expect(boxes.indexOf('mdat')).toBeGreaterThan(boxes.indexOf('moov'));
+}
+
+function firstPixel(path: string): number[] {
+  return [...execFileSync('ffmpeg', [
+    '-v', 'error', '-i', path, '-map', '0:v:0', '-vf', 'scale=1:1,format=rgb24',
+    '-frames:v', '1', '-threads', '1', '-f', 'rawvideo', '-',
+  ])];
+}
+
+function visibleFrames(path: string): Array<{ time: number; red: number; green: number }> {
+  const listed: { frames: Array<{ best_effort_timestamp_time: string }> } = JSON.parse(execFileSync('ffprobe', [
+    '-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_entries', 'frame=best_effort_timestamp_time', '-of', 'json', path,
+  ], { encoding: 'utf8' }));
+  const pixels = execFileSync('ffmpeg', [
+    '-v', 'error', '-threads', '1', '-i', path, '-map', '0:v:0', '-filter_threads', '1', '-vf', 'scale=1:1,format=rgb24',
+    '-fps_mode', 'passthrough', '-threads', '1', '-f', 'rawvideo', '-',
+  ]);
+  expect(pixels).toHaveLength(listed.frames.length * 3);
+  return listed.frames.map((frame, index) => ({
+    time: Number(frame.best_effort_timestamp_time), red: pixels[index * 3]!, green: pixels[index * 3 + 1]!,
+  }));
+}
+
+function pictureHash(path: string): string {
+  return execFileSync('ffmpeg', [
+    '-v', 'error', '-i', path, '-map', '0:v:0', '-c:v', 'rawvideo',
+    '-threads', '1', '-f', 'hash', '-hash', 'sha256', '-',
+  ], { encoding: 'utf8' }).trim();
+}
+
+function toneOnset(path: string): number {
+  const result = spawnSync('ffmpeg', [
+    '-hide_banner', '-i', path, '-map', '0:a:0',
+    '-af', 'aresample=async=1:first_pts=0,silencedetect=n=-40dB:d=0.05', '-f', 'null', '-',
+  ], { encoding: 'utf8' });
+  if (result.error) throw result.error;
+  if (result.status !== 0) throw new Error(result.stderr);
+  return Number(/silence_end: ([\d.]+)/.exec(result.stderr)?.[1] ?? 0);
 }
 
 /** Encode one second of HEVC once. Copy the video 20 times and add continuous audio so AAC priming cannot shift each loop. */
@@ -106,7 +158,7 @@ describe('FFmpeg on the worker', () => {
     await expect(converter.convert(at('list.mp4'), at('list-out.mp4'), { durationMs: 2000, width: 320, height: 240 })).rejects.toThrow();
   });
 
-  it('converts HEVC in a .mov to H.264 and AAC in an MP4, and keeps no place or other tags', async () => {
+  it('converts HEVC to a fast-start MP4 without edit lists or location tags', async () => {
     const input = clip('phone.mov', { codec: 'libx265', extra: ['-tag:v', 'hvc1', '-metadata', 'location=+37.7749-122.4194/', '-metadata', 'com.apple.quicktime.location.ISO6709=+37.7749-122.4194/', '-movflags', 'use_metadata_tags'] });
     expect(JSON.stringify(described(input).format.tags ?? {})).toContain('37.7749');
     const facts = await converter.convert(input, at('phone-out.mp4'), (await converter.probe(input))!);
@@ -118,20 +170,201 @@ describe('FFmpeg on the worker', () => {
       ['audio', 'aac'],
     ]);
     expect(JSON.stringify(out)).not.toContain('37.7749');
+    expectFastStartWithoutEdits(at('phone-out.mp4'));
   });
 
-  it('copies a video that is already H.264 and AAC, without its tags', async () => {
-    const input = clip('ready.mp4', { extra: ['-metadata', 'location=+48.8566+002.3522/', '-metadata', 'title=My trip'] });
+  it('copies ready H.264 and AAC into a fast-start MP4 without edit lists or tags', async () => {
+    const input = clip('ready.mp4', {
+      extra: ['-bf', '0', '-use_editlist', '0', '-metadata', 'location=+48.8566+002.3522/', '-metadata', 'title=My trip'],
+    });
+    expect(mp4Boxes(input)).not.toContain('elst');
     const started = Date.now();
     await converter.convert(input, at('ready-out.mp4'), (await converter.probe(input))!);
     expect(Date.now() - started).toBeLessThan(5000);
     const out = JSON.stringify(described(at('ready-out.mp4')));
     expect(out).not.toContain('48.8566');
     expect(out).not.toContain('My trip');
+    expect(pictureHash(at('ready-out.mp4'))).toBe(pictureHash(input));
+    expectFastStartWithoutEdits(at('ready-out.mp4'));
+  });
+
+  it('keeps pre-trim frames hidden when removing MP4 edit lists', async () => {
+    const original = at('trim-source.mp4');
+    const trimmed = at('trimmed.mp4');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=160x90:r=30:d=1',
+      '-f', 'lavfi', '-i', 'color=green:s=160x90:r=30:d=2',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0', '-c:v', 'libx264',
+      '-threads', '1', '-g', '90', '-sc_threshold', '0', '-bf', '0', original,
+    ]);
+    // Cut between keyframes. The edit list hides red frames still present in the encoded file.
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-ss', '1.2', '-i', original, '-t', '1.5', '-c', 'copy', trimmed,
+    ]);
+    const inputFacts = (await converter.probe(trimmed))!;
+    expect(mp4Boxes(trimmed)).toContain('elst');
+    const visiblePixel = firstPixel(trimmed);
+    expect(visiblePixel[0]).toBeLessThan(20);
+    expect(visiblePixel[1]).toBeGreaterThan(100);
+
+    const output = at('trim-out.mp4');
+    const facts = await converter.convert(trimmed, output, inputFacts);
+    const [red, green] = firstPixel(output);
+    expect(red).toBeLessThan(20);
+    expect(green).toBeGreaterThan(100);
+    expect(Math.abs(facts.durationMs - inputFacts.durationMs)).toBeLessThanOrEqual(50);
+    expectFastStartWithoutEdits(output);
+  });
+
+  it('keeps delayed audio in sync when removing MP4 edit lists', async () => {
+    const original = clip('delay-source.mp4', { seconds: 3 });
+    const delayed = at('delayed.mp4');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-i', original, '-itsoffset', '0.6', '-i', original,
+      '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', '-t', '3', delayed,
+    ]);
+    const inputFacts = (await converter.probe(delayed))!;
+    expect(mp4Boxes(delayed)).toContain('elst');
+    const start = toneOnset(delayed);
+    expect(start).toBeGreaterThan(0.55);
+    expect(start).toBeLessThan(0.65);
+
+    const output = at('delay-out.mp4');
+    const facts = await converter.convert(delayed, output, inputFacts);
+    // Allow room for an AAC frame of priming and modest differences between FFmpeg versions.
+    expect(Math.abs(toneOnset(output) - start)).toBeLessThanOrEqual(0.05);
+    expect(Math.abs(facts.durationMs - inputFacts.durationMs)).toBeLessThanOrEqual(50);
+    expectFastStartWithoutEdits(output);
+  });
+
+  it.each([{ rate: 30, delay: 0.5 }, { rate: 12, delay: 0.53 }])('keeps the initial video gap and picture timing at $rate fps', async ({ rate, delay }) => {
+    const original = at(`late-video-source-${rate}.mp4`);
+    const input = at(`late-video-${rate}.mp4`);
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-filter_complex_threads', '1', '-f', 'lavfi', '-i', `color=red:s=160x90:r=${rate}:d=1`,
+      '-f', 'lavfi', '-i', 'color=green:s=160x90:r=30:d=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3',
+      '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a:0', '-af', 'adelay=150:all=1',
+      '-t', '3', '-c:v', 'libx264', '-threads', '1', '-bf', '0', '-fps_mode', 'vfr', '-c:a', 'aac', original,
+    ]);
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-itsoffset', String(delay), '-i', original, '-i', original, '-map', '0:v:0', '-map', '1:a:0', '-c', 'copy', input,
+    ]);
+    const originalFrames = visibleFrames(input);
+    const audioStart = toneOnset(input);
+    expect(originalFrames[0]!.time).toBeCloseTo(delay, 2);
+    expect(audioStart).toBeGreaterThan(0.12);
+
+    const output = at(`late-video-${rate}-out.mp4`);
+    await converter.convert(input, output, (await converter.probe(input))!);
+    const frames = visibleFrames(output);
+    expect(frames[0]).toMatchObject({ time: 0, red: 0, green: 0 });
+    const visible = frames.filter((frame) => frame.red > 100 || frame.green > 80);
+    expect(visible).toHaveLength(originalFrames.length);
+    visible.forEach((frame, index) => {
+      const original = originalFrames[index]!;
+      expect(Math.abs(frame.time - original.time)).toBeLessThanOrEqual(0.02);
+      expect(frame.red > 100).toBe(original.red > 100);
+      expect(frame.green > 80).toBe(original.green > 80);
+    });
+    expect(Math.abs(toneOnset(output) - audioStart)).toBeLessThanOrEqual(0.05);
+    expectFastStartWithoutEdits(output);
+  });
+
+  it('uses the visible first frame for a WebM poster despite negative Opus pre-roll', async () => {
+    const input = at('audio-pre-roll.webm');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'color=red:size=96x64:rate=10:duration=2',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=2',
+      '-c:v', 'libvpx-vp9', '-threads', '1', '-c:a', 'libopus', input,
+    ]);
+    const output = at('audio-pre-roll.mp4');
+    await converter.convert(input, output, (await converter.probe(input))!);
+    expect(firstPixel(output)[0]).toBeGreaterThan(200);
+  });
+
+  it('keeps a rotated phone video upright when decoding the edited timeline', async () => {
+    const input = clip('portrait.mp4', { size: '160x90' });
+    // FFmpeg releases disagree on the rotate metadata flag. Set the first track's
+    // display matrix directly in the version 0 track header, as a phone does.
+    const bytes = readFileSync(input);
+    const track = bytes.indexOf('tkhd');
+    expect(track).toBeGreaterThan(0);
+    expect(bytes[track + 4]).toBe(0);
+    const matrix = track + 44;
+    expect(bytes.readInt32BE(matrix)).toBe(65536);
+    [0, -65536, 0, 65536, 0].forEach((value, index) => bytes.writeInt32BE(value, matrix + index * 4));
+    writeFileSync(input, bytes);
+    const facts = (await converter.probe(input))!;
+    expect(facts).toMatchObject({ width: 90, height: 160 });
+    const output = at('portrait-out.mp4');
+    const result = await converter.convert(input, output, facts);
+    expect(result).toMatchObject({ width: 90, height: 160 });
+    expect(described(output).streams[0]).toMatchObject({ width: 90, height: 160 });
+    expectFastStartWithoutEdits(output);
+  });
+
+  it('refuses an inconsistent timeline instead of silently cutting the last two seconds', async () => {
+    const input = at('wrong-duration.mkv');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=96x64:rate=10:duration=6',
+      '-c:v', 'libx264', '-threads', '1', '-write_crc32', '0', input,
+    ]);
+    // Change only the Matroska Duration element (float64 in milliseconds). All 60 frames still decode.
+    const bytes = readFileSync(input);
+    const duration = Buffer.from('44898840b7700000000000', 'hex');
+    const offset = bytes.indexOf(duration);
+    expect(offset).toBeGreaterThan(0);
+    bytes.writeDoubleBE(4000, offset + 3);
+    writeFileSync(input, bytes);
+    const facts = (await converter.probe(input))!;
+    expect(facts.durationMs).toBe(4000);
+    await expect(converter.convert(input, at('wrong-duration-out.mp4'), facts)).rejects.toMatchObject({ problem: 'not_a_video' });
+  });
+
+  it.each([3, 600])('does not extend a %is video when resampling 44.1 kHz audio', async (seconds) => {
+    const input = at(`44k-${seconds}.mp4`);
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', `color=blue:s=16x16:r=1:d=${seconds}`,
+      '-f', 'lavfi', '-i', `anullsrc=r=44100:cl=mono:d=${seconds}`,
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', input,
+    ]);
+    const inputFacts = (await converter.probe(input))!;
+    expect(inputFacts.durationMs).toBe(seconds * 1000);
+
+    const output = at(`44k-${seconds}-out.mp4`);
+    const facts = await converter.convert(input, output, inputFacts);
+    expect(facts.durationMs).toBeGreaterThanOrEqual(inputFacts.durationMs - 30);
+    expect(facts.durationMs).toBeLessThanOrEqual(inputFacts.durationMs);
+    expectFastStartWithoutEdits(output);
+  });
+
+  it('keeps video starting on time when input has reordered frames', async () => {
+    const input = at('reordered.mp4');
+    execFileSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=160x90:rate=24:duration=3',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=48000:duration=3',
+      '-c:v', 'libx264', '-c:a', 'aac', '-shortest', '-use_editlist', '0', '-movflags', '+negative_cts_offsets', input,
+    ]);
+    const boxes = mp4Boxes(input);
+    expect(boxes).toContain('ctts');
+    expect(boxes).not.toContain('elst');
+
+    const output = at('reordered-out.mp4');
+    const inputFacts = (await converter.probe(input))!;
+    const facts = await converter.convert(input, output, inputFacts);
+    const start = Number(execFileSync('ffprobe', [
+      '-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=start_time',
+      '-of', 'default=noprint_wrappers=1:nokey=1', output,
+    ], { encoding: 'utf8' }).trim());
+    expect(Math.abs(start)).toBeLessThanOrEqual(0.035);
+    expect(Math.abs(facts.durationMs - inputFacts.durationMs)).toBeLessThanOrEqual(35);
+    expectFastStartWithoutEdits(output);
   });
 
   it('copies a ready video without the notes written inside its picture, like the camera or encoder that made it', async () => {
-    const input = clip('notes.mp4');
+    const input = clip('notes.mp4', { extra: ['-bf', '0', '-use_editlist', '0'] });
+    expect(mp4Boxes(input)).not.toContain('elst');
     expect((await readFile(input)).includes('x264 - core')).toBe(true);
     await converter.convert(input, at('notes-out.mp4'), (await converter.probe(input))!);
     const out = await readFile(at('notes-out.mp4'));
