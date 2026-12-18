@@ -66,17 +66,32 @@ try {
   }
   const row = rows[0]!;
   console.log(`Account: @${row.handle} (${row.id}) on ${row.serverUrl}, its own limit ${row.textMax ?? 'the default 500'}.`);
+  // A Mastodon ID is local to one server. Derive the expected address before a token is read or used.
+  const identity = /^([A-Za-z0-9_-]{1,64})@((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*)$/.exec(row.networkAccountId);
+  const handle = /^([A-Za-z0-9_]+(?:[.-]+[A-Za-z0-9_]+)*)@([a-z0-9-]+(?:\.[a-z0-9-]+)+)$/.exec(row.handle);
+  if (!identity || !handle || handle[1]!.length > 64) throw new Error('the stored Mastodon account is missing its server identity: reconnect in Builtiz');
+  const [, expectedId, host] = identity;
+  const [, username, domain] = handle;
+  const server = devUrl ? `${devUrl.replace(/\/+$/, '')}/s/${host}` : `https://${host}`;
+  // A server can serve a handle on its parent domain. The connected account retains the verified handle.
+  if (row.serverUrl !== server || (domain !== host && !host!.endsWith(`.${domain}`))) {
+    throw new Error('the stored Mastodon host does not match this account: reconnect in Builtiz');
+  }
   const app = await contextFor(db, networks, row);
-  step('read Builtiz\'s app on this server', Boolean(app.app));
+  const appMatches = app.app?.serverUrl === server;
+  step("read Builtiz's app on this server", appMatches);
+  if (!appMatches) throw new Error('no matching Mastodon app is stored for this server: reconnect in Builtiz');
 
-  // Who the sign-in belongs to, as the server says it.
+  // Verify both the local ID and the username this direct post will mention.
   const secrets = await freshSecrets(db, networks, row);
-  step('read the stored sign-in', Boolean(secrets?.token));
-  if (!secrets?.token) throw new Error('no sign-in is stored for this account');
-  const who = await base.http.request({ method: 'GET', url: `${row.serverUrl}/api/v1/accounts/verify_credentials`, headers: { authorization: `Bearer ${secrets.token}` }, timeoutMs: 10_000, maxBytes: 200_000 });
-  const me = who.status === 200 ? (JSON.parse(who.body.toString('utf8')) as { id?: string; source?: { privacy?: string } }) : {};
-  step('the server accepts the sign-in, for the same person', who.status === 200 && `${me.id}@${row.networkAccountId.split('@')[1]}` === row.networkAccountId, `answered ${who.status}; their default visibility is ${me.source?.privacy ?? 'unknown'}`);
-  if (who.status !== 200) throw new Error('the sign-in was refused: reconnect Mastodon in Builtiz, then run this again');
+  step('read the stored sign-in', Boolean(secrets?.token?.trim()));
+  if (!secrets?.token?.trim()) throw new Error('no sign-in is stored for this account');
+  const who = await base.http.request({ method: 'GET', url: `${server}/api/v1/accounts/verify_credentials`, headers: { authorization: `Bearer ${secrets.token}` }, timeoutMs: 10_000, maxBytes: 200_000 });
+  const me = who.status === 200 ? JSON.parse(who.body.toString('utf8')) as { id?: unknown; username?: unknown; source?: { privacy?: string } } | null : null;
+  const samePerson = me !== null && me.id === expectedId && typeof me.username === 'string' &&
+    me.username.toLowerCase() === username!.toLowerCase() && !Object.hasOwn(me, 'error');
+  step('the server accepts the sign-in, for the same person', samePerson, `answered ${who.status}; their default visibility is ${samePerson ? me?.source?.privacy ?? 'unknown' : 'not verified'}`);
+  if (!samePerson) throw new Error('the sign-in did not confirm the selected Mastodon account: reconnect in Builtiz');
   const instance = await base.http.request({ method: 'GET', url: `${row.serverUrl}/api/v2/instance`, timeoutMs: 10_000, maxBytes: 1_000_000 });
   const values = instance.status === 200 ? (JSON.parse(instance.body.toString('utf8')) as { version?: string; configuration?: { statuses?: { max_characters?: number; characters_reserved_per_url?: number } } }) : {};
   step(
@@ -84,6 +99,7 @@ try {
     instance.status === 200 && (values.configuration?.statuses?.max_characters ?? 500) === (row.textMax ?? 500),
     `version ${values.version ?? '?'}, ${values.configuration?.statuses?.max_characters ?? '?'} characters, a link counts ${values.configuration?.statuses?.characters_reserved_per_url ?? '?'}`,
   );
+  if (failed) throw new Error('the selected server did not confirm the expected character limit');
   if (!posting) {
     console.log('Add --post to post one short post that only you see, and delete it at once. Nothing was posted.');
     process.exit(0);

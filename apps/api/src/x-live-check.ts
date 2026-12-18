@@ -70,14 +70,16 @@ try {
   const row = rows[0]!;
   console.log(`Account: @${row.handle} (${row.id}).`);
   const secrets = await freshSecrets(db, networks, row);
-  step('read the stored sign-in, renewed if due', Boolean(secrets?.accessToken && secrets.refreshToken));
-  if (!secrets) throw new Error('no sign-in is stored for this account');
+  step('read the stored sign-in, renewed if due', Boolean(secrets?.accessToken?.trim() && secrets.refreshToken?.trim()));
+  if (!secrets?.accessToken?.trim() || !secrets.refreshToken?.trim()) throw new Error('no complete sign-in is stored for this account');
 
   // Who the sign-in belongs to, as X says it, and whether X calls the account Premium (for a longer post later).
   const who = await base.http.request({ method: 'GET', url: `${apiUrl}/2/users/me?user.fields=subscription_type`, headers: { authorization: `Bearer ${secrets.accessToken}` }, timeoutMs: 10_000, maxBytes: 100_000 });
-  const me = who.status === 200 ? ((JSON.parse(who.body.toString('utf8')) as { data?: { id?: string; subscription_type?: string } }).data ?? {}) : {};
-  step('X accepts the sign-in, for the same account', who.status === 200 && me.id === row.networkAccountId, `answered ${who.status}, subscription_type ${me.subscription_type ?? 'not given'}`);
-  if (who.status !== 200) throw new Error('the sign-in was refused: reconnect X in Builtiz, then run this again');
+  const envelope = who.status === 200 ? JSON.parse(who.body.toString('utf8')) as { data?: { id?: unknown; subscription_type?: string } } | null : null;
+  const me = envelope?.data;
+  const sameAccount = /^[0-9]{1,25}$/.test(row.networkAccountId) && me?.id === row.networkAccountId;
+  step('X accepts the sign-in, for the same account', sameAccount, `answered ${who.status}, subscription_type ${sameAccount ? me?.subscription_type ?? 'not given' : 'not verified'}`);
+  if (!sameAccount) throw new Error('the sign-in did not confirm the selected X account: reconnect in Builtiz');
   if (!posting) {
     console.log('Add --post to post one short public post without a link and delete it at once (X bills about $0.03 in all). Nothing was posted.');
     process.exit(0);
@@ -115,7 +117,7 @@ try {
         found = await connector.findPost(ctx, { postKey: 'live-check', text, sentAfter });
       }
       step('find it again by its words (the lost-reply check)', typeof found === 'object' && found.externalId === outcome.externalId, typeof found === 'object' ? found.url : String(found));
-      if (duplicate) {
+      if (duplicate && !failed) {
         const again = await connector.publish(ctx, prepared.prepared, connector.newPostKey());
         if (again.kind === 'posted') toDelete.push(again.externalId);
         console.log(`INFO  the same words sent again: ${said(again)}`);

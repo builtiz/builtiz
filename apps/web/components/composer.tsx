@@ -103,7 +103,7 @@ import { LinkCard, PostPreviews, type PreviewItem } from './composer-preview';
 import { useSavedChoiceRail } from './saved-choices';
 import { NetworkIcon } from './network-mark';
 import { NetworkRail, RailFirstUse, RailWaiting, type Dock, type RailActions } from './network-rail';
-import { AccountChip, QuietLink } from './network-rail-panels';
+import { AccountChip, FixButtons, QuietLink } from './network-rail-panels';
 import { RailDivider } from './rail-divider';
 import { EmptyState } from './empty-state';
 import { Notice } from './notice';
@@ -205,7 +205,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const { answers: checks, exactAt: checksAt } = useScheduleChecks({ draftId: exists ? draft.id : null, places: toCheck, publishAt: barAt ?? askedAt ?? Date.now(), owner });
   const accounts = useMemo(() => {
     // Another network chosen too: used-up posts with links are fixed by a version of their own without the link.
-    const chosenNetworks = new Set(social.accounts.filter((account) => targets.chosen.includes(account.id)).map((account) => account.network));
+    const chosenNetworks = new Set(chipStates(social.accounts, targets.chosen, posts).filter((chip) => chip.pressed).map((chip) => chip.account.network));
     const chosenElsewhere = (network: SocialNetwork) => [...chosenNetworks].some((other) => other !== network);
     return checks.size === 0
         ? social.accounts
@@ -216,7 +216,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const partly = social.accounts.some((other) => other.id !== account.id && other.network === account.network && targets.chosen.includes(other.id) && checks.get(other.id)?.leftOut === null);
             return check ? { ...account, leftOut: check.leftOut ? leftOutSentence(account.network, check.leftOut, shownName(account), false, when, chosenElsewhere(account.network), partly) : null, leftOutLinks: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== 'alone', leftOutImages: check.leftOut?.problem === 'allowance_used' && check.leftOut.images !== undefined, leftOutPlan: leftOutByPlan(check.leftOut), uses: spendWords(account.network, check, when) } : account;
           });
-  }, [checks, social.accounts, zone.shown, targets.chosen]);
+  }, [checks, social.accounts, zone.shown, targets.chosen, posts]);
   // The plan month the check found full for every chosen account at the time shown: the bar never offers a time in it.
   const full = useMemo(() => fullMonth(targets.chosen, checks), [checks, targets.chosen]);
   const chips = useMemo(() => chipStates(accounts, targets.chosen, posts), [accounts, targets.chosen, posts]);
@@ -446,7 +446,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [sheet, setSheet] = useState<'rail' | 'preview' | null>(null);
   /** What takes the keyboard once the sheet is open; and whether the keyboard stays where it went once it shuts. */
   const sheetFocus = useRef<string | null>(null);
-  const sheetKeepsFocus = useRef(false);
+  const focusAfterFix = useRef<'words' | 'keep' | null>(null);
   // Wide again: the rail is beside the words, so its sheet goes.
   useEffect(() => {
     if (!phone) setSheet(null);
@@ -455,11 +455,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const openRailSheet = useCallback((focus: string | null) => {
     sheetFocus.current = focus;
     setSheet('rail');
-  }, []);
-  /** Shuts the sheet, leaving the keyboard where the action put it (the words, a tab). */
-  const shutSheet = useCallback(() => {
-    sheetKeepsFocus.current = true;
-    setSheet(null);
   }, []);
   const writeFold = useWriteFold();
   const onRailWidth = useCallback(
@@ -1037,6 +1032,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [askDetails, images, onUseShared, onWriteVersion, saver, tiktokIds],
   );
 
+  // A fix can be pressed while the plain text box still stands in for the editor.
+  const returnToEditor = () => {
+    if (editorHandle.current) editorHandle.current.focus();
+    else earlyBox.current?.focus();
+  };
+
   const railActions: RailActions = {
     onNetwork: (network, range) => {
       const chosen = targets.choice.chosen();
@@ -1099,8 +1100,27 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     onAccount,
     // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
     onFix: (fix, network) => {
-      if (phone) shutSheet();
+      // The X image fix removes its own button. Put the keyboard in the words once the sheet releases it.
+      const returnToWords = fix === 'no_images' && network === 'x';
+      if (returnToWords) {
+        const snap = saver.snapshot();
+        const chosen = targets.choice.chosen();
+        const sharesElsewhere = chipStates(social.accounts, chosen, snap.posts).some(
+          ({ account, pressed }) => pressed && account.network !== 'x',
+        );
+        const count = RULES.x.text.count;
+        const hasLink = typeof count === 'function' && (count.links?.(snap.text.normalize('NFC')).length ?? 0) > 0;
+        // The allowance check can lag behind typing. Use the current link so the person can remove it on X alone.
+        if (typeof snap.versions.x === 'string') setTab('x');
+        else if (sharesElsewhere && hasLink) onWriteVersion('x');
+        else setTab('shared');
+      }
+      if (phone) {
+        focusAfterFix.current = returnToWords ? 'words' : 'keep';
+        setSheet(null);
+      }
       onFix(fix, network);
+      if (returnToWords && !phone) requestAnimationFrame(returnToEditor);
     },
     onSeePreview: (network) => {
       setPreviewShown(network);
@@ -1124,6 +1144,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [openRailSheet, phone, wordsPaneId]);
   const sheetNow = useRef(sheet);
   sheetNow.current = sheet;
+  const onSheetCloseFocus = (event: Event) => {
+    // Switching sheets or opening another field must not move the keyboard back to the old opener.
+    if (focusAfterFix.current || sheetNow.current !== null) event.preventDefault();
+    if (focusAfterFix.current === 'words' && sheetNow.current === null) returnToEditor();
+    focusAfterFix.current = null;
+  };
 
   useEffect(() => {
     // Text typed into the box the server drew, before this page's code ran, is the person's: keep it. Only text
@@ -1209,12 +1235,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     );
   }
 
-  /** Until the editor's code has arrived: a plain text box in the editor's place and size, bound to the shared words. */
+  /** Until the editor's code has arrived, edit the same words the open tab will show. */
   const earlyEditor = (
     <textarea
       ref={earlyBox}
-      value={text}
-      onChange={(event) => changeText(event.target.value)}
+      value={shownWords}
+      onChange={(event) => changeWords(event.target.value)}
       onFocus={(event) => {
         // Handed over from the box the server drew: the cursor goes after the last character, where typing was.
         if (earlyFocus.current) {
@@ -1290,6 +1316,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const previewProblem = (one: (typeof rail)[number]) => (
     <div className="flex flex-col gap-1.5 text-xs">
       <p className="text-not-posted-foreground">{one.problem?.sentence}</p>
+      {solo && one.network === 'x' && one.problem?.kind === 'counted' && one.problem.withImages ? (
+        <FixButtons one={one} chosenNetworks={1} onFix={railActions.onFix} />
+      ) : null}
       {/* Some of its accounts are left out, the others still post: the same one-press fix as the left-out list. */}
       {one.problem && one.problem.accounts.length < one.on ? (
         <div>
@@ -1644,14 +1673,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     solo && rail[0]!.problem?.leftOut ? (
       // "See the fixes" puts the keyboard here, on the reason (it has no list to land on).
       <div data-left-out-close tabIndex={-1} className="flex flex-col gap-2 border-t px-4 py-3 text-xs focus:outline-hidden">
-        <p className="text-not-posted-foreground">{rail[0]!.problem.sentence}</p>
-        {rail[0]!.problem.accounts.length < rail[0]!.on ? (
-          <div>
-            <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
-              {leftOutHeading(rail[0]!.problem.accounts.length).button}
-            </Button>
-          </div>
-        ) : null}
+        {previewProblem(rail[0]!)}
       </div>
     ) : null;
   const sheetBody =
@@ -1669,6 +1691,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   /** The list this item is in, for the folded list's button. */
   const inList = firstPost ? listOf(firstPost) : 'drafts';
   const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
+  const writingDraft = pane.editable && !panel && !backTo;
   /** Where the sheets from the foot sit: over the composer, so a narrow pane on a wide window keeps them in it. */
   const sheetPlace = () => {
     const box = composerBox.current?.getBoundingClientRect();
@@ -1701,7 +1724,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               </Link>
             </Button>
           ) : null}
-          <h2 className="hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block">{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
+          <h2 className={`hidden min-w-0 truncate px-1 text-body font-medium @min-[480px]/compose:block ${writingDraft ? 'text-ink-secondary' : ''}`}>{title.trim() || (!exists ? 'New post' : pane.editable ? 'Untitled draft' : 'Untitled post')}</h2>
         </div>
         <div className="flex min-w-0 items-center justify-end gap-2">
           {/* Saved, Saving…, Not saved yet, Offline, or the post's state in its own colour (lib/save-state.ts). */}
@@ -1955,7 +1978,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className="w-full bg-transparent text-display font-semibold tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground"
+              className={`w-full bg-transparent text-display tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground ${writingDraft ? 'font-bold' : 'font-semibold'}`}
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">
@@ -1966,7 +1989,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           {/* The tab line is always there with two networks or more; the words are the open tab's panel. */}
           {showTabs ? (
             // Arrow keys move between tabs; Enter, Space or a click opens one, so the keyboard is never pulled into the words.
-            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className="mt-4 flex flex-col gap-0">
+            <Tabs value={activeTab} onValueChange={(next) => setTab(next as WordsTab)} activationMode="manual" className={`flex flex-col gap-0 ${writingDraft ? 'mt-3' : 'mt-4'}`}>
               {tabLine}
               {activeTab !== 'shared' ? (
                 sharedInTab ? (
@@ -2245,11 +2268,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             const box = event.currentTarget as HTMLElement;
             requestAnimationFrame(() => box.querySelector<HTMLElement>(want)?.focus());
           }}
-          onCloseAutoFocus={(event) => {
-            // A fix put the keyboard in the words, or the preview opened instead: it stays there.
-            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
-            sheetKeepsFocus.current = false;
-          }}
+          onCloseAutoFocus={onSheetCloseFocus}
           onEscapeKeyDown={(event) => {
             // Esc shuts what is open under the marks first, as beside the words.
             if (!dock) return;
@@ -2277,10 +2296,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Back to the words</Button>
             </SheetClose>
           }
-          onCloseAutoFocus={(event) => {
-            if (sheetKeepsFocus.current || sheetNow.current !== null) event.preventDefault();
-            sheetKeepsFocus.current = false;
-          }}
+          onCloseAutoFocus={onSheetCloseFocus}
         >
           {sheet === 'preview' ? previewPane : null}
         </SheetContent>

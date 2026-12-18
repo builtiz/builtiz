@@ -287,6 +287,26 @@ describe('the TikTok connector, against a stand-in TikTok', () => {
     await expect(connector.refresh(connection.account, first.secrets, base())).rejects.toBeInstanceOf(SignInEnded);
   });
 
+  it('refuses a renewal that returns credentials for another TikTok account', async () => {
+    const connection = await connect();
+    stand.creator.openId = 'different-test-account';
+
+    const error = await connector.refresh(connection.account, connection.secrets, base()).catch((error: unknown) => error);
+    expect(error).toBeInstanceOf(SignInEnded);
+    expect(error).toMatchObject({ problem: 'needs_reconnecting' });
+    expect(stand.refreshes).toBe(1);
+  });
+
+  it('does not renew a stored sign-in for a different TikTok account', async () => {
+    const connection = await connect();
+    const error = await connector.refresh(connection.account, { ...connection.secrets, openId: 'different-test-account' }, base())
+      .catch((error: unknown) => error);
+
+    expect(error).toBeInstanceOf(SignInEnded);
+    expect(error).toMatchObject({ problem: 'needs_reconnecting' });
+    expect(stand.refreshes).toBe(0);
+  });
+
   it('ends the sign-in once the refresh token has run out, without asking TikTok', async () => {
     const connection = await connect();
     clock = now.getTime() + 31_536_000_000 + 1;

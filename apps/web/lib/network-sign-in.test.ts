@@ -136,6 +136,10 @@ describe('connecting on the network\'s own page', () => {
       expect(refusedBackWords('linkedin', problem).words).not.toMatch(/token|OAuth|error|invalid/i);
     }
   });
+  it('asks for one channel if YouTube returned several', () => {
+    expect(readReturn('?network=youtube&problem=several_accounts')).toEqual({ kind: 'refused', network: 'youtube', problem: 'several_accounts' });
+    expect(refusedBackWords('youtube', 'several_accounts')).toEqual({ words: 'We found more than one YouTube channel. Nothing was connected. Try again and choose one.', tryAgain: true });
+  });
   it('says why Instagram connected nothing: no professional account shared, or several, and both can be tried again', () => {
     expect(readReturn('?network=instagram&problem=no_professional_account')).toEqual({ kind: 'refused', network: 'instagram', problem: 'no_professional_account' });
     expect(readReturn('?network=instagram&problem=several_accounts')).toEqual({ kind: 'refused', network: 'instagram', problem: 'several_accounts' });

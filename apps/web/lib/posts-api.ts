@@ -5,6 +5,7 @@ import {
   isMovedToDrafts,
   isPost,
   isPostCounts,
+  isPostEngagement,
   isPostPage,
   isPostRange,
   isScheduled,
@@ -14,6 +15,7 @@ import {
   type ReviewedDestination,
   type ScheduleLeftOut,
   type PostCounts,
+  type PostEngagement,
   type PostPage,
   type PostRange,
   type PostSummary,
@@ -64,7 +66,8 @@ async function send(path: string, init: { method?: 'POST' | 'PATCH'; body?: obje
   } catch {
     throw new ApiRefusal(0, null);
   }
-  if (response.status === 401) refusedForNotSignedIn();
+  // An earlier account's reply cannot end the session now using this tab.
+  if (response.status === 401 && account === currentAccount()) refusedForNotSignedIn();
   if (!response.ok) {
     const answer = (await response.json().catch(() => null)) as { message?: unknown; code?: unknown } | null;
     // Only the proxy's and the API's own sentences are shown; a 5xx may carry a library's words, which are not.
@@ -157,6 +160,16 @@ export async function listPosts(view: PostView, after: string | null = null, acc
   if (search.trim() !== '') query.set('q', search.trim());
   return readAs(await send(`posts?${query.toString()}`, {}, account), isPostPage);
 }
+
+/** Read one consistent report by actual delivery time, independently of scheduled times. */
+export function listDeliveries(from: number, to: number, owner: string): Promise<PostPage> {
+  const query = new URLSearchParams({ from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  return send(`posts/deliveries?${query}`, {}, owner).then((response) => readAs(response, isPostPage));
+}
+
+/** Current network totals, looked up only when the account asks. */
+export const readEngagement = async (id: string, account: string): Promise<PostEngagement> =>
+  readAs(await send(`posts/${encodeURIComponent(id)}/engagement`, {}, account), isPostEngagement);
 
 /** How many posts each of Write's lists holds, in one light read. */
 export const readPostCounts = async (account?: string | null): Promise<PostCounts> => readAs(await send('posts/counts', {}, account), isPostCounts);

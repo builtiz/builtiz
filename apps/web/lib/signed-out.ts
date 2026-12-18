@@ -13,7 +13,7 @@
  * Every top-level route of the signed-in app (`app/(app)`); `''` is `/`. A test reads the app's folders, so a new
  * route that is not listed here fails the tests.
  */
-export const SIGNED_IN_ROUTES = ['', 'approvals', 'calendar', 'drafts', 'settings', 'social-accounts', 'week'] as const;
+export const SIGNED_IN_ROUTES = ['', 'analytics', 'approvals', 'calendar', 'drafts', 'settings', 'social-accounts', 'week'] as const;
 
 const SIGNED_IN_ROUTE_SET: ReadonlySet<string> = new Set(SIGNED_IN_ROUTES);
 

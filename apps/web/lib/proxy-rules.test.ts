@@ -136,7 +136,14 @@ describe('what the proxy passes on', () => {
 
   it('passes on the posts calls by name, and nothing else under posts', () => {
     expect(planCall(call('GET', 'posts'))).toEqual({ kind: 'forward', path: '/api/posts', hasBody: false, search: 'posts-list' });
+    expect(planCall(call('GET', `posts/${ID}/engagement`))).toEqual({ kind: 'forward', path: `/api/posts/${ID}/engagement`, hasBody: false, search: 'none' });
+    expect(forwarded('POST', `posts/${ID}/engagement`)).toBe('refused 404');
+    expect(forwarded('GET', `posts/${ID}/engagement/more`)).toBe('refused 404');
+    expect(forwarded('GET', 'posts/bad/engagement')).toBe('refused 404');
     expect(forwarded('GET', `posts/${ID}`)).toBe(`/api/posts/${ID}`);
+    expect(planCall(call('GET', 'posts/deliveries'))).toEqual({ kind: 'forward', path: '/api/posts/deliveries', hasBody: false, search: 'deliveries' });
+    expect(forwarded('POST', 'posts/deliveries')).toBe('refused 404');
+    expect(forwarded('GET', 'posts/deliveries/more')).toBe('refused 404');
     expect(planCall(call('GET', 'posts/counts'))).toEqual({ kind: 'forward', path: '/api/posts/counts', hasBody: false, search: 'none' });
     expect(forwarded('POST', 'posts/counts')).toBe('refused 404');
     expect(forwarded('GET', 'posts/counts/more')).toBe('refused 404');

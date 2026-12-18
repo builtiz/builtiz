@@ -94,7 +94,7 @@ try {
   console.log(`Account: @${row.handle} (${row.id}).`);
   const secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in', Boolean(secrets?.accessToken && secrets.userId === row.networkAccountId));
-  if (!secrets?.accessToken) throw new Error('No sign-in is stored for this account.');
+  if (!secrets?.accessToken?.trim() || secrets.userId !== row.networkAccountId) throw new Error('The stored sign-in does not match the selected Instagram account.');
   note('the sign-in ends', secrets.expiresAt ? new Date(Number(secrets.expiresAt)).toISOString() : 'never (a system user token)');
 
   const debug = await graph('/debug_token', { input_token: secrets.accessToken, access_token: `${appId}|${appSecret}` });
@@ -107,7 +107,8 @@ try {
   step('it holds no permission Builtiz does not use', extra.length === 0, extra.join(', '));
 
   const profile = await graph(`/${row.networkAccountId}`, { fields: 'id,username,account_type,media_count', access_token: secrets.accessToken });
-  step('Meta answers the account', profile.status === 200 && profile.body.id === row.networkAccountId, `answered ${profile.status} ${metaError(profile.body)}`);
+  step('Meta answers the account', profile.status === 200 && profile.body.id === row.networkAccountId && !Object.hasOwn(profile.body, 'error'), `answered ${profile.status} ${metaError(profile.body)}`);
+  if (failed) throw new Error('Instagram did not confirm the selected account and permissions. Reconnect it before running this check.');
   note('username', String(profile.body.username ?? 'not said'));
   const limit = await graph(`/${row.networkAccountId}/content_publishing_limit`, { fields: 'quota_usage,config', access_token: secrets.accessToken });
   note('posts used in the last 24 hours', limit.status === 200 ? JSON.stringify(limit.body.data ?? limit.body) : `not read (${limit.status} ${metaError(limit.body)})`);

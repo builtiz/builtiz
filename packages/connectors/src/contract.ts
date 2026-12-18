@@ -129,7 +129,7 @@ export const CONNECT_PROBLEMS = [
    * personal account, or none picked).
    */
   'no_professional_account',
-  /** The person shared more than one account at one connect (Instagram's portfolio step): Builtiz connects one at a time. */
+  /** The person shared more than one account at one connect (Instagram accounts or YouTube channels): Builtiz connects one at a time. */
   'several_accounts',
   /** Every account the network handed back is connected here already, and no reconnect named one (Instagram). */
   'already_connected',

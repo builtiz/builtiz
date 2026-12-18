@@ -240,6 +240,25 @@ describe('the steps the 9 Dec 2026 tests and the re-checks since showed', () => 
 });
 
 describe('what every assistant needs before it can be shown', () => {
+  it('uses the Grok Build desktop project file with the Builtiz HTTP URL and a restart', () => {
+    const grokBuild = ASSISTANTS.find((assistant) => assistant.id === 'grok-build')!;
+    const address = 'https://app.builtiz.test/mcp';
+    const setup = stepWith(grokBuild.step, address);
+    expect(JSON.parse(setup.copy!)).toEqual({ mcpServers: { builtiz: { url: address } } });
+    expect(setup.words).toMatch(/\.cursor\/mcp\.json for this project.*Save the file and restart Grok Build/);
+    expect(grokBuild.steps[0]?.words).toContain('If prompted to sign in to Builtiz');
+  });
+
+  it('keeps the VS Code setup on the Copilot Global path', () => {
+    const vscode = ASSISTANTS.find((assistant) => assistant.id === 'vs-code')!;
+    expect(vscode.step.copy).toBe(ADDRESS);
+    expect(vscode.step.words).toContain('"Global", then "Copilot Global"');
+    expect(vscode.step.words).not.toContain('--add-mcp');
+    const faq = ASSISTANT_PAGES['vs-code']!.faq.map(({ a }) => a).join(' ');
+    expect(faq).toContain('~/.copilot/mcp-config.json');
+    expect(faq).not.toContain('It happens once.');
+  });
+
   it('lists the first six decided on 2 Dec 2026, the four added on 8 Dec and the three on 14 Dec, each at its own address, none shared with the app', () => {
     expect(ASSISTANTS.map((assistant) => assistant.id)).toEqual(['claude', 'claude-code', 'codex', 'grok-build', 'vs-code', 'antigravity', 'chatgpt', 'devin-desktop', 'gemini-cli', 'zed', 'muse-code', 'grok-bot', 'grok']);
     for (const assistant of ASSISTANTS) {

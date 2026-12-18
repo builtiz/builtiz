@@ -312,13 +312,17 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
     return ctx.http.request({ method: 'GET', url: url.toString(), headers: { authorization: `Bearer ${accessToken}` }, timeoutMs: CALL_TIMEOUT_MS, maxBytes: 500_000 });
   }
 
-  /** The sign-in's own channel as read again at a renewal, or undefined when YouTube did not answer it. */
-  async function readOwnChannel(accessToken: string, ctx: { http: CallContext['http'] }): Promise<Record<string, any> | undefined> {
-    const who = await channelRead(accessToken, ctx);
-    if (who.status !== 200) return undefined;
-    const items = json(who).items;
-    const channel = Array.isArray(items) ? (items[0] as Record<string, any> | undefined) : undefined;
-    return channel && typeof channel.id === 'string' ? channel : undefined;
+  /** Confirm the channel at renewal. An unavailable read leaves the existing channel details alone. */
+  async function readOwnChannel(accessToken: string, expectedId: string, ctx: { http: CallContext['http'] }): Promise<Record<string, any> | undefined> {
+    const who = await channelRead(accessToken, ctx).catch(() => undefined);
+    if (who?.status !== 200) return undefined;
+    const { items, nextPageToken } = json(who);
+    if (!Array.isArray(items)) return undefined;
+    if (items.length > 1 || nextPageToken) throw new SignInEnded('needs_reconnecting', 'the renewal named more than one YouTube channel');
+    const channel = items[0] as Record<string, any> | undefined;
+    if (typeof channel?.id !== 'string' || !channel.id) return undefined;
+    if (channel.id !== expectedId) throw new SignInEnded('needs_reconnecting', 'the renewal named a different YouTube channel');
+    return channel;
   }
 
   return {
@@ -369,7 +373,10 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       }
       if (who.status === 401 || who.status === 403) throw new ConnectRefused('posting_not_allowed', detail('the channel read', who));
       if (who.status !== 200) throw new ConnectRefused('network_unreachable', detail('the channel read', who));
-      const items = json(who).items;
+      const { items, nextPageToken } = json(who);
+      if (Array.isArray(items) && (items.length > 1 || nextPageToken)) {
+        throw new ConnectRefused('several_accounts', 'the sign-in named more than one YouTube channel');
+      }
       const channel = Array.isArray(items) ? (items[0] as Record<string, any> | undefined) : undefined;
       // A Google account with no YouTube channel cannot upload; YouTube asks the person to make one first.
       if (!channel || typeof channel.id !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel.id)) throw new ConnectRefused('account_cannot_post', 'the Google account has no YouTube channel');
@@ -404,8 +411,8 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       // The channel's name, handle and picture are read again with every renewal, so none is kept more than 30 days
       // unread (`profileDays`; YouTube's Developer Policies, III.E.4). A read that fails leaves them as they were: the
       // worker deletes them once 30 days old, and the renewal itself still counts.
-      const channel = await readOwnChannel(renewed.accessToken ?? '', ctx).catch(() => undefined);
-      if (!channel || channel.id !== account.networkAccountId) return renewed;
+      const channel = await readOwnChannel(granted.access_token, account.networkAccountId, ctx);
+      if (!channel) return renewed;
       return { secrets: { ...renewed, ...channelSecrets(channel) }, profile: channelProfile(channel) };
     },
 

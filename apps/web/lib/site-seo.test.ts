@@ -41,6 +41,12 @@ describe('search fields', () => {
     expect(seo).not.toMatch(/in \d+ steps/);
   });
 
+  it('describes scheduling and delivery status without guaranteeing an exact posting time', () => {
+    expect(SITE_SEO['/'].description).toContain('schedule');
+    expect(SITE_SEO['/'].description).toContain('status');
+    expect(SITE_SEO['/'].description).not.toContain('at the time you choose');
+  });
+
   it('keeps every title and description short enough that results do not cut them', () => {
     for (const [path, seo] of pages) {
       expect(fullTitle(seo).length, path).toBeLessThanOrEqual(TITLE_MAX);
