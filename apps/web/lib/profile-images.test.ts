@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BIO_DESTINATIONS } from './site-bio-destinations';
 import { ProfileImages } from '@/components/site/profile-images';
 import { CENTER, PICTURE_SIZES, cropArea, drawPicture, movePicture, pictureFile, picturePicker, readPicture } from './profile-images';
 
@@ -10,13 +11,40 @@ const square = PICTURE_SIZES[0];
 const photo = { width: 1600, height: 1200 };
 
 describe('profile picture tool', () => {
+  const network = BIO_DESTINATIONS.find(item => item.id === 'linkedin')!;
+  const profile = {
+    network, networks: [BIO_DESTINATIONS[0]!, network], name: 'North & West', sample: false,
+    text: 'My edited headline <em>here</em>', onNetwork: vi.fn(), onName: vi.fn(), onPicture: vi.fn(),
+  };
+
   it('offers a local picker without a form, a name to submit, or a remote image source', () => {
-    const page = renderToStaticMarkup(createElement(ProfileImages));
+    const page = renderToStaticMarkup(createElement(ProfileImages, profile));
     expect(page).toContain('id="pictures"');
-    expect(page).toMatch(/<h2[^>]*>Profile pictures<\/h2>/);
-    expect(page).toContain('Choose picture');
+    expect(page).toMatch(/<h2[^>]*>Profile preview<\/h2>/);
+    expect(page).toContain('Add profile picture');
+    expect(page).toContain('ph-no-capture');
+    expect(page).toContain('out of the saved kit');
     expect(page).toContain('type="file"');
     expect(page).not.toMatch(/<form|<img| name=| src=/);
+  });
+
+  it('previews the active network and the literal edited wording before a picture is chosen', () => {
+    const page = renderToStaticMarkup(createElement(ProfileImages, profile));
+    expect(page).toContain('aria-label="Preview network"');
+    expect(page).toMatch(/<option value="linkedin" selected="">LinkedIn<\/option>/);
+    expect(page).toContain('North &amp; West');
+    expect(page).toContain('LinkedIn · Headline');
+    expect(page).toContain('My edited headline &lt;em&gt;here&lt;/em&gt;');
+    expect(page).toContain('href="#versions"');
+    expect(page).not.toContain('Sunday Walks');
+  });
+
+  it('lets the visitor add a missing name without inventing a bio or a handle for an empty edit', () => {
+    const page = renderToStaticMarkup(createElement(ProfileImages, { ...profile, name: '', text: '' }));
+    expect(page).toContain('Add your name');
+    expect(page).toContain('No text yet.');
+    expect(page).not.toContain(network.example);
+    expect(page).not.toContain('Round picture preview');
   });
 
   it('centers the largest possible crop and respects edges and zoom', () => {
