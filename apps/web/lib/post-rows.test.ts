@@ -1,6 +1,6 @@
 import type { Post, PostSocialAccount } from '@builtiz/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
+import { aboutToPostAll, addRow, allAlike, changeWholeTime, keptWords, refusedWords, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, postRows, undoWholeMove, undoWholeTime, updateWholePost, wholeLine, type WholePostDeps } from './post-rows';
 
 const NOW = Date.parse('2026-11-21T23:02:00Z');
 const LATER = Date.parse('2026-11-22T17:00:00Z');
@@ -150,6 +150,7 @@ function deps(api: Partial<WholePostDeps['api']> = {}): WholePostDeps {
     api: {
       cancelDraft: vi.fn(async () => ({ draftId: 'd1', canceled: ['p-sky'], kept: [] })),
       updateDraft: vi.fn(async () => ({ updated: [], kept: [] })),
+      updateAndMoveDraft: vi.fn(async () => ({ updated: [], kept: [] })),
       restore: vi.fn(async (id: string) => post(id === 'p-sky' ? SKY : LINKED)),
       changeTime: vi.fn(async (id: string, at: string) => post(id === 'p-sky' ? SKY : LINKED, { publishAt: at })),
       ...api,
@@ -195,22 +196,65 @@ describe('Move to drafts, for the whole post', () => {
 });
 
 describe('Update post, for the whole post', () => {
-  const saver = (saveState = 'saved') => ({ flush: vi.fn(async () => {}), snapshot: () => ({ id: 'd1', exists: true, saveState, revision: 7 }) as never });
+  const shown = [post(SKY), post(LINKED)];
+  const saver = (saveState = 'saved', posts = shown) => ({ flush: vi.fn(async () => {}), snapshot: () => ({ id: 'd1', exists: true, saveState, revision: 7, posts }) as never });
+
+  it('captures only scheduled posts, including the test network and distinct accounts on one network', () => {
+    const test = post(SKY, { id: 'test', network: 'test', socialAccount: null });
+    expect(reviewScheduled('d1', [post(SKY), post(SKY2), test, post(LINKED, { state: 'on_hold' })])).toMatchObject({
+      draftId: 'd1',
+      reviewed: [{ postId: 'p-sky', socialAccountId: 'sky' }, { postId: 'p-sky2', socialAccountId: 'sky2' }, { postId: 'test', socialAccountId: null }],
+    });
+  });
+
+  it.each([
+    ['a move on the same network', [post(SKY2, { id: 'p-sky' })]],
+    ['a replacement on the same account', [post(SKY, { id: 'replacement' })]],
+    ['an extra account', [post(SKY), post(SKY2)]],
+  ] as const)('refuses %s even when saving recovered the newest revision', async (_, after) => {
+    const calls = deps();
+    const review = reviewScheduled('d1', [post(SKY)]);
+    const open = saver('saved', [...after]);
+    const result = await updateWholePost(calls, open, review);
+    expect(result).toMatchObject({ ok: false, message: expect.stringContaining('accounts') });
+    expect(calls.api.updateDraft).not.toHaveBeenCalled();
+  });
 
   it('sends what was typed first, then every post still scheduled takes its own network’s words', async () => {
     const update = vi.fn(async () => ({ updated: [post(SKY)], kept: [post(LINKED, { state: 'posted' })] }));
-    const open = saver();
-    const result = await updateWholePost(deps({ updateDraft: update }), open, 'd1');
+    const open = saver('saved', [post(SKY), post(LINKED, { state: 'posted' })]);
+    const result = await updateWholePost(deps({ updateDraft: update }), open, reviewScheduled('d1', shown));
     expect(open.flush).toHaveBeenCalled();
-    expect(update).toHaveBeenCalledWith('d1', 7);
+    expect(update).toHaveBeenCalledWith('d1', 7, [{ postId: 'p-sky', socialAccountId: 'sky' }, { postId: 'p-linked', socialAccountId: 'linked' }]);
     expect(result).toEqual({ ok: true, value: { updated: [post(SKY)], kept: [post(LINKED, { state: 'posted' })] } });
     expect(keptWords(result.ok ? result.value.kept : [], 'words')).toBe('LinkedIn already posted it, so its post keeps its words.');
   });
 
+  it('sends both changes with the reviewed time on every waiting copy', async () => {
+    const posts = [post(SKY), post(LINKED, { publishAt: new Date(OTHER).toISOString() })];
+    const calls = deps();
+    const result = await updateWholePost(calls, saver('saved', posts), reviewScheduled('d1', posts), OTHER);
+    expect(result.ok).toBe(true);
+    expect(calls.api.updateAndMoveDraft).toHaveBeenCalledExactlyOnceWith('d1', 7, new Date(OTHER).toISOString(), [
+      { postId: 'p-sky', socialAccountId: 'sky', ifPublishAt: posts[0]!.publishAt },
+      { postId: 'p-linked', socialAccountId: 'linked', ifPublishAt: posts[1]!.publishAt },
+    ]);
+    expect(calls.api.updateDraft).not.toHaveBeenCalled();
+    expect(calls.api.changeTime).not.toHaveBeenCalled();
+  });
+
+  it('refuses the combined request when a time changes as the draft saves', async () => {
+    const calls = deps();
+    const posts = [post(SKY), post(LINKED, { publishAt: new Date(OTHER).toISOString() })];
+    expect(await updateWholePost(calls, saver('saved', posts), reviewScheduled('d1', shown), OTHER)).toMatchObject({ ok: false });
+    expect(calls.api.updateAndMoveDraft).not.toHaveBeenCalled();
+    expect(calls.api.updateDraft).not.toHaveBeenCalled();
+  });
+
   it('changes nothing when the save did not land, and shows the API naming a network that no longer fits', async () => {
-    expect(await updateWholePost(deps(), saver('failed'), 'd1')).toEqual({ ok: false, message: "Builtiz couldn't save this draft, so the post was not changed. Try again." });
+    expect(await updateWholePost(deps(), saver('failed'), reviewScheduled('d1', shown))).toEqual({ ok: false, message: "Builtiz couldn't save this draft, so the post was not changed. Try again." });
     const refused = deps({ updateDraft: vi.fn(async () => Promise.reject(new Refused('Cut 4 characters to post this on Bluesky. The post was not changed.'))) });
-    expect(await updateWholePost(refused, saver(), 'd1')).toEqual({ ok: false, message: 'Cut 4 characters to post this on Bluesky. The post was not changed.' });
+    expect(await updateWholePost(refused, saver(), reviewScheduled('d1', shown))).toEqual({ ok: false, message: 'Cut 4 characters to post this on Bluesky. The post was not changed.' });
   });
 });
 
@@ -220,6 +264,7 @@ describe('Change time, for the whole post', () => {
     const held = { state: 'on_hold' as const, problem: 'needs_plan' as const, planUntil: '2027-01-14T17:30:00.000Z' };
     const result = await changeWholeTime(api, [post(SKY, held), post(LINKED, held), post(SKY, { id: 'p-paused', state: 'on_hold', problem: 'posting_paused' })], OTHER);
     expect(api.api.changeTime).toHaveBeenCalledTimes(2);
+    expect(api.api.changeTime).toHaveBeenCalledWith('p-linked', new Date(OTHER).toISOString(), { network: 'linkedin', ifPublishAt: new Date(LATER).toISOString(), ifSocialAccountId: 'linked' });
     expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky', 'p-linked']);
     expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-paused']);
   });
@@ -228,7 +273,7 @@ describe('Change time, for the whole post', () => {
     const api = deps();
     const result = await changeWholeTime(api, [post(SKY), post(LINKED, { state: 'posting' })], OTHER);
     expect(api.api.changeTime).toHaveBeenCalledTimes(1);
-    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(OTHER).toISOString(), new Date(LATER).toISOString());
+    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(OTHER).toISOString(), { network: 'bluesky', ifPublishAt: new Date(LATER).toISOString(), ifSocialAccountId: 'sky' });
     expect(result.moved.map((moved) => moved.post.id)).toEqual(['p-sky']);
     expect(result.moved[0]?.from).toBe(new Date(LATER).toISOString());
     expect(result.stayed.map((stayed) => stayed.id)).toEqual(['p-linked']);
@@ -265,7 +310,7 @@ describe('Change time, for the whole post', () => {
     const api = deps();
     const moved = [{ post: post(SKY, { publishAt: new Date(OTHER).toISOString() }), from: new Date(LATER).toISOString() }];
     const back = await undoWholeTime(api, moved);
-    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(LATER).toISOString(), new Date(OTHER).toISOString());
+    expect(api.api.changeTime).toHaveBeenCalledWith('p-sky', new Date(LATER).toISOString(), { network: 'bluesky', ifPublishAt: new Date(OTHER).toISOString(), ifSocialAccountId: 'sky' });
     expect(back).toEqual({ back: [post(SKY, { publishAt: new Date(LATER).toISOString() })], problem: null });
     const some = deps({ changeTime: vi.fn(async () => Promise.reject(new Refused('no'))) });
     expect((await undoWholeTime(some, moved)).problem).toBe("Builtiz couldn't change the time back on every account. Open the post to check each time.");
@@ -300,19 +345,42 @@ describe('the pane of the whole post', () => {
 
 describe('leaving the pane with something the post lacks', () => {
   const base = { id: 'd1', revision: 4, saveState: 'saved', versions: {} };
+  const review = reviewScheduled('d1', [post(SKY), post(LINKED)]);
+  it('guards both the press and the offer against a time changed during the save', () => {
+    const posts = [post(SKY, { publishAt: new Date(LATER + 60_000).toISOString() })];
+    expect(stillReviewed(posts, review.reviewed, review.times)).toBe(false);
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts }, OTHER, NOW, review)).toEqual(expect.stringContaining('time'));
+    // A change to the time alone does not prevent a separate edit to the words.
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts }, null, NOW, review)).toMatchObject({ revision: 4, time: null });
+  });
+  it('requires review if the save recovered a revision with a new account or a different draft', () => {
+    const moved = { ...base, text: 'New', posts: [post(SKY2, { id: 'p-sky' })] };
+    expect(wholeLeavingOffer(moved, OTHER, NOW, review)).toEqual(expect.stringContaining('accounts'));
+    expect(wholeLeavingOffer({ ...moved, id: 'other', posts: [post(SKY)] }, null, NOW, review)).toBeNull();
+  });
   it('offers the saved words for every waiting post', () => {
-    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY), post(LINKED)] }, null, NOW)).toEqual({ draftId: 'd1', revision: 4, time: null });
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY), post(LINKED)] }, null, NOW, review)).toEqual({ draftId: 'd1', reviewed: review.reviewed, revision: 4, time: null });
   });
   it('offers a chosen time for each waiting post, from the time it had', () => {
-    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY), post(LINKED, { state: 'posted' })] }, OTHER, NOW)).toEqual({
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY), post(LINKED, { state: 'posted' })] }, OTHER, NOW, review)).toEqual({
       draftId: 'd1',
+      reviewed: review.reviewed,
       revision: null,
-      time: { at: OTHER, posts: [{ id: 'p-sky', from: new Date(LATER).toISOString() }] },
+      time: { at: OTHER, posts: [{ id: 'p-sky', review: { network: 'bluesky', ifPublishAt: new Date(LATER).toISOString(), ifSocialAccountId: 'sky' } }] },
     });
   });
+  it('keeps an invalid or expired choice from becoming a words-only offer', () => {
+    const posts = [post(SKY), post(LINKED)];
+    const changed = { ...base, text: 'New', posts };
+    expect(typeof wholeLeavingOffer(changed, NOW, NOW, review)).toBe('string');
+    expect(wholeLeavingOffer(changed, 'Choose a date and a time.', NOW, review)).toBe('Choose a date and a time.');
+    const refreshed = posts.map((one) => ({ ...one, publishAt: new Date(OTHER).toISOString() }));
+    expect(typeof wholeLeavingOffer({ ...changed, posts: refreshed }, OTHER, NOW, review)).toBe('string');
+  });
+
   it('offers nothing when nothing waits, or nothing differs', () => {
-    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY, { state: 'posted' })] }, null, NOW)).toBeNull();
-    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY)] }, LATER, NOW)).toBeNull();
+    expect(wholeLeavingOffer({ ...base, text: 'New', posts: [post(SKY, { state: 'posted' })] }, null, NOW, review)).toBeNull();
+    expect(wholeLeavingOffer({ ...base, text: 'Hello', posts: [post(SKY)] }, LATER, NOW, review)).toBeNull();
   });
 });
 

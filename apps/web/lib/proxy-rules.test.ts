@@ -110,6 +110,8 @@ describe('what the proxy passes on', () => {
     expect(forwarded('GET', `drafts/${ID}/social-accounts`)).toBe('refused 404');
     expect(forwarded('PUT', `drafts/${ID}/cancel`)).toBe('refused 404');
     expect(forwarded('GET', `drafts/${ID}/update`)).toBe('refused 404');
+    expect(planCall(call('POST', `drafts/${ID}/update-and-move`))).toEqual({ kind: 'forward', path: `/api/drafts/${ID}/update-and-move`, hasBody: true, search: 'none' });
+    expect(forwarded('GET', `drafts/${ID}/update-and-move`)).toBe('refused 404');
     expect(forwarded('PUT', `drafts/${ID}`)).toBe('refused 404');
     expect(forwarded('PUT', 'drafts')).toBe('refused 404');
     expect(forwarded('PUT', `posts/${ID}`)).toBe('refused 404');
@@ -118,6 +120,18 @@ describe('what the proxy passes on', () => {
     expect(forwarded('PUT', `drafts/${ID}/social-accounts`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('POST', `drafts/${ID}/cancel`, { fetchSite: 'cross-site' })).toBe('refused 403');
     expect(forwarded('POST', `drafts/${ID}/update`, { contentType: 'application/x-www-form-urlencoded' })).toBe('refused 415');
+  });
+
+  it.each([
+    ['POST', `drafts/${ID}/update-reviewed`],
+    ['PATCH', `posts/${ID}/move-reviewed`],
+  ] as const)('forwards the guarded %s route only with the exact method and a valid ID', (method, path) => {
+    expect(planCall(call(method, path))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: true, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded(method === 'POST' ? 'PATCH' : 'POST', path)).toBe('refused 404');
+    expect(forwarded(method, path.replace(ID, 'not-an-id'))).toBe('refused 404');
+    expect(forwarded(method, `${path}/more`)).toBe('refused 404');
+    expect(forwarded(method, path, { clientHeader: null })).toBe('refused 403');
   });
 
   it('passes on the posts calls by name, and nothing else under posts', () => {

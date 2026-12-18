@@ -12,7 +12,7 @@
 import type { Draft, DraftVersions, Post, PostSummary, SocialNetwork } from '@builtiz/contracts';
 import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-actions';
 import { NotThisAccount } from './owned-work';
-import { leftByApi, mainButton, postsMade, refuseText, SCHEDULE_UNCONFIRMED, whatFits } from './schedule-actions';
+import { leftByApi, mainButton, postsMade, refuseText, reviewTime, SCHEDULE_UNCONFIRMED, whatFits } from './schedule-actions';
 import { CHOOSE_NOTHING_SCHEDULED, wordsFor } from './network-words';
 import { refuseTime } from './schedule-times';
 
@@ -39,18 +39,18 @@ export const NO_ANSWER = `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`
 /**
  * Moves a post to `at`. It shows at its new time at once; then as the API answered. When the API refuses, the
  * post is read again and shown as it is now (posting may have started, or another tab moved it), never as the
- * copy the drag began with. If it cannot be read, the copy from before the move is shown. `from` makes the API
- * change it only while it is still at that time. Once another account is signed in on this browser nothing is
+ * copy the drag began with. If it cannot be read, the copy from before the move is shown. The API checks the
+ * account and time the person saw. Once another account is signed in on this browser nothing is
  * put on screen, neither the answer nor the put-back: one account's posts never enter another's lists.
  */
-export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number, from?: string): Promise<Result<Post>> {
+export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostSummary, at: number): Promise<Result<Post>> {
   const refusal = refuseTime(at, deps.now());
   if (refusal) return { ok: false, message: refusal };
   const theirs = () => screen.stillTheirs?.() ?? true;
   if (!theirs()) return { ok: false, message: deps.sentenceOf(new NotThisAccount(), NO_ANSWER) };
   screen.show({ ...post, publishAt: new Date(at).toISOString() });
   try {
-    const moved = await deps.api.changeTime(post.id, new Date(at).toISOString(), from);
+    const moved = await deps.api.changeTime(post.id, new Date(at).toISOString(), reviewTime(post));
     return { ok: true, value: moved };
   } catch (problem) {
     const message = deps.sentenceOf(problem, NO_ANSWER);
@@ -89,7 +89,7 @@ export async function guardedMove(deps: ActionDeps, guard: MoveGuard, screen: Mo
   if (!guard.begin(post.id)) return { ok: false, message: STILL_MOVING };
   try {
     // From the time on screen: if another tab moved it meanwhile, the API says so and nothing changes.
-    return await movePost(deps, screen, post, at, post.publishAt);
+    return await movePost(deps, screen, post, at);
   } finally {
     guard.end(post.id);
   }
@@ -106,7 +106,7 @@ export type UndoResult = { ok: true; value: Post } | { ok: false; message: strin
 export async function undoMove(deps: ActionDeps, guard: MoveGuard, screen: MoveScreen, moved: PostSummary, back: string): Promise<UndoResult> {
   if (!guard.begin(moved.id)) return { ok: false, message: STILL_MOVING, keepUndo: true };
   try {
-    const result = await movePost(deps, screen, moved, Date.parse(back), moved.publishAt);
+    const result = await movePost(deps, screen, moved, Date.parse(back));
     if (result.ok) return result;
     return { ok: false, message: result.message, keepUndo: result.message === NO_ANSWER };
   } finally {

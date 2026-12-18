@@ -41,11 +41,22 @@ export interface ScheduledPosts {
   leftOut?: ScheduleLeftOut[];
 }
 
+/** Both conditions travel together, even for an Undo or a time chosen before leaving the editor. */
+export interface TimeReview {
+  network: PostNetwork;
+  ifPublishAt: string;
+  ifSocialAccountId: string | null;
+}
+
+export function reviewTime(post: Pick<Post, 'network' | 'socialAccount' | 'publishAt'>): TimeReview {
+  return { network: post.network, ifPublishAt: post.publishAt, ifSocialAccountId: post.socialAccount?.id ?? null };
+}
+
 export interface ActionApi {
   /** At a time (`publishAt`), or now (`now`): posted a few seconds after the press, so Undo still works. */
   schedule(draftId: string, input: ScheduleInput): Promise<ScheduledPosts>;
-  /** `ifPublishAt`: change only while the post is still at that time; the API refuses otherwise. */
-  changeTime(postId: string, publishAt: string, ifPublishAt?: string): Promise<Post>;
+  /** Only while the post is still on the reviewed account at the reviewed time. */
+  changeTime(postId: string, publishAt: string, review: TimeReview): Promise<Post>;
   cancel(postId: string): Promise<{ draftId: string }>;
   restore(postId: string): Promise<Post>;
 }

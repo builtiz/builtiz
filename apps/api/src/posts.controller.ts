@@ -16,7 +16,7 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type ReviewedDestination, type UpdatedPosts, type PostCounts, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -56,12 +56,12 @@ function readTime(value: unknown, nothing: string, field = 'publishAt'): Date {
 }
 
 /** The social account a call names, when it names one. */
-function readSocialAccount(value: unknown, nothing: string): string | null | undefined {
+function readSocialAccount(value: unknown, nothing: string, field = 'socialAccountId'): string | null | undefined {
   if (value === undefined) return undefined;
   // `null` names the test network, on purpose.
   if (value === null) return null;
   if (typeof value !== 'string' || !UUID.test(value)) {
-    throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`socialAccountId\` as the id of one of your social accounts.`);
+    throw new BadRequestException(`Builtiz couldn't read which social account you mean. ${nothing} Send \`${field}\` as the id of one of your social accounts.`);
   }
   return value.toLowerCase();
 }
@@ -87,6 +87,32 @@ function readRevision(value: unknown, nothing: string): number {
     throw new BadRequestException(`The request did not say which save of the draft it means. ${nothing} Send \`revision\` as the number from your last read.`);
   }
   return value;
+}
+
+const REVIEW_AGAIN = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
+
+function readUpdate(body: unknown, nothing: string, reviewTime?: (postId: string, pair: Record<string, unknown>) => void): { revision: number; reviewed: ReviewedDestination[] } {
+  const input = fields(body, `The request had no draft in it. ${nothing} Send \`revision\` and \`reviewed\` as a JSON object.`);
+  const revision = readRevision(input.revision, nothing);
+  // Older pages send only a revision. Compare an empty review under lock so a missing or unowned post still gives 404.
+  if (input.reviewed === undefined) return { revision, reviewed: [] };
+  const invalid = `Builtiz couldn't read which accounts you checked. ${nothing} Send \`reviewed\` with a post ID and social account ID for each post, once each.`;
+  if (!Array.isArray(input.reviewed) || input.reviewed.length === 0) throw new BadRequestException(invalid);
+  // A draft can have only one live post per account, including the test network.
+  const seenPosts = new Set<string>();
+  const seenAccounts = new Set<string | null>();
+  const reviewed = input.reviewed.map((value: unknown) => {
+    const pair = fields(value, invalid);
+    if (typeof pair.postId !== 'string' || !UUID.test(pair.postId)) throw new BadRequestException(invalid);
+    const postId = pair.postId.toLowerCase();
+    const socialAccountId = readSocialAccount(pair.socialAccountId, nothing);
+    if (socialAccountId === undefined || seenPosts.has(postId) || seenAccounts.has(socialAccountId)) throw new BadRequestException(invalid);
+    reviewTime?.(postId, pair);
+    seenPosts.add(postId);
+    seenAccounts.add(socialAccountId);
+    return { postId, socialAccountId };
+  });
+  return { revision, reviewed };
 }
 
 /**
@@ -397,13 +423,33 @@ export class PostsController {
       throw await this.late(request, moved.post);
     }
     if (socialAccountId) throw new BadRequestException(`Builtiz changes a post's time or its social account, one at a time. ${nothing} Send \`publishAt\` or \`socialAccountId\`, not both.`);
+    return this.moveTime(request, id, input, nothing);
+  }
+
+  // An older API has no route here, so a new page cannot send a review that the older API would ignore.
+  @Patch('posts/:id/move-reviewed')
+  async moveReviewed(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
+    const nothing = 'Nothing was changed.';
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    if (input.socialAccountId !== undefined) {
+      throw new BadRequestException(`This request only changes the post's time. ${nothing} Send \`publishAt\`, \`ifPublishAt\` and \`ifSocialAccountId\`.`);
+    }
+    if (input.ifPublishAt === undefined) {
+      throw new ConflictException('The time was not changed. Refresh the page and check the current time before moving this post.');
+    }
+    return this.moveTime(request, id, input, nothing);
+  }
+
+  private async moveTime(request: object, id: string, input: Record<string, unknown>, nothing: string): Promise<ApiPost> {
     const publishAt = readTime(input.publishAt, nothing);
     const ifPublishAt = input.ifPublishAt === undefined ? undefined : readTime(input.ifPublishAt, nothing, 'ifPublishAt');
+    const ifSocialAccountId = readSocialAccount(input.ifSocialAccountId, nothing, 'ifSocialAccountId');
     if (!UUID.test(id)) throw postNotFound();
-    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifPublishAt, this.check);
+    const result = await changeTime(this.db, this.queue, currentAccount(request), id, publishAt, ifSocialAccountId, ifPublishAt, this.check);
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, nothing));
+    if (result.kind === 'review_required') throw new ConflictException(REVIEW_AGAIN);
     if (result.kind === 'changed_elsewhere') throw new ConflictException(`This post's time changed somewhere else. ${nothing}`);
     throw await this.late(request, result.post);
   }
@@ -413,12 +459,13 @@ export class PostsController {
   @HttpCode(200)
   async update(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
     const nothing = 'The post was not changed.';
-    const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
+    const { revision, reviewed } = readUpdate(body, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateText(this.db, currentAccount(request), id, revision, this.check);
+    const result = await updateText(this.db, currentAccount(request), id.toLowerCase(), revision, reviewed, this.check);
     // New words may drop a link, which frees a place among the plan's X posts with links.
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'review_required') throw new ConflictException(REVIEW_AGAIN);
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
@@ -449,13 +496,38 @@ export class PostsController {
   }
 
   /** Update post for the whole post: every post still waiting takes the draft's words for its network at `revision`. */
-  @Post('drafts/:id/update')
+  // New pages use the reviewed path so an older API cannot silently discard the review.
+  @Post(['drafts/:id/update', 'drafts/:id/update-reviewed'])
   @HttpCode(200)
   async updateDraft(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<UpdatedPosts> {
     const nothing = 'The post was not changed.';
-    const revision = readRevision(fields(body, `The request had no draft in it. ${nothing} Send \`revision\` as a JSON object.`).revision, nothing);
+    const { revision, reviewed } = readUpdate(body, nothing);
     if (!UUID.test(id)) throw postNotFound();
-    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, this.check);
+    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, reviewed, this.check);
+    return this.finishDraftUpdate(request, result, nothing);
+  }
+
+  /** Save the reviewed words and time together while the reviewed posts are still waiting. */
+  @Post('drafts/:id/update-and-move')
+  @HttpCode(200)
+  async updateAndMoveDraft(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<UpdatedPosts> {
+    const nothing = 'The post was not changed.';
+    const input = fields(body, `The request had no time in it. ${nothing} Send \`publishAt\` as a JSON object.`);
+    const publishAt = readTime(input.publishAt, nothing);
+    const reviewedTimes = new Map<string, Date>();
+    const { revision, reviewed } = readUpdate(input, nothing, (postId, pair) => {
+      reviewedTimes.set(postId, readTime(pair.ifPublishAt, nothing, 'ifPublishAt'));
+    });
+    if (!UUID.test(id)) throw postNotFound();
+    const result = await updateDraftPosts(this.db, currentAccount(request), id.toLowerCase(), revision, reviewed, this.check, {
+      publishAt,
+      reviewedTimes,
+      queue: this.queue,
+    });
+    return this.finishDraftUpdate(request, result, nothing, true);
+  }
+
+  private async finishDraftUpdate(request: object, result: Awaited<ReturnType<typeof updateDraftPosts>>, nothing: string, movedTime = false): Promise<UpdatedPosts> {
     if (result.kind === 'done') {
       const also = await this.also(request);
       // A post that took the new words and that the settle then held or released is answered as it stands now, in
@@ -467,6 +539,11 @@ export class PostsController {
       return { updated, kept: result.kept, ...(others.length > 0 ? { alsoChanged: others } : {}) };
     }
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'review_required') {
+      throw new ConflictException(movedTime
+        ? `${nothing} Refresh the page and check the accounts and times before updating it.`
+        : REVIEW_AGAIN);
+    }
     if (result.kind === 'changed_elsewhere') {
       throw new ConflictException(`This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then update the post.`);
     }
