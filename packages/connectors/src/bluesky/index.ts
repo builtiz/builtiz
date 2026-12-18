@@ -4,3 +4,4 @@ export { BLUESKY_DEFAULTS, isHandle, readHandle, type BlueskyConfig } from './id
 export { BLUESKY_RULES } from './rules.js';
 export { findMarks } from './text.js';
 export { isTid, newTid } from './tid.js';
+export { BLUESKY_ENGAGEMENT_BATCH_SIZE, readBlueskyEngagement, type BlueskyEngagement, type BlueskyEngagementBatch } from './engagement.js';

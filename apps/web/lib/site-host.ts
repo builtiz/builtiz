@@ -18,6 +18,7 @@ export const SITE_PREFIX = '/site';
  * A test reads the app's folders, so a new route that is not listed here fails the tests.
  */
 export const APP_ROUTES = [
+  'analytics',
   'approvals',
   'assistants',
   'calendar',

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **In this branch** — Signed-in Analytics groups confirmed deliveries by post, date, network and account, with search and CSV export. Bluesky and public Mastodon posts can show current counts on request. Other networks show delivery history only. No historical audience or impression data is inferred.
+
 As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Checked on the hosted copy on 16 Dec: Approvals with drafts a real assistant wrote (the counts, what each row needs, Delete then Undo, one row approved, Approve all leaving out rows that need something); an image's small copy made by the worker and shown on its tile; migrations over the direct database address, with every service live after #204. Video stays off there (`VIDEO_OFFERED`), so a video's upload in parts is not yet checked on real storage. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
 
 - **Live** (a merge into `dev` deploys here within minutes):

@@ -432,7 +432,7 @@ export function Approvals() {
           )}
         </Section>
       ) : (
-        <section aria-label="Drafts from your AI assistants" className="flex w-full max-w-column flex-col gap-3">
+        <section aria-label="Drafts from your AI assistants" className="flex w-full max-w-column flex-col gap-4">
           <p className="px-1 text-body text-ink-secondary">{zoneSentence(zone)}</p>
           {behind ? (
             <p role="status" className="flex flex-wrap items-center gap-2 px-1 text-body" data-list-behind>
@@ -449,7 +449,7 @@ export function Approvals() {
               ref={heading}
               tabIndex={-1}
               titleId="approvals-ready"
-              className="rounded-t-2xl bg-card focus:outline-hidden sm:sticky sm:top-0 sm:z-10"
+              className="rounded-t-2xl bg-card focus:outline-hidden sm:sticky sm:top-0 sm:z-10 sm:px-[26px]"
               title={
                 <>
                   {READY_HEADING} <span className="font-normal text-ink-secondary">· {readyRows.length}{skippedReady > 0 ? `, ${skippedReady} skipped` : ''}</span>
@@ -479,6 +479,7 @@ export function Approvals() {
             <Section aria-labelledby="approvals-needs" data-group="needs">
               <SectionHeader
                 titleId="approvals-needs"
+                className="rounded-t-2xl bg-rail sm:px-[26px]"
                 title={
                   <>
                     {NEEDS_HEADING} <span className="font-normal text-ink-secondary">· {needRows.length}</span>
@@ -645,12 +646,12 @@ function ApprovalRow({
   return (
     <li className="flex flex-col gap-1.5 py-3.5" data-approval-row={draft.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+        <div className="flex min-w-0 flex-1 basis-36 flex-wrap items-center gap-x-2 gap-y-1">
           {chosen.length > 0 ? (
-            <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {chosen.map((account) => (
-                <span key={account.id} className="inline-flex items-center gap-1" title={`${shownName(account)} on ${RULES[account.network].name}`}>
-                  <NetworkIcon network={account.network} className="size-4" />
+                <span key={account.id} className="inline-flex min-w-0 items-center gap-1" title={`${shownName(account)} on ${RULES[account.network].name}`}>
+                  <NetworkIcon network={account.network} className="size-4 shrink-0" />
                   {shared(account) ? (
                     <span className="text-body text-ink-secondary [overflow-wrap:anywhere]">{shownName(account)}</span>
                   ) : null}
@@ -675,7 +676,7 @@ function ApprovalRow({
           {main}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button ref={more} variant="ghost" size="icon" className="pointer-coarse:size-11" aria-label={`More for ${name}`}>
+              <Button ref={more} variant="outline" size="icon" className="pointer-coarse:size-11" aria-label={`More for ${name}`}>
                 <Ellipsis aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
@@ -696,7 +697,7 @@ function ApprovalRow({
       </div>
       {draft.title ? <p className={`text-body font-semibold [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.title}</p> : null}
       {/* Two lines, then "Show all": every word that will post is one press away. */}
-      {draft.text.trim() ? <p className={`text-body whitespace-pre-wrap [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.text}</p> : null}
+      {draft.text.trim() ? <p className={`text-lead whitespace-pre-wrap [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.text}</p> : null}
       {/* Its files, in the order they post, always in view: a video is its first frame with a play mark, and its length once open. */}
       {files.length > 0 ? (
         <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
@@ -753,7 +754,7 @@ function ApprovalRow({
           aria-controls={open ? details : undefined}
           aria-label={`${open ? 'Show less' : 'Show all'}: ${name}`}
           onClick={onToggle}
-          className="inline-flex items-center gap-0.5 rounded-sm text-xs font-medium text-foreground underline-offset-2 hover:underline pointer-coarse:min-h-11"
+          className="inline-flex items-center gap-1 rounded-sm text-xs font-medium text-foreground underline underline-offset-2 hover:decoration-2 pointer-coarse:min-h-11"
         >
           {open ? 'Show less' : 'Show all'}
           <ChevronDown aria-hidden="true" className={`size-3.5 transition-transform duration-150 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />

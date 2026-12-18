@@ -17,6 +17,7 @@ export * from './bluesky/index.js';
 export * from './linkedin/index.js';
 export * from './x/index.js';
 export * from './mastodon/index.js';
+export { readMastodonEngagement, type MastodonEngagement } from './mastodon/engagement.js';
 export * from './threads/index.js';
 export * from './telegram/index.js';
 export * from './discord/index.js';

@@ -1,6 +1,6 @@
 'use client';
 
-import { AtSign, CalendarDays, CheckCheck, PenLine } from 'lucide-react';
+import { AtSign, CalendarDays, ChartNoAxesColumn, CheckCheck, PenLine } from 'lucide-react';
 import Link from 'next/link';
 import { Wordmark } from '@/components/wordmark';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -16,6 +16,7 @@ const ITEMS = [
   { href: '/', label: 'Write', Icon: PenLine },
   { href: '/approvals', label: 'Approvals', Icon: CheckCheck },
   { href: '/calendar', label: 'Calendar', Icon: CalendarDays },
+  { href: '/analytics', label: 'Analytics', Icon: ChartNoAxesColumn },
   { href: '/social-accounts', label: 'Social accounts', Icon: AtSign },
 ] as const;
 
@@ -33,10 +34,10 @@ function isCurrent(path: string, href: string): boolean {
 
 /**
  * A place in the menu. On a narrow window the places have their own row under the logo and the account, each with its
- * icon over its label, so all four labels show whole at 375 px and every place stays where it is on every screen.
+ * icon over its label, so all five labels show whole at 375 px and every place stays where it is on every screen.
  */
 const link =
-  'group/link flex items-center rounded-lg whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:px-1 max-md:py-1.5 max-md:text-xs md:h-9 md:gap-2.5 md:px-2.5';
+  'group/link relative flex items-center rounded-lg whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:px-0.5 max-md:py-1.5 max-md:text-xs max-[390px]:text-[11px] md:h-9 md:gap-2.5 md:px-2.5';
 
 export function SideMenu() {
   const path = usePathname();
@@ -59,12 +60,12 @@ export function SideMenu() {
       aria-label="Main"
       className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2.5 md:sticky md:flex-nowrap md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
     >
-      <Link href="/" className="mr-auto flex items-center rounded-md px-2 py-1 md:mr-0">
-        <Wordmark className="h-5" />
+      <Link href="/" className="mr-auto flex w-fit items-center rounded-md px-2 py-1 md:mr-0 md:px-2.5 md:py-2">
+        <Wordmark className="h-5 md:h-6" />
       </Link>
       <ul className="order-last flex w-full gap-0.5 md:order-none md:w-auto md:flex-col">
         {ITEMS.map((item) => (
-          <li key={item.href} className="max-md:flex-auto">
+          <li key={item.href} className="max-md:min-w-0 max-md:flex-auto">
             <Link
               href={hrefOf(item.href)}
               data-slot="menu-link"
@@ -74,9 +75,10 @@ export function SideMenu() {
               <item.Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover/link:text-foreground group-aria-[current=page]/link:text-foreground" />
               {/* One line under the icon on a narrow window; on a wide one the count sits at the row's end. */}
               <span className="md:contents">
-                {item.label}
+                <span className={item.href === '/social-accounts' ? 'max-sm:sr-only' : undefined}>{item.label}</span>
+                {item.href === '/social-accounts' ? <span aria-hidden="true" className="sm:hidden">Accounts</span> : null}
                 {counts[item.href] ? (
-                  <span data-slot="menu-count" className="text-xs font-normal text-muted-foreground max-md:ml-1 md:ml-auto">
+                  <span data-slot="menu-count" className="text-xs font-normal text-muted-foreground max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:rounded-md max-sm:bg-muted max-sm:px-0.5 max-sm:text-[10px] max-md:ml-1 md:ml-auto">
                     {counts[item.href]}
                   </span>
                 ) : null}

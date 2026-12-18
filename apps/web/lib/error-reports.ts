@@ -21,6 +21,7 @@ const SCREENS: Record<string, string> = {
   drafts: 'write',
   calendar: 'calendar',
   week: 'week',
+  analytics: 'analytics',
   approvals: 'approvals',
   settings: 'settings',
   'social-accounts': 'social-accounts',
