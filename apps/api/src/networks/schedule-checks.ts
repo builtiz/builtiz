@@ -185,13 +185,14 @@ export function leftOutReason(network: SocialNetwork, check: Exclude<ScheduleChe
   if (check.problem === 'allowance_used') {
     // "an X", "a LinkedIn": the same words as the screen's button.
     const article = /^[AEIOU]/.test(name) || /^[FHLMNRSX]$/.test(name) ? 'an' : 'a';
-    // A post with images counts as one with a link: the fix names the images (and the link too, when it has one).
+    // X counts links and images together. Only suggest removing what this post contains.
+    const what = network === 'x' ? 'X posts with links or images' : `${name} posts with links`;
     const words = withOthers ? `Write ${article} ${name} version without the link` : `Remove the link to post it on ${name}`;
     const fix = check.images === 'alone' ? `Post it on ${name} without images` : check.images === 'and_link' ? `Remove the link and post it on ${name} without images` : words;
-    const why = check.images ? ' A post with images counts as one with a link.' : '';
-    if (check.planCount) return month ? { reason: `Your plan does not cover more ${name} posts with links ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` } : { reason: `Your plan does not cover more ${name} posts with links in this post's month.${why}`, more: `${fix}, or choose a later time.` };
-    if (!month) return { reason: `You used all your ${name} posts with links for this post's month.${why}`, more: `${fix}, or choose a later time.` };
-    return { reason: `You have no ${name} posts with links left ${month.span}.${why}`, more: `${fix}, or schedule it for ${month.again} or later.` };
+    const more = month ? `${fix}, or schedule it for ${month.again} or later.` : `${fix}, or choose a later time.`;
+    if (check.planCount) return { reason: `Your plan does not cover more ${what} ${month?.span ?? "in this post's month"}.`, more };
+    if (!month) return { reason: `You used all your ${what} for this post's month.`, more };
+    return { reason: `You have no ${what} left ${month.span}.`, more };
   }
   // A new account's smaller count is said with its reason, so the person knows it grows after the first week.
   const young = check.firstWeekPerDay ? ` In its first week on Builtiz, this account posts at most ${check.firstWeekPerDay} times a day on ${name}.` : '';

@@ -373,9 +373,13 @@ describe('an X post with images counts as a post with a link', () => {
     await used(25);
     const refused = await scheduled('One more photo', await images(1));
     expect(refused.status).toBe(400);
-    expect(refused.body.message).toContain('A post with images counts as one with a link.');
+    expect(refused.body.message).toContain('You have no X posts with links or images left until');
     expect(refused.body.message).toContain('Post it on X without images');
     expect(refused.body.message).not.toContain('Remove the link');
+    const both = await scheduled('See https://builtiz.com', await images(1));
+    expect(both.status).toBe(400);
+    expect(both.body.message).toContain('You have no X posts with links or images left until');
+    expect(both.body.message).toContain('Remove the link and post it on X without images');
     const draft = (await me.agent.post('/api/drafts').send({ text: 'Words alone' }).expect(201)).body;
     await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: new Date(Date.now() + 3_600_000).toISOString(), socialAccountIds: [accountId] }).expect(201);
   });
@@ -401,7 +405,8 @@ describe('an X post with images counts as a post with a link', () => {
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
     const refused = await me.agent.post(`/api/drafts/${draft.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-    expect(refused.body.message).toContain('without images');
+    expect(refused.body.message).toContain('X posts with links or images');
+    expect(refused.body.message).toContain('Post it on X without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
   });
 
@@ -412,7 +417,8 @@ describe('an X post with images counts as a post with a link', () => {
     const pictured = (await me.agent.patch(`/api/drafts/${draft.id}`).send({ revision: draft.revision, media: await images(1) }).expect(200)).body;
     const refused = await me.agent.post(`/api/posts/${post.id}/update`).send({ reviewed: [{ postId: post.id, socialAccountId: accountId }], revision: pictured.revision });
     expect(refused.status, JSON.stringify(refused.body)).toBe(400);
-    expect(refused.body.message).toContain('without images');
+    expect(refused.body.message).toContain('X posts with links or images');
+    expect(refused.body.message).toContain('Post it on X without images');
     expect(await handle.db.select().from(postMedia).where(eq(postMedia.postId, post.id))).toHaveLength(0);
   });
 });
