@@ -506,18 +506,13 @@ type SaverWithPosts = SaverView & Pick<DraftSaver, 'setPosts'>;
 export const WHERE_CHANGED = 'Where this post goes changed while it saved. Nothing was scheduled. Check where it goes, then try again.';
 export const WHERE_CHANGED_NOW = 'Where this post goes changed while it saved. Nothing was posted. Check where it goes, then try again.';
 
-/** The networks whose own choices (TikTok's who can see it, YouTube's title) decide whether they go. */
-const OWN_CHOICES: readonly SocialNetwork[] = ['tiktok', 'youtube'];
-
 /**
- * The press sends what the check showed. A TikTok or YouTube account the check did not show going stays out (its own
- * choices, or the plan's count asked again at Post now, may let it in after the check): it was not agreed to. An account
- * the check showed going that no longer goes is a change the person has not seen: nothing is sent. Another account the
- * check left out may still go (a full day is asked again at Post now).
+ * A new limit check or a save can make an excluded account eligible. It still needs a fresh review.
+ * If any reviewed account can no longer go, stop the whole press.
  */
 function asShown(targets: readonly TargetAccount[], shown: readonly Pick<TargetAccount, 'id'>[]): TargetAccount[] | null {
-  if (shown.some((account) => !targets.some((target) => target.id === account.id))) return null;
-  return targets.filter((target) => !OWN_CHOICES.includes(target.network) || shown.some((account) => account.id === target.id));
+  if (shown.length === 0 || shown.some((account) => !targets.some((target) => target.id === account.id))) return null;
+  return targets.filter((target) => shown.some((account) => account.id === target.id));
 }
 
 /**
@@ -536,12 +531,7 @@ export async function scheduleWhatFits(
     zone?: string;
     /** The networks whose declaration the press was made under (TikTok's, said in the check before Schedule). */
     consent?: SocialNetwork[];
-    /**
-     * The accounts the check before Schedule showed going. When the words saved at the press send TikTok or YouTube
-     * where the check did not, or leave out one it showed (their own choices changed while it saved), nothing is sent:
-     * the press agreed to what the check showed, TikTok's declaration included. Other accounts may still differ: a
-     * day the checks found full is asked again at Post now, and the API leaves a late one out in words.
-     */
+    /** Only accounts listed under Goes to at confirmation may be sent to the API for Schedule or Post now. */
     shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
     /** How many files are still uploading or being checked, asked at the press and again once the draft is saved. */
     uploading?: () => number;
