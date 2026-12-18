@@ -151,7 +151,7 @@ describe('schedule_post', () => {
       await seedPost(handle, { accountId: person.accountId, socialAccountId: x, network: 'x', text: 'See https://builtiz.com', publishAt: new Date(inHours(day * 24)) });
     }
     const draft = await newDraft(claude.token, [x, sky], 'New at https://builtiz.com');
-    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, publishAt: inHours(3) });
+    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, socialAccountIds: [x, sky], publishAt: inHours(3) });
     expect(done.isError, done.text).toBe(false);
     expect(done.data.posts).toMatchObject([{ network: 'Bluesky', state: 'scheduled' }]);
     expect(done.data.leftOut).toEqual([{ socialAccountId: x, reason: expect.stringContaining('X posts with links or images') }]);
