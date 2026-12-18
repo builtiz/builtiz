@@ -40,7 +40,7 @@ function Activity({ report, focusDay }: { report: Report; focusDay: (day: string
   return (
     <section className={card}>
       <div className="flex flex-wrap items-baseline justify-between gap-1">
-        <h2 className="text-base font-semibold">Posting activity</h2>
+        <h2 className="text-base font-semibold">Delivery activity</h2>
         <span className={hint}>{selected ? `${dateLabel(selected[0])} · ${selected[1]} delivered` : 'Select a day to see its posts'}</span>
       </div>
       <div className="mt-4 flex h-32 items-end" onMouseLeave={() => setHighlight('')} onBlur={() => setHighlight('')}>
@@ -229,6 +229,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
             <Button variant="outline" disabled={!report?.deliveries.length} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>
           </div>
         </div>
+        <p className={hint}>Dates show when Builtiz confirmed delivery. Your post may have appeared earlier.</p>
       </section>
       {!report ? <p role="alert" className={card}>Choose up to 90 days ending today or earlier.</p> :
         !result ? <p className={card} role="status">Loading posts…</p> :

@@ -95,7 +95,7 @@ describe('delivery report', () => {
 });
 
 describe('delivery CSV', () => {
-  const header = 'Posted at,Local day,Time zone,Network,Account,Title,Excerpt,URL';
+  const header = 'Confirmed at,Local day,Time zone,Network,Account,Title,Excerpt,URL';
 
   it('quotes fields with commas, line breaks and literal quotes and includes only safe post URLs', () => {
     const rows = [

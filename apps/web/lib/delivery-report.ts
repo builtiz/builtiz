@@ -68,5 +68,5 @@ export function deliveryCsv(rows: readonly PostSummary[], zone: string) {
     post.postedAt!, deliveryDay(post.postedAt!, zone), zone, RULES[post.network].name,
     post.socialAccount ? shownName(post.socialAccount) : '', post.title, post.excerpt, postLink(post.url) ?? '',
   ].map(cell).join(','));
-  return ['Posted at,Local day,Time zone,Network,Account,Title,Excerpt,URL', ...lines].join('\r\n');
+  return ['Confirmed at,Local day,Time zone,Network,Account,Title,Excerpt,URL', ...lines].join('\r\n');
 }

@@ -70,6 +70,7 @@ test('shows only confirmed publishing history for the signed-in customer', async
     }
 
     await expect(page.getByRole('heading', { name: 'Analytics', exact: true })).toBeVisible();
+    await expect(page.getByText(/Dates show when Builtiz confirmed delivery/)).toBeVisible();
     const summary = page.locator('summary').filter({ hasText: 'Analytics history release' });
     await expect(summary).toHaveCount(1);
     await expect(summary.getByText('2 deliveries', { exact: false })).toBeVisible();
