@@ -182,15 +182,23 @@ type HistoryResult = { request: string } & (
 
 function History({ owner, zone }: { owner: string; zone: string }) {
   const [today, setToday] = useState(() => deliveryDay(new Date().toISOString(), zone));
-  const [generation, setGeneration] = useState(0);
   const [data, setData] = useState<HistoryResult | null>(null);
   const defaults: DeliveryFilters = { period: '30', start: addDays(today, -29), end: today, network: '', account: '', search: '' };
-  const [filters, setFilters] = useState(defaults);
-  const [selectedAccount, setSelectedAccount] = useState('');
+  const [{ filters, generation }, setView] = useState({ filters: defaults, generation: 0 });
+  const [selectedAccount, setSelectedAccount] = useState<{ label: string; network: PostSummary['network'] }>();
   const [limit, setLimit] = useState(10);
   const update = (values: Partial<DeliveryFilters>) => {
-    setFilters((previous) => ({ ...previous, ...values }));
+    setView(({ filters: previous, generation }) => {
+      const next = { ...previous, ...values };
+      const changedRange = next.period !== previous.period
+        || (next.period === 'custom' && (next.start !== previous.start || next.end !== previous.end));
+      // Returning to a previous range still needs a new read, even if the first one is pending.
+      return { filters: next, generation: changedRange ? generation + 1 : generation };
+    });
     setLimit(10);
+  };
+  const changeNetwork = (network: string) => {
+    update({ network, ...(network && selectedAccount?.network !== network ? { account: '' } : {}) });
   };
   const bounds = reportDates(today, filters);
   const { from, to } = bounds ? rangeOf([bounds.start, bounds.end], zone) : { from: null, to: null };
@@ -210,14 +218,14 @@ function History({ owner, zone }: { owner: string; zone: string }) {
   const rows = result?.status === 'ready' ? result.rows : EMPTY;
   const refresh = () => {
     setToday(deliveryDay(new Date().toISOString(), zone));
-    setGeneration((previous) => previous + 1);
+    setView((previous) => ({ ...previous, generation: previous.generation + 1 }));
   };
   const report = useMemo(() => reportFor(rows, zone, today, filters), [rows, zone, today, filters]);
   const networks = [...new Set(rows.map((post) => post.network))].sort();
-  const accounts = new Map<string, string>();
+  const accounts = new Map<string, { label: string; network: PostSummary['network'] }>();
   for (const post of rows) {
     const account = post.socialAccount;
-    if (account && (!filters.network || filters.network === post.network)) accounts.set(account.id, `${RULES[post.network].name} · ${shownName(account)}`);
+    if (account && (!filters.network || filters.network === post.network)) accounts.set(account.id, { label: `${RULES[post.network].name} · ${shownName(account)}`, network: post.network });
   }
   return (
     <>
@@ -232,7 +240,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
             </NativeSelect>
           </label>
           <label className={field}>Network
-            <NativeSelect value={filters.network} onChange={(event) => update({ network: event.target.value, account: '' })}>
+            <NativeSelect value={filters.network} onChange={(event) => changeNetwork(event.target.value)}>
               <option value="">All networks</option>
               {filters.network && !networks.some((n) => n === filters.network) &&
                 <option value={filters.network}>{RULES[filters.network as PostSummary['network']].name}</option>}
@@ -241,15 +249,16 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           </label>
           <label className={`${field} min-[360px]:max-sm:col-span-2`}>Account
             <NativeSelect value={filters.account} onChange={(event) => {
-              setSelectedAccount(event.target.selectedOptions[0]?.text ?? '');
-              update({ account: event.target.value });
+              const id = event.target.value;
+              setSelectedAccount(accounts.get(id) ?? (id === filters.account ? selectedAccount : undefined));
+              update({ account: id });
             }}>
               <option value="">All accounts</option>
-              {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount}</option>}
-              {[...accounts].map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount?.label}</option>}
+              {[...accounts].map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
             </NativeSelect>
           </label>
-          <label className={`${field} min-[360px]:max-sm:col-span-2`}>Post
+          <label className={`${field} min-[360px]:max-sm:col-span-2`}>Search titles and excerpts
             <span className="relative"><Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
               <Input className="pl-9" type="search" placeholder="Search posts" value={filters.search} onChange={(event) => update({ search: event.target.value })} />
             </span>
@@ -296,7 +305,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
               <div className="mt-2">
                 {report.networks.map(([network, count]) => (
                   <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-sm hover:bg-muted" key={network}
-                    aria-pressed={filters.network === network} onClick={() => update({ network: network === filters.network ? '' : network, account: '' })}>
+                    aria-pressed={filters.network === network} onClick={() => changeNetwork(network === filters.network ? '' : network)}>
                     <NetworkIcon network={network} className="size-4" />
                     <span className="w-20 text-left">{RULES[network].name}</span>
                     <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-ink-secondary" style={{ width: `${100 * count / report.deliveries.length}%` }} /></span>

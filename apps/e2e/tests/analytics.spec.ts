@@ -57,7 +57,7 @@ const csv = (page: Page) => page.getByRole('button', { name: 'Export CSV' });
 test('keeps the same matching version in the totals, network chart and export', async ({ page }) => {
   await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
   await page.goto('/analytics');
-  await page.getByPlaceholder('Search posts').fill('Bluesky release excerpt');
+  await page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true }).fill('Bluesky release excerpt');
   const totals = page.locator('dl').filter({ hasText: 'Days active' });
   await expect(totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd')).toHaveText('1');
   const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
@@ -103,7 +103,7 @@ test('groups deliveries, shows their versions, and filters the downloaded histor
   await expect(release).toHaveCount(0);
   await expect(guide).toBeVisible();
 
-  const search = page.getByPlaceholder('Search posts');
+  const search = page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true });
   await search.fill('release');
   await expect(guide).toHaveCount(0);
   await search.fill('maple tree');
@@ -124,6 +124,150 @@ test('groups deliveries, shows their versions, and filters the downloaded histor
 
   const requests = traffic.sent.filter(({ url }) => /\/api\/posts\/deliveries\?/.test(url));
   expect(requests.map(({ method }) => method)).toEqual(['GET', 'GET']);
+});
+
+test('keeps a compatible account selected across network controls and clears it on a different network', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  const network = page.getByRole('combobox', { name: 'Network', exact: true });
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  const blueskyBar = chart.getByRole('button', { name: /Bluesky/ });
+  const release = summary(page, RELEASE_TITLE);
+  const guide = summary(page, FIELD_GUIDE_TITLE);
+  const studioLink = page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`);
+  const labLink = page.locator(`a[href="${GUIDE_URL}"]`);
+  const teamLink = page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`);
+
+  await expect(release).toBeVisible();
+  await expect(guide).toBeVisible();
+  await account.selectOption(studio.id);
+  await release.click();
+  const studioScope = async (networkValue: string) => {
+    await expect(network).toHaveValue(networkValue);
+    await expect(account).toHaveValue(studio.id);
+    await expect(deliveries).toHaveText('1');
+    await expect(studioLink).toBeVisible();
+    await expect(teamLink).toHaveCount(0);
+    await expect(guide).toHaveCount(0);
+  };
+  await studioScope('');
+  await blueskyBar.click();
+  await studioScope('bluesky');
+  await blueskyBar.click();
+  await studioScope('');
+  await network.selectOption('bluesky');
+  await studioScope('bluesky');
+  await network.selectOption({ label: 'All networks' });
+  await studioScope('');
+
+  const studioDownload = page.waitForEvent('download');
+  await csv(page).click();
+  const studioCsv = await readFile(await (await studioDownload).path(), 'utf8');
+  expect(studioCsv).toContain(RELEASE_BLUESKY_URL);
+  expect(studioCsv).not.toContain(RELEASE_LINKEDIN_URL);
+  expect(studioCsv).not.toContain(GUIDE_URL);
+
+  await account.selectOption(lab.id);
+  await expect(deliveries).toHaveText('1');
+  await expect(release).toHaveCount(0);
+  await guide.click();
+  await expect(labLink).toBeVisible();
+  await network.selectOption('bluesky');
+  await expect(account).toHaveValue(lab.id);
+  await expect(labLink).toBeVisible();
+  const labDownload = page.waitForEvent('download');
+  await csv(page).click();
+  const labCsv = await readFile(await (await labDownload).path(), 'utf8');
+  expect(labCsv).toContain(GUIDE_URL);
+  expect(labCsv).not.toContain(RELEASE_BLUESKY_URL);
+  expect(labCsv).not.toContain(RELEASE_LINKEDIN_URL);
+
+  await network.selectOption('linkedin');
+  await expect(account).toHaveValue('');
+  await expect(deliveries).toHaveText('1');
+  await expect(guide).toHaveCount(0);
+  await release.click();
+  await expect(teamLink).toBeVisible();
+  await expect(studioLink).toHaveCount(0);
+});
+
+test('waits for fresh totals and export when returning to 30 days before the 7-day read finishes', async ({ page }) => {
+  const requests: URL[] = [];
+  let finishWeek!: () => void;
+  let finishMonth!: () => void;
+  let markWeekFinished!: () => void;
+  const weekFinished = new Promise<void>((resolve) => { markWeekFinished = resolve; });
+  const weekPending = new Promise<void>((resolve) => { finishWeek = resolve; });
+  const monthPending = new Promise<void>((resolve) => { finishMonth = resolve; });
+  const posts = samplePosts();
+  const releaseOnly = posts.filter((post) => post.draftId === 'sample-release');
+  const guideOnly = posts.filter((post) => post.draftId === 'sample-guide');
+
+  await page.route((url) => url.pathname === '/api/posts/deliveries' && url.searchParams.has('from') && url.searchParams.has('to'), async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback();
+    requests.push(new URL(route.request().url()));
+    if (requests.length === 1) return route.fulfill({ json: { posts, total: posts.length, next: null } });
+    if (requests.length === 2) {
+      await weekPending;
+      // The app may have canceled the stale request by the time it is released.
+      try {
+        await route.fulfill({ json: { posts: releaseOnly, total: releaseOnly.length, next: null } });
+      } catch {
+        // A canceled request may no longer take a response.
+      } finally {
+        markWeekFinished();
+      }
+      return;
+    }
+    await monthPending;
+    await route.fulfill({ json: { posts: guideOnly, total: guideOnly.length, next: null } });
+  });
+
+  await page.goto('/analytics');
+  const period = page.getByRole('combobox', { name: 'Period', exact: true });
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
+  try {
+    await expect(period).toHaveValue('30');
+    await expect(deliveries).toHaveText('3');
+    await expect(csv(page)).toBeEnabled();
+
+    await period.selectOption('7');
+    await expect.poll(() => requests.length).toBe(2);
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+
+    await period.selectOption('30');
+    await expect.poll(() => requests.length).toBe(3);
+    expect(requests[1]!.searchParams.get('from')).not.toBe(requests[0]!.searchParams.get('from'));
+    expect(requests[2]!.searchParams.get('from')).toBe(requests[0]!.searchParams.get('from'));
+    expect(requests[2]!.searchParams.get('to')).toBe(requests[0]!.searchParams.get('to'));
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+    await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+    await expect(summary(page, FIELD_GUIDE_TITLE)).toHaveCount(0);
+
+    finishWeek();
+    await weekFinished;
+    await expect(totals).toHaveCount(0);
+    await expect(csv(page)).toBeDisabled();
+    finishMonth();
+    await expect(deliveries).toHaveText('1');
+    await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
+    await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
+    const download = page.waitForEvent('download');
+    await csv(page).click();
+    const contents = await readFile(await (await download).path(), 'utf8');
+    expect(contents).toContain(GUIDE_URL);
+    expect(contents).not.toContain(RELEASE_BLUESKY_URL);
+    expect(contents).not.toContain(RELEASE_LINKEDIN_URL);
+  } finally {
+    finishWeek();
+    finishMonth();
+  }
 });
 
 test('shows a retry on a failed read and the empty state once a read succeeds', async ({ page, traffic }) => {
@@ -164,7 +308,7 @@ for (const width of [375, 320]) {
     await summary(page, RELEASE_TITLE).click();
     await expect(page.locator(`a[href="${RELEASE_LINKEDIN_URL}"]`)).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-    const search = page.getByPlaceholder('Search posts');
+    const search = page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true });
     await expect(search).toBeVisible();
     const box = await search.boundingBox();
     expect(box).not.toBeNull();
