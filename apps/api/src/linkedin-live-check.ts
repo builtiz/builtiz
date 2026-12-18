@@ -69,14 +69,17 @@ try {
     process.exit(0);
   }
   const secrets = await freshSecrets(db, networks, row);
-  step('read the stored sign-in', Boolean(secrets?.accessToken && secrets.author));
-  if (!secrets) throw new Error('no sign-in is stored for this account');
+  const expectedId = row.networkAccountId;
+  const authorMatches = /^[A-Za-z0-9_-]{1,100}$/.test(expectedId) && secrets?.author === `urn:li:person:${expectedId}`;
+  step('read the stored sign-in for the selected author', Boolean(secrets?.accessToken?.trim() && authorMatches));
+  if (!secrets?.accessToken?.trim() || !authorMatches) throw new Error('the stored sign-in does not match the selected LinkedIn account: reconnect in Builtiz');
 
   // Who the sign-in belongs to, as LinkedIn says it.
   const who = await base.http.request({ method: 'GET', url: `${devUrl ?? 'https://api.linkedin.com'}/v2/userinfo`, headers: { authorization: `Bearer ${secrets.accessToken}` }, timeoutMs: 10_000, maxBytes: 100_000 });
-  const sub = who.status === 200 ? (JSON.parse(who.body.toString('utf8')) as { sub?: string }).sub : undefined;
-  step('LinkedIn accepts the sign-in, for the same person', who.status === 200 && sub === row.networkAccountId, `answered ${who.status}`);
-  if (who.status !== 200) throw new Error('the sign-in was refused: reconnect LinkedIn in Builtiz, then run this again');
+  const person = who.status === 200 ? JSON.parse(who.body.toString('utf8')) as { sub?: unknown } | null : null;
+  const samePerson = person?.sub === expectedId && !Object.hasOwn(person, 'error');
+  step('LinkedIn accepts the sign-in, for the same person', samePerson, `answered ${who.status}`);
+  if (!samePerson) throw new Error('the sign-in did not confirm the selected LinkedIn account: reconnect in Builtiz');
 
   const ctx = { ...base, account: asNetworkAccount(row), secrets };
   const text = `Builtiz live check ${new Date().toISOString()}. This post is deleted right away. #test (seen by connections only)`;

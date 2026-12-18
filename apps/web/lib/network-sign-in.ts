@@ -198,6 +198,7 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     case 'no_professional_account':
       return { words: `${name} didn't share a business or creator account, so nothing was connected. Builtiz posts only to those. In ${possessive(name)} settings, choose \"Account type and tools\" to switch, then try again.`, tryAgain: true };
     case 'several_accounts':
+      if (network === 'youtube') return { words: 'We found more than one YouTube channel. Nothing was connected. Try again and choose one.', tryAgain: true };
       return { words: `You shared more than one ${name} account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`, tryAgain: true };
     case 'already_connected':
       return { words: `The ${name} account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`, tryAgain: true };

@@ -19,7 +19,7 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  * person (SELF_ONLY), from TIKTOK_VIDEO_URL: an address on a prefix verified in TikTok's developer portal (TikTok fetches
  * it, PULL_FROM_URL), and TIKTOK_VIDEO_SECONDS its length. It then follows the post until TikTok says it is done or
  * failed, and prints what to delete by hand in the TikTok app. It never sends a post twice on its own. --second-init
- * sends the same post again, to learn whether TikTok makes a second one (TikTok does not say): delete both.
+ * sends the same post again only after a confirmed success. If TikTok creates two posts, delete both.
  * --renew renews the sign-in now and compares its end before and after; TikTok's refresh tokens change on each renewal.
  * A public account before TikTok's approval answers "on hold, the account must be private", and nothing is sent.
  * SOCIAL_ACCOUNT_ID picks the account when more than one is connected. With TIKTOK_DEV_URL it runs against the stand-in.
@@ -92,7 +92,7 @@ try {
   console.log(`Account: @${row.handle} (${row.id}).`);
   let secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in (renewed first if due)', Boolean(secrets?.accessToken && secrets.openId === row.networkAccountId));
-  if (!secrets?.accessToken) throw new Error('No sign-in is stored for this account.');
+  if (!secrets?.accessToken?.trim() || secrets.openId !== row.networkAccountId) throw new Error('The stored sign-in does not match the selected TikTok account.');
   note('permissions', secrets.scope || 'not said');
   note('the access token ends', when(Number(secrets.expiresAt)));
   note('the sign-in ends', when(Number(secrets.refreshExpiresAt)));
@@ -105,7 +105,8 @@ try {
     step('TikTok gave a new refresh token', Boolean(renewed?.refreshToken && renewed.refreshToken !== before.refreshToken));
     note('the sign-in ended before', when(Number(before.refreshExpiresAt)));
     note('the sign-in ends now', when(Number(renewed?.refreshExpiresAt)));
-    if (renewed) secrets = renewed;
+    if (!renewed?.accessToken?.trim() || renewed.openId !== row.networkAccountId || failed) throw new Error('TikTok did not renew the selected account.');
+    secrets = renewed;
   }
 
   const creator = await base.http.request({
@@ -119,6 +120,10 @@ try {
   const body = JSON.parse(creator.body.toString('utf8') || '{}') as { data?: Record<string, unknown>; error?: { code?: string } };
   step('TikTok answers what this account can choose', creator.status === 200 && body.error?.code === 'ok', `answered ${creator.status} ${body.error?.code ?? ''}`);
   const data = body.data ?? {};
+  if (failed || (Object.hasOwn(data, 'open_id') && data.open_id !== row.networkAccountId) ||
+    typeof data.creator_username !== 'string' || !/^[\w.]{1,40}$/.test(data.creator_username) || data.creator_username.toLowerCase() !== row.handle.toLowerCase()) {
+    throw new Error('TikTok did not confirm the selected account. Reconnect it before running this check.');
+  }
   note('nickname', String(data.creator_nickname ?? 'not said'));
   note('who can see a post', Array.isArray(data.privacy_level_options) ? data.privacy_level_options.join(', ') : 'not said');
   note('comments, Duet, Stitch turned off', `${String(data.comment_disabled)}, ${String(data.duet_disabled)}, ${String(data.stitch_disabled)}`);
@@ -155,7 +160,7 @@ try {
   if (outcome.kind === 'processing') {
     const done = await follow(ctx, outcome.postKey, 'the post');
     step('TikTok says the post is done', typeof done === 'object' && !('failed' in done));
-    if (secondInit) {
+    if (secondInit && !failed) {
       const again = await connector.publish(ctx, prepared.prepared, prepared.postKey ?? '');
       note('the same post sent again', said(again));
       if (again.kind === 'processing') await follow(ctx, again.postKey, 'the second send');

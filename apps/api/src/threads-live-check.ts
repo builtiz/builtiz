@@ -1,4 +1,4 @@
-import { connectors, THREADS_DEFAULTS, type CallContext, type Outcome } from '@builtiz/connectors';
+import { connectors, THREADS_DEFAULTS, type CallContext, type Outcome, type Secrets } from '@builtiz/connectors';
 import { createDb, socialAccounts } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import { guardedHttp, resolveTxt } from './networks/guarded-http.js';
@@ -13,9 +13,10 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  *
  *   DATABASE_URL=… TOKEN_KEYS=… THREADS_APP_ID=… THREADS_APP_SECRET=… pnpm --filter @builtiz/api run threads-live-check -- --post
  *
- * Without --post it reads only: the account, the token's permissions and end dates, the profile, the day's posts,
- * and the answers to two containers it never publishes (one over 500 characters, one with 6 links). With --post it
- * publishes ONE short post, which on Threads is public: Builtiz asks for no permission to delete, so the check
+ * It checks the account, the token's permissions and end dates, the profile and the day's posts. Builtiz renews the
+ * sign-in when due, as it does for posting. --limits also tries to create two containers that it never publishes,
+ * one over 500 characters and one with 6 links. With --post it publishes one short post, which on Threads is public.
+ * Builtiz asks for no permission to delete, so the check
  * prints the post's address to delete it by hand. It never sends a post twice on its own: an unclear answer is
  * checked by the container's status. --second-publish then publishes the same container again, to learn what
  * Threads does (Meta does not say): it may make a second post, also to delete by hand.
@@ -26,6 +27,7 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  */
 const args = process.argv.slice(2);
 const posting = args.includes('--post');
+const checkLimits = args.includes('--limits');
 const secondPublish = args.includes('--second-publish');
 const renewing = args.includes('--renew');
 const { DATABASE_URL: databaseUrl, TOKEN_KEYS: tokenKeys, THREADS_DEV_URL: devUrl, SOCIAL_ACCOUNT_ID: chosen, THREADS_APP_ID: appId = '', THREADS_APP_SECRET: appSecret = '' } = process.env;
@@ -65,7 +67,8 @@ const read = async (path: string, query: Record<string, string>) => {
   const answer = await base.http.request({ method: 'GET', url: url.toString(), timeoutMs: 10_000, maxBytes: 1_000_000 });
   let body: Record<string, unknown> = {};
   try {
-    body = JSON.parse(answer.body.toString('utf8')) as Record<string, unknown>;
+    const value = JSON.parse(answer.body.toString('utf8'));
+    if (value && typeof value === 'object') body = value as Record<string, unknown>;
   } catch {
     // Not JSON: the status says enough.
   }
@@ -73,7 +76,7 @@ const read = async (path: string, query: Record<string, string>) => {
 };
 const days = (seconds: unknown) => (typeof seconds === 'number' ? `${new Date(seconds * 1000).toISOString()} (${Math.round((seconds * 1000 - Date.now()) / 86_400_000)} days)` : 'not said');
 
-try {
+async function run() {
   const rows = await db
     .select()
     .from(socialAccounts)
@@ -84,10 +87,24 @@ try {
   }
   const row = rows[0]!;
   console.log(`Account: @${row.handle} (${row.id}).`);
-  const secrets = await freshSecrets(db, networks, row);
+  const userId = row.networkAccountId;
+  async function verifiedToken(signIn: Secrets | undefined): Promise<string> {
+    if (!signIn?.accessToken?.trim()) throw new Error('no sign-in is stored for this account');
+    if (!/^\d{1,30}$/.test(userId) || signIn.userId !== userId) {
+      throw new Error('the stored sign-in does not match the selected Threads account. Reconnect it before running this check.');
+    }
+    const who = await read('/v1.0/me', { fields: 'id', access_token: signIn.accessToken });
+    if (who.status !== 200 || who.body.id !== userId || Object.hasOwn(who.body, 'error')) {
+      throw new Error(`Threads did not confirm the selected account (HTTP ${who.status}). Reconnect it before running this check.`);
+    }
+    step('Threads accepts the sign-in, for the same person', true);
+    return signIn.accessToken;
+  }
+
+  let secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in (renewed first if due)', Boolean(secrets?.accessToken && secrets.userId));
-  if (!secrets?.accessToken) throw new Error('no sign-in is stored for this account');
-  let token = secrets.accessToken;
+  if (!secrets) throw new Error('no sign-in is stored for this account');
+  let token = await verifiedToken(secrets);
 
   if (renewing) {
     const issued = Number(secrets.issuedAt);
@@ -99,7 +116,10 @@ try {
       // Naming the stored sign-in as refused makes Builtiz renew it now, the way the worker does, and save it.
       const renewed = await freshSecrets(db, networks, row, secrets);
       step('renew the sign-in', Boolean(renewed?.accessToken && renewed.accessToken !== secrets.accessToken));
-      if (renewed?.accessToken) token = renewed.accessToken;
+      if (renewed?.accessToken) {
+        if (renewed.accessToken !== token || renewed.userId !== userId) token = await verifiedToken(renewed);
+        secrets = renewed;
+      }
       const after = Number(renewed?.grantEndsAt);
       const [stored] = await db.select({ ends: socialAccounts.signInEndsAt }).from(socialAccounts).where(eq(socialAccounts.id, row.id));
       note("the person's permission ended before", Number.isFinite(before) ? new Date(before).toISOString() : 'not known');
@@ -121,35 +141,34 @@ try {
     note('token', 'THREADS_APP_ID and THREADS_APP_SECRET are not set, so the token is not described');
   }
 
-  const who = await read('/v1.0/me', { fields: 'id,username,name', access_token: token });
-  step('Threads accepts the sign-in, for the same person', who.status === 200 && who.body.id === row.networkAccountId, `answered ${who.status}`);
-  if (who.status !== 200) throw new Error('the sign-in was refused: reconnect Threads in Builtiz, then run this again');
-
-  const quota = await read(`/v1.0/${secrets.userId}/threads_publishing_limit`, { fields: 'quota_usage,config', access_token: token });
+  if (failed) throw new Error('Threads did not confirm the selected sign-in. No containers were created.');
+  const quota = await read(`/v1.0/${userId}/threads_publishing_limit`, { fields: 'quota_usage,config', access_token: token });
   note("today's posts through the API", quota.status === 200 ? JSON.stringify(quota.body.data ?? quota.body).slice(0, 200) : `answered ${quota.status}`);
 
   const ctx: CallContext = { ...base, account: asNetworkAccount(row), secrets };
-  // Two containers Threads should refuse or never publish: the real answers to a long text and to too many links.
-  for (const [name, text] of [
-    ['a text over 500 characters (never published)', `${'a'.repeat(497)}😀`],
-    ['a text with 6 links (never published)', Array.from({ length: 6 }, (_, i) => `https://example.com/${i}`).join(' ')],
-  ] as const) {
-    const url = new URL(`/v1.0/${secrets.userId}/threads`, apiUrl);
-    const answer = await base.http.request({
-      method: 'POST',
-      url: url.toString(),
-      headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      bytes: Buffer.from(new URLSearchParams({ media_type: 'TEXT', text, access_token: token }).toString()),
-      timeoutMs: 10_000,
-      maxBytes: 100_000,
-    });
-    // The raw answer, with the token cut out should Meta echo it.
-    note(name, `answered ${answer.status} ${answer.body.toString('utf8').split(token).join('[token]').slice(0, 300)}`);
+  if (checkLimits) {
+    // Two containers Threads should refuse or never publish: the real answers to a long text and to too many links.
+    for (const [name, text] of [
+      ['a text over 500 characters (never published)', `${'a'.repeat(497)}😀`],
+      ['a text with 6 links (never published)', Array.from({ length: 6 }, (_, i) => `https://example.com/${i}`).join(' ')],
+    ] as const) {
+      const url = new URL(`/v1.0/${userId}/threads`, apiUrl);
+      const answer = await base.http.request({
+        method: 'POST',
+        url: url.toString(),
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        bytes: Buffer.from(new URLSearchParams({ media_type: 'TEXT', text, access_token: token }).toString()),
+        timeoutMs: 10_000,
+        maxBytes: 100_000,
+      });
+      // The raw answer, with the token cut out should Meta echo it.
+      note(name, `answered ${answer.status} ${answer.body.toString('utf8').split(token).join('[token]').slice(0, 300)}`);
+    }
   }
 
   if (!posting) {
     console.log('\nAdd --post to publish one short post (public on Threads), to delete by hand afterwards. Nothing was posted.');
-    process.exit(failed === 0 ? 0 : 1);
+    return;
   }
 
   const text = `Builtiz live check ${new Date().toISOString()} 🧵 This test post is deleted soon.`;
@@ -183,10 +202,10 @@ try {
     step("the container's status says PUBLISHED", status.body.status === 'PUBLISHED', JSON.stringify(status.body).slice(0, 200));
     const found = await connector.findPost(ctx, { postKey, text, sentAfter: new Date(started - 5_000) });
     step('the check finds the post by its container', typeof found !== 'string' && found.externalId === outcome.externalId);
-    if (secondPublish) {
+    if (secondPublish && !failed) {
       const again = await connector.publish(ctx, prepared.prepared, postKey);
       note('a second publish of the same container', said(again));
-      const list = await read(`/v1.0/${secrets.userId}/threads`, { fields: 'id,text', since: String(Math.floor(started / 1000) - 60), access_token: token });
+      const list = await read(`/v1.0/${userId}/threads`, { fields: 'id,text', since: String(Math.floor(started / 1000) - 60), access_token: token });
       const copies = Array.isArray(list.body.data) ? (list.body.data as Array<{ text?: string }>).filter((post) => post.text === text).length : -1;
       note('posts with these words now', `${copies}${copies > 1 ? ': delete the second one by hand too' : ''}`);
     }
@@ -195,6 +214,10 @@ try {
   } else {
     console.log('\nNothing was posted.');
   }
+}
+
+try {
+  await run();
 } catch (error) {
   step('the run stopped early', false, error instanceof Error ? error.message : 'unknown');
 } finally {
