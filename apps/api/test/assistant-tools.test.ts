@@ -59,7 +59,7 @@ const server = () => request(api.app.getHttpServer());
  * A connected social account. `createdAt` is kept to the millisecond, and two inserts in a row can share one: the list
  * is then ordered by the account's random id. A test that reads the order sets `connectedAfter` to the account before.
  */
-async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'x' = 'bluesky', connectedAfter?: string): Promise<string> {
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'telegram' | 'x' = 'bluesky', connectedAfter?: string): Promise<string> {
   const before = connectedAfter ? (await handle.db.select({ at: socialAccounts.createdAt }).from(socialAccounts).where(eq(socialAccounts.id, connectedAfter)))[0]?.at : undefined;
   const createdAt = before ? new Date(before.getTime() + 1000) : undefined;
   const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName, ...(createdAt ? { createdAt } : {}) }).returning();
@@ -593,6 +593,36 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('keeps the exact words in the text fallback and supplies Telegram emphasis only to the card', async () => {
+    const person = await api.person();
+    const telegram = await socialAccount(person, 'library', 'telegram');
+    const token = await connect(person, { socialAccountIds: [telegram] });
+    const words = '**Sunday hours** and *details*.';
+    const made = await tool(token, 'create_draft', { text: words, socialAccountIds: [telegram], publishAt: inHours(26) });
+    const { id: draftId, revision } = made.data.draft;
+    const args = { draftId, socialAccountIds: [telegram] };
+    const plain = await tool(token, 'review_draft', args);
+    expect(plain.isError).toBe(false);
+    expect(JSON.parse(plain.text.split('\n\n')[1]!)).toEqual(plain.data);
+    expect(plain.data.destinations[0]).toMatchObject({ text: words, formatted: false });
+    expect(plain.data.destinations[0]).not.toHaveProperty('previewParts');
+
+    await person.agent.patch(`/api/drafts/${draftId}`).send({ revision, formatted: true }).expect(200);
+    const formatted = await tool(token, 'review_draft', args);
+    expect(formatted.isError).toBe(false);
+    const fallback = JSON.parse(formatted.text.split('\n\n')[1]!);
+    const { destinations: [destination], ...review } = formatted.data;
+    const { previewParts, ...rawDestination } = destination;
+    expect(fallback).toEqual({ ...review, destinations: [rawDestination] });
+    expect(fallback.destinations[0]).toMatchObject({ text: words, formatted: true });
+    expect(previewParts).toEqual([
+      { text: 'Sunday hours', bold: true, italic: false },
+      { text: ' and ', bold: false, italic: false },
+      { text: 'details', bold: false, italic: true },
+      { text: '.', bold: false, italic: false },
+    ]);
   });
 
   it('reports foreign destinations without revealing anything about them', async () => {
