@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { draftReviewCardHtml } from '../../api/src/assistant-review-card.js';
+import { draftReviewCardHtml, draftReviewParts } from '../../api/src/assistant-review-card.js';
 
 const draftId = 'a73f998f-02a2-484f-bf7b-66c98c797332';
 const appUrl = 'https://app.builtiz.test';
@@ -46,6 +46,7 @@ type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtL
   timeZone: string | null;
   publishAtLocal: string | null;
   destinations: Array<(typeof sample.destinations)[number] & {
+    previewParts?: ReturnType<typeof draftReviewParts>;
     youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
   }>;
 };
@@ -132,7 +133,7 @@ for (const visibility of ['private', 'public'] as const) {
     const card = await showCard(page, {
       ...sample,
       destinations: [sample.destinations[0]!, {
-        network: 'youtube', name: 'Builtiz', handle: '@builtiz', text: 'Video description',
+        network: 'youtube', name: 'Builtiz', handle: 'builtiz', text: 'Video description',
         media: [{ kind: 'video', alt: '' }], blockers: [],
         youtube: { videoTitle: '  Builtiz walkthrough  ', visibility, madeForKids: isPublic, ...(isPublic ? { madeWithAi: true } : {}) },
       }],
@@ -142,9 +143,20 @@ for (const visibility of ['private', 'public'] as const) {
     await expect(card.getByRole('heading', { name: 'Video settings' })).toHaveCount(1);
     await expect(channel.getByText('Video · No description')).toBeVisible();
     await expect(channel.locator('img, video, source')).toHaveCount(0);
-    await expect(channel.locator('dd')).toHaveText(['Builtiz walkthrough', isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
+    await expect(channel.getByRole('heading', { name: 'Builtiz walkthrough' })).toBeVisible();
+    await expect(channel.getByText('Builtiz walkthrough', { exact: true })).toHaveCount(1);
+    await expect(channel.getByText('@builtiz', { exact: true })).toBeVisible();
+    await expect(channel.locator('dd')).toHaveText([isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
   });
 }
+
+test('shows an explicit prompt when the YouTube video title is missing', async ({ page }) => {
+  const card = await showCard(page, {
+    ...sample,
+    destinations: [{ ...sample.destinations[0]!, network: 'youtube', youtube: { videoTitle: '   ' } }],
+  }, true);
+  await expect(card.getByRole('heading', { name: 'Video title missing' })).toBeVisible();
+});
 
 test('keeps a text-only draft review free of media hints', async ({ page }) => {
   const card = await showCard(page, { ...sample, destinations: [{ ...sample.destinations[0]!, media: [] }] }, true);
@@ -191,4 +203,32 @@ test('distinguishes duplicate handles and reveals the entire folded caption', as
   await expect(card.getByText('Second photo')).toBeVisible();
   expect(await card.locator('main').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(page.locator('#opened')).toHaveText('');
+});
+
+test('shows network formatting and identifies where the post goes', async ({ page }) => {
+  const words = '**Hours** and *details* <b>literal</b>';
+  const destination = { ...sample.destinations[0]!, text: words };
+  const card = await showCard(page, {
+    ...sample,
+    destinations: [
+      { ...destination, network: 'telegram', name: 'Members', handle: '', previewParts: draftReviewParts('telegram', words, true) },
+      { ...destination, network: 'telegram', name: 'Updates', handle: 'updates', previewParts: draftReviewParts('telegram', words, false) },
+      { ...destination, network: 'discord', name: 'Announcements', handle: '#announcements', previewParts: draftReviewParts('discord', words, false) },
+      { ...destination, network: 'linkedin', name: 'Library', handle: '' },
+      { ...destination, network: 'bluesky', name: '', handle: 'library.bsky.social' },
+    ],
+  }, true);
+  await card.getByRole('button', { name: 'Show all' }).click();
+  const privateChannel = card.getByRole('article', { name: 'Telegram · Members · Private preview' });
+  await expect(privateChannel.getByText('Private', { exact: true })).toBeVisible();
+  const publicChannel = card.getByRole('article', { name: 'Telegram · Updates · @updates preview' });
+  await expect(publicChannel.locator('.version')).toHaveText(words);
+  for (const preview of [privateChannel, card.getByRole('article', { name: 'Discord · Announcements · #announcements preview' })]) {
+    await expect(preview.locator('.version strong')).toHaveText('Hours');
+    await expect(preview.locator('.version em')).toHaveText('details');
+    await expect(preview.locator('.version')).toHaveText('Hours and details <b>literal</b>');
+    await expect(preview.locator('.version b')).toHaveCount(0);
+  }
+  await expect(card.getByRole('article', { name: 'LinkedIn · Library · Personal profile preview' }).getByText('Personal profile', { exact: true })).toBeVisible();
+  await expect(card.getByRole('article', { name: 'Bluesky · @library.bsky.social preview' }).getByText('@library.bsky.social', { exact: true })).toBeVisible();
 });

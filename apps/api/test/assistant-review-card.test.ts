@@ -1,6 +1,6 @@
 import { createMcpHandler, McpServer } from '@modelcontextprotocol/server';
 import { describe, expect, it } from 'vitest';
-import { DRAFT_REVIEW_RESOURCE_URI, registerDraftReviewCard } from '../src/assistant-review-card.js';
+import { DRAFT_REVIEW_RESOURCE_URI, draftReviewParts, registerDraftReviewCard } from '../src/assistant-review-card.js';
 
 const endpoint = 'https://app.builtiz.test/mcp';
 const server = createMcpHandler(() => {
@@ -49,4 +49,21 @@ describe('draft review card resource', () => {
     }]);
     expect(resource.result.contents[0].text).not.toContain('tools/call');
   });
+});
+
+it('prepares display segments only for versions whose network reads the marks', () => {
+  const words = '🌿 **Bold *and italic*** then <b>plain</b>';
+  const formatted = [
+    { text: '🌿 ', bold: false, italic: false },
+    { text: 'Bold ', bold: true, italic: false },
+    { text: 'and italic', bold: true, italic: true },
+    { text: ' then <b>plain</b>', bold: false, italic: false },
+  ];
+  expect(draftReviewParts('telegram', words, true)).toEqual(formatted);
+  expect(draftReviewParts('telegram', words, false)).toBeUndefined();
+  expect(draftReviewParts('discord', words, false)).toEqual(formatted);
+  expect(draftReviewParts('bluesky', words, true)).toBeUndefined();
+  expect(draftReviewParts('discord', 'Escaped \\*star', true)).toEqual([
+    { text: 'Escaped *star', bold: false, italic: false },
+  ]);
 });

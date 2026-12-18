@@ -1,9 +1,37 @@
-import { RULES } from '@builtiz/connectors/rules';
+import { readMarks, RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { reviewMarks, reviewWordmark } from './assistant-review-marks.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 
 export const DRAFT_REVIEW_RESOURCE_URI = 'ui://builtiz/draft-review.html';
 const DRAFT_REVIEW_MIME_TYPE = 'text/html;profile=mcp-app';
+
+/** Keep the saved text intact in the tool response and supply its display only for networks that read marks. */
+export function draftReviewParts(network: PostNetwork | null, value: string | null, formatted: boolean) {
+  if (!network || value === null || (RULES[network].marks !== 'kept' && !(network === 'telegram' && formatted))) return undefined;
+  const { text, entities } = readMarks(value);
+  if (text === value) return undefined;
+  const edges = new Map<number, { bold: number; italic: number }>();
+  const edgeAt = (offset: number) => {
+    const edge = edges.get(offset) ?? { bold: 0, italic: 0 };
+    edges.set(offset, edge);
+    return edge;
+  };
+  edgeAt(0);
+  edgeAt(text.length);
+  for (const { type, offset, length } of entities) {
+    edgeAt(offset)[type] += 1;
+    edgeAt(offset + length)[type] -= 1;
+  }
+  const boundaries = [...edges.keys()].sort((a, b) => a - b);
+  let bold = 0;
+  let italic = 0;
+  return boundaries.slice(0, -1).map((start, index) => {
+    const edge = edges.get(start)!;
+    bold += edge.bold;
+    italic += edge.italic;
+    return { text: text.slice(start, boundaries[index + 1]), bold: bold > 0, italic: italic > 0 };
+  });
+}
 
 /** One static template. The host supplies the signed-in review result after initialization. */
 export function registerDraftReviewCard(server: McpServer, appUrl: string): void {
@@ -188,7 +216,6 @@ export function draftReviewCardHtml(appUrl: string): string {
       : 'Answer in Builtiz';
     const list = add(section, 'dl');
     for (const [label, value] of [
-      ['Video title', text(settings?.videoTitle).trim() || 'Add in Builtiz'],
       ['Who can watch', whoCanWatch],
       ['Made for kids', audience],
       ['Made with AI', settings?.madeWithAi === true ? 'Yes' : 'No'],
@@ -231,19 +258,28 @@ export function draftReviewCardHtml(appUrl: string): string {
     parent.append(svg);
   }
 
-  function words(parent, network, value) {
+  function words(parent, network, value, previewParts) {
     const version = add(parent, 'p');
     version.className = 'version';
     const fold = Object.hasOwn(folds, network) && folds[network];
     const letters = Array.from(value);
-    const paint = copy => {
-      version.replaceChildren();
+    const paint = (target, copy) => {
       for (const bit of copy.split(/(#[\p{L}\p{N}_]+|https?:\/\/[^\s<>]+)/gu)) {
-        if (bit.startsWith('#') || /^https?:\/\//.test(bit)) add(version, 'span', bit).className = 'highlight';
-        else version.append(bit);
+        if (bit.startsWith('#') || /^https?:\/\//.test(bit)) add(target, 'span', bit).className = 'highlight';
+        else target.append(bit);
       }
     };
-    if (!fold || letters.length <= fold) return paint(value);
+    if (Array.isArray(previewParts) && previewParts.length) {
+      for (const part of previewParts) {
+        if (typeof part?.text !== 'string') continue;
+        let target = version;
+        if (part.bold === true) target = add(target, 'strong');
+        if (part.italic === true) target = add(target, 'em');
+        paint(target, part.text);
+      }
+      return;
+    }
+    if (!fold || letters.length <= fold) return paint(version, value);
     let stop = fold;
     for (let i = fold; i > fold - 30; --i) {
       if (/\s/.test(letters[i])) { stop = i; break; }
@@ -251,7 +287,8 @@ export function draftReviewCardHtml(appUrl: string): string {
     const more = add(parent, 'button');
     more.className = 'inline';
     function expand(full) {
-      paint(full ? value : letters.slice(0, stop).join('').trimEnd() + '…');
+      version.replaceChildren();
+      paint(version, full ? value : letters.slice(0, stop).join('').trimEnd() + '…');
       more.textContent = full ? 'Show less' : 'See more';
       more.setAttribute('aria-expanded', String(full));
     }
@@ -268,9 +305,13 @@ export function draftReviewCardHtml(appUrl: string): string {
     const choices = destinations.map((destination, index) => {
       const key = Object.hasOwn(names, destination.network) ? destination.network : 'unknown';
       const network = names[key] || 'Account';
-      const name = text(destination.name);
-      const handle = text(destination.handle);
-      const identity = [network, name, handle === name ? '' : handle].filter(Boolean).join(' · ');
+      const name = text(destination.name).trim();
+      const rawHandle = text(destination.handle).trim();
+      const handle = rawHandle && ['bluesky', 'x', 'threads', 'instagram', 'tiktok', 'mastodon', 'telegram', 'youtube'].includes(key)
+        && !rawHandle.startsWith('@') ? '@' + rawHandle : rawHandle;
+      const accountType = !handle && key === 'telegram' ? 'Private' : !handle && key === 'linkedin' ? 'Personal profile' : '';
+      const author = (name !== rawHandle && name) || handle || network;
+      const identity = [network, author === network ? '' : author, handle === author ? '' : handle, accountType].filter(Boolean).join(' · ');
       const issues = items(destination.blockers).filter(value => typeof value === 'string');
       const button = add(tabs, 'button');
       button.className = 'account';
@@ -293,7 +334,6 @@ export function draftReviewCardHtml(appUrl: string): string {
       if (feed) article.classList.add('feed');
       const top = add(bubble, 'div');
       top.className = 'identity';
-      const author = name || handle || network;
       const initials = author.trim().split(/\s+/).slice(0, 2).map(word => Array.from(word)[0]).join('').toUpperCase();
       const avatar = add(top, 'span', initials);
       avatar.className = 'avatar';
@@ -301,9 +341,9 @@ export function draftReviewCardHtml(appUrl: string): string {
       const label = add(top, 'div');
       add(label, 'span', author).className = 'author';
       if (handle && handle !== author) {
-        const prefix = ['bluesky','x','threads','instagram','tiktok','mastodon','telegram'].includes(key) && !handle.startsWith('@') ? '@' : '';
-        add(label, feed ? 'span' : 'p', prefix + handle).className = 'handle';
+        add(label, feed ? 'span' : 'p', handle).className = 'handle';
       }
+      if (accountType) add(label, 'p', accountType).className = 'handle';
       const badge = add(top, 'div');
       badge.className = 'badge';
       mark(badge, key, 'post-' + index);
@@ -328,8 +368,8 @@ export function draftReviewCardHtml(appUrl: string): string {
       }
       const mediaFirst = ['instagram','youtube','tiktok'].includes(key);
       if (mediaFirst) { article.classList.add('media-first'); attachments(); }
-      if (key === 'youtube' && text(destination.youtube?.videoTitle)) add(bubble, 'h2', destination.youtube.videoTitle);
-      if (typeof destination.text === 'string') words(bubble, key, destination.text);
+      if (key === 'youtube') add(bubble, 'h2', text(destination.youtube?.videoTitle).trim() || 'Video title missing');
+      if (typeof destination.text === 'string') words(bubble, key, destination.text, destination.previewParts);
       if (!mediaFirst) attachments();
       if (key === 'youtube') showYoutubeSettings(bubble, destination.youtube);
       if (issues.length) {

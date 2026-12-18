@@ -15,7 +15,7 @@ import { countApprovals, WAITING_MAX } from './approvals.js';
 import { anyTikTok, localTime, offsetAt, TIKTOK_PERSON_ONLY, zoneOf, zoneSentence } from './assistant-time.js';
 import { REPEAT_MINUTES, requestHash, scheduleForAssistant, unscheduleForAssistant, type PostingArgs, type PostingDeps, type ToolAnswer } from './assistant-posting.js';
 import { draftProposedTime, readAssistantDraftReview, type DraftReviewArgs } from './assistant-review.js';
-import { DRAFT_REVIEW_RESOURCE_URI } from './assistant-review-card.js';
+import { draftReviewParts, DRAFT_REVIEW_RESOURCE_URI } from './assistant-review-card.js';
 import type { LiveAssistant } from './assistants.js';
 import { isStorableText, refuseDraftWords } from './draft-input.js';
 import { mastodonHost, readMastodonLimit } from './mastodon-limits.js';
@@ -286,7 +286,11 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const review = await readAssistantDraftReview(db, appUrl, assistant, args, (deps.scopes ?? []).includes('posts'), deps.posting.check);
       if (!review) return refuse("Builtiz couldn't find this draft. It may have been deleted. Nothing was changed.");
       const message = review.ready ? 'Here are the words and files for each account.' : 'Review the destinations and fix the items below.';
-      return answer(`${message} Nothing was scheduled or posted. Review in Builtiz: ${review.link}`, review);
+      const destinations = review.destinations.map((destination) => {
+        const previewParts = draftReviewParts(destination.network, destination.text, destination.formatted);
+        return previewParts ? { ...destination, previewParts } : destination;
+      });
+      return answer(`${message} Nothing was scheduled or posted. Review in Builtiz: ${review.link}`, { ...review, destinations });
     }),
   );
 
