@@ -1,0 +1,123 @@
+'use client';
+
+import { readMarks, RULES } from '@builtiz/connectors/rules';
+import Link from 'next/link';
+import { useEffect, useRef, useState } from 'react';
+import { send } from '@/lib/assistants';
+import { matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/review-request';
+import { shownName } from '@/lib/shown-name';
+import { NetworkIcon } from './network-mark';
+import { Marked } from './previews/preview-card';
+import { Button } from './ui/button';
+
+function when(review: ReviewedPost) {
+  if (review.mode === 'now') return 'Post after a 5-minute undo period';
+  if (!review.publishAt) return 'Choose a time in the draft';
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone: review.timeZone ?? 'UTC', dateStyle: 'full', timeStyle: 'short',
+    }).format(new Date(review.publishAt)) + ' · ' + (review.timeZone ?? 'UTC');
+  } catch {
+    return new Date(review.publishAt).toUTCString();
+  }
+}
+
+function DestinationPreview({ destination: d }: { destination: ReviewedPost['destinations'][number] }) {
+  if (!d.network) return <p role="alert" className="rounded-xl border p-4">{d.blockers.join(' ') || 'Account unavailable'}</p>;
+  // A feed can fold a long post. The approval screen must always show its entire contents.
+  const words = d.text ?? '';
+  const shown = RULES[d.network].marks === 'kept' || (d.network === 'telegram' && d.formatted)
+    ? readMarks(words) : { text: words, entities: [] };
+  const account = { id: d.socialAccountId, handle: d.handle ?? '', name: d.name ?? '', avatarUrl: null, network: d.network };
+  const title = typeof d.youtube?.videoTitle === 'string' ? d.youtube.videoTitle : undefined;
+  return (
+    <section className="min-w-0 rounded-xl border p-3 sm:p-4">
+      <h3 className="mb-3 flex items-center gap-2 text-sm font-semibold">
+        <NetworkIcon network={d.network} className="size-4 shrink-0" />
+        <span className="min-w-0 [overflow-wrap:anywhere]">{RULES[d.network].name} · {shownName(account)}
+          {d.network === 'linkedin' && !d.handle ? ' · Personal profile' : null}
+          {d.network === 'telegram' && !d.handle ? ' · Private' : null}
+        </span>
+      </h3>
+      {d.network === 'youtube' ? (
+        <div className="mb-3 text-sm">
+          <p className="font-semibold [overflow-wrap:anywhere]">{title?.trim() || 'Video title missing'}</p>
+          <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+            <dt className="text-ink-secondary">Visibility</dt>
+            <dd className="font-semibold capitalize">{typeof d.youtube?.visibility === 'string' ? d.youtube.visibility : 'Choose visibility'}</dd>
+            <dt className="text-ink-secondary">Made for kids</dt>
+            <dd>{typeof d.youtube?.madeForKids === 'boolean' ? d.youtube.madeForKids ? 'Yes' : 'No' : 'Choose an audience'}</dd>
+            <dt className="text-ink-secondary">Altered or synthetic content</dt>
+            <dd>{d.youtube?.madeWithAi ? 'Yes' : 'No'}</dd>
+          </dl>
+        </div>
+      ) : null}
+      <p className="whitespace-pre-wrap [overflow-wrap:anywhere]"><Marked {...shown} /></p>
+      {d.media.length > 0 ? (
+        <ol aria-label="Attachments" className="mt-3 flex flex-col gap-2">
+          {d.media.map((file, index) => (
+            <li key={file.id} className="flex items-center gap-3 text-sm">
+              <a href={`/api/media/${file.id}/file`} target="_blank" rel="noopener noreferrer" className="shrink-0 text-link underline">
+                {file.kind === 'video' ? 'Video' : 'Image'} {index + 1}
+              </a>
+              <span className="min-w-0 text-ink-secondary [overflow-wrap:anywhere]">{file.alt || (file.kind === 'video' ? 'Open video' : 'No image description')}</span>
+            </li>
+          ))}
+        </ol>
+      ) : null}
+      {d.blockers.map((reason, index) => <p key={index} className="mt-2 text-sm text-not-posted-foreground">{reason}</p>)}
+    </section>
+  );
+}
+
+const isReceipt = (v: unknown): v is { sentence: string } =>
+  !!v && typeof v === 'object' && 'sentence' in v && typeof v.sentence === 'string' && !!v.sentence;
+
+export function ReviewPost({ input }: { input: ReviewRequest }) {
+  const [review, setReview] = useState<ReviewedPost>();
+  const [notice, setNotice] = useState('');
+  const [busy, setBusy] = useState(false);
+  const lock = useRef(false);
+  useEffect(() => {
+    let active = true;
+    void send('POST', 'assistants/review', (v): v is ReviewedPost => matchesReview(v, input), input).then(result => {
+      if (!active) return;
+      if (result.kind === 'ok') setReview(result.value);
+      else setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
+    });
+    return () => { active = false; };
+  }, [input]);
+  async function confirm() {
+    if (lock.current || !review?.ready || !review.confirmation) return;
+    lock.current = true;
+    setBusy(true);
+    const result = await send('POST', 'assistants/confirm-review', isReceipt, { ...input, snapshot: review.confirmation });
+    setNotice(result.kind === 'ok' ? result.value.sentence : result.kind === 'refused' ? result.message :
+      'Builtiz lost the reply. Check the draft or Calendar before you try again.');
+    setReview(undefined);
+    setBusy(false);
+  }
+  const edit = <Link className="text-sm font-semibold text-link underline" href={`/drafts/${input.draftId}`}>Open draft</Link>;
+  if (!review) return (
+    <section className="flex max-w-column flex-col items-start gap-3 rounded-2xl bg-card p-5 shadow-card">
+      <p role="status" className="[overflow-wrap:anywhere]">{notice || 'Checking the draft and accounts…'}</p>
+      {notice ? <div className="flex gap-4">{edit}<Link className="text-sm font-semibold text-link underline" href="/calendar">View Calendar</Link></div> : null}
+    </section>
+  );
+  const count = review.destinations.length;
+  return (
+    <article className="flex max-w-column flex-col gap-4 rounded-2xl bg-card p-4 shadow-card sm:p-6">
+      <header className="flex flex-col gap-1">
+        <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{review.title || 'Untitled post'}</h2>
+        <p className="text-sm text-ink-secondary">{count} {count === 1 ? 'account' : 'accounts'} · {when(review)}</p>
+        {!review.ready ? <p className="mt-2 font-semibold">Check the draft before posting</p> : null}
+        {review.blockers.map((reason, i) => <p key={i} className="text-sm text-not-posted-foreground">{reason}</p>)}
+      </header>
+      {review.destinations.map(d => <DestinationPreview key={d.socialAccountId} destination={d} />)}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+        {edit}
+        {review.ready ? <Button disabled={busy} onClick={confirm}>{busy ? 'Confirming…' : review.mode === 'now' ? 'Confirm and post' : 'Confirm schedule'}</Button> : null}
+      </div>
+    </article>
+  );
+}

@@ -1,0 +1,157 @@
+import { randomUUID } from 'node:crypto';
+import { assistantActions, assistants, assistantSocialAccounts, authOauthClients, draftSocialAccounts, drafts, draftTexts, inTransaction, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq, inArray, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deliveryLink, getDelivery, undoDelivery } from '../src/assistant-delivery.js';
+import { scheduleForAssistant } from '../src/assistant-posting.js';
+import type { LiveAssistant } from '../src/assistants.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
+
+let handle: DbHandle;
+let api: TestApp;
+let queue: Queue;
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  api = await testApp(handle, queue);
+});
+beforeEach(async () => forgetEveryone(handle));
+afterAll(async () => {
+  await api.close();
+  await queue.stop();
+  await handle.pool.end();
+});
+
+async function submission() {
+  const { accountId, userId } = await api.person();
+  const clientId = randomUUID();
+  await handle.db.insert(authOauthClients).values({ clientId, redirectUris: ['https://example.test/callback'] });
+  const [owner] = await handle.db.insert(assistants).values({
+    clientId, accountId, userId, name: 'Claude', clientAddress: 'example.test', canPost: true, connectedAt: new Date(),
+  }).returning();
+  const assistant: LiveAssistant = { id: owner!.id, accountId, userId, name: 'Claude', canPost: true, connected: true };
+  const destinations = await handle.db.insert(socialAccounts).values([
+    { accountId, network: 'bluesky', networkAccountId: 'first', handle: 'example.test' },
+    { accountId, network: 'discord', networkAccountId: 'second', handle: '', name: 'Team' },
+    { accountId, network: 'instagram', networkAccountId: 'third', handle: 'example' },
+  ]).returning();
+  await handle.db.insert(assistantSocialAccounts).values(destinations.map(({ id }) => ({ assistantId: assistant.id, socialAccountId: id })));
+  const approve = new Date();
+  const publishAt = new Date(approve.getTime() + 300_000);
+  const first = await seedPost(handle, {
+    accountId, assistantId: assistant.id, socialAccountId: destinations[0]!.id, network: 'bluesky', text: 'First',
+    approvedAt: approve, publishAt,
+  });
+  const [, , profile] = await handle.db.insert(posts).values([
+    { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[1]!.id, network: 'discord', text: 'Second',
+      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://discord.com/channels/1/2/3' },
+    { accountId, draftId: first.draftId, socialAccountId: destinations[0]!.id, network: 'bluesky', text: 'Older', publishAt, status: 'canceled' },
+    { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[2]!.id, network: 'instagram', text: 'Third',
+      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://www.instagram.com/example/' },
+  ]).returning();
+  const [second] = await handle.db.select().from(posts).where(eq(posts.socialAccountId, destinations[1]!.id));
+  const records = [first, second!, profile!];
+  const versions = await handle.db.select({ id: posts.id, version: sql<string>`${posts}.xmin::text` }).from(posts).where(inArray(posts.id, records.map(({ id }) => id)));
+  const [action] = await handle.db.insert(assistantActions).values({
+    assistantId: assistant.id, accountId, draftId: first.draftId, tool: 'post_now', outcome: 'posting_soon', requestHash: 'sample', createdAt: approve,
+    answer: {
+      data: {
+        posts: records.map((post) => ({ id: post.id, publishAt: publishAt.toISOString() })),
+        leftOut: [],
+      },
+      undoVersions: Object.fromEntries(versions.map(({ id, version }) => [id, version])),
+      destinations: Object.fromEntries(records.map((post) => [post.id, post.socialAccountId])),
+    },
+  }).returning();
+  return { assistant, records, submissionId: action!.id };
+}
+
+const appUrl = 'https://app.example.test';
+describe('assistant delivery receipts', () => {
+  it('returns the same receipt for a repeated schedule and keeps a grouped undo canceled', async () => {
+    const { assistant, records } = await submission();
+    const [draft] = await handle.db.insert(drafts).values({ accountId: assistant.accountId }).returning();
+    await handle.db.insert(draftTexts).values({ draftId: draft!.id, text: 'A new draft' });
+    const socialAccountId = records[0]!.socialAccountId!;
+    await handle.db.insert(draftSocialAccounts).values({ draftId: draft!.id, socialAccountId });
+    const deps = { db: handle.db, appUrl, mailer: api.mailer, queue };
+    const args = { draftId: draft!.id, revision: draft!.revision, socialAccountIds: [socialAccountId], publishAt: new Date(Date.now() + 7_200_000).toISOString() };
+    const schedule = () => scheduleForAssistant(deps, assistant, args, false);
+    const first = await schedule();
+    expect(first, first.sentence).toMatchObject({ data: { submissionId: expect.any(String) } });
+    const submissionId = first.data!.submissionId as string;
+    expect(await schedule()).toMatchObject({ data: { submissionId } });
+    expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({ data: { posts: [{ state: 'scheduled' }] } });
+    expect(await undoDelivery(deps, assistant, { submissionId })).toMatchObject({ data: { posts: [{ state: 'unscheduled' }] } });
+    expect(await schedule()).toMatchObject({ refused: true });
+  });
+
+  it('groups only the submission’s destinations and labels sign-in and profile links', async () => {
+    const { assistant, records, submissionId } = await submission();
+    const receipt = await getDelivery(handle.db, appUrl, assistant, { submissionId });
+    expect(receipt.data).toMatchObject({
+      submissionId,
+      posts: [
+        { id: records[0]!.id, state: 'scheduled', canUndo: true, linkKind: 'unavailable' },
+        { id: records[1]!.id, state: 'posted', canUndo: false, linkKind: 'members_only' },
+        { id: records[2]!.id, state: 'posted', canUndo: false, linkKind: 'profile' },
+      ],
+    });
+    const { accountId } = await api.person();
+    for (const who of [{ ...assistant, id: randomUUID() }, { ...assistant, accountId }]) {
+      expect(await getDelivery(handle.db, appUrl, who, { submissionId })).toMatchObject({ refused: true });
+    }
+  });
+
+  it('undoes a waiting destination once and leaves a posted or updated delivery alone', async () => {
+    const { assistant, records, submissionId } = await submission();
+    await handle.db.update(posts).set({ status: 'scheduled', approvedAt: new Date(Date.now() + 1000) }).where(eq(posts.id, records[2]!.id));
+    const changed = vi.fn();
+    const undo = () => undoDelivery({ db: handle.db, appUrl, changed }, assistant, { submissionId });
+    const answers = await Promise.all([undo(), undo()]);
+    expect(answers.flatMap((answer) => answer.data?.undone ?? [])).toEqual([records[0]!.id]);
+    expect(changed).toHaveBeenCalledTimes(1);
+    const receipt = await getDelivery(handle.db, appUrl, assistant, { submissionId });
+    expect(receipt.data).toMatchObject({ posts: [{ state: 'unscheduled' }, { state: 'posted' }, { state: 'changed' }] });
+    // The Builtiz Restore button keeps the original approval time. This old receipt must still lose permission to undo it.
+    await handle.db.update(posts).set({ status: 'scheduled', canceledAt: null }).where(eq(posts.id, records[0]!.id));
+    expect((await undo()).data).toMatchObject({ undone: [], posts: [{ state: 'scheduled', canUndo: false }, {}, {}] });
+  });
+
+  it('waits for a worker claim and leaves the started delivery alone', async () => {
+    const { assistant, records, submissionId } = await submission();
+    let acknowledgeClaim!: () => void;
+    let letWorkerCommit!: () => void;
+    const claimed = new Promise<void>((resolve) => { acknowledgeClaim = resolve; });
+    const commit = new Promise<void>((resolve) => { letWorkerCommit = resolve; });
+    const worker = inTransaction(handle.db, async ({ db }) => {
+      await db.update(posts).set({ status: 'publishing', attempts: 1 }).where(eq(posts.id, records[0]!.id));
+      acknowledgeClaim();
+      await commit;
+    });
+    await claimed;
+    const undo = undoDelivery({ db: handle.db, appUrl }, assistant, { submissionId });
+    letWorkerCommit();
+    await worker;
+    expect((await undo).data).toMatchObject({ undone: [], posts: [{ state: 'posting', canUndo: false }, {}, {}] });
+  });
+
+  it('respects changed permissions and preserves a send whose earlier attempt may still finish', async () => {
+    const { assistant, records, submissionId } = await submission();
+    const target = records[0]!;
+    await handle.db.update(posts).set({ attempts: 1 }).where(eq(posts.id, target.id));
+    const undo = () => undoDelivery({ db: handle.db, appUrl }, assistant, { submissionId });
+    expect((await undo()).data).toMatchObject({ undone: [], posts: [{ state: 'scheduled', canUndo: false }, {}, {}] });
+    const allowed = await submission();
+    await handle.db.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.socialAccountId, allowed.records[0]!.socialAccountId!));
+    expect((await undoDelivery({ db: handle.db, appUrl }, allowed.assistant, allowed)).data)
+      .toMatchObject({ undone: [], posts: [{ state: 'scheduled', canUndo: false }, {}, {}] });
+  });
+});
+
+it('labels Telegram message links by their access and rejects credential-bearing URLs', () => {
+  expect(deliveryLink('telegram', 'https://t.me/c/1234/5678').linkKind).toBe('members_only');
+  expect(deliveryLink('telegram', 'https://t.me/updates/5678').linkKind).toBe('post');
+  expect(deliveryLink('mastodon', 'https://person:secret@example.test/@name/5678')).toEqual({ url: null, linkKind: 'unavailable' });
+});

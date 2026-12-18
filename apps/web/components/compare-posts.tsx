@@ -1,4 +1,5 @@
 import type { PostSummary } from '@builtiz/contracts';
+import { RULES } from '@builtiz/connectors/rules';
 import { Columns2 } from 'lucide-react';
 import { useState } from 'react';
 import { comparisonOptions, countValues, metrics, replySummary, type CountNetwork } from '../lib/compare-posts';
@@ -127,9 +128,12 @@ export function ComparePosts({ posts, network, owner, zone }: {
   posts: PostSummary[]; network: string; owner: string; zone: string;
 }) {
   const [open, setOpen] = useState(false);
-  if (network !== 'bluesky' && network !== 'mastodon') return null;
-  const options = comparisonOptions(posts, network);
-  if (!options.length) return null;
+  const [pick, setPick] = useState<CountNetwork | null>(null);
+  const choices = (['bluesky', 'mastodon'] as const).filter((entry) =>
+    (!network || network === entry) && comparisonOptions(posts, entry).length > 0);
+  const chosen = pick && choices.includes(pick) ? pick : choices[0];
+  if (!chosen) return null;
+  const options = comparisonOptions(posts, chosen);
   return (
     <section className="min-w-0 rounded-xl bg-card p-4 shadow-card md:p-5" aria-label="Compare two posts">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -141,7 +145,14 @@ export function ComparePosts({ posts, network, owner, zone }: {
           <Columns2 aria-hidden />{open ? 'Close comparison' : 'Compare posts'}
         </Button>
       </div>
-      {open && <PickPosts options={options} network={network} owner={owner} zone={zone} />}
+      {open && <>
+        {choices.length > 1 && <label className="mt-3 grid max-w-xs gap-1 text-sm font-medium">Compare on
+          <NativeSelect value={chosen} onChange={(event) => setPick(event.target.value as CountNetwork)}>
+            {choices.map((entry) => <option key={entry} value={entry}>{RULES[entry].name}</option>)}
+          </NativeSelect>
+        </label>}
+        <PickPosts key={chosen} options={options} network={chosen} owner={owner} zone={zone} />
+      </>}
     </section>
   );
 }

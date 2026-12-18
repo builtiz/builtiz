@@ -1,0 +1,136 @@
+import { randomUUID } from 'node:crypto';
+import type { Http } from '@builtiz/connectors';
+import { postEngagementObservations, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { createMcpHandler } from '@modelcontextprotocol/server';
+import { eq } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { buildMcpServer, type ToolDeps } from '../src/assistant-tools.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { freshDb, seedPost, testApp, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+const DID = 'did:plc:aaaaaaaaaaaaaaaaaaaaaaaa';
+const URI = `at://${DID}/app.bsky.feed.post/3k44deefqdk2g`;
+const AT = new Date('2026-12-10T12:00:00Z');
+const upstream = vi.fn<Http['request']>();
+
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let owner: TestPerson;
+let other: TestPerson;
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(process.env.DATABASE_URL!, { role: 'api' });
+  api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, { request: upstream }) });
+});
+
+beforeEach(async () => {
+  owner = await api.person();
+  other = await api.person();
+  upstream.mockReset();
+  upstream.mockResolvedValue({ status: 200, headers: {}, body: Buffer.from(JSON.stringify({
+    posts: [{ uri: URI, likeCount: 0, replyCount: 3, quoteCount: 1 }],
+  })) });
+});
+
+afterAll(async () => {
+  await api?.close();
+  await queue?.stop();
+  await handle?.pool.end();
+});
+
+async function place(person: TestPerson, network: 'bluesky' | 'mastodon' = 'bluesky') {
+  const [row] = await handle.db.insert(socialAccounts).values({
+    accountId: person.accountId, network, networkAccountId: DID, handle: 'sample.example', status: 'connected',
+  }).returning({ id: socialAccounts.id });
+  return row!.id;
+}
+
+async function tool(person: TestPerson, name: string, args: Record<string, unknown>) {
+  const assistant = { id: randomUUID(), accountId: person.accountId, userId: person.accountId, name: 'Test assistant', canPost: false, connected: true };
+  const handler = createMcpHandler(() => buildMcpServer({
+    db: handle.db, http: { request: upstream }, appUrl: api.config.appUrl,
+    assistant, scopes: ['drafts'], posting: {} as ToolDeps['posting'],
+  }), { legacy: 'stateless' });
+  const response = await handler.fetch(new Request('https://builtiz.example/mcp', {
+    method: 'POST',
+    headers: { accept: 'application/json, text/event-stream', 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } }),
+  }));
+  expect(response.status).toBe(200);
+  const body = await response.text();
+  return JSON.parse(body.split('\n').find((line) => line.startsWith('data: '))?.slice(6) ?? body).result;
+}
+
+it('counts confirmed deliveries per owner and network with distinct drafts', async () => {
+  const socialAccountId = await place(owner);
+  const otherPlace = await place(other);
+  const details = { status: 'posted' as const, network: 'bluesky', publishAt: AT, postedAt: AT, text: 'sample' };
+  const one = await seedPost(handle, { ...details, socialAccountId, accountId: owner.accountId });
+  const mastodon = await place(owner, 'mastodon');
+  await handle.db.insert(posts).values({ ...details, status: 'posted', network: 'mastodon', draftId: one.draftId, socialAccountId: mastodon, accountId: owner.accountId });
+  await seedPost(handle, { ...details, status: 'scheduled', socialAccountId, accountId: owner.accountId });
+  await seedPost(handle, { ...details, socialAccountId: otherPlace, accountId: other.accountId });
+  const dates = { from: '2026-12-10T11:00:00Z', to: '2026-12-10T13:00:00Z' };
+  const summary = await tool(owner, 'get_publishing_summary', dates);
+  expect(summary.structuredContent).toMatchObject({ posts: 1, deliveries: 2, byNetwork: [
+    { network: 'bluesky', deliveries: 1 }, { network: 'mastodon', deliveries: 1 },
+  ] });
+  const filtered = await tool(owner, 'get_publishing_summary', { ...dates, network: 'bluesky' });
+  expect(filtered.structuredContent).toMatchObject({
+    posts: 1, deliveries: 1, recentDeliveries: [{ id: one.id, socialAccountId }],
+  });
+  expect((await tool(owner, 'get_publishing_summary', { ...dates, socialAccountId: otherPlace })).isError).toBe(true);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('shares the web and MCP provider reader, keeps zero and missing counts separate, and deduplicates observations', async () => {
+  const id = (await seedPost(handle, {
+    accountId: owner.accountId, socialAccountId: await place(owner), text: 'sample', status: 'posted',
+    network: 'bluesky', externalId: URI, publishAt: AT, postedAt: AT,
+  })).id;
+  const expected = { likes: 0, replies: 3, reposts: null, quotes: 1 };
+  const missing = await tool(other, 'get_post_performance', { id: randomUUID() });
+  const hidden = await tool(other, 'get_post_performance', { id });
+  expect(hidden).toEqual(missing);
+  expect(upstream).not.toHaveBeenCalled();
+  await owner.agent.get(`/api/posts/${id}/engagement`).expect(200, { status: 'available', ...expected });
+  const performance = await tool(owner, 'get_post_performance', { id });
+  expect(performance.structuredContent).toMatchObject({
+    status: 'available', network: 'bluesky', counts: expected, observedAt: expect.any(String),
+    coverage: { reported: ['likes', 'replies', 'quotes'] },
+    history: { complete: true, observations: [{ network: 'bluesky', counts: expected, observedAt: expect.any(String) }] },
+  });
+  const observations = await handle.db.select().from(postEngagementObservations).where(eq(postEngagementObservations.postId, id));
+  expect(observations).toHaveLength(1);
+  expect(observations[0]).toMatchObject({ postId: id, accountId: owner.accountId, counts: expected });
+  await handle.db.delete(posts).where(eq(posts.id, id));
+  expect(await handle.db.select().from(postEngagementObservations).where(eq(postEngagementObservations.postId, id))).toEqual([]);
+});
+
+it('shows other deliveries in the same minute on a selected account without reserving it', async () => {
+  const destination = await place(owner);
+  const otherPlace = await place(other);
+  const time = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 3_600_000);
+  const inMinute = new Date(time.getTime() + 15_000);
+  await seedPost(handle, { accountId: owner.accountId, socialAccountId: destination, text: 'sample', status: 'scheduled', network: 'bluesky', publishAt: inMinute });
+  await seedPost(handle, { accountId: owner.accountId, socialAccountId: destination, text: 'sample', status: 'canceled', network: 'bluesky', publishAt: inMinute });
+  const free = new Date(time.getTime() + 60_000);
+  await seedPost(handle, { accountId: other.accountId, socialAccountId: otherPlace, text: 'sample', status: 'scheduled', network: 'bluesky', publishAt: free });
+  const times = [time.toISOString(), free.toISOString()];
+  const check = await tool(owner, 'check_schedule_availability', { socialAccountIds: [destination], times });
+  expect(check.structuredContent).toMatchObject({
+    candidates: [
+      { publishAt: times[0], accounts: [{ id: destination, conflicts: [{ state: 'scheduled', count: 1 }] }] },
+      { publishAt: times[1], accounts: [{ id: destination, conflicts: [] }] },
+    ],
+  });
+  expect((await tool(owner, 'check_schedule_availability', { socialAccountIds: [destination, otherPlace], times })).isError).toBe(true);
+  const tooSoon = await tool(owner, 'check_schedule_availability', {
+    socialAccountIds: [destination], times: [new Date(Date.now() + 120_000).toISOString()],
+  });
+  expect(tooSoon.isError).toBe(true);
+  expect(upstream).not.toHaveBeenCalled();
+});

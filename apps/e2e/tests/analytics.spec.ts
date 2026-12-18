@@ -60,12 +60,15 @@ test('keeps the same matching version in the totals, network chart and export', 
   await page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true }).fill('Bluesky release excerpt');
   const totals = page.locator('dl').filter({ hasText: 'Days active' });
   await expect(totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd')).toHaveText('1');
-  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by account' });
+  const studioButton = chart.getByRole('button', { name: /sample-studio\.test/i });
   await expect(chart.getByRole('button')).toHaveCount(1);
-  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await studioButton.click();
   await expect(summary(page, RELEASE_TITLE)).toBeVisible();
-  await chart.getByRole('button', { name: /Bluesky/ }).click();
-  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('');
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  await expect(account).toHaveValue(studio.id);
+  await studioButton.click();
+  await expect(account).toHaveValue('');
   const download = page.waitForEvent('download');
   await csv(page).click();
   const contents = await readFile(await (await download).path(), 'utf8');
@@ -133,8 +136,8 @@ test('keeps a compatible account selected across network controls and clears it 
   const account = page.getByRole('combobox', { name: 'Account', exact: true });
   const totals = page.locator('dl').filter({ hasText: 'Days active' });
   const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
-  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
-  const blueskyBar = chart.getByRole('button', { name: /Bluesky/ });
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by account' });
+  const studioButton = chart.getByRole('button', { name: /sample-studio\.test/i });
   const release = summary(page, RELEASE_TITLE);
   const guide = summary(page, FIELD_GUIDE_TITLE);
   const studioLink = page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`);
@@ -154,10 +157,8 @@ test('keeps a compatible account selected across network controls and clears it 
     await expect(guide).toHaveCount(0);
   };
   await studioScope('');
-  await blueskyBar.click();
-  await studioScope('bluesky');
-  await blueskyBar.click();
-  await studioScope('');
+  await expect(studioButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(chart.getByRole('button')).toHaveCount(1);
   await network.selectOption('bluesky');
   await studioScope('bluesky');
   await network.selectOption({ label: 'All networks' });
@@ -438,15 +439,15 @@ test('shows only the requested Mastodon delivery counts and keeps the last read 
   expect(reads).toEqual(Array(5).fill('GET /api/posts/sample-release-mastodon/engagement'));
 });
 
-test('selects a custom day, rejects inverted ranges and restores the full report', async ({ page }) => {
+test('rejects inverted custom ranges and restores the full report', async ({ page }) => {
   await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
   await page.goto('/analytics');
   const period = page.getByRole('combobox', { name: 'Period' });
-  await page.getByRole('button', { name: /, [1-9]+ delivered/ }).first().click();
+  await period.selectOption('custom');
   await expect(period).toHaveValue('custom');
   const from = page.getByLabel('From', { exact: true });
   const through = page.getByLabel('Through', { exact: true });
-  await expect(from).toHaveValue(await through.inputValue());
+  await expect(from).toHaveValue(/\d{4}-\d{2}-\d{2}/);
   await through.fill('2000-01-01');
   await expect(page.getByText('Choose up to 90 days ending today or earlier.')).toBeVisible();
   await expect(csv(page)).toBeDisabled();
@@ -468,21 +469,57 @@ test('chooses a day with deliveries from the native picker while keeping the ful
   await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
   await page.goto('/analytics');
   const period = page.getByRole('combobox', { name: 'Period', exact: true });
-  const picker = page.getByRole('combobox', { name: 'Delivery day', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Activity day', exact: true });
   await period.selectOption('90');
-  await expect(picker.locator('option')).toHaveText(['Choose a day', / · 2 delivered$/, / · 1 delivered$/]);
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('day');
+  await expect(picker.locator('option')).toHaveText(['All days', / · 2 delivered$/, / · 1 delivered$/]);
   await expect(picker).toHaveValue('');
   await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
   const earlier = (await picker.locator('option').last().getAttribute('value'))!;
   await picker.selectOption(earlier);
-  await expect(period).toHaveValue('custom');
-  await expect(page.getByLabel('From', { exact: true })).toHaveValue(earlier);
-  await expect(page.getByLabel('Through', { exact: true })).toHaveValue(earlier);
+  await expect(period).toHaveValue('90');
+  await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
   await expect(picker).toHaveValue(earlier);
   await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
   await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await page.getByRole('button', { name: 'Show all dates' }).click();
   await expect(picker).toHaveValue('');
+  await expect(period).toHaveValue('90');
   await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+});
+
+test('compares equal periods on request and switches between posts and deliveries', async ({ page, traffic }) => {
+  const current = samplePosts();
+  const earlier = current.slice(0, 2).map((post) => ({
+    ...post,
+    id: 'earlier-' + post.id,
+    draftId: 'earlier-' + post.draftId,
+    postedAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
+  }));
+  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
+    const url = new URL(route.request().url());
+    const from = Date.parse(url.searchParams.get('from') ?? '');
+    const to = Date.parse(url.searchParams.get('to') ?? '');
+    const posts = [...current, ...earlier].filter((row) => Date.parse(row.postedAt) >= from && Date.parse(row.postedAt) < to);
+    await route.fulfill({ json: { posts, total: posts.length, next: null } });
+  });
+  await page.goto('/analytics');
+  const chart = page.getByRole('region', { name: 'Posting activity' });
+  const compare = chart.getByRole('button', { name: 'Compare previous period' });
+  await expect(compare).toBeVisible();
+  const reads = () => traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries');
+  expect(reads()).toHaveLength(1);
+  await compare.click();
+  const status = chart.getByRole('status');
+  await expect(status).toContainText(/3 delivered in this period · 2 delivered in .+ \(\+1\)/);
+  await chart.getByRole('combobox', { name: 'Count', exact: true }).selectOption('posts');
+  await expect(status).toContainText(/2 posts in this period · 1 post in .+ \(\+1\)/);
+  await chart.getByRole('combobox', { name: 'Group by' }).selectOption('week');
+  await expect(chart.getByRole('combobox', { name: 'Activity week' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Network', exact: true }).selectOption('linkedin');
+  await expect(status).toContainText(/1 post in this period · 1 post in .+ \(0\)/);
+  expect(reads()).toHaveLength(2);
+  const [first, previous] = reads().map(({ url }) => new URL(url));
+  expect(previous!.searchParams.get('to')).toBe(first!.searchParams.get('from'));
 });

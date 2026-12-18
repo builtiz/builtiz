@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { countValues, metrics } from '../lib/compare-posts';
 import { rangeOf } from '../lib/calendar-dates';
 import { deliveryCsv, postLink, reportDates, reportFor, type DeliveryFilters } from '../lib/delivery-report';
+import { previousPeriod, type ActivityInterval, type ActivityMeasure, type ActivityRange } from '../lib/publishing-activity';
 import { deliveryDay, loadDeliveries } from '../lib/publishing-analytics';
 import { ApiRefusal, readEngagement } from '../lib/posts-api';
 import { addDays } from '../lib/schedule-times';
@@ -16,6 +17,7 @@ import { shownName } from '../lib/shown-name';
 import { useTimeZone } from '../lib/time-zone';
 import { NetworkIcon, NetworkMarks, placeWords } from './network-mark';
 import { ComparePosts } from './compare-posts';
+import { activityRange, PublishingActivity, type PreviousActivity } from './publishing-activity';
 import { TopBar } from './top-bar';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
@@ -35,41 +37,79 @@ function exportReport(report: Report, zone: string) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-function Activity({ report, focusDay }: { report: Report; focusDay: (day: string) => void }) {
-  const peak = Math.max(...report.activity.map(([, count]) => count), 1);
-  const [highlight, setHighlight] = useState('');
-  const selected = report.activity.find(([day]) => day === highlight);
-  const activeDays = report.activity.filter(([, count]) => count > 0).reverse();
-  const chosenDay = report.start === report.end && activeDays.some(([day]) => day === report.start) ? report.start : '';
+function DeliveryBreakdown({ report, network, account, changeNetwork, changeAccount }: {
+  report: Report; network: string; account: string;
+  changeNetwork: (network: string) => void; changeAccount: (account: string) => void;
+}) {
+  const destinations = new Map<string, { label: string; count: number }>();
+  if (network) {
+    for (const post of report.deliveries) {
+      const social = post.socialAccount;
+      const id = social?.id ?? '';
+      const previous = destinations.get(id);
+      if (previous) previous.count++;
+      else destinations.set(id, { label: social ? shownName(social) : 'Account unavailable', count: 1 });
+    }
+  }
+  const byAccount = [...destinations].sort((a, b) => b[1].count - a[1].count);
   return (
     <section className={card}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="workspace-title text-lg">Delivery activity</h2>
-        <NativeSelect className="sm:w-52" aria-label="Delivery day" value={chosenDay}
-          onChange={(event) => { if (event.target.value) focusDay(event.target.value); }}>
-          <option value="" disabled>Choose a day</option>
-          {activeDays.map(([day, count]) => (
-            <option key={day} value={day}>{dateLabel(day)} · {count} delivered</option>
-          ))}
-        </NativeSelect>
-      </div>
-      <div className="mt-4 flex h-32 items-end" onMouseLeave={() => setHighlight('')} onBlur={() => setHighlight('')}>
-        {report.activity.map(([day, count]) => (
-          <button key={day} type="button" aria-label={`${dateLabel(day)}, ${count} delivered`}
-            disabled={!count} onMouseEnter={() => setHighlight(day)} onFocus={() => setHighlight(day)}
-            onClick={() => focusDay(day)} className="group flex h-full min-w-0 flex-1 items-end justify-center enabled:cursor-pointer">
-            <span style={{ height: count ? `${(count / peak) * 100}%` : 2 }}
-              className={`block w-4/5 max-w-9 rounded-t-sm ${count ? 'bg-foreground group-hover:bg-link group-focus-visible:bg-link' : 'bg-border'}`} />
+      <h2 className="workspace-title text-lg">{network ? 'Deliveries by account' : 'Deliveries by network'}</h2>
+      {!network && <p className={hint}>One post can reach several accounts.</p>}
+      <div className="mt-2">
+        {network ? byAccount.map(([id, { label, count }]) => (
+          <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-left text-sm enabled:hover:bg-muted" key={id}
+            disabled={!id} aria-pressed={Boolean(id && account === id)} onClick={() => changeAccount(account === id ? '' : id)}>
+            <NetworkIcon network={network as PostSummary['network']} className="size-4 shrink-0" />
+            <span className="min-w-0 flex-1 break-words">{label}</span>
+            <strong className="w-8 text-right tabular-nums">{count}</strong>
+          </button>
+        )) : report.networks.map(([entry, count]) => (
+          <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-sm hover:bg-muted" key={entry}
+            aria-pressed={false} onClick={() => changeNetwork(entry)}>
+            <NetworkIcon network={entry} className="size-4 shrink-0" />
+            <span className="w-20 text-left">{RULES[entry].name}</span>
+            <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-ink-secondary" style={{ width: `${100 * count / report.deliveries.length}%` }} />
+            </span>
+            <strong className="w-8 text-right tabular-nums">{count}</strong>
           </button>
         ))}
       </div>
-      <div className="mt-2 flex justify-between text-xs text-ink-secondary">
-        <span>{dateLabel(report.start)}</span>
-        {selected && <span>{dateLabel(selected[0])} · {selected[1]} delivered</span>}
-        {report.start !== report.end && <span>{dateLabel(report.end)}</span>}
-      </div>
     </section>
   );
+}
+
+function ActivityWithComparison({ report, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval }: {
+  report: Report; bounds: NonNullable<ReturnType<typeof reportDates>>; filters: DeliveryFilters;
+  owner: string; zone: string; today: string; selection: ActivityRange | null;
+  select: (range: ActivityRange | null) => void;
+  measure: ActivityMeasure;
+  interval: ActivityInterval;
+  setMeasure: (measure: ActivityMeasure) => void;
+  setInterval: (interval: ActivityInterval) => void;
+}) {
+  const [previous, setPrevious] = useState<{ state: 'idle' | 'loading' | 'failed' } | { state: 'ready'; rows: PostSummary[] }>({ state: 'idle' });
+  const range = previousPeriod(bounds);
+  async function load() {
+    if (previous.state === 'loading') return;
+    const { from, to } = rangeOf([range.start, range.end], zone);
+    const active = () => theSession().stillSignedInAs(owner);
+    setPrevious({ state: 'loading' });
+    try {
+      const rows = await loadDeliveries(owner, active, from, to);
+      if (active()) setPrevious({ state: 'ready', rows });
+    } catch {
+      if (active()) setPrevious({ state: 'failed' });
+    }
+  }
+  const prior = previous.state === 'ready' && reportFor(previous.rows, zone, today, { ...filters, ...range, period: 'custom' });
+  let comparison: PreviousActivity;
+  if (prior) comparison = { state: 'ready', range, posts: prior.groups.length, deliveries: prior.deliveries.length };
+  else if (previous.state === 'loading') comparison = { state: 'loading' };
+  else comparison = { state: previous.state === 'failed' ? 'failed' : 'idle', load };
+  return <PublishingActivity range={bounds} rows={report.deliveries} zone={zone} selection={selection} select={select}
+    measure={measure} interval={interval} setMeasure={setMeasure} setInterval={setInterval} previous={comparison} totals={{ posts: report.groups.length, deliveries: report.deliveries.length }} includesToday={bounds.end === today} />;
 }
 
 const countWords = {
@@ -186,6 +226,10 @@ function History({ owner, zone }: { owner: string; zone: string }) {
   const [{ filters, generation }, setView] = useState({ filters: defaults, generation: 0 });
   const [selectedAccount, setSelectedAccount] = useState<{ label: string; network: PostSummary['network'] }>();
   const [limit, setLimit] = useState(10);
+  const [selection, setSelection] = useState<ActivityRange | null>(null);
+  const [measure, setMeasure] = useState<ActivityMeasure>('deliveries');
+  const [chosenInterval, setInterval] = useState<ActivityInterval>();
+  const selectRange = (range: ActivityRange | null) => { setSelection(range); setLimit(10); };
   const update = (values: Partial<DeliveryFilters>) => {
     setView(({ filters: previous, generation }) => {
       const next = { ...previous, ...values };
@@ -194,12 +238,13 @@ function History({ owner, zone }: { owner: string; zone: string }) {
       // Returning to a previous range still needs a new read, even if the first one is pending.
       return { filters: next, generation: changedRange ? generation + 1 : generation };
     });
-    setLimit(10);
+    selectRange(null);
   };
   const changeNetwork = (network: string) => {
     update({ network, ...(network && selectedAccount?.network !== network ? { account: '' } : {}) });
   };
   const bounds = reportDates(today, filters);
+  const interval = chosenInterval ?? (bounds && bounds.days > 30 ? 'week' : 'day');
   const { from, to } = bounds ? rangeOf([bounds.start, bounds.end], zone) : { from: null, to: null };
   const request = `${from}/${to}/${generation}`;
   useEffect(() => {
@@ -216,6 +261,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
   const result = data?.request === request ? data : null;
   const rows = result?.status === 'ready' ? result.rows : EMPTY;
   const refresh = () => {
+    selectRange(null);
     setToday(deliveryDay(new Date().toISOString(), zone));
     setView((previous) => ({ ...previous, generation: previous.generation + 1 }));
   };
@@ -226,6 +272,13 @@ function History({ owner, zone }: { owner: string; zone: string }) {
     const account = post.socialAccount;
     if (account && (!filters.network || filters.network === post.network)) accounts.set(account.id, { label: `${RULES[post.network].name} · ${shownName(account)}`, network: post.network });
   }
+  const changeAccount = (id: string) => {
+    setSelectedAccount(accounts.get(id) ?? (id === filters.account ? selectedAccount : undefined));
+    update({ account: id });
+  };
+  const groups = selection ? reportFor(rows, zone, today, { ...filters, ...selection, period: 'custom' })?.groups ?? [] : report?.groups ?? [];
+  const chosenNetwork = filters.network || (filters.account && selectedAccount?.network) || '';
+  const shownNetwork = chosenNetwork || (report?.networks.length === 1 ? report.networks[0]![0] : '');
   return (
     <>
       <TopBar title="Analytics" illustration="analytics">
@@ -247,11 +300,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
             </NativeSelect>
           </label>
           <label className={`${field} min-[360px]:max-sm:col-span-2`}>Account
-            <NativeSelect value={filters.account} onChange={(event) => {
-              const id = event.target.value;
-              setSelectedAccount(accounts.get(id) ?? (id === filters.account ? selectedAccount : undefined));
-              update({ account: id });
-            }}>
+            <NativeSelect value={filters.account} onChange={(event) => changeAccount(event.target.value)}>
               <option value="">All accounts</option>
               {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount?.label}</option>}
               {[...accounts].map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
@@ -297,30 +346,22 @@ function History({ owner, zone }: { owner: string; zone: string }) {
               .map(([label, count]) => <div key={label}><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{count}</dd></div>)}
           </dl>
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
-            <Activity report={report} focusDay={(day) => update({ period: 'custom', start: day, end: day })} />
-            <section className={card}>
-              <h2 className="workspace-title text-lg">Deliveries by network</h2>
-              <p className={hint}>One post can reach several accounts.</p>
-              <div className="mt-2">
-                {report.networks.map(([network, count]) => (
-                  <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-sm hover:bg-muted" key={network}
-                    aria-pressed={filters.network === network} onClick={() => changeNetwork(network === filters.network ? '' : network)}>
-                    <NetworkIcon network={network} className="size-4" />
-                    <span className="w-20 text-left">{RULES[network].name}</span>
-                    <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-ink-secondary" style={{ width: `${100 * count / report.deliveries.length}%` }} /></span>
-                    <strong className="w-8 text-right tabular-nums">{count}</strong>
-                  </button>
-                ))}
-              </div>
-            </section>
+            {bounds && <ActivityWithComparison key={request} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
+              today={today} selection={selection} select={selectRange} measure={measure} interval={interval}
+              setMeasure={setMeasure} setInterval={setInterval} />}
+            <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />
           </div>
-          <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries}
-            network={filters.network || (filters.account && selectedAccount?.network) || ''} />
+          <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries} network={chosenNetwork} />
           <section className={card}>
-            <h2 className="workspace-title text-lg">Posts</h2>
-            <p className={`${hint} mb-3`}>Open a post to see what went to each account.</p>
-            {report.groups.slice(0, limit).map((group) => <PostGroup key={group[0]!.draftId} posts={group} zone={zone} owner={owner} />)}
-            {limit < report.groups.length && <Button variant="outline" onClick={() => setLimit(limit + 10)}>Show more posts</Button>}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="workspace-title text-lg">Posts</h2>
+              {selection && <Button variant="ghost" size="sm" onClick={() => selectRange(null)}>Show all dates</Button>}
+            </div>
+            <p className={`${hint} mb-3`} role="status">
+              {selection ? `Showing ${activityRange(selection)}.` : 'Open a post to see what went to each account.'}
+            </p>
+            {groups.slice(0, limit).map((group) => <PostGroup key={group[0]!.draftId} posts={group} zone={zone} owner={owner} />)}
+            {limit < groups.length && <Button variant="outline" onClick={() => setLimit(limit + 10)}>Show more posts</Button>}
           </section>
         </>}
     </>

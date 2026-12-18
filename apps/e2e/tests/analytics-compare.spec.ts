@@ -53,7 +53,7 @@ test('compares only two requested Bluesky deliveries from the same account', asy
 
   await page.goto('/analytics');
   await expect(page.getByText('Studio release', { exact: true })).toBeVisible();
-  await expect(compare(page)).toBeHidden();
+  await expect(compare(page)).toBeVisible();
 
   const network = selector(page, 'Network');
   await network.selectOption('linkedin');
@@ -122,7 +122,8 @@ test('compares Mastodon counts at 320 pixels and ignores a read after changing f
       '/api/posts/mastodon-older/engagement',
     ]);
     await network.selectOption('');
-    await expect(compare(page)).toBeHidden();
+    await expect(compare(page)).toBeVisible();
+    await expect(table(page)).toBeHidden();
     await network.selectOption('mastodon');
     if (await selector(page, 'First post').isHidden()) await compare(page).click();
     await expect(check(page)).toBeEnabled();

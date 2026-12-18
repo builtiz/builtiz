@@ -2,7 +2,7 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -147,7 +147,7 @@ describe('the tool list', () => {
     const { message } = await rpc(undefined, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((one) => one.name).sort()).toEqual(
-      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
+      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'review_draft', 'list_draft_media', 'attach_draft_media', 'check_schedule_availability', 'get_delivery', 'get_post_performance', 'get_publishing_summary', 'undo_delivery', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
     );
     // The web app tells a lost call that nothing changed only for a tool that reads (packages/contracts): the two lists
     // together are every tool, and each sits in the list its annotations say.
@@ -158,6 +158,22 @@ describe('the tool list', () => {
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }
+  });
+});
+
+describe('draft media tools', () => {
+  it('asks for sign-in and lets a drafts-only assistant add a selected file', async () => {
+    const ada = await api.person();
+    const token = await connect(ada, { canPost: false, scope: 'offline_access drafts' });
+    const [source, target] = await handle.db.insert(drafts).values([{ accountId: ada.accountId }, { accountId: ada.accountId }]).returning();
+    const [file] = await handle.db.insert(media).values({ accountId: ada.accountId, uploadedAt: new Date(), width: 800, height: 600 }).returning();
+    await handle.db.insert(draftMedia).values({ draftId: source!.id, mediaId: file!.id, position: 0, description: 'Logo' });
+    const args = { draftId: target!.id, revision: target!.revision, sourceDraftId: source!.id, mediaIds: [file!.id] };
+    expect((await rpc(undefined, 'tools/call', { name: 'list_draft_media', arguments: { draftId: source!.id } })).status).toBe(401);
+    expect((await tool(token, 'list_draft_media', { draftId: source!.id })).data.media).toMatchObject([{ id: file!.id, alt: 'Logo' }]);
+    expect((await tool(token, 'attach_draft_media', args)).isError).toBe(false);
+    expect((await tool(token, 'list_draft_media', { draftId: target!.id })).data.media).toMatchObject([{ id: file!.id, alt: 'Logo' }]);
+    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, target!.id))).toEqual([]);
   });
 });
 
@@ -247,9 +263,9 @@ describe('without sign-in', () => {
   it('previews a post on every network, and says where X cuts one that is too long', async () => {
     const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
     expect(short.isError).toBe(false);
-    expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
+    expect(short.text).toMatch(/^The text fits on all checked networks\. Files and account requirements weren’t checked\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^The text fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Files and account requirements weren’t checked\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
@@ -549,6 +565,51 @@ describe('without sign-in', () => {
   });
 });
 
+describe('reviewing a draft', () => {
+  it('checks each destination with its exact text, reports permission blockers and reads the saved time', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const x = await socialAccount(ada, 'ada', 'x');
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const at = inHours(26);
+    const made = await tool(token, 'create_draft', { text: 'Shared words', versions: { x: 'Words for X' }, socialAccountIds: [bluesky, x], publishAt: at });
+    const draftId = made.data.draft.id;
+    const checked = await tool(token, 'review_draft', { draftId, socialAccountIds: [x, bluesky] });
+    expect(checked.isError).toBe(false);
+    expect(checked.data).toMatchObject({
+      draftId,
+      ready: false,
+      publishAt: new Date(at).toISOString(),
+      destinations: [
+        { socialAccountId: x, text: 'Words for X', blockers: [expect.stringMatching(/permission/i)] },
+        { socialAccountId: bluesky, text: 'Shared words', blockers: [] },
+      ],
+    });
+    expect(new URL(checked.data.link).pathname).toBe(`/drafts/${draftId}/review`);
+    const ready = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
+    expect(ready.data).toMatchObject({ ready: true, snapshot: expect.any(String) });
+    expect(ready.data.snapshot).not.toBe(checked.data.snapshot);
+    const same = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
+    expect(same.data.snapshot).toBe(ready.data.snapshot);
+    const [row] = await handle.db.select().from(posts);
+    expect(row).toBeUndefined();
+  });
+
+  it('reports foreign destinations without revealing anything about them', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'My words' });
+    const socialAccountId = await socialAccount(bea, 'private-handle');
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, mode: 'now', socialAccountIds: [socialAccountId] });
+    expect(checked.data).toMatchObject({
+      ready: false,
+      destinations: [{ socialAccountId, network: null, handle: null, name: null, blockers: [expect.stringMatching(/unavailable/i)] }],
+    });
+    expect(checked.text).not.toContain('private-handle');
+  });
+});
+
 describe('drafts from an assistant', () => {
   it('writes a draft with its accounts and proposed time; it waits in Approvals as written by the assistant', async () => {
     const ada = await api.person();
@@ -566,7 +627,7 @@ describe('drafts from an assistant', () => {
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
     const read = await tool(token, 'get_draft', { id: made.data.draft.id });
-    expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
+    expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky], proposedPublishAt: new Date(at).toISOString() });
   });
 
   it('reads images by description only and keeps them through an edit and scheduling', async () => {
@@ -1471,7 +1532,7 @@ describe('YouTube from an assistant', () => {
     const refused = arrows.data.networks.find((one: { network: string }) => one.network === 'YouTube');
     expect(refused).toMatchObject({ fits: false, notTaken: ['<'] });
     expect(arrows.text).toContain("YouTube doesn't take < in a description. Remove it to post there.");
-    expect(arrows.text).not.toMatch(/^This post fits on every network/);
+    expect(arrows.text).not.toMatch(/^The text fits on all checked networks/);
   });
 });
 

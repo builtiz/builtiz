@@ -1,0 +1,136 @@
+import { expect, test, type Page } from '@playwright/test';
+import { draftReviewCardHtml } from '../../api/src/assistant-review-card.js';
+
+const draftId = 'a73f998f-02a2-484f-bf7b-66c98c797332';
+const appUrl = 'https://app.builtiz.test';
+const query = new URLSearchParams({
+  assistant: '1b624f03-6582-46ab-9981-24e9f32907fb',
+  mode: 'schedule',
+  snapshot: 'eKUfZZmIIXjynprNO1ApBVxpfRFdUnCIUj8egK0KqxI',
+});
+query.append('destination', 'f0413067-79d1-46e0-8fa2-646acb0d5976');
+query.append('destination', '6a8081bc-cc85-41db-813a-a4f36311340a');
+query.set('at', '2026-12-22T09:30:00-08:00');
+query.set('revision', '2');
+query.set('scope', '0');
+const draftUrl = appUrl + '/drafts/' + draftId + '/review?' + query;
+const launchText = '<b>Launch 🎉</b>\nOur latest update.';
+const sample = {
+  draftId,
+  link: draftUrl,
+  title: '<img src="https://bad.test/load">',
+  ready: false,
+  mode: 'schedule',
+  publishAtLocal: 'Tuesday, December 22 at 9:30 AM',
+  blockers: [],
+  destinations: [{
+    network: 'bluesky',
+    name: 'Builtiz',
+    handle: '@builtiz.test',
+    text: launchText,
+    media: [{ kind: 'image', alt: 'Orange Builtiz logo' }],
+    blockers: [],
+  }, {
+    network: 'discord',
+    name: 'Team notes',
+    handle: '#announcements',
+    text: 'New release for the team.',
+    media: [],
+    blockers: ['Connect this account again.'],
+  }],
+};
+
+type CardFixture = Omit<typeof sample, 'destinations'> & {
+  destinations: Array<(typeof sample.destinations)[number] & {
+    youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
+  }>;
+};
+
+async function showCard(page: Page, result: CardFixture, openLinks: boolean) {
+  const csp = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'";
+  await page.route('https://sandbox.builtiz.test/card', route => route.fulfill({
+    contentType: 'text/html',
+    headers: { 'content-security-policy': csp },
+    body: draftReviewCardHtml(appUrl),
+  }));
+  await page.route('https://host.builtiz.test/', route => route.fulfill({
+    contentType: 'text/html',
+    body: `<!doctype html><meta charset="utf-8"><title>Test host</title><style>body{margin:0} iframe{display:block;width:100%;border:0} p:empty{display:none}</style><p id="opened"></p><iframe title="Draft card" src="https://sandbox.builtiz.test/card" sandbox="allow-scripts allow-same-origin"></iframe>
+<script>
+const card = document.querySelector('iframe');
+window.addEventListener('message', event => {
+  if (event.source !== card.contentWindow || event.origin !== 'https://sandbox.builtiz.test') return;
+  const { method, id, params } = event.data;
+  const send = data => card.contentWindow.postMessage({ jsonrpc: '2.0', ...data }, event.origin);
+  if (method === 'ui/initialize' && params.appInfo?.name === 'Builtiz draft review') {
+    send({ id, result: { protocolVersion: '2026-01-26', hostCapabilities: ${openLinks ? '{ openLinks: {} }' : '{}'}, hostContext: { theme: 'dark' } } });
+  }
+  if (method === 'ui/notifications/initialized') {
+    send({ method: 'ui/notifications/tool-input', params: { arguments: {} } });
+    send({ method: 'ui/notifications/tool-result', params: { structuredContent: ${JSON.stringify(result).replaceAll('<', '\\u003c')} } });
+  }
+  if (method === 'ui/notifications/size-changed') card.style.height = params.height + 'px';
+  if (method === 'ui/open-link') document.getElementById('opened').textContent = params.url;
+});
+</script>`,
+  }));
+  await page.goto('https://host.builtiz.test/');
+  return page.frameLocator('iframe[title="Draft card"]');
+}
+
+test('shows each destination, exact text and blocked steps and opens the Builtiz draft only when asked', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 720 });
+  const card = await showCard(page, sample, true);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(sample.title);
+  await expect(card.locator('img, b')).toHaveCount(0);
+  await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+  await expect(card.getByText(sample.publishAtLocal)).toBeVisible();
+  await expect(card.getByText('Connect this account again.')).toBeVisible();
+  await card.getByText('Bluesky · Builtiz · @builtiz.test', { exact: true }).click();
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', launchText);
+  await expect(card.getByText('Image · Orange Builtiz logo')).toBeVisible();
+  await expect(page.locator('#opened')).toHaveText('');
+  await card.getByRole('button', { name: 'Open draft in Builtiz' }).press('Enter');
+  await expect(page.locator('#opened')).toHaveText(draftUrl);
+});
+
+test('shows a copyable link when the host cannot open links', async ({ page }) => {
+  const card = await showCard(page, sample, false);
+  await expect(card.getByRole('textbox', { name: 'Draft link' })).toHaveValue(draftUrl);
+  await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+});
+
+test('leaves an outside link unopened even when the host can open links', async ({ page }) => {
+  const card = await showCard(page, { ...sample, link: draftUrl.replace(appUrl, 'https://bad.test') }, true);
+  await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+  await expect(page.locator('#opened')).toHaveText('');
+});
+
+test('shows the proposed Post now action without offering to send it', async ({ page }) => {
+  const immediateUrl = new URL(draftUrl);
+  immediateUrl.searchParams.set('mode', 'now');
+  immediateUrl.searchParams.delete('at');
+  const now = { ...sample, link: immediateUrl.href, mode: 'now', ready: true };
+  const card = await showCard(page, now, true);
+  await expect(card.getByText('Post now', { exact: true })).toBeVisible();
+  await expect(card.getByRole('button', { name: 'Post now' })).toHaveCount(0);
+});
+
+for (const visibility of ['private', 'public'] as const) {
+  test(`shows YouTube video settings for a ${visibility} video`, async ({ page }) => {
+    const isPublic = visibility === 'public';
+    const card = await showCard(page, {
+      ...sample,
+      destinations: [sample.destinations[0]!, {
+        network: 'youtube', name: 'Builtiz', handle: '@builtiz', text: 'Video description',
+        media: [{ kind: 'video', alt: '' }], blockers: [],
+        youtube: { videoTitle: '  Builtiz walkthrough  ', visibility, madeForKids: isPublic, ...(isPublic ? { madeWithAi: true } : {}) },
+      }],
+    }, true);
+    const channel = card.locator('details', { hasText: 'YouTube · Builtiz · @builtiz' });
+    await channel.locator('summary').press('Enter');
+    await expect(card.getByRole('heading', { name: 'Video settings' })).toHaveCount(1);
+    await expect(channel.locator('dd')).toHaveText(['Builtiz walkthrough', isPublic ? 'Public' : 'Private', isPublic ? 'Yes' : 'No', isPublic ? 'Yes' : 'No']);
+  });
+}

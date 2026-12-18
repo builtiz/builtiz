@@ -4,6 +4,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **In this branch** — Review every selected account from Write or an assistant. A signed-in review checks the full saved versions and settings before scheduling them together. Compatible clients can display a read-only card. All clients receive a link. Assistants can reuse saved files, check times, read delivery results and undo eligible scheduled posts. The local browser flow uses a test account. Inline card checks use a simulated client.
+- **In this branch** — Analytics can compare periods and switch between daily and weekly counts. Assistants can read publishing totals and check supported post counts. Public Bluesky and Mastodon counts accumulate only as posts are checked, at most once per hour per delivery.
+
 - **In this branch** — Signed-in Analytics groups confirmed deliveries by post, date, network and account, with search and CSV export. On Bluesky and Mastodon, check current counts on public posts or compare two from the same account. Other networks show delivery history only. No historical audience or impression data is inferred. The assistant lists a result for each social account and explains that its overall post count includes posts outside the search.
 
 As of 18 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): table, API, screen and tests in one pull request. Checked on the hosted copy on 16 Dec: Approvals with drafts a real assistant wrote (the counts, what each row needs, Delete then Undo, one row approved, Approve all leaving out rows that need something); an image's small copy made by the worker and shown on its tile; migrations over the direct database address, with every service live after #204. Video stays off there (`VIDEO_OFFERED`), so a video's upload in parts is not yet checked on real storage. On 15 Dec this file, `README.md`, `docs/architecture.md`, `docs/connectors.md` and `apps/web/PRODUCT.md` were read against the code and `git log`, after five days of parallel sessions had each updated only their own lines.
@@ -141,6 +144,8 @@ As of 18 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
+
+- Check the review card in real assistant clients and the text fallback in a terminal. Confirm the exact versions, compare a blocked destination with a ready one and check each delivery result before release.
 
 **First, before anything new** (the founder, 15 Dec): what merged from 10 to 15 Dec is made solid, one pull request per piece, each finding read again in the code before its fix. This pull request makes the docs true; then switches that fail safely in the API and the worker, proof of exactly once on YouTube, TikTok and Instagram (done against stand-ins, #202; the runs on the real networks are owed), media that does not lose a person's work, Approvals finished (#208), and the composer's new pieces brought to the design system (16 Dec: one focus outline in the whole app, held by `lib/focus-style.test.ts`; the media tiles' states; each TikTok and YouTube problem under its field, with the keyboard sent there when Schedule refuses; Sign out asks while a file uploads). No new feature, network, page or assistant until those are merged.
 

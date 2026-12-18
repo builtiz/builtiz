@@ -46,6 +46,13 @@ export const ASSISTANT_TOOLS = [
   'list_social_accounts',
   'list_drafts',
   'get_draft',
+  'review_draft',
+  'check_schedule_availability',
+  'get_delivery',
+  'get_post_performance',
+  'get_publishing_summary',
+  'list_draft_media',
+  'attach_draft_media',
   'create_draft',
   'update_draft',
   'list_posts',
@@ -53,6 +60,7 @@ export const ASSISTANT_TOOLS = [
   'schedule_post',
   'post_now',
   'unschedule_post',
+  'undo_delivery',
   'get_approve_link',
 ] as const;
 export type AssistantTool = (typeof ASSISTANT_TOOLS)[number];

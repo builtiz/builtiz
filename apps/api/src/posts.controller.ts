@@ -1,4 +1,3 @@
-import { readBlueskyEngagement, readMastodonEngagement } from '@builtiz/connectors';
 import { RULES } from '@builtiz/connectors/rules';
 import {
   BadRequestException,
@@ -26,20 +25,19 @@ import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
-import { callLimitsOf } from './call-limit.js';
+import { readEngagement } from './assistant-insights-engagement.js';
 import { placeChecker, refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import { READ_FIRST_MS, readBeforeNewPost, type ReadFirst } from './read-before-new-post.js';
 import { settleAfterChange } from './billing/billing-job.js';
-import { outageOver, reportError, reportOutage } from './error-reports.js';
+import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
-import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, checkingPostRefusal, countPosts, decodeCursor, listDeliveries, listPosts, listPostsBetween, postAsPlanned, readPost, readPostForEngagement, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
+import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, checkingPostRefusal, countPosts, decodeCursor, listDeliveries, listPosts, listPostsBetween, postAsPlanned, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { TOO_MANY_REQUESTS } from './request-limit.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const ENGAGEMENT_READS_PER_MINUTE = 12;
 // A 90-day local period can cross the change out of daylight saving time.
 const DELIVERY_RANGE_MAX_MS = 91 * 86_400_000;
 const REVISION_MAX = 2_147_483_647;
@@ -454,34 +452,18 @@ export class PostsController {
     @Res({ passthrough: true }) response: { setHeader(name: string, value: string): void },
   ): Promise<PostEngagement> {
     response.setHeader('cache-control', 'private, no-store');
-    const account = currentAccount(request);
-    const post = id.length === 36 && UUID.test(id) ? await readPostForEngagement(this.db, account, id) : undefined;
-    if (!post) throw postNotFound();
-    if (!post.externalId) return { status: 'unavailable' };
-
-    const counted = await callLimitsOf(this.db).take(`post-engagement:${account}`, ENGAGEMENT_READS_PER_MINUTE, 60)
-      .catch((error: unknown) => {
-        reportOutage('post-engagement-count', error, { where: 'api' });
-        throw new ServiceUnavailableException("Builtiz couldn't read this post's counts right now. Try again in 1 minute.");
-      });
-    outageOver('post-engagement-count');
-    if (!counted.allowed) {
-      response.setHeader('retry-after', String(counted.retryAfterSeconds));
+    if (id.length !== 36 || !UUID.test(id)) throw postNotFound();
+    const result = await readEngagement(this.db, this.networks.base.http, currentAccount(request), id);
+    if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'limited') {
+      response.setHeader('retry-after', String(result.retryAfterSeconds));
       throw new HttpException({ message: TOO_MANY_REQUESTS }, HttpStatus.TOO_MANY_REQUESTS);
     }
-
-    if (post.network === 'mastodon') {
-      if (!post.serverUrl || !post.networkAccountId) return { status: 'unavailable' };
-      const result = await readMastodonEngagement(this.networks.base.http, post.serverUrl, post.externalId, post.networkAccountId, post.handle);
-      if (result.kind === 'unavailable') throw new ServiceUnavailableException("Builtiz couldn't read this post's counts from Mastodon. Try again in 1 minute.");
-      if (result.kind !== 'available') return { status: 'unavailable' };
-      const { favourites, replies, boosts, acceptedQuotes } = result;
-      return { status: 'available', network: 'mastodon', favourites, replies, boosts, acceptedQuotes };
+    if (result.kind === 'outage') {
+      const from = result.network === 'bluesky' ? ' from Bluesky' : result.network === 'mastodon' ? ' from Mastodon' : ' right now';
+      throw new ServiceUnavailableException(`Builtiz couldn't read this post's counts${from}. Try again in 1 minute.`);
     }
-    const batch = await readBlueskyEngagement(this.networks.base.http, [post.externalId]);
-    if (batch.kind === 'unavailable') throw new ServiceUnavailableException("Builtiz couldn't read this post's counts from Bluesky. Try again in 1 minute.");
-    const counts = batch.posts.get(post.externalId);
-    return counts ? { status: 'available', ...counts } : { status: 'unavailable' };
+    return result.counts;
   }
 
   /** Change time: only a post that is still waiting for its time. */
