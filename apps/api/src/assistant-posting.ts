@@ -3,8 +3,7 @@ import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/c
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, desc, eq, gt, gte, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
-import { alias } from 'drizzle-orm/pg-core';
+import { and, desc, eq, gt, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
@@ -79,6 +78,16 @@ type StoredScheduleAnswer = ToolAnswer & {
 const TIMED_REQUEST_PREFIX = 'schedule-time-v1:';
 // A restore and a new cancellation write a different version, even if they happen in the same millisecond.
 const postVersion = sql<string>`${posts}.xmin::text`;
+
+// Transaction timestamps can be older than writes that happened first. Hash the post IDs and versions the
+// assistant saw, including canceled posts, so a replacement counts even if it is already back in drafts.
+async function destinationHistory(reader: Database | TxDatabase, accountId: string, draftId: string, socialAccountId: string) {
+  const [history] = await reader.select({
+    count: sql<number>`count(*)::int`,
+    fingerprint: sql<string>`encode(sha256(convert_to(coalesce(string_agg(${posts.id}::text || ':' || ${postVersion}, ',' order by ${posts.id}), ''), 'UTF8')), 'hex')`,
+  }).from(posts).where(and(eq(posts.accountId, accountId), eq(posts.draftId, draftId), eq(posts.socialAccountId, socialAccountId)));
+  return history!;
+}
 
 const refused = (sentence: string): ToolAnswer => ({ sentence, refused: true });
 
@@ -260,28 +269,28 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       return refused(`You already asked for this, and Builtiz did it. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} Its post may be posting or posted now: read it with get_draft, or the person can see it in Builtiz: ${draftLink}`);
     }
     const own = await reader
-      .select({ postId: assistantActions.postId, version: sql<string | null>`${assistantActions.answer}->>'canceledVersion'` })
+      .select({
+        postId: assistantActions.postId,
+        version: sql<string | null>`${assistantActions.answer}->>'canceledVersion'`,
+        history: sql<string | null>`${assistantActions.answer}->>'destinationHistory'`,
+      })
       .from(assistantActions)
       .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved)));
-    if (moved.every((id) => {
-      const canceled = rows.find((row) => row.id === id && row.status === 'canceled');
-      return canceled && own.some((row) => row.postId === id && row.version === canceled.version);
-    })) {
-      // A partial receipt only lists newly written posts. In particular, it cannot prove that the person
-      // left the other destinations alone. A retry would attempt all original targets, so ask them to check.
+    const cancellations = moved.map((id) => {
+      const row = rows.find((row) => row.id === id && row.status === 'canceled');
+      const receipt = row && own.find((action) => action.postId === id && action.version === row.version);
+      return row?.socialAccountId && receipt ? { account: row.socialAccountId, receipt } : undefined;
+    });
+    if (cancellations.every((one) => one !== undefined)) {
+      // A partial receipt only records newly written posts, so it can't prove the person left the other targets alone.
       if (!targets.every((target) => rows.some((row) => row.socialAccountId === target))) return checkPost();
 
-      // A replacement can have its own ID without changing the draft revision. Under the draft lock, check
-      // for a replacement even if it has already been canceled and disappeared from the live posts.
-      const later = alias(posts, 'replacement');
-      const [replacement] = await reader.select({ id: later.id }).from(posts).innerJoin(later, and(
-        eq(later.accountId, posts.accountId),
-        eq(later.draftId, posts.draftId),
-        eq(later.socialAccountId, posts.socialAccountId),
-        ne(later.id, posts.id),
-        or(gte(later.createdAt, posts.canceledAt), gte(later.canceledAt, posts.canceledAt)),
-      )).where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, explicit.draftId), inArray(posts.id, moved))).limit(1);
-      return replacement ? checkPost() : undefined;
+      for (const canceled of cancellations) {
+        const history = await destinationHistory(reader, assistant.accountId, explicit.draftId, canceled.account);
+        // Older receipts only prove the canceled row. Any sibling makes their destination history ambiguous.
+        if (canceled.receipt.history === null ? history.count !== 1 : history.fingerprint !== canceled.receipt.history) return checkPost();
+      }
+      return undefined;
     }
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
@@ -648,7 +657,8 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
         };
         const [canceled] = await tx.select({ version: postVersion }).from(posts)
           .where(and(eq(posts.accountId, assistant.accountId), eq(posts.id, id)));
-        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer: { ...answer, canceledVersion: canceled!.version } });
+        const history = await destinationHistory(tx, assistant.accountId, result.draftId, post.socialAccount.id);
+        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer: { ...answer, canceledVersion: canceled!.version, destinationHistory: history.fingerprint } });
         return answer;
       }
     }

@@ -1279,6 +1279,9 @@ describe('races with Disconnect and repeats', () => {
     await tool(claude.token, 'schedule_post', args);
     const [post] = await livePosts(draft.id);
     await tool(claude.token, 'unschedule_post', { id: post!.id });
+    // A stored receipt from before destination history was tracked can still prove a singleton destination.
+    await handle.db.update(assistantActions).set({ answer: sql`${assistantActions.answer} - 'destinationHistory'` })
+      .where(eq(assistantActions.tool, 'unschedule_post'));
     const again = await tool(claude.token, 'schedule_post', args);
     expect(again.isError, again.text).toBe(false);
     const [next] = await livePosts(draft.id);
@@ -1337,6 +1340,50 @@ describe('races with Disconnect and repeats', () => {
       expect((await livePosts(draft.id)).map((post) => post.socialAccountId)).toEqual([social]);
     }
     expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(account === 'same' ? 1 : 2);
+  });
+
+  it.each(['current', 'legacy'] as const)('web schedule and cancellation queued before assistant unschedule prevent its retry (%s receipt)', async (receipt) => {
+    const { person, social, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    expect((await tool(claude.token, 'schedule_post', args)).isError).toBe(false);
+    const [original] = await livePosts(draft.id);
+    const scheduled = person.agent.post(`/api/drafts/${draft.id}/schedule`).set('x-builtiz-client', 'web')
+      .send({ revision: draft.revision, publishAt: inHours(4), socialAccountIds: [social] }).expect(201);
+    const canceled = person.agent.post(`/api/drafts/${draft.id}/cancel`).set('x-builtiz-client', 'web').expect(200);
+
+    const client = await handle.pool.connect();
+    const requests: PromiseLike<unknown>[] = [];
+    try {
+      await client.query('begin');
+      await client.query('select id from drafts where id = $1 for key share', [draft.id]);
+      const waiting = async (count: number) => waitFor(async () => {
+        const { rows } = await handle.pool.query("select count(*)::int as n from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+        if (rows[0].n >= count) return true;
+      }, 2_000, 20);
+
+      // Start the whole-draft writes in order while both need the draft lock.
+      requests.push(scheduled.then((result) => result));
+      await waiting(1);
+      requests.push(canceled.then((result) => result));
+      await waiting(2);
+      // The assistant unschedules one post without taking the whole-draft lock.
+      expect((await tool(claude.token, 'unschedule_post', { id: original!.id })).isError).toBe(false);
+    } finally {
+      await client.query('rollback');
+      client.release();
+      await Promise.all(requests);
+    }
+    const all = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    const replacement = all.find((post) => post.id !== original!.id)!;
+    expect(replacement.status).toBe('canceled');
+    expect(replacement.createdAt.getTime()).toBeLessThan(all.find((post) => post.id === original!.id)!.canceledAt!.getTime());
+    expect(replacement.canceledAt!.getTime()).toBeLessThan(all.find((post) => post.id === original!.id)!.canceledAt!.getTime());
+    if (receipt === 'legacy') {
+      await handle.db.update(assistantActions).set({ answer: sql`${assistantActions.answer} - 'destinationHistory'` })
+        .where(eq(assistantActions.tool, 'unschedule_post'));
+    }
+    expect((await tool(claude.token, 'schedule_post', args)).isError).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(0);
   });
 
   it('an earlier assistant unschedule cannot override a later web cancellation of the restored post', async () => {
