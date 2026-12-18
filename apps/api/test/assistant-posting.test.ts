@@ -6,7 +6,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cancelMany } from '../src/approvals.js';
-import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, hashToken, requestHash, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
+import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, hashToken, requestHash, scheduleForAssistant, undoEmail, UNDO_EMAIL_WAIT_MS } from '../src/assistant-posting.js';
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -1049,6 +1049,125 @@ describe('races with Disconnect and repeats', () => {
     } finally {
       client.release();
     }
+  });
+
+  it.each(['account', 'time', 'approval', 'canceled', 'deleted', 'one canceled', 'plan hold'] as const)('checks the first answer after settlement changes the post (%s)', async (change) => {
+    const person = await api.person();
+    const social = await socialAccount(person);
+    const targets = change === 'one canceled' ? [social, await socialAccount(person, 'second.test')] : [social];
+    const claude = await connect(person, { socialAccountIds: targets });
+    const draft = await newDraft(claude.token, targets);
+    const other = await socialAccount(person, 'private.test');
+    const assistant = { id: claude.id, name: 'Claude', canPost: true, connected: true, accountId: person.accountId, userId: person.userId };
+    const args = { ...draft.reviewed, publishAt: inHours(0.5) };
+    const settled = async () => {
+      const post = (await livePosts(draft.id)).find((one) => one.socialAccountId === social)!;
+      const endpoint = `/api/posts/${post.id}`;
+      if (change === 'account') await person.agent.patch(endpoint).send({ socialAccountId: other }).expect(200);
+      if (change === 'time') await person.agent.patch(endpoint).send({ publishAt: inHours(4), ifSocialAccountId: social }).expect(200);
+      if (change === 'approval') {
+        // A fresh approval can change only the images, leaving words, time and destination alone.
+        await handle.db.update(posts).set({ approvedAt: sql`${posts.approvedAt} + interval '1 second'` }).where(eq(posts.id, post.id));
+      }
+      if (change === 'canceled' || change === 'one canceled') await cancelMany(handle.db, person.accountId, [post.id]);
+      if (change === 'deleted') await handle.db.delete(posts).where(eq(posts.id, post.id));
+      if (change === 'plan hold') await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_plan' }).where(eq(posts.id, post.id));
+      return true;
+    };
+    const first = await scheduleForAssistant({ db: handle.db, queue, mailer: api.mailer, appUrl: api.config.appUrl, settled }, assistant, args, false);
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+    expect(await livePosts(draft.id)).toHaveLength(change === 'canceled' || change === 'deleted' ? 0 : 1);
+    const notices = api.mailer.sent.filter((mail) => mail.to === person.email && mail.text.includes('/undo/'));
+    expect(notices).toHaveLength(change === 'deleted' || change === 'canceled' ? 0 : 1);
+    if (change === 'plan hold') {
+      expect(notices[0]!.text).toContain('your plan does not cover it');
+      expect(first.sentence).toContain("the person's plan does not cover it");
+      expect(first.data?.posts).toEqual([expect.objectContaining({ state: 'on_hold' })]);
+      expect(again.text).toBe(first.sentence);
+      return;
+    }
+    expect(first.refused, first.sentence).toBe(true);
+    expect(first.sentence).toContain('Check the post in Builtiz');
+    expect(first.data).toBeUndefined();
+    expect(again.isError).toBe(true);
+    for (const name of ['private.test', 'ada.test', 'second.test', other]) expect(first.sentence).not.toContain(name);
+    if (notices[0]) {
+      const notice = notices[0].text;
+      expect(notice).toContain('press Undo');
+      for (const name of ['private.test', 'ada.test', 'second.test', other, 'We shipped dark mode.']) expect(notice).not.toContain(name);
+      const [, id, token] = notice.match(/\/undo\/(\S+)#(\S+)/)!;
+      const stopped = await api.browser().post(`/api/undo-links/${id}`).send({ token });
+      expect(stopped.body.outcome).toBe('undone');
+      expect(await livePosts(draft.id)).toHaveLength(0);
+    }
+  });
+
+  it.each(['schedule_post', 'post_now'] as const)('a replay after moving a post to a private account never confirms either account (%s)', async (name) => {
+    const { person, claude, draft } = await ready();
+    const other = await socialAccount(person, 'private.test');
+    const args = name === 'post_now' ? draft.reviewed : { ...draft.reviewed, publishAt: inHours(3) };
+    const done = await tool(claude.token, name, args);
+    expect(done.isError, done.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    const messages = api.mailer.sent.length;
+    await person.agent.patch(`/api/posts/${post!.id}`).send({ socialAccountId: other }).expect(200);
+
+    const again = await tool(claude.token, name, args);
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, socialAccountId: other }]);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, name))).toHaveLength(1);
+    expect(api.mailer.sent).toHaveLength(messages);
+    expect(again.isError, again.text).toBe(true);
+    expect(again.text).toContain('Check the post in Builtiz');
+    expect(again.data).toEqual({});
+    for (const privateValue of ['ada.test', 'private.test', other]) expect(again.text).not.toContain(privateValue);
+  });
+
+  it('a replay after two approved accounts swap posts checks each pair, even on the same network', async () => {
+    const person = await api.person();
+    const a = await socialAccount(person, 'first.test');
+    const b = await socialAccount(person, 'second.test');
+    const spare = await socialAccount(person, 'spare.test');
+    const claude = await connect(person, { socialAccountIds: [a, b] });
+    const draft = await newDraft(claude.token, [a, b]);
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    const done = await tool(claude.token, 'schedule_post', args);
+    expect(done.isError, done.text).toBe(false);
+    const retry = { ...args, socialAccountIds: [b, a.toUpperCase()] };
+    expect(await tool(claude.token, 'schedule_post', retry)).toEqual(done);
+    const scheduled = await livePosts(draft.id);
+    const first = scheduled.find((post) => post.socialAccountId === a)!;
+    const second = scheduled.find((post) => post.socialAccountId === b)!;
+    for (const [id, socialAccountId] of [[first.id, spare], [second.id, a], [first.id, b]]) {
+      await person.agent.patch(`/api/posts/${id}`).send({ socialAccountId }).expect(200);
+    }
+    const again = await tool(claude.token, 'schedule_post', retry);
+    expect(again.isError, again.text).toBe(true);
+    expect(again.data).toEqual({});
+    expect(await livePosts(draft.id)).toHaveLength(2);
+    // Older actions have no stored pairs. A set of two approved IDs cannot prove where each post went.
+    await handle.db.update(assistantActions).set({ answer: sql`${assistantActions.answer} - 'destinations'` }).where(eq(assistantActions.tool, 'schedule_post'));
+    expect((await tool(claude.token, 'schedule_post', retry)).isError).toBe(true);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+  });
+
+  it.each(['time', 'words'] as const)('a replay after a change to the scheduled %s asks for a fresh check', async (change) => {
+    const { person, social, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    const done = await tool(claude.token, 'schedule_post', args);
+    expect(done.isError, done.text).toBe(false);
+    const [post] = await livePosts(draft.id);
+    if (change === 'time') {
+      await person.agent.patch(`/api/posts/${post!.id}`).send({ publishAt: inHours(4), ifSocialAccountId: social }).expect(200);
+    } else {
+      const edit = await person.agent.patch(`/api/drafts/${draft.id}`).send({ text: 'Different words', revision: draft.revision }).expect(200);
+      await person.agent.post(`/api/posts/${post!.id}/update`).send({ revision: edit.body.revision, reviewed: [{ postId: post!.id, socialAccountId: social }] }).expect(200);
+    }
+    const again = await tool(claude.token, 'schedule_post', args);
+    expect(await livePosts(draft.id)).toHaveLength(1);
+    expect(again.isError, again.text).toBe(true);
+    expect(again.text).toContain('Check the post in Builtiz');
+    expect(again.data).toEqual({});
   });
 
   it('a repeat is refused when the person moved back only the second of two posts', async () => {
