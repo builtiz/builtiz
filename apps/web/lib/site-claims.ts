@@ -164,21 +164,18 @@ export { emailListOpen, PRIVACY_HREF, SITE_PAGES } from './site-pages';
 
 /**
  * What the home page says Builtiz does, each true on the hosted copy today and kept here so a page never says more.
- * The source of each: the Calendar's drag, the schedule bar's Post now and unschedule, and the publishing engine's
- * tests and load test (each post once; a post Builtiz cannot confirm is checked before any second send).
+ * The source of each: the Calendar's drag, the schedule bar's Post now and unschedule, and the post
+ * status badges and account-level guidance (components/post-state.tsx and lib/social-accounts.ts).
  */
 export const PRODUCT_LINES = {
-  week: 'Every post is on a calendar. Drag a post to change its time.',
-  once: 'Builtiz posts each post once, or marks it Failed.',
-  /** Said only while every live network can be asked whether a post is there (`check: 'exact'`). */
-  checks: 'When a network does not answer, Builtiz first checks whether the post is there. It sends the post again only when the post is not there.',
-  failed: 'If a post fails, Builtiz says why, and you can try again.',
+  week: 'See your scheduled posts on the calendar. Drag a post to change its time.',
+  delivery: 'Follow your update on each account. If Builtiz can’t confirm it was posted, it may ask you to check the network before you try again.',
   promises: ['Builtiz never posts without your yes.', 'It never sends private messages for you.', "It never replies as you in other people's conversations."],
   /**
    * The home page's answer to "Will Builtiz post without asking?", beside its AI assistants (Register 13 Dec, 6): it
    * names the assistant you allowed, as /assistants does, so the promise above it stays true once one is connected.
    */
-  asks: 'No. Builtiz posts only after you schedule a post, press Post now, or let an AI assistant you allowed schedule one. You can unschedule anything before it posts.',
+  asks: 'No. Builtiz posts only after you schedule a post, press Post now, or let an AI assistant you allowed schedule one. You can unschedule a post until posting starts.',
 } as const;
 
 /**
@@ -204,12 +201,12 @@ export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; email
  */
 export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
-  subline: 'Type a post below. See how each network shows it: what fits, where it folds, and what is too long.',
+  subline: 'Builtiz schedules posts across your social accounts. Type a post below to preview it on each network.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
   freeTool: 'Free tool:',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
-  onceTitle: 'It posts once.',
+  deliveryTitle: 'What happened to my post?',
   promisesTitle: 'What Builtiz will not do',
   questionsTitle: 'Questions',
   /** Asked only before launch; the answer offers the form below while the email list is open. */
@@ -221,12 +218,12 @@ export const HOME_WORDS = {
   cost: { q: 'What does Builtiz cost?', link: 'See the plans' },
   launchTitle: 'Get an email when Builtiz opens.',
   launchLine: CLOSED_WORDS,
-  /** The sample posts beside "It posts once.", shown with the app's own state badges. */
+  /** The sample posts beside "What happened to my post?", shown with the app's own state badges. */
   sample: {
     rows: [
       { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' },
-      { when: 'Today, 4:30 PM', words: 'On Telegram and Discord, Builtiz counts each emoji as 2', state: 'checking' },
-      { when: 'Today, 9:00 AM', words: 'Now one Allow is enough for an AI assistant to schedule', state: 'posted' },
+      { when: 'Today, 4:30 PM', words: 'Preview your update for Telegram and Discord', state: 'checking' },
+      { when: 'Today, 9:00 AM', words: 'With Drafts only, you schedule the posts yourself', state: 'posted' },
     ],
     failedAt: 'Yesterday, 6:15 PM',
     refused: (network: string) => `${network} refused this post. Nothing was posted.`,
@@ -254,7 +251,7 @@ export const LOAD_TEST = {
 
 /** The networks Builtiz posts on, as the questions say it: one whole sentence. */
 export function networksAnswer(live: string[]): string {
-  return `Builtiz posts your words on ${networksSentence(live)} at the time you choose.`;
+  return `You can schedule posts on ${networksSentence(live)}.`;
 }
 
 /** The networks built but not open yet, as one whole sentence, or null when there are none. */

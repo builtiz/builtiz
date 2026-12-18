@@ -1,4 +1,4 @@
-import { NETWORKS, RULES } from '@builtiz/connectors/rules';
+import { RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
@@ -12,7 +12,7 @@ import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { serverAddress } from '@/lib/assistants';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_HREF, ASSISTANTS_WORDS } from '@/lib/site-assistants';
-import { emailListOpen, HOME_WORDS, HOSTED_NETWORKS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, reviewLine, reviewNetworks, soonAnswer } from '@/lib/site-claims';
+import { emailListOpen, HOME_WORDS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, reviewLine, reviewNetworks, soonAnswer } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -76,8 +76,6 @@ export default function SiteHome() {
       .filter((one) => one.soon)
       .map((one) => one.name),
   );
-  // "Checks before it sends again" is true only while every network people can use can be asked whether a post is there.
-  const checks = NETWORKS.filter((network) => HOSTED_NETWORKS[network] === 'live').every((network) => RULES[network].check === 'exact');
 
   return (
     // `contents`: the wrapper only carries the numbers' font, and takes no part in the layout.
@@ -183,11 +181,10 @@ export default function SiteHome() {
         <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
           <div>
             <h2 id="once" className={H2}>
-              {HOME_WORDS.onceTitle}
+              {HOME_WORDS.deliveryTitle}
             </h2>
             <p className={`mt-4 max-w-[32rem] ${LEAD}`}>
-              {PRODUCT_LINES.once}
-              {checks ? ` ${PRODUCT_LINES.checks}` : null} {PRODUCT_LINES.failed}
+              {PRODUCT_LINES.delivery}
             </p>
             <p className="mt-6 max-w-[32rem] border-l-2 border-input-edge/60 pl-4 text-body leading-6 text-ink-secondary" data-numbers="">
               {LOAD_TEST.line}

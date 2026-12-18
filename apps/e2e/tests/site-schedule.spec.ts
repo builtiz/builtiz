@@ -1,0 +1,144 @@
+import { E2E } from '../ports.mjs';
+import { expect, test, watchErrors } from './traffic.ts';
+
+for (const width of [320, 375, 390, 1280]) {
+  test(`Home previews three versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
+    const errors = watchErrors(page);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(E2E.siteUrl);
+    const shared = page.getByLabel('Type your own post');
+    const first = 'PrivatePreview517';
+    const own = 'DiscordPreview913';
+    await shared.fill(first);
+    const open = page.getByRole('button', { name: 'Try a schedule' });
+    await open.press('Enter');
+    const pane = page.locator('#demo-schedule');
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(3);
+    await expect(pane.getByText('Uses your main post', { exact: true })).toHaveCount(3);
+    const edit = pane.getByRole('button', { name: 'Edit Discord post' });
+    await edit.press('Enter');
+    const field = pane.getByRole('textbox', { name: 'Discord post' });
+    await expect(field).toBeFocused();
+    await field.fill('  ');
+    const review = pane.getByRole('button', { name: 'Review schedule' });
+    await expect(review).toBeDisabled();
+    await field.press('Escape');
+    await expect(pane.getByText('Edit to add a Discord post.')).toBeVisible();
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
+    await edit.press('Enter');
+    await expect(field).toHaveValue('  ');
+    await field.fill(own);
+    // Enabling the button must not fade from disabled opacity into the new review label.
+    await expect(review).toBeEnabled();
+    expect(await review.evaluate((button) => getComputedStyle(button).transitionProperty)).not.toMatch(/\b(?:all|opacity)\b/);
+    await pane.getByRole('button', { name: 'Use main post' }).click();
+    await expect(field).toHaveValue(first);
+    await pane.getByRole('button', { name: 'Undo reset' }).click();
+    await expect(field).toHaveValue(own);
+    await field.press('Escape');
+    await expect(edit).toBeFocused();
+    await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
+    await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
+    await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(3);
+    // Typing through a held draft's exact words must not move its Discord version to this new draft.
+    await shared.fill(first);
+    await shared.press('End');
+    await shared.pressSequentially(' more');
+    await expect(pane.getByText(`${first} more`, { exact: true })).toHaveCount(3);
+    await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
+    await expect(shared).toHaveValue(first);
+    await expect(pane.getByText(own, { exact: true })).toBeVisible();
+    await pane.getByRole('combobox').selectOption({ label: '12:30 PM' });
+    await review.press('Enter');
+    await expect(pane.getByRole('heading', { name: 'Your three posts' })).toBeFocused();
+    await expect(pane.getByText('Friday at 12:30 PM Pacific time.')).toBeVisible();
+    await expect(pane.getByText('Preview only. Nothing was scheduled.')).toBeVisible();
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
+    await expect(pane.getByText(own, { exact: true })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await pane.getByRole('button', { name: 'Back to editing' }).click();
+    await expect(pane.getByRole('heading', { name: 'Schedule preview' })).toBeFocused();
+    await pane.getByRole('button', { name: 'Close preview' }).press('Enter');
+    await expect(open).toBeFocused();
+    await open.click();
+    await expect(pane.getByRole('heading', { name: 'Schedule preview' })).toBeFocused();
+    await expect(pane.getByRole('combobox')).toHaveValue('12:30 PM');
+    await expect(pane.getByText(own, { exact: true })).toBeVisible();
+    await review.press('Enter');
+    await shared.fill(`${first} changed`);
+    await expect(pane.getByRole('heading', { name: 'Schedule preview' })).toBeVisible();
+    await expect(shared).toBeFocused();
+    await page.reload();
+    await expect(shared).not.toHaveValue(/PrivatePreview517/);
+    await open.click();
+    await expect(pane).not.toContainText(own);
+    // The same words can exceed X's limit while fitting all three preview destinations.
+    const fits = page.getByText('All three posts in your schedule preview fit.', { exact: true });
+    await shared.fill('a'.repeat(290));
+    await expect(fits).toBeVisible();
+    await expect(review).toBeEnabled();
+    await shared.fill('a'.repeat(310));
+    await expect(fits).toHaveCount(0);
+    await expect(review).toBeDisabled();
+    await shared.fill(first);
+    await expect(fits).toHaveCount(0);
+    await shared.fill('');
+    for (const name of ['Bluesky', 'LinkedIn', 'Discord']) {
+      await expect(pane.getByText(`Edit to add a ${name} post.`)).toBeVisible();
+    }
+    await expect(review).toBeDisabled();
+    await shared.fill(first);
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(3);
+    await expect(review).toBeEnabled();
+    await expect(page.getByText('The preview cards use example accounts.')).toBeVisible();
+    // Schedule and Post now both write to /api/drafts/:id/schedule and may send no draft text.
+    const writes = traffic.sent.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method));
+    expect(writes.map(({ url }) => new URL(url).pathname).filter((path) => /^\/api\/(drafts|posts)(?:\/|$)/.test(path))).toEqual([]);
+    expect(JSON.stringify(traffic.sent)).not.toMatch(/PrivatePreview517|DiscordPreview913/);
+    expect(errors).toEqual([]);
+  });
+}
+
+test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Try a schedule' }).click();
+
+  const shared = page.getByLabel('Type your own post');
+  const pane = page.locator('#demo-schedule');
+  const linkedIn = pane.getByRole('textbox', { name: 'LinkedIn post' });
+  const valid = `${'😀'.repeat(2997)}END`;
+  const overflow = `${valid}😀`;
+  const capped = '😀'.repeat(3500);
+  const capNotice = '3,500 characters, the most this demo takes';
+
+  await shared.focus();
+  await shared.press('ControlOrMeta+A');
+  // Use the browser's input path so the textarea's native maxLength applies.
+  await page.keyboard.insertText(valid);
+  await expect(shared).toHaveValue(valid);
+  await page.keyboard.insertText('😀');
+  await expect(shared).toHaveValue(overflow);
+  await expect(pane.locator('#note-linkedin')).toHaveText('1 character over');
+
+  await shared.press('ControlOrMeta+A');
+  await page.keyboard.insertText(`${capped}X`);
+  await expect(shared).toHaveValue(capped);
+  await expect(page.locator('#demo-count')).toHaveText(capNotice);
+  await shared.fill('Short shared post');
+
+  await pane.getByRole('button', { name: 'Edit LinkedIn post' }).click();
+  await expect(linkedIn).toBeFocused();
+  await linkedIn.press('ControlOrMeta+A');
+  await page.keyboard.insertText(valid);
+  await expect(linkedIn).toHaveValue(valid);
+  await expect(linkedIn).toHaveAttribute('aria-invalid', 'false');
+  await page.keyboard.insertText('😀');
+  await expect(linkedIn).toHaveValue(overflow);
+  await expect(pane.locator('#note-linkedin')).toHaveText('1 character over');
+
+  await linkedIn.press('ControlOrMeta+A');
+  await page.keyboard.insertText(`${capped}X`);
+  await expect(linkedIn).toHaveValue(capped);
+  await expect(pane.getByRole('status')).toHaveText(capNotice);
+  await expect(shared).toHaveValue('Short shared post');
+});
