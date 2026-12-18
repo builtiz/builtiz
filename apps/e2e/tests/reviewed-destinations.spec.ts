@@ -78,3 +78,99 @@ test('scheduled edits and time changes stop when another tab moves the post', as
       commit;`);
   }
 });
+
+for (const deferred of [false, true]) {
+  test(`changing words and time together ${deferred ? 'after leaving' : 'in the editor'} refuses a stale time without changing the words`, async ({ page }) => {
+    const account = sql('select id from accounts order by created_at limit 1');
+    const place = randomUUID(), draft = randomUUID(), post = randomUUID();
+    const original = new Date(Date.now() + 3 * 86400000).toISOString();
+    const earlier = new Date(Date.now() + 86400000).toISOString();
+    sql(`begin;
+      insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+        values ('${place}', '${account}', 'bluesky', 'did:plc:${place.replace(/-/g, '')}', 'edit.test', 'Edit');
+      insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'Release news');
+      insert into draft_texts (draft_id, text) values ('${draft}', 'The new version is out.');
+      insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${place}');
+      insert into posts (id, account_id, draft_id, text, network, status, publish_at, social_account_id)
+        values ('${post}', '${account}', '${draft}', 'Coming soon.', 'bluesky', 'scheduled', '${original}', '${place}');
+      commit;`);
+    try {
+      const update = page.getByRole('button', { name: 'Update post', exact: true });
+      const prepare = async (leave = deferred) => {
+        await page.goto(`/drafts/${draft}`);
+        await expect(update).toBeEnabled();
+        const time = page.getByLabel('Time', { exact: true });
+        await time.fill((await time.inputValue()).startsWith('10:00') ? '11:00' : '10:00');
+        if (leave) {
+          await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+          await expect(page).toHaveURL(/\/calendar/);
+          await expect(update).toBeEnabled();
+        }
+      };
+      const submit = async () => {
+        const response = page.waitForResponse(r => r.url().includes(`/api/drafts/${draft}/update`) && r.request().method() === 'POST');
+        await update.click();
+        return response;
+      };
+      // A draft autosave can itself bring back a different time before Update post is pressed.
+      await prepare(false);
+      await page.route(`**/api/drafts/${draft}`, async route => {
+        if (route.request().method() === 'PATCH') sql(`update posts set publish_at = '${earlier}' where id = '${post}'`);
+        await route.continue();
+      });
+      const saved = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}`) && r.request().method() === 'PATCH');
+      await page.getByRole('textbox', { name: 'Text', exact: true }).fill('An edited release.');
+      expect((await saved).ok()).toBe(true);
+      await expect(page.getByText(/check the accounts and their current times/i).last()).toBeVisible();
+      await expect(update).toBeDisabled();
+      await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+      await expect(page).toHaveURL(/\/calendar/);
+      await expect(page.getByText(/check the accounts and their current times/i).last()).toBeVisible();
+      await expect(update).toHaveCount(0);
+      await page.unroute(`**/api/drafts/${draft}`);
+      sql(`update posts set publish_at = '${original}' where id = '${post}'`);
+      await prepare();
+      // A second tab moves the post earlier, leaving the account and draft revision unchanged.
+      await page.route(`**/api/drafts/${draft}/update*`, async route => {
+        sql(`update posts set publish_at = '${earlier}' where id = '${post}'`);
+        await route.continue();
+      }, { times: 1 });
+      const conflict = await submit();
+      expect(sql(`select text from posts where id = '${post}' and publish_at = '${earlier}'`)).toBe('Coming soon.');
+      expect(conflict.status()).toBe(409);
+      await expect(page.getByText(/check the accounts and times/i).filter({ visible: true }).last()).toBeVisible();
+      if (!deferred) {
+        // A refresh used to remove the warning and turn the next press into a content-only update.
+        const retry = await submit();
+        expect(retry.url()).toContain('/update-and-move');
+        expect(retry.status()).toBe(409);
+        expect(sql(`select text from posts where id = '${post}' and publish_at = '${earlier}'`)).toBe('Coming soon.');
+      }
+      expect(conflict.request().postDataJSON().reviewed).toEqual([{ postId: post, socialAccountId: place, ifPublishAt: original }]);
+
+      // Reviewing the time again makes it safe to change both fields in one press.
+      await prepare();
+      const success = await submit();
+      expect(success.status()).toBe(200);
+      expect(success.url()).toContain('/update-and-move');
+      const at = success.request().postDataJSON().publishAt;
+      expect(new Date(at).getTime()).not.toBe(Date.parse(earlier));
+      expect(sql(`select text from posts where id = '${post}' and publish_at = '${new Date(at).toISOString()}'`)).toBe('An edited release.');
+      if (!deferred) {
+        const undo = page.waitForResponse(r => r.url().endsWith(`/api/posts/${post}`) && r.request().method() === 'PATCH');
+        await page.getByRole('button', { name: 'Undo', exact: true }).click();
+        expect((await undo).status()).toBe(200);
+        await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+        await expect(page).toHaveURL(/\/calendar/);
+        await expect(update).toHaveCount(0);
+        expect(sql(`select text from posts where id = '${post}' and publish_at = '${earlier}'`)).toBe('An edited release.');
+      }
+    } finally {
+      sql(`begin;
+        delete from posts where id = '${post}';
+        delete from drafts where id = '${draft}';
+        delete from social_accounts where id = '${place}';
+        commit;`);
+    }
+  });
+}

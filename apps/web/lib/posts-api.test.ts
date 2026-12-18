@@ -1,6 +1,6 @@
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { changePostTime, recoverMissedPost, updateDraftPosts } from './posts-api';
+import { changePostTime, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 
 const input = {
   revision: 3, publishAt: '2026-12-19T12:00:00.000Z', socialAccountId: 'social',
@@ -100,4 +100,30 @@ it('accepts an equivalent instant returned with a different offset', async () =>
   const answer = { ...replacement, publishAt: '2026-12-19T04:00:00-08:00' };
   reply(200, answer);
   await expect(changePostTime('new', input.publishAt, { network: 'bluesky', ifPublishAt: input.heldPublishAt, ifSocialAccountId: 'social' }, 'owner')).resolves.toEqual(answer);
+});
+
+it('posts both changes and the reviewed time in the same request', async () => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social', ifPublishAt: '2026-12-18T12:00:00.000Z' }];
+  const answer = { updated: [replacement], kept: [] };
+  const request = reply(200, answer);
+  await expect(updateAndMoveDraftPosts('draft', 3, input.publishAt, reviewed, 'owner')).resolves.toEqual(answer);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/update-and-move', {
+    method: 'POST', cache: 'no-store',
+    body: JSON.stringify({ revision: 3, publishAt: input.publishAt, reviewed }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it.each([
+  { updated: [] },
+  { updated: [replacement, replacement] },
+  { updated: [{ ...replacement, id: 'different' }] },
+  { updated: [{ ...replacement, draftId: 'other' }] },
+  { updated: [{ ...replacement, socialAccount: { ...replacement.socialAccount, id: 'other' } }] },
+  { updated: [{ ...replacement, publishAt: input.heldPublishAt }] },
+])('never offers Undo on an unconfirmed combined update %#', async ({ updated }) => {
+  const reviewed = [{ postId: 'new', socialAccountId: 'social', ifPublishAt: input.heldPublishAt }];
+  const request = reply(200, { updated, kept: [] });
+  await expect(updateAndMoveDraftPosts('draft', 3, input.publishAt, reviewed, 'owner')).rejects.toMatchObject({ status: 502 });
+  expect(request).toHaveBeenCalledOnce();
 });

@@ -21,6 +21,7 @@ import {
   type UpdatedPosts,
 } from '@builtiz/contracts';
 import { ACCOUNT_HEADER, ApiProblem } from './drafts-api';
+import type { ReviewedScheduledTime } from './post-rows';
 import type { RecoverMissedInput } from './missed-posts';
 import type { ScheduleInput, TimeReview } from './schedule-actions';
 import { currentAccount } from './current-account';
@@ -120,7 +121,23 @@ export async function recoverMissedPost(draftId: string, input: RecoverMissedInp
 export const cancelDraft = async (draftId: string, account?: string | null): Promise<MovedToDrafts> =>
   noted(await readAs(await send(`drafts/${draftId}/cancel`, { method: 'POST' }, account), isMovedToDrafts), account);
 
-/** Update post for the whole post: every post still scheduled takes the draft's words at `revision` for its own network. */
+/** Guard the time Undo will use. Settlement can reread a post after a competing change. */
+export async function updateAndMoveDraftPosts(draftId: string, revision: number, publishAt: string, reviewed: readonly ReviewedScheduledTime[], account?: string | null): Promise<UpdatedPosts> {
+  const response = await send(`drafts/${draftId}/update-and-move`, { method: 'POST', body: { revision, publishAt, reviewed } }, account);
+  const answer = await readAs(response, isUpdatedPosts);
+  const expected = new Map(reviewed.map(({ postId, socialAccountId }) => [postId, socialAccountId]));
+  if (response.status !== 200 || expected.size === 0 || answer.updated.length !== expected.size) throw new ApiRefusal(502, null);
+  for (const post of answer.updated) {
+    if (post.draftId !== draftId || expected.get(post.id) !== (post.socialAccount?.id ?? null) ||
+        (post.network === 'test') !== (post.socialAccount == null) || Date.parse(post.publishAt) !== Date.parse(publishAt)) {
+      throw new ApiRefusal(502, null);
+    }
+    expected.delete(post.id);
+  }
+  return noted(answer, account);
+}
+
+/** Update every waiting post's content while keeping its time. */
 export const updateDraftPosts = async (draftId: string, revision: number, reviewed: readonly ReviewedDestination[], account?: string | null): Promise<UpdatedPosts> =>
   noted(await readAs(await send(`drafts/${draftId}/update`, { method: 'POST', body: { revision, reviewed } }, account), isUpdatedPosts), account);
 

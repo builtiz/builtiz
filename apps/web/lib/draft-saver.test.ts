@@ -960,7 +960,7 @@ describe("a draft's posts, kept by id", () => {
     const review = reviewScheduled('a', saver.snapshot().posts);
     const updateDraft = vi.fn();
     const deps: WholePostDeps = {
-      api: { updateDraft, cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
+      api: { updateDraft, updateAndMoveDraft: vi.fn(), cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
       now: Date.now,
       sentenceOf: (_, fallback) => fallback,
     };

@@ -1146,8 +1146,12 @@ export type UpdateDraftResult =
  * posts the new words, or came first and that post is kept. All or nothing: if one network's words do not fit,
  * the answer names it and no post changes.
  */
-export async function updateDraftPosts(db: Database, accountId: string, draftId: string, revision: number, reviewed: readonly ReviewedDestination[], check?: CheckPlace): Promise<UpdateDraftResult> {
-  return undoneAs(() => inTransaction(db, async ({ db: tx }): Promise<UpdateDraftResult> => {
+export async function updateDraftPosts(db: Database, accountId: string, draftId: string, revision: number, reviewed: readonly ReviewedDestination[], check?: CheckPlace, move?: {
+  publishAt: Date;
+  reviewedTimes: ReadonlyMap<string, Date>;
+  queue: Pick<Queue, 'schedulePublish'>;
+}): Promise<UpdateDraftResult> {
+  return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<UpdateDraftResult> => {
     // Locked first, as Schedule does: a save of newer words waits until the words of this revision are copied.
     const [draft] = await tx
       .select({ revision: drafts.revision })
@@ -1156,7 +1160,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       .for('update');
     if (!draft) return { kind: 'not_found' };
     const rows = await tx
-      .select({ id: posts.id, status: posts.status, network: posts.network, socialAccountId: posts.socialAccountId, text: posts.text, textMax: socialAccounts.textMax })
+      .select({ id: posts.id, status: posts.status, network: posts.network, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, textMax: socialAccounts.textMax })
       .from(posts)
       .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
       .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
@@ -1165,6 +1169,15 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
     if (!reviewedPosts(rows, reviewed)) return { kind: 'review_required' };
     if (draft.revision !== revision) return { kind: 'changed_elsewhere' };
     const waiting = rows.filter((row) => row.status === 'scheduled');
+    if (move) {
+      // Reject the entire request if any reviewed post started, moved, or was replaced before the lock.
+      if (waiting.length !== move.reviewedTimes.size ||
+          waiting.some((row) => row.publishAt.getTime() !== move.reviewedTimes.get(row.id)?.getTime())) {
+        return { kind: 'review_required' };
+      }
+      const reason = refuseTime(move.publishAt);
+      if (reason) return { kind: 'refused', reason };
+    }
     if (waiting.length === 0) {
       const all = await readPostsOfDraft(tx, accountId, draftId);
       return { kind: 'too_late', post: all[0]! };
@@ -1183,14 +1196,31 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
       if ('refusal' in chosen) return { kind: 'refused', ...chosen.refusal };
     }
     const before = await postsBefore(tx, waiting.map((row) => row.id));
+    const movedTimes = new Map<string, Date>();
     for (const row of waiting) {
       // An upload opened for the old words, video or channel is never finished with new ones: the next try opens a new one.
-      await tx.update(posts).set({ text: words(networkOf(row)), formatted: formatted(networkOf(row)), approvedAt: sql`now()`, ...detailsToCopy(details(networkOf(row))), uploadSessionUrl: null }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
+      const timeChanged = move && row.publishAt.getTime() !== move.publishAt.getTime();
+      if (timeChanged) movedTimes.set(row.id, row.publishAt);
+      await tx.update(posts).set({
+        text: words(networkOf(row)),
+        formatted: formatted(networkOf(row)),
+        approvedAt: sql`now()`,
+        ...detailsToCopy(details(networkOf(row))),
+        uploadSessionUrl: null,
+        ...(timeChanged ? { publishAt: move.publishAt, notBefore: null, problem: null } : {}),
+      }).where(and(ownPost(accountId, row.id), eq(posts.status, 'scheduled')));
       const pictured = images(networkOf(row), words(networkOf(row)));
       if ('images' in pictured) await copyToPost(tx, accountId, row.id, pictured.images);
     }
-    const over = await overCount(tx, check, waiting.map((row) => row.id), true, before);
+    const over = await overCount(tx, check, waiting.map((row) => row.id), true, before, movedTimes);
     if (over) throw new Undone<UpdateDraftResult>({ kind: 'refused', ...over });
+    if (move) {
+      for (const row of waiting) {
+        if (movedTimes.has(row.id)) {
+          await move.queue.schedulePublish(row.id, laneOf({ socialAccountId: row.socialAccountId, accountId }), move.publishAt, executor);
+        }
+      }
+    }
     const all = await readPostsOfDraft(tx, accountId, draftId);
     const ids = new Set(waiting.map((row) => row.id));
     return { kind: 'done', updated: all.filter((post) => ids.has(post.id)), kept: all.filter((post) => !ids.has(post.id)) };

@@ -239,6 +239,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
   const review = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
+  // A draft save can bring back another tab's move and remount the time fields. Keep the original
+  // review above those fields until the user makes a fresh choice or the update succeeds.
+  const [timeReview, setTimeReview] = useState<typeof review | null>(null);
+  const timeConflict = timeReview && timeReview.draftId === draft.id && pane.mode === 'update' &&
+    (pane.waiting.length !== timeReview.reviewed.length || !stillReviewed(pane.waiting, timeReview.reviewed, timeReview.times))
+    ? REVIEW_TIMES : null;
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
@@ -761,13 +767,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   );
 
   /**
-   * Update post: one press puts whatever changed into every waiting post, the words first and then the time (`at`,
-   * when the fields ask for another one), with Undo for the time. Answers a sentence when the time was not changed.
+   * Update post: send the words and time together when both were edited. Offer Undo for the time.
    */
   const onUpdate = useCallback(
     async (at: number | null): Promise<string | null> => {
       const id = saver.snapshot().id;
       if (!id || id !== review.draftId || updating) return null;
+      if (timeConflict) return timeConflict;
       // A file still uploading is not in the post yet: Update post waits for it, as Schedule does.
       if (uploadingRef.current > 0) {
         setActionProblem(stillUploading(uploadingRef.current, 'Nothing was changed.'));
@@ -777,12 +783,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(true);
       const snap = saver.snapshot();
       if (wholePane(snap).changed) {
-        const problem = await updateWholeShown(saver, review, zone.shown, owner, at === null);
-        if (problem) {
-          setUpdating(false);
-          setActionProblem(problem);
-          return null;
-        }
+        const problem = await updateWholeShown(saver, review, zone.shown, owner, at);
+        setUpdating(false);
+        return problem;
       }
       const waiting = wholePane(saver.snapshot()).waiting;
       const problem = at === null
@@ -793,7 +796,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(false);
       return problem;
     },
-    [owner, review, saver, updating, zone.shown],
+    [owner, review, saver, timeConflict, updating, zone.shown],
   );
 
   // Leaving a post whose waiting posts lack the newest words: a message that stays offers "Update post", so edits
@@ -807,7 +810,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (openId) dismissWholeUnapplied(openId);
   }, [openId]);
   /** The time the fields ask for while it is not the post's: said on leaving, so it is never dropped in silence. */
-  const chosenTime = useRef<number | null>(null);
+  const chosenTime = useRef<number | string | null>(null);
   const left_ = useRef(false);
   useEffect(() => {
     left_.current = false;
@@ -2138,16 +2141,22 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setCheck({ at });
           }}
           onConnect={onConnect}
+          timeConflict={timeConflict}
+          onTimeEdit={(changed) => setTimeReview(changed ? review : null)}
           onUpdate={async (at) => {
             const problem = await onUpdate(at);
             // Updated: the bar settles again on the post's time.
             if (!problem && !wholePane(saver.snapshot()).changed) {
+              chosenTime.current = null;
+              setTimeReview(null);
               focusNext.current = 'another';
               setRetiming(false);
             }
             return problem;
           }}
           onKeepTime={() => {
+            chosenTime.current = null;
+            setTimeReview(null);
             focusNext.current = 'another';
             setRetiming(false);
           }}

@@ -2,7 +2,7 @@ import { startBlueskyStandIn, startLinkedInStandIn, type BlueskyStandIn, type Li
 import { connectStarts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -503,6 +503,107 @@ describe('reviewing the accounts before updating a post', () => {
     } finally {
       holder.release(true);
     }
+  });
+});
+
+describe('updating the words and time together', () => {
+  it('leaves all scheduled words, times, and jobs unchanged when one reviewed time changes under lock', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    const skyPost = byNetwork(scheduled, 'bluesky');
+    const linkedPost = byNetwork(scheduled, 'linkedin');
+    const edited = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'New shared', versions: { bluesky: 'New sky words' }, revision: made.revision }), 200).body;
+    const earlier = new Date(Date.parse(skyPost.publishAt) - 900_000);
+    const later = new Date(Date.parse(skyPost.publishAt) + 3_600_000);
+    const endpoint = `/api/drafts/${made.id}/update-and-move`;
+    const review = [
+      { postId: linkedPost.id, socialAccountId: linkedin, ifPublishAt: linkedPost.publishAt },
+      { postId: skyPost.id, socialAccountId: bluesky, ifPublishAt: skyPost.publishAt },
+    ];
+    const request = { revision: edited.revision, publishAt: later.toISOString(), reviewed: review };
+    const jobs = await jobCount();
+    const holder = await handle.pool.connect();
+    try {
+      await holder.query('begin');
+      const pid = (await holder.query('select pg_backend_pid() as pid')).rows[0].pid as number;
+      await holder.query('update posts set publish_at = $2 where id = $1', [skyPost.id, earlier]);
+      const pending = person.agent.post(endpoint).send(request).then((answer) => answer);
+      await waitFor(async () => {
+        const blocked = await handle.pool.query('select pid from pg_stat_activity where $1 = any(pg_blocking_pids(pid))', [pid]);
+        return blocked.rows[0]?.pid;
+      }, 5_000);
+      await holder.query('commit');
+      expectStatus(await pending, 409);
+    } finally {
+      holder.release(true);
+    }
+    expect(await row(skyPost.id)).toMatchObject({ text: 'Original', publishAt: earlier });
+    expect(await row(linkedPost.id)).toMatchObject({ text: 'Original', publishAt: new Date(linkedPost.publishAt) });
+    expect(await jobCount()).toBe(jobs);
+
+    // A fresh review saves both network versions at the chosen time and queues both in their own lanes.
+    review[1]!.ifPublishAt = earlier.toISOString();
+    const result = expectStatus(await person.agent.post(endpoint).send(request), 200).body;
+    expect(byNetwork(result.updated, 'bluesky')).toMatchObject({ text: 'New sky words', publishAt: later.toISOString() });
+    expect(byNetwork(result.updated, 'linkedin')).toMatchObject({ text: 'New shared', publishAt: later.toISOString() });
+    expect(await lanes(skyPost.id)).toEqual([bluesky, bluesky]);
+    expect(await lanes(linkedPost.id)).toEqual([linkedin, linkedin]);
+
+    // A retry from the same review cannot add more jobs.
+    expectStatus(await person.agent.post(endpoint).send(request), 409);
+    expect(await jobCount()).toBe(jobs + 2);
+  });
+
+  it('rolls back the new words, times, and first job if the second job cannot be queued', async () => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts as Array<{
+      id: string;
+      publishAt: string;
+      socialAccount: { id: string };
+    }>;
+    const edited = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'New words', revision: made.revision }), 200).body;
+    const jobs = await jobCount();
+    const enqueue = queue.schedulePublish.bind(queue);
+    const spy = vi.spyOn(queue, 'schedulePublish')
+      .mockImplementationOnce(enqueue)
+      .mockRejectedValueOnce(new Error('The queue temporarily failed'));
+    try {
+      expectStatus(await person.agent.post(`/api/drafts/${made.id}/update-and-move`).send({
+        revision: edited.revision,
+        publishAt: new Date(Date.parse(scheduled[0]!.publishAt) + 3_600_000).toISOString(),
+        reviewed: scheduled.map((post) => ({ postId: post.id, socialAccountId: post.socialAccount.id, ifPublishAt: post.publishAt })),
+      }), 500);
+      expect(spy).toHaveBeenCalledTimes(2);
+    } finally {
+      spy.mockRestore();
+    }
+    for (const post of scheduled) {
+      expect(await row(post.id)).toMatchObject({ text: 'Original', publishAt: new Date(post.publishAt) });
+    }
+    expect(await jobCount()).toBe(jobs);
+  });
+
+  it.each(['missing', 'started', 'wrong account'])('rejects partial reviewed edits (%s)', async (change) => {
+    const { person, bluesky, linkedin } = await personWithBoth();
+    const made = await draft(person, 'Original');
+    const scheduled = expectStatus(await schedule(person, made, [bluesky, linkedin]), 201).body.posts;
+    const skyPost = byNetwork(scheduled, 'bluesky');
+    const linkedPost = byNetwork(scheduled, 'linkedin');
+    const edited = expectStatus(await person.agent.patch(`/api/drafts/${made.id}`).send({ text: 'New words', revision: made.revision }), 200).body;
+    const review = [{ postId: skyPost.id, socialAccountId: change === 'wrong account' ? null : bluesky, ifPublishAt: skyPost.publishAt }];
+    if (change !== 'missing') review.push({ postId: linkedPost.id, socialAccountId: linkedin, ifPublishAt: linkedPost.publishAt });
+    if (change === 'started') await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, linkedPost.id));
+    const jobs = await jobCount();
+    const endpoint = `/api/drafts/${made.id}/update-and-move`;
+    const other = await api.person();
+    const body = { revision: edited.revision, publishAt: new Date(Date.parse(skyPost.publishAt) + 3_600_000).toISOString(), reviewed: review };
+    expectStatus(await other.agent.post(endpoint).send(body), 404);
+    expectStatus(await person.agent.post(endpoint).send(body), 409);
+    expect(await row(skyPost.id)).toMatchObject({ text: 'Original', publishAt: new Date(skyPost.publishAt) });
+    expect(await row(linkedPost.id)).toMatchObject({ text: 'Original', publishAt: new Date(linkedPost.publishAt) });
+    expect(await jobCount()).toBe(jobs);
   });
 });
 

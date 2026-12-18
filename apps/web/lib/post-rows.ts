@@ -8,7 +8,7 @@ import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPo
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, reviewTime, tryAgainLabel, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
-import { canChangeTime, refuseTime } from './schedule-times';
+import { canChangeTime, CHOOSE_TIME, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
@@ -134,11 +134,14 @@ export function addRow(posts: readonly Pick<Post, 'state' | 'publishAt'>[], netw
 }
 
 /** What acts on the whole post: the drafts calls for every account at once, and the per-post calls behind them. */
+export type ReviewedScheduledTime = ReviewedDestination & { ifPublishAt: string };
+
 export interface WholePostApi {
   /** POST /api/drafts/:id/cancel. */
   cancelDraft(draftId: string): Promise<MovedToDrafts>;
   /** POST /api/drafts/:id/update. */
   updateDraft(draftId: string, revision: number, reviewed: readonly ReviewedDestination[]): Promise<UpdatedPosts>;
+  updateAndMoveDraft(draftId: string, revision: number, publishAt: string, reviewed: readonly ReviewedScheduledTime[]): Promise<UpdatedPosts>;
 }
 
 export type WholePostDeps = Omit<ActionDeps, 'api'> & { api: WholePostApi & Pick<ActionApi, 'restore' | 'changeTime'> };
@@ -233,17 +236,38 @@ export function stillReviewed(posts: readonly Post[], reviewed: readonly Reviewe
 }
 
 /** Update post for the whole post: what was typed is saved first; then every post still scheduled takes its network's words. */
-export async function updateWholePost(deps: WholePostDeps, saver: Pick<DraftSaver, 'flush' | 'snapshot'>, { draftId, reviewed }: ScheduledReview): Promise<Result<UpdatedPosts>> {
+export async function updateWholePost(deps: WholePostDeps, saver: Pick<DraftSaver, 'flush' | 'snapshot'>, { draftId, reviewed, times }: ScheduledReview, at: number | null = null): Promise<Result<UpdatedPosts>> {
   await saver.flush();
   const saved = saver.snapshot();
   if (!draftId || saved.saveState !== 'saved' || saved.revision === null || saved.id !== draftId) {
     return { ok: false, message: "Builtiz couldn't save this draft, so the post was not changed. Try again." };
+  }
+  if (at !== null) {
+    const waiting = saved.posts.filter((post) => post.state === 'scheduled');
+    if (waiting.length !== reviewed.length || !stillReviewed(waiting, reviewed, times)) return { ok: false, message: REVIEW_TIMES };
+    return updateAndMoveReviewed(deps, draftId, saved.revision, at, reviewed, times);
   }
   if (!reviewed.length || !stillReviewed(saved.posts, reviewed)) return { ok: false, message: REVIEW_ACCOUNTS };
   try {
     return { ok: true, value: await deps.api.updateDraft(draftId, saved.revision, reviewed) };
   } catch (problem) {
     return { ok: false, message: deps.sentenceOf(problem, 'Builtiz did not answer. The post was not changed. Try again.') };
+  }
+}
+
+/** Send all the reviewed time preconditions with the words, even for copies already at the chosen time. */
+export async function updateAndMoveReviewed(deps: WholePostDeps, draftId: string, revision: number, at: number, reviewed: readonly ReviewedDestination[], times: ReadonlyMap<string, string>): Promise<Result<UpdatedPosts>> {
+  const refusal = Number.isFinite(at) ? refuseTime(at, deps.now()) : CHOOSE_TIME;
+  if (refusal) return { ok: false, message: refusal };
+  const checked = reviewed.flatMap((post) => {
+    const ifPublishAt = times.get(post.postId);
+    return ifPublishAt ? [{ ...post, ifPublishAt }] : [];
+  });
+  if (checked.length === 0 || checked.length !== reviewed.length) return { ok: false, message: REVIEW_TIMES };
+  try {
+    return { ok: true, value: await deps.api.updateAndMoveDraft(draftId, revision, new Date(at).toISOString(), checked) };
+  } catch (problem) {
+    return { ok: false, message: deps.sentenceOf(problem, "Builtiz couldn't confirm the update. Open the post to check its text and time.") };
   }
 }
 
@@ -387,15 +411,23 @@ export interface WholeLeavingOffer {
 
 export function wholeLeavingOffer(
   draft: PaneDraft & { id: string | null; revision: number | null; saveState: string },
-  chosenAt: number | null,
+  chosenAt: number | string | null,
   now: number,
   { draftId, reviewed, times }: ScheduledReview,
-): WholeLeavingOffer | typeof REVIEW_ACCOUNTS | typeof REVIEW_TIMES | null {
+): WholeLeavingOffer | string | null {
   const pane = wholePane(draft);
   if (!draft.id || draft.id !== draftId || pane.waiting.length === 0) return null;
   const revision = pane.changed && draft.saveState === 'saved' && draft.revision !== null ? draft.revision : null;
-  const moving = chosenAt === null || refuseTime(chosenAt, now) !== null ? [] : pane.waiting.filter((post) => Date.parse(post.publishAt) !== chosenAt);
-  const time = moving.length > 0 && chosenAt !== null ? { at: chosenAt, posts: moving.map((post) => ({ id: post.id, review: reviewTime(post) })) } : null;
+  if (typeof chosenAt === 'string') return chosenAt;
+  const timeRefusal = chosenAt === null ? null : Number.isFinite(chosenAt) ? refuseTime(chosenAt, now) : CHOOSE_TIME;
+  if (timeRefusal) return timeRefusal;
+  const moving = chosenAt === null ? [] : pane.waiting.filter((post) => Date.parse(post.publishAt) !== chosenAt);
+  if (moving.length > 0 && pane.changed && revision === null) return "Builtiz couldn't save this draft. Open it to check the text and time.";
+  // Saving the draft can refresh the copies. A change to the time is still pending if it differed on the screen we left.
+  const changeBoth = revision !== null && chosenAt !== null && [...times.values()].some((before) => Date.parse(before) !== chosenAt);
+  const timePosts = changeBoth ? pane.waiting : moving;
+  const time = timePosts.length > 0 && chosenAt !== null ? { at: chosenAt, posts: timePosts.map((post) => ({ id: post.id, review: reviewTime(post) })) } : null;
+  if (time && revision !== null && time.posts.length !== reviewed.length) return REVIEW_TIMES;
   if (revision === null && time === null) return null;
   if (!stillReviewed(pane.waiting, reviewed, time ? times : undefined)) return time ? REVIEW_TIMES : REVIEW_ACCOUNTS;
   return { draftId: draft.id, revision, reviewed, time };

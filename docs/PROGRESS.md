@@ -41,6 +41,8 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Missed posts.** Giving posts new times checks that each is still waiting for the same connection. If a post changed, the batch stops for review. Posts already confirmed keep their new times.
 
+- **17 Dec · Editing the post and its time together.** In the editor or after leaving it, one update now saves the content and the time together. If another tab changed a destination or a time, review the post again. Undo restores the previous time and keeps the edited content.
+
 - **17 Dec · Changing a scheduled time.** Changing a time or undoing a time change checks the account again. If the post moved to another account, review it before setting the new time.
 
 - **17 Dec · Scheduled edits.** Update post checks the destinations the person reviewed as well as the draft revision. When another tab moves a post, reopen it to check where the edit would go. Older clients need to reload before editing scheduled content.

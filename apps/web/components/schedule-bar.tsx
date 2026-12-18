@@ -129,6 +129,8 @@ export function ScheduleBar({
   onUnschedule,
   chosen,
   onTimeShown,
+  onTimeEdit,
+  timeConflict,
   full = null,
   checkedAt = null,
   chosenAccounts = NO_ACCOUNTS,
@@ -178,8 +180,10 @@ export function ScheduleBar({
   onUpdate: (at: number | null) => Promise<string | null>;
   onKeepTime: () => void;
   onUnschedule: () => void;
-  /** Told the time the fields ask for while it differs from the post's and can be used; null otherwise. */
-  chosen: { current: number | null };
+  /** The pending time, a reason it cannot be used, or null when no change was requested. */
+  chosen: { current: number | string | null };
+  onTimeEdit: (changed: boolean) => void;
+  timeConflict: string | null;
   /** Told the time the fields show whenever it changes, so a check before Schedule asks about that day. */
   onTimeShown?: (at: number | null) => void;
 }) {
@@ -209,8 +213,10 @@ export function ScheduleBar({
   /** The day the count starts again, when the open time was moved past a full month. */
   const roomFrom = base !== null && open !== null && open !== base ? Math.max(...known.filter((month) => month.until <= open).map((month) => month.until)) : null;
 
-  const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem, zone, now });
-  chosen.current = fields.timeChanged && !fields.refusal ? fields.at : null;
+  const fields = timeFields({ post, askedAt, offeredAt: open, typed, pressed, problem: timeConflict ?? problem, zone, now });
+  // Preserve a time the user chose even if it can no longer be used. Leaving the editor must not
+  // turn a change of both text and time into an offer to apply just the text.
+  chosen.current = timeConflict ?? (fields.timeChanged ? (fields.refusal ?? fields.at) : null);
   const shownAt = fields.refusal ? null : fields.at;
   useEffect(() => onTimeShown?.(shownAt), [onTimeShown, shownAt]);
   // Gone from the pane (Update post done, the post opened as posted): the check asks about the post's own time again.
@@ -220,13 +226,14 @@ export function ScheduleBar({
   // A refused time is not "not changed yet": the red line says why, and the line under it the time the post keeps.
   const pending = unappliedWords({ words: !!post && wordsChanged, time: fields.timeChanged && !fields.refusal });
   const type = (next: LocalTime) => {
+    if (post) onTimeEdit(timeFields({ post, askedAt, offeredAt: open, typed: next, pressed: false, problem: null, zone, now }).timeChanged);
     setTyped(next);
     setProblem(null);
     setPressed(false);
   };
 
   const press = async (now_: boolean) => {
-    if (busy) return;
+    if (busy || timeConflict) return;
     if (connect) return onConnect();
     if (!post && unusable) return onBlocked();
     if (now_) return onCheck('now');
@@ -253,11 +260,11 @@ export function ScheduleBar({
   const nextOpen = !post && open !== null && !isNext && open > Date.now() ? open : null;
   // A waiting post whose time and words are as they were: nothing to update yet ("Keep this time" goes back).
   // Judged on the time as typed, refused or not: a refused time can still be pressed again ("Try again in a moment").
-  const updateIdle = !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
+  const updateIdle = !!timeConflict || !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
 
   // Two short lines, one fact each: when (or what is wrong with it), and how that time sits with the person's.
   const first: ReactNode = looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : fields.refusal ? <span className="font-semibold text-not-posted-foreground">{fields.refusal}</span> : dayLine(fields.at, zone, now);
-  const second: ReactNode = pending ? (
+  const second: ReactNode = pending && !fields.refusal ? (
     <span className="text-needs-you-foreground">
       {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
     </span>

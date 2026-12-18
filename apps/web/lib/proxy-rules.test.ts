@@ -110,6 +110,8 @@ describe('what the proxy passes on', () => {
     expect(forwarded('GET', `drafts/${ID}/social-accounts`)).toBe('refused 404');
     expect(forwarded('PUT', `drafts/${ID}/cancel`)).toBe('refused 404');
     expect(forwarded('GET', `drafts/${ID}/update`)).toBe('refused 404');
+    expect(planCall(call('POST', `drafts/${ID}/update-and-move`))).toEqual({ kind: 'forward', path: `/api/drafts/${ID}/update-and-move`, hasBody: true, search: 'none' });
+    expect(forwarded('GET', `drafts/${ID}/update-and-move`)).toBe('refused 404');
     expect(forwarded('PUT', `drafts/${ID}`)).toBe('refused 404');
     expect(forwarded('PUT', 'drafts')).toBe('refused 404');
     expect(forwarded('PUT', `posts/${ID}`)).toBe('refused 404');

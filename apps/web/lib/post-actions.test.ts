@@ -25,6 +25,7 @@ const settlePost = vi.fn();
 const postAsPlanned = vi.fn();
 const cancelDraft = vi.fn();
 const updateDraftPosts = vi.fn();
+const updateAndMoveDraftPosts = vi.fn();
 const readDraft = vi.fn();
 const postChanged = vi.fn();
 const postRemoved = vi.fn();
@@ -51,6 +52,7 @@ vi.mock('./posts-api', async (importOriginal) => ({
   settlePost: (...args: unknown[]) => settlePost(...args),
   postAsPlanned: (...args: unknown[]) => postAsPlanned(...args),
   cancelDraft: (...args: unknown[]) => cancelDraft(...args),
+  updateAndMoveDraftPosts: (...args: unknown[]) => updateAndMoveDraftPosts(...args),
   updateDraftPosts: (...args: unknown[]) => updateDraftPosts(...args),
 }));
 vi.mock('./drafts-api', async (importOriginal) => ({ ...(await importOriginal<object>()), readDraft: (...args: unknown[]) => readDraft(...args) }));
@@ -150,7 +152,7 @@ beforeEach(() => {
   m.signedIn = 'owner';
   m.openPosts = [];
   m.order = [];
-  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, postAsPlanned, cancelDraft, updateDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
+  for (const spy of [cancelPost, restorePost, changePostTime, readPost, settlePost, postAsPlanned, cancelDraft, updateDraftPosts, updateAndMoveDraftPosts, readDraft, postChanged, postRemoved, draftReturned, draftScheduled, loadDrafts, setOpenDraftPost, setOpenDraftPosts, removeOpenDraftPosts, flushOpenDraft, say, failureToast, dismissed, focusPost, loadSocialAccounts]) spy.mockReset();
   flushOpenDraft.mockImplementation(async () => {
     m.order.push('flush');
   });
@@ -946,16 +948,19 @@ describe('"Cancel post" while posts are about to be posted', () => {
   });
 });
 
-it('uses only the accounts reviewed before leaving and stops before changing time on a conflict', async () => {
+it('sends both changes with the original review when a deferred update conflicts', async () => {
   const { offerWholeUpdateAfterLeaving } = await import('./post-actions');
   const reviewed = [{ postId: 'post', socialAccountId: 'first' }];
   const time = { at: NOW + HOUR, posts: [{ id: 'post', review: { network: 'bluesky' as const, ifPublishAt: new Date(NOW + 2 * HOUR).toISOString(), ifSocialAccountId: 'first' } }] };
   offerWholeUpdateAfterLeaving({ draftId: 'd', revision: 7, reviewed, time }, ZONE, 'owner');
   m.openPosts = [postOf({ id: 'post', draftId: 'd' })];
-  updateDraftPosts.mockRejectedValue(new ApiRefusal(409, 'Review the accounts again.'));
+  updateAndMoveDraftPosts.mockRejectedValue(new ApiRefusal(409, 'Review the accounts again.'));
   lastSaid()[1].action!.onClick();
   await answered();
-  expect(updateDraftPosts).toHaveBeenCalledExactlyOnceWith('d', 7, reviewed, 'owner');
+  expect(updateAndMoveDraftPosts).toHaveBeenCalledExactlyOnceWith('d', 7, new Date(time.at).toISOString(), [
+    { ...reviewed[0], ifPublishAt: time.posts[0]!.review.ifPublishAt },
+  ], 'owner');
+  expect(updateDraftPosts).not.toHaveBeenCalled();
   expect(changePostTime).not.toHaveBeenCalled();
   expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
 });
@@ -972,4 +977,37 @@ it('a time-only offer keeps the reviewed destination after leaving, including wh
   expect(updateDraftPosts).not.toHaveBeenCalled();
   expect(changePostTime).toHaveBeenCalledExactlyOnceWith('post', new Date(time.at).toISOString(), review, 'owner');
   expect(failureToast).toHaveBeenCalledWith('Review the accounts again.');
+});
+
+it('updates text and time together and keeps the new text when undoing the time', async () => {
+  const { reviewScheduled } = await import('./post-rows');
+  const { updateWholeShown } = await import('./post-actions');
+  const original = postOf();
+  const at = NOW + 2 * HOUR;
+  const changed = { ...original, text: 'New words', publishAt: new Date(at).toISOString() };
+  const snapshot = vi.fn(() => ({ id: original.draftId, posts: [original], revision: 7, saveState: 'saved' } as const));
+  const saver = { snapshot: snapshot as unknown as Parameters<typeof updateWholeShown>[0]['snapshot'], flush: vi.fn() };
+  updateAndMoveDraftPosts.mockResolvedValue({ updated: [changed], kept: [] });
+  expect(await updateWholeShown(saver, reviewScheduled(original.draftId, [original]), ZONE, 'owner', at)).toBeNull();
+  expect(updateDraftPosts).not.toHaveBeenCalled();
+  expect(changePostTime).not.toHaveBeenCalled();
+  expect(lastSaid()[0]).toContain('Undo restores the previous time and keeps your edits.');
+  changePostTime.mockResolvedValue({ ...changed, publishAt: original.publishAt });
+  lastSaid()[1].undo!();
+  await answered();
+  expect(changePostTime).toHaveBeenCalledExactlyOnceWith(original.id, original.publishAt, {
+    network: original.network, ifPublishAt: changed.publishAt, ifSocialAccountId: original.socialAccount!.id,
+  }, 'owner');
+});
+
+it('does not assume failure or fall back after an unanswered combined request', async () => {
+  const { reviewScheduled } = await import('./post-rows');
+  const { updateWholeShown } = await import('./post-actions');
+  const post = postOf();
+  const snapshot = vi.fn(() => ({ id: post.draftId, posts: [post], revision: 7, saveState: 'saved' } as const));
+  const saver = { snapshot: snapshot as unknown as Parameters<typeof updateWholeShown>[0]['snapshot'], flush: vi.fn() };
+  updateAndMoveDraftPosts.mockRejectedValue(new ApiRefusal(0, null));
+  expect(await updateWholeShown(saver, reviewScheduled(post.draftId, [post]), ZONE, 'owner', NOW + 2 * HOUR)).toContain("couldn't confirm the update");
+  expect(updateDraftPosts).not.toHaveBeenCalled();
+  expect(changePostTime).not.toHaveBeenCalled();
 });
