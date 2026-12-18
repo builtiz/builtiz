@@ -50,6 +50,8 @@ As of 17 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 - **Backup tests.** Rows due immediately use the database clock truncated to milliseconds, so storage cannot round the test time into the future. The seven-day cutoff still has a separate test one millisecond before and exactly at expiry.
 
+- **Image delivery tests.** Two-frame GIFs exercise uploads to local stand-ins for LinkedIn, Mastodon, X, Telegram and Discord. Eight tests check that a refused account change preserves the scheduled post, its attachments and its publishing job. Playback on the networks still needs a live check.
+
 - **Web checks.** The web app inherits the shared TypeScript checks, including unchecked indexed access. Run `pnpm lint` before typechecking. It checks hook order and effect dependencies in web code and tests. The CI check runs it too.
 
 | Date | What a person can do now | PR |
