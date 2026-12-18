@@ -118,7 +118,8 @@ export default function PrivacyPage() {
                 {bluesky ? (
                   <li>
                     Bluesky: your handle, display name, picture and account ID, and the sign-in Bluesky gives Builtiz for your app password. Builtiz does
-                    not keep the app password itself. You can delete the app password on Bluesky at any time. Builtiz sends Bluesky only the images you add to a post, with their descriptions.
+                    not keep the app password itself. You can delete the app password on Bluesky at any time. When you post, Builtiz sends Bluesky your words and any images and descriptions you add.
+                    When you ask for stats, Builtiz sends the public post ID to Bluesky without your sign-in. It shows the current likes, replies, reposts and quotes.
                   </li>
                 ) : null}
                 {linkedin ? (
