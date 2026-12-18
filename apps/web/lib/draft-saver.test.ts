@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
-import { reviewScheduled, updateWholePost, wholeLeavingOffer, type WholePostDeps } from './post-rows';
+import { keepScheduledReview, reviewScheduled, updateWholePost, wholeLeavingOffer, type WholePostDeps } from './post-rows';
 import { choiceChange, choicesFor, chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, formattedChange, sameChoices, sameMedia, type KeptText, type SaverDeps } from './draft-saver';
 
 /** A checked image, as the API answers one on a draft. */
@@ -957,7 +957,8 @@ describe("a draft's posts, kept by id", () => {
     expect(saver.snapshot().saveState).toBe('failed');
     const saved = server.drafts.get('a')!;
     server.put({ ...saved, revision: saved.revision + 1, posts: [postOf('p1', 'second')] });
-    const review = reviewScheduled('a', saver.snapshot().posts);
+    const shown = reviewScheduled('a', saver.snapshot().posts);
+    const review = keepScheduledReview(null, shown, true);
     const updateDraft = vi.fn();
     const deps: WholePostDeps = {
       api: { updateDraft, updateAndMoveDraft: vi.fn(), cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
@@ -966,8 +967,15 @@ describe("a draft's posts, kept by id", () => {
     };
     expect(await updateWholePost(deps, saver, review)).toMatchObject({ ok: false });
     expect(saver.snapshot()).toMatchObject({ revision: 3, saveState: 'saved', text: 'Only for the first account', posts: [postOf('p1', 'second')] });
-    expect(wholeLeavingOffer(saver.snapshot(), null, Date.now(), review)).toEqual(expect.stringContaining('accounts'));
+    const refreshed = reviewScheduled('a', saver.snapshot().posts);
+    const stillShown = keepScheduledReview(review, refreshed, true);
+    expect(await updateWholePost(deps, saver, stillShown)).toMatchObject({ ok: false });
+    expect(wholeLeavingOffer(saver.snapshot(), null, Date.now(), stillShown)).toEqual(expect.stringContaining('accounts'));
     expect(updateDraft).not.toHaveBeenCalled();
+    expect(keepScheduledReview(null, refreshed, true)).toBe(refreshed);
+    expect(keepScheduledReview(review, refreshed, false)).toBe(refreshed);
+    const otherDraft = reviewScheduled('b', saver.snapshot().posts);
+    expect(keepScheduledReview(review, otherDraft, true)).toBe(otherDraft);
   });
 
   it('shows every live post the API answers, oldest first', async () => {

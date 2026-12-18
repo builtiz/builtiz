@@ -54,7 +54,7 @@ import {
   updateWholeShown,
   watchPost,
 } from '../lib/post-actions';
-import { postRows, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -238,13 +238,18 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   // No account chosen while some are connected: no counter until one is (the button says to choose).
   const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
-  const review = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
-  // A draft save can bring back another tab's move and remount the time fields. Keep the original
-  // review above those fields until the user makes a fresh choice or the update succeeds.
+  const currentReview = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
+  const [previousReview, setPreviousReview] = useState(currentReview);
+  const review = keepScheduledReview(previousReview, currentReview, pane.changed);
+  if (review !== previousReview) setPreviousReview(review);
+  // A draft save can also remount the time fields. Keep their review until the user chooses a time again.
   const [timeReview, setTimeReview] = useState<typeof review | null>(null);
-  const timeConflict = timeReview && timeReview.draftId === draft.id && pane.mode === 'update' &&
-    (pane.waiting.length !== timeReview.reviewed.length || !stillReviewed(pane.waiting, timeReview.reviewed, timeReview.times))
+  const chosenReview = timeReview?.draftId === draft.id ? timeReview : null;
+  const timeConflict = chosenReview && pane.mode === 'update' &&
+    (pane.waiting.length !== chosenReview.reviewed.length || !stillReviewed(pane.waiting, chosenReview.reviewed, chosenReview.times))
     ? REVIEW_TIMES : null;
+  const reviewConflict = timeConflict ?? (pane.changed && !stillReviewed(pane.waiting, review.reviewed) ? REVIEW_ACCOUNTS : null);
+  const leavingReview = chosenReview ?? review;
   // The header's save state (lib/save-state.ts), and the green "Saved." notice when a failed save goes through.
   const online = useOnline();
   // The post's images: uploads, the strip's changes, and the open image's sheet (lib/use-composer-images.ts).
@@ -773,7 +778,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     async (at: number | null): Promise<string | null> => {
       const id = saver.snapshot().id;
       if (!id || id !== review.draftId || updating) return null;
-      if (timeConflict) return timeConflict;
+      if (reviewConflict) return reviewConflict;
+      const checked = at === null ? review : chosenReview ?? currentReview;
       // A file still uploading is not in the post yet: Update post waits for it, as Schedule does.
       if (uploadingRef.current > 0) {
         setActionProblem(stillUploading(uploadingRef.current, 'Nothing was changed.'));
@@ -783,28 +789,28 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setUpdating(true);
       const snap = saver.snapshot();
       if (wholePane(snap).changed) {
-        const problem = await updateWholeShown(saver, review, zone.shown, owner, at);
+        const problem = await updateWholeShown(saver, checked, zone.shown, owner, at);
         setUpdating(false);
         return problem;
       }
       const waiting = wholePane(saver.snapshot()).waiting;
       const problem = at === null
         ? null
-        : stillReviewed(waiting, review.reviewed, review.times)
+        : waiting.length === checked.reviewed.length && stillReviewed(waiting, checked.reviewed, checked.times)
           ? await changeWholeTimeWithUndo(waiting, at, zone.shown, owner)
           : REVIEW_TIMES;
       setUpdating(false);
       return problem;
     },
-    [owner, review, saver, timeConflict, updating, zone.shown],
+    [chosenReview, currentReview, owner, review, reviewConflict, saver, updating, zone.shown],
   );
 
   // Leaving a post whose waiting posts lack the newest words: a message that stays offers "Update post", so edits
   // never silently stay out of the post. Opening the post again takes the message away.
-  const leaving = useRef({ zone: zone.shown, owner, review });
+  const leaving = useRef({ zone: zone.shown, owner, review: leavingReview, conflict: reviewConflict });
   useLayoutEffect(() => {
-    leaving.current = { zone: zone.shown, owner, review };
-  }, [zone.shown, owner, review]);
+    leaving.current = { zone: zone.shown, owner, review: leavingReview, conflict: reviewConflict };
+  }, [zone.shown, owner, leavingReview, reviewConflict]);
   const openId = exists ? draft.id : null;
   useEffect(() => {
     if (openId) dismissWholeUnapplied(openId);
@@ -823,7 +829,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       void saver.flush().then(() => {
         // Only when the pane is really gone (in development React draws a screen twice, and it is still here).
         if (!left_.current || !theSession().stillSignedInAs(shown.owner)) return;
-        const offer = wholeLeavingOffer(saver.snapshot(), at, Date.now(), shown.review);
+        const offer = wholeLeavingOffer(saver.snapshot(), shown.conflict ?? at, Date.now(), shown.review);
         if (typeof offer === 'string') return failureToast(offer);
         if (offer) offerWholeUpdateAfterLeaving(offer, shown.zone, shown.owner);
       });
@@ -2141,8 +2147,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             setCheck({ at });
           }}
           onConnect={onConnect}
-          timeConflict={timeConflict}
-          onTimeEdit={(changed) => setTimeReview(changed ? review : null)}
+          reviewConflict={reviewConflict}
+          onTimeEdit={(changed) => setTimeReview(changed ? currentReview : null)}
           onUpdate={async (at) => {
             const problem = await onUpdate(at);
             // Updated: the bar settles again on the post's time.

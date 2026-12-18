@@ -54,6 +54,47 @@ test('scheduled edits and time changes stop when another tab moves the post', as
     await submit(second, 200);
     expect(sql(`select text from posts where id = '${post}'`)).toBe('A new announcement.');
 
+    const edit = page.getByRole('textbox', { name: 'Text', exact: true });
+    const reviewProblem = page.getByText(/refresh the page and check which accounts/i).filter({ visible: true }).last();
+    let updateRequests = 0;
+    page.on('request', (request) => {
+      if (request.url().endsWith(`/api/drafts/${draft}/update-reviewed`) && request.method() === 'POST') updateRequests++;
+    });
+    // A normal autosave can bring in the other account before an update. A second click must also stay
+    // blocked when the first click caused the flush that brought in the other account.
+    for (const flushOnUpdate of [false, true]) {
+      const destination = flushOnUpdate ? second : first;
+      let releaseSave: () => void = () => {};
+      const holdSave = new Promise<void>((resolve) => { releaseSave = resolve; });
+      await page.route(`**/api/drafts/${draft}`, async route => {
+        if (route.request().method() === 'PATCH') {
+          await holdSave;
+          moveTo(destination);
+        }
+        await route.continue();
+      });
+      const saved = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}`) && r.request().method() === 'PATCH');
+      await edit.fill(flushOnUpdate ? 'Words saved on update.' : 'Words saved automatically.');
+      if (flushOnUpdate) await update.click();
+      releaseSave();
+      expect((await saved).ok()).toBe(true);
+      await expect(reviewProblem).toBeVisible();
+      await expect(update).toBeDisabled();
+      await update.click({ force: true });
+      await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+      await expect(page).toHaveURL(/\/calendar/);
+      await expect(reviewProblem).toBeVisible();
+      await expect(update).toHaveCount(0);
+      expect(updateRequests).toBe(0);
+      expect(sql(`select text from posts where id = '${post}'`)).toBe('A new announcement.');
+      await page.unroute(`**/api/drafts/${draft}`);
+      // Opening the post again shows the current account and allows a reviewed update.
+      await page.goto(`/drafts/${draft}`);
+      await expect(update).toBeEnabled();
+    }
+    await submit(second, 200);
+    expect(sql(`select text from posts where id = '${post}'`)).toBe('Words saved on update.');
+
     // This time the other tab leaves the time alone. Comparing the timestamp alone would miss the move.
     const originalTime = sql(`select publish_at from posts where id = '${post}'`);
     const more = page.getByRole('button', { name: /^More for A scheduled edit/ });
