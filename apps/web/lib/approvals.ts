@@ -31,6 +31,18 @@ export function startingAt(draft: Pick<ApprovalDraft, 'proposedPublishAt'>, now:
 
 export const NO_TIME = 'Choose a time for this post.';
 export const NO_ACCOUNT = 'Choose where this posts. Press Edit to choose.';
+const ACCOUNTS_UNAVAILABLE = "Builtiz couldn't load every social account for this draft.";
+
+/** The list and the social accounts load separately. Only a complete, unambiguous list can be approved. */
+export function approvalAccounts(draft: Pick<ApprovalDraft, 'socialAccountIds'>, accounts: readonly SocialAccount[] | null): SocialAccount[] | null {
+  const chosen: SocialAccount[] = [];
+  for (const id of draft.socialAccountIds) {
+    const [match, duplicate] = accounts?.filter((account) => account.id === id) ?? [];
+    if (!match || duplicate || match.state === 'disconnected') return null;
+    chosen.push(match);
+  }
+  return chosen;
+}
 
 /** Why a row cannot be approved as it is, or null when it can. */
 export function rowProblem(draft: Pick<ApprovalDraft, 'socialAccountIds'>, at: number | null, now: number): string | null {
@@ -63,12 +75,12 @@ function fitOf(draft: ApprovalDraft) {
  * check is the composer's own (`whatFits` in lib/schedule-actions.ts, the rules the API reads), never a second set of
  * rules: Instagram's image or video, YouTube's video, title and made-for-kids answer, TikTok's files and choices, a
  * network over its length. A draft is scheduled whole or not at all, so one sentence here leaves the row out of
- * Approve all. A row that cannot be read (an API older than this web app, social accounts that did not load) is not
- * judged here: Builtiz answers at the press.
+ * Approve all. Even on an older API without media details, every destination must be known before approval.
  */
 export function rowNeeds(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null): string[] {
-  if (accounts === null || draft.media === undefined) return [];
-  const chosen = draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id));
+  const chosen = approvalAccounts(draft, accounts);
+  if (chosen === null) return [ACCOUNTS_UNAVAILABLE];
+  if (draft.media === undefined) return [];
   const needs = whatFits(chosen, fitOf(draft)).left.map((left) => left.reason);
   if (chosen.some((account) => account.network === 'tiktok')) needs.push(TIKTOK_FROM_THE_POST);
   return [...new Set(needs)];
@@ -104,8 +116,8 @@ const PROBLEM_TAGS: Record<string, string> = {
  */
 export function rowChips(draft: ApprovalDraft, accounts: readonly SocialAccount[] | null, problem: string | null): RowChip[] {
   const chips: RowChip[] = [];
-  if (accounts !== null && draft.media !== undefined) {
-    const chosen = draft.socialAccountIds.flatMap((id) => accounts.filter((account) => account.id === id));
+  const chosen = approvalAccounts(draft, accounts);
+  if (chosen !== null && draft.media !== undefined) {
     const fit = fitOf(draft);
     const networks = [...new Set(chosen.map((account) => account.network))];
     for (const network of networks) {
@@ -130,11 +142,12 @@ export function rowChips(draft: ApprovalDraft, accounts: readonly SocialAccount[
 }
 
 /**
- * The one button of a row that cannot go: the press that fixes it. A network's need, or no social account, is fixed
+ * Retry reads missing accounts again. A network's need, or no social account, is fixed
  * in the post (Edit); no time is a time to choose; a time that cannot be used, another time. Null: the row can go,
  * and its button is Approve.
  */
-export function rowFix(chips: readonly RowChip[], problem: string | null): 'edit' | 'choose_time' | 'change_time' | null {
+export function rowFix(chips: readonly RowChip[], problem: string | null): 'retry' | 'edit' | 'choose_time' | 'change_time' | null {
+  if (problem === ACCOUNTS_UNAVAILABLE) return 'retry';
   if (chips.some((chip) => chip.network !== null) || problem === NO_ACCOUNT) return 'edit';
   if (problem === NO_TIME) return 'choose_time';
   if (problem === TIME_PASSED || problem === TIME_TOO_SOON || problem === TOO_FAR) return 'change_time';
@@ -240,9 +253,10 @@ export function rowState(
   draft: ApprovalDraft,
   { at, now, problems, out, accounts }: { at: number | null; now: number; problems: ReadonlyMap<string, string>; out: ReadonlySet<string>; accounts: readonly SocialAccount[] | null },
 ): { problem: string | null; chips: RowChip[]; fix: NonNullable<ReturnType<typeof rowFix>> | null; ready: boolean } {
-  const problem = problems.get(draft.id) ?? rowProblem(draft, at, now);
+  const missing = approvalAccounts(draft, accounts) === null;
+  const problem = missing ? ACCOUNTS_UNAVAILABLE : problems.get(draft.id) ?? rowProblem(draft, at, now);
   const chips = rowChips(draft, accounts, problem);
-  const ready = canGo(draft, at, now, out);
+  const ready = !missing && canGo(draft, at, now, out);
   return { problem, chips, fix: ready ? null : (rowFix(chips, problem) ?? 'edit'), ready };
 }
 

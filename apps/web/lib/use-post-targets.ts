@@ -77,7 +77,8 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
     if (socialAccountIds && openedWith.current && socialAccountIds.length === openedWith.current.length && socialAccountIds.every((id, at) => id === openedWith.current![at])) known.current = [];
     const step = openStep({ opened: opened.current, openedWith: openedWith.current, known: known.current, startedNew: !!startedNew.current, ready: ready && phase === 'ready', exists, id, saved: socialAccountIds, unsent: choice.unsent() });
     if (step.kind === 'none') return;
-    const last = readLastSet(browserStorage(), owner);
+    const openingNew = step.kind === 'saved' ? step.openNewFirst : step.saved === null;
+    const last = openingNew ? readLastSet(browserStorage(), owner) : [];
     opened.current = step.key;
     openedWith.current = step.saved;
     known.current = [];
@@ -86,7 +87,7 @@ export function usePostTargets(owner: string | null, draft: Pick<Snapshot, 'phas
       choice.saved(step.draftId, step.saved);
       return;
     }
-    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts, again: step.again });
+    choice.open({ draftId: step.draftId, saved: step.saved, last, accounts: social.accounts });
   }, [choice, exists, id, owner, phase, ready, social.accounts, socialAccountIds]);
   // Accounts read again: any that can no longer be chosen leave the set shown.
   useEffect(() => {

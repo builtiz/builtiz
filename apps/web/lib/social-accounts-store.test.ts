@@ -459,7 +459,7 @@ describe('a photo refresh chosen from the row menu', () => {
     stop();
   });
 
-  it('distinguishes an unchanged photo, a confirmed missing photo and an unsuccessful read', async () => {
+  it('checks the image again when a provider reuses an address and distinguishes a missing photo from a failed read', async () => {
     const row = account({ avatarUrl: OLD });
     const stop = await open(answerOf([row]));
     const failed = store.refreshSocialAccountPhoto(row, 'acc-1');
@@ -469,7 +469,7 @@ describe('a photo refresh chosen from the row menu', () => {
 
     const unchanged = store.refreshSocialAccountPhoto(row, 'acc-1');
     refreshes[1]!.answer({ socialAccount: { id: row.id, avatarUrl: OLD } });
-    await expect(unchanged).resolves.toEqual({ kind: 'unchanged' });
+    await expect(unchanged).resolves.toEqual({ kind: 'retry_image', address: OLD, row });
     const missing = store.refreshSocialAccountPhoto(row, 'acc-1');
     refreshes[2]!.answer({ socialAccount: { id: row.id, avatarUrl: null } });
     await expect(missing).resolves.toEqual({ kind: 'missing' });
@@ -490,17 +490,28 @@ describe('a photo refresh chosen from the row menu', () => {
     stop();
   });
 
-  it('allows an image-only retry after automatic repair uses the shared provider attempt', async () => {
+  it('does not treat loading an old image as a successful provider refresh', async () => {
     const row = account({ avatarUrl: OLD });
     const stop = await open(answerOf([row]));
     pictureFailed(OLD);
     pictureReads[0]!.answer({ socialAccount: null });
     const click = store.refreshSocialAccountPhoto(row, 'acc-1');
     refreshes[0]!.answer({ socialAccount: null });
-    await expect(click).resolves.toEqual({ kind: 'retry_image', address: OLD, row });
-    expect(store.settleSocialAccountPhoto(row, 'acc-1', OLD, false)).toBe(true);
+    await expect(click).resolves.toEqual({ kind: 'failed' });
     expect(pictureKnownToFail(OLD)).toBe(true);
-    expect(pictureReads).toHaveLength(1);
+    stop();
+  });
+
+  it('shows the wait and reads the saved list in case another tab refreshed first', async () => {
+    const row = account({ avatarUrl: OLD });
+    const stop = await open(answerOf([row]));
+    const click = store.refreshSocialAccountPhoto(row, 'acc-1');
+    refreshes[0]!.answer({ socialAccount: null, retryAfterSeconds: 61 });
+    await expect(click).resolves.toEqual({ kind: 'limited', minutes: 2 });
+    expect(calls).toHaveLength(2);
+    calls[1]!.answer(answerOf([{ ...row, avatarUrl: NEW }]));
+    await tick();
+    expect(store.readForTest().accounts[0]?.avatarUrl).toBe(NEW);
     expect(refreshes).toHaveLength(1);
     stop();
   });

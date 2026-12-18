@@ -3,9 +3,8 @@
  * The chips only show what this answers.
  *
  * The rules:
- * - A saved draft's set is the one the API holds (`draft.socialAccountIds`), oldest choice first. A new draft, or a
- *   saved one with an empty set, starts with the set chosen last in this browser. With none kept, a new draft starts
- *   on the one connected account when there is exactly one (`onlyAccount`); a saved one, and any other, on none.
+ * - A saved draft keeps the API's set (`draft.socialAccountIds`), even when empty. A new draft starts with the set
+ *   chosen last in this browser. With none kept, a new draft starts on the sole connected account, if any.
  * - The first account connected while a draft is open, when the draft had none to choose from, is chosen on it once.
  * - Disconnected or unknown accounts are never in the set shown. One that needs reconnecting can be: its post
  *   then waits on hold.
@@ -31,18 +30,13 @@ export function onlyAccount(accounts: readonly Choosable[]): string | null {
 }
 
 /** The accounts a draft starts on. `saved`: the API's set for a saved draft, null for a new one; `last`: the set chosen last here. */
-export function startingChoice(input: { saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[]; again?: boolean }): string[] {
-  const { saved, last, accounts, again } = input;
+export function startingChoice(input: { saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[] }): string[] {
+  const { saved, last, accounts } = input;
   const keep = (ids: readonly string[]) => [...new Set(ids)].filter((id) => canChoose(accounts, id));
-  // A saved draft keeps its own set. An empty one takes the set chosen last in this browser, like a new draft (a draft
-  // from before sets, or every chip unticked), but never the one account picked for it (below).
-  // Opened again on the same draft (another tab changed its set): the set as it now is, empty too ("None" there).
-  if (saved !== null && (saved.length > 0 || again)) return keep(saved);
+  // Filling an empty saved set here would write those choices back on page exit, even without a press.
+  if (saved !== null) return keep(saved);
   const fromLast = keep(last);
   if (fromLast.length > 0) return fromLast;
-  // With nothing kept in this browser either, a saved draft on no account stays on none: the one account is chosen
-  // for a new draft only (review of #218). Dropped on the Calendar, it does go there (`dropChoice`).
-  if (saved !== null) return [];
   // Nothing kept in this browser: exactly one connected account is the one place to post, so the draft starts on it
   // (Register 16 Dec). With two or more, or none, no account, so a first post never goes anywhere the person did not
   // pick; one press on All picks every network (Register 15 Dec, "new draft starts on none", replacing 24 Nov's every account).
@@ -54,7 +48,7 @@ const sameSet = (a: readonly string[], b: readonly string[]) => a.length === b.l
 /** What the chips do when the open draft's state changes: nothing, open on a draft, or take the id a first save gave. */
 export type OpenStep =
   | { kind: 'none' }
-  | { kind: 'open'; key: string; draftId: string | null; saved: readonly string[] | null; again?: true }
+  | { kind: 'open'; key: string; draftId: string | null; saved: readonly string[] | null }
   | { kind: 'saved'; key: string; draftId: string; saved: readonly string[]; openNewFirst: boolean };
 
 /**
@@ -83,7 +77,7 @@ export function openStep(input: {
   if (exists && (!id || saved === null)) return { kind: 'none' };
   const key = exists ? id! : 'new';
   if (opened === key) {
-    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !known.some((set) => sameSet(set, saved)) && !unsent) return { kind: 'open', key, draftId: id, saved, again: true };
+    if (exists && saved && openedWith && !sameSet(openedWith, saved) && !known.some((set) => sameSet(set, saved)) && !unsent) return { kind: 'open', key, draftId: id, saved };
     return { kind: 'none' };
   }
   if ((opened === 'new' || (opened === null && startedNew)) && exists && id) return { kind: 'saved', key: id, draftId: id, saved: saved ?? [], openNewFirst: opened === null };
@@ -193,7 +187,7 @@ export interface AccountChoice {
   unsent(): boolean;
   subscribe(listener: () => void): () => void;
   /** A draft opened: its id (null for a new one), the API's set (null for a new one), the set chosen last, the accounts. */
-  open(input: { draftId: string | null; saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[]; again?: boolean }): void;
+  open(input: { draftId: string | null; saved: readonly string[] | null; last: readonly string[]; accounts: readonly Choosable[] }): void;
   /** The social accounts read again: any that can no longer be chosen leave the set shown. */
   accounts(list: readonly Choosable[]): void;
   toggle(id: string): void;
