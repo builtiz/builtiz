@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { nextPacificMidnight } from '../src/youtube/connector.js';
+import { SignInEnded, type Http } from '../src/contract.js';
+import { startYoutubeStandIn } from '../src/testing/youtube-stand-in.js';
+import { nextPacificMidnight, youtubeConnector } from '../src/youtube/connector.js';
 import { isShort, YOUTUBE_RULES } from '../src/youtube/rules.js';
 import { readYoutubeDetails, youtubeDetailsProblem, youtubeDetailsToSend } from '../src/youtube/details.js';
 import { imageProblems } from '../src/rules.js';
@@ -49,4 +52,78 @@ describe("YouTube's video rules", () => {
     expect(isShort({ width: 1920, height: 1080, durationMs: 30_000 })).toBe(false);
   });
   it('takes 5,000 characters of description', () => expect(YOUTUBE_RULES.text.max).toBe(5_000));
+});
+
+describe('YouTube renewal against the stand-in', () => {
+  async function renewal(scenario: 'same channel' | 'another channel' | 'multiple channels' | 'another page' | 'quota' | 'lost read') {
+    const stand = await startYoutubeStandIn();
+    try {
+      const chosen = stand.addChannel('Chosen channel');
+      const other = stand.addChannel('Other channel');
+      stand.signInAs(chosen.id);
+      const connector = youtubeConnector({
+        clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: stand.url, tokenUrl: stand.url, apiUrl: stand.url,
+      });
+      let renewing = false;
+      const http: Http = {
+        async request(input) {
+          const url = new URL(input.url);
+          if (url.origin !== stand.url) throw new Error('request left the stand-in');
+          const channelRead = renewing && url.pathname === '/youtube/v3/channels';
+          if (channelRead) {
+            expect(url.searchParams.get('mine')).toBe('true');
+            if (scenario === 'lost read') throw new Error('no channel response');
+          }
+          const response = await fetch(url, {
+            method: input.method, headers: input.headers, body: input.bytes ? Buffer.from(input.bytes) : undefined,
+            redirect: 'error', signal: AbortSignal.timeout(input.timeoutMs),
+          });
+          const body = Buffer.from(await response.arrayBuffer());
+          const headers: Record<string, string> = {};
+          response.headers.forEach((value, key) => { headers[key] = value; });
+          if (channelRead && (scenario === 'multiple channels' || scenario === 'another page')) {
+            const data = JSON.parse(body.toString()) as { items: unknown[]; nextPageToken?: string };
+            if (scenario === 'another page') data.nextPageToken = 'more';
+            else data.items.push({ id: other.id });
+            return { status: response.status, headers, body: Buffer.from(JSON.stringify(data)) };
+          }
+          return { status: response.status, headers, body };
+        },
+      };
+      const ctx = { http, resolveTxt: async () => [], now: () => new Date('2026-12-18T10:00:00Z') };
+      const returnTo = 'https://app.builtiz.test/api/social-accounts/youtube/return';
+      const verifier = 'youtube-verifier-0123456789-0123456789-0123456789';
+      const address = connector.signInAddress!({ state: 'state', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') });
+      const page = await fetch(address, { redirect: 'manual' });
+      const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
+      const connection = await connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, ctx);
+      expect(connection.account.networkAccountId).toBe(chosen.id);
+      chosen.title = 'Updated channel';
+      if (scenario === 'another channel') stand.nextChannels({ as: other.id });
+      if (scenario === 'quota') stand.nextChannels('quota');
+      renewing = true;
+      return { result: await connector.refresh(connection.account, connection.secrets, ctx), oldAccess: connection.secrets.accessToken };
+    } finally {
+      await stand.close();
+    }
+  }
+
+  it.each(['another channel', 'multiple channels', 'another page'] as const)('requires reconnecting when renewal names %s', async (scenario) => {
+    const error = await renewal(scenario).then(() => undefined, (problem: unknown) => problem);
+    expect(error).toBeInstanceOf(SignInEnded);
+    expect(error).toMatchObject({ problem: 'needs_reconnecting' });
+  });
+
+  it('renews the access and profile when the channel still matches', async () => {
+    const { result, oldAccess } = await renewal('same channel');
+    expect(result).toMatchObject({ secrets: { accessToken: expect.any(String) }, profile: { name: 'Updated channel' } });
+    expect(result).not.toMatchObject({ secrets: { accessToken: oldAccess } });
+  });
+
+  it.each(['quota', 'lost read'] as const)('renews the access without a new profile after %s', async (scenario) => {
+    const { result, oldAccess } = await renewal(scenario);
+    expect(result).toMatchObject({ accessToken: expect.any(String) });
+    expect(result).not.toMatchObject({ accessToken: oldAccess });
+    expect(result).not.toHaveProperty('profile');
+  });
 });

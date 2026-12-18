@@ -90,13 +90,17 @@ describe("a YouTube channel's name and picture", () => {
     expect(await forgetOldProfiles(handle.db, networks)).toBe(0);
   });
 
-  it('are kept as they were when the renewal reads another channel, or cannot read one; the renewal still counts', async () => {
+  it('stay on the original account and require reconnection when a renewal names another channel', async () => {
     const other = yt.addChannel('Someone else');
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
+    const before = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id));
     yt.nextChannels({ as: other.id });
-    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 1, ended: 0, unread: 0 });
-    expect(await row()).toMatchObject({ name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
+    expect(await renewQuietSignIns(handle.db, networks)).toEqual({ renewed: 0, ended: 1, unread: 0 });
+    expect(await row()).toMatchObject({ name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id, status: 'needs_reconnecting' });
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual(before);
+  });
 
+  it('keeps prior details and still renews when the channel read hits a quota', async () => {
     channel.title = 'Builder ships daily';
     await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '26 days'` }).where(eq(socialAccountSecrets.socialAccountId, social.id));
     await handle.db.update(socialAccounts).set({ profileReadAt: sql`now() - interval '26 days'` }).where(eq(socialAccounts.id, social.id));

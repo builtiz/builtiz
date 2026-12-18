@@ -324,7 +324,10 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       return Number.isFinite(expiresAt) && expiresAt - now.getTime() < RENEW_WHEN_LEFT_MS;
     },
 
-    async refresh(_account, secrets, ctx): Promise<Secrets | Renewal> {
+    async refresh(account, secrets, ctx): Promise<Secrets | Renewal> {
+      if (secrets.openId !== undefined && secrets.openId !== account.networkAccountId) {
+        throw new SignInEnded('needs_reconnecting', 'the stored TikTok sign-in belongs to a different account');
+      }
       const now = ctx.now().getTime();
       const refreshEnds = Number(secrets.refreshExpiresAt);
       if (Number.isFinite(refreshEnds) && refreshEnds <= now) throw new SignInEnded('needs_reconnecting', "the TikTok sign-in's refresh token ran out");
@@ -346,6 +349,9 @@ export function tiktokConnector(config: TikTokConfig): Connector {
       }
       const tokens = tokensOf(answer, now);
       if (tokens) {
+        if (tokens.secrets.openId !== account.networkAccountId) {
+          throw new SignInEnded('needs_reconnecting', 'TikTok renewed the sign-in for a different account');
+        }
         // "A refresh request will return a different refresh_token": saved by the engine before it is used.
         const before = Number.isFinite(refreshEnds) ? refreshEnds : undefined;
         if (tokens.endsAt === null || (before !== undefined && Math.abs(tokens.endsAt - before) <= END_MOVED_MS)) {

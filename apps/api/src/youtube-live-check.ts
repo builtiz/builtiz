@@ -97,16 +97,18 @@ try {
   console.log(`Channel: ${row.handle} (${row.id}).`);
   const secrets = await freshSecrets(db, networks, row);
   step('read the stored sign-in (renewed first if due)', Boolean(secrets?.accessToken && secrets.refreshToken));
-  if (!secrets?.accessToken) throw new Error('no sign-in is stored for this channel');
+  if (!secrets?.accessToken?.trim() || !secrets.refreshToken?.trim()) throw new Error('no complete sign-in is stored for the selected channel');
   const token = secrets.accessToken;
 
   const info = await read(`${tokenUrl}/tokeninfo?access_token=${encodeURIComponent(token)}`, token);
   note('permissions Google granted', typeof info.body.scope === 'string' ? info.body.scope : `not said (answered ${info.status})`);
-  step('both permissions are granted (upload, read)', typeof info.body.scope === 'string' && info.body.scope.includes('youtube.upload') && info.body.scope.includes('youtube.readonly'));
+  const scopes = typeof info.body.scope === 'string' ? info.body.scope.split(/\s+/) : [];
+  step('both permissions are granted (upload, read)', info.status === 200 && scopes.includes('https://www.googleapis.com/auth/youtube.upload') && scopes.includes('https://www.googleapis.com/auth/youtube.readonly'));
 
   const channel = await read(`${apiUrl}/youtube/v3/channels?part=id,snippet,status,contentDetails&mine=true`, token);
-  const item = (Array.isArray(channel.body.items) ? channel.body.items[0] : undefined) as Record<string, any> | undefined;
+  const item = (Array.isArray(channel.body.items) && channel.body.items.length === 1 && !channel.body.nextPageToken ? channel.body.items[0] : undefined) as Record<string, any> | undefined;
   step('YouTube accepts the sign-in, for the same channel', channel.status === 200 && item?.id === row.networkAccountId, `answered ${channel.status}`);
+  if (failed) throw new Error('YouTube did not confirm the selected channel and permissions. Reconnect it before running this check.');
   note('long uploads (over 15 minutes)', String(item?.status?.longUploadsStatus ?? 'not said'));
   const uploads = String(item?.contentDetails?.relatedPlaylists?.uploads ?? '');
   const newest = await read(`${apiUrl}/youtube/v3/playlistItems?part=snippet&maxResults=5&playlistId=${encodeURIComponent(uploads)}`, token);
