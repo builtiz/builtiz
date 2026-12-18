@@ -2,7 +2,6 @@ import type { Metadata } from 'next';
 import { Question, Questions } from '@/components/site/questions';
 import { TextLink } from '@/components/site/text-link';
 import { ProfileKit } from '@/components/site/profile-kit';
-import { ProfileImages } from '@/components/site/profile-images';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -28,14 +27,13 @@ export default function ProfileKitPage() {
           <h1 className="mt-2 text-hero-phone font-extrabold sm:text-hero">Social media bio generator</h1>
           <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Describe what you do. Builtiz formats your own words as you type. No sign-up needed.</p>
           <nav aria-label="Profile Kit" className="mt-1 flex flex-wrap gap-x-4 text-lead">
-            <a className={STANDALONE_LINK} href="#pictures">Crop pictures</a>
+            <a className={STANDALONE_LINK} href="#pictures">Preview & crop pictures</a>
             <a className={STANDALONE_LINK} href="#skills">Free AI skills</a>
           </nav>
         </header>
         <noscript>Turn on JavaScript to edit bios and crop pictures. You can still download both skills below.</noscript>
         <ProfileKit />
       </div>
-      <ProfileImages />
       <section id="skills" className="scroll-mt-24">
         <h2 className={H2_REFERENCE}>Free AI skills</h2>
         <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Upload the ZIP if your assistant accepts skills. Otherwise, unzip it and paste the text from SKILL.md into a chat. Then tell your assistant what to write.</p>

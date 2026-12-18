@@ -407,7 +407,7 @@ describe('posting to Threads', () => {
     const draftId = (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.draftId;
     const draft = expectStatus(await person.agent.get(`/api/drafts/${draftId}`), 200).body;
     const saved = expectStatus(await person.agent.patch(`/api/drafts/${draftId}`).send({ title: '', text: 'https://a0.example https://a1.example https://a2.example https://a3.example https://a4.example https://a5.example', revision: draft.revision }), 200).body;
-    const refused = expectStatus(await person.agent.post(`/api/posts/${postId}/update`).send({ revision: saved.revision }), 400);
+    const refused = expectStatus(await person.agent.post(`/api/posts/${postId}/update`).send({ reviewed: [{ postId, socialAccountId: id }], revision: saved.revision }), 400);
     expect(refused.body.message).toBe('Remove 1 link to post this on Threads. The post was not changed.');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.text).toBe('one link https://a0.example');
   });

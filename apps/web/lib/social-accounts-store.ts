@@ -4,7 +4,7 @@ import type { PostSummary, SocialAccount, SocialNetwork } from '@builtiz/contrac
 import { useSyncExternalStore } from 'react';
 import { currentAccount } from './current-account';
 import { whenPostsSeen } from './posts-seen';
-import { forgetFailedPictures, photoRefreshSettled, pictureKnownToFail, usablePicture, whenPictureFails } from './account-picture';
+import { forgetFailedPictures, photoRefreshSettled, usablePicture, whenPictureFails } from './account-picture';
 import { checkAccountProfile, listSocialAccounts, readPictureAgain, refreshAccountPicture } from './social-accounts-api';
 import { canCheckProfile, checkedProfileHref } from './social-profile';
 
@@ -235,7 +235,7 @@ export async function openCheckedProfile(
   }
 }
 
-type PhotoRefresh = { kind: 'updated' | 'retry_image'; address: string; row: SocialAccount } | { kind: 'unchanged' | 'missing' | 'failed' | 'discarded' };
+type PhotoRefresh = { kind: 'updated' | 'retry_image'; address: string; row: SocialAccount } | { kind: 'limited'; minutes: number } | { kind: 'missing' | 'failed' | 'discarded' };
 
 /** Only a click starts this request. Use the row that was shown, and never put a result onto a replaced row. */
 export async function refreshSocialAccountPhoto(row: SocialAccount, owner: string | null): Promise<PhotoRefresh> {
@@ -245,7 +245,7 @@ export async function refreshSocialAccountPhoto(row: SocialAccount, owner: strin
   const attempt = Symbol();
   photoRefreshes.set(key, attempt);
   try {
-    const { socialAccount } = await refreshAccountPicture(row.id, owner);
+    const { socialAccount, retryAfterSeconds } = await refreshAccountPicture(row.id, owner);
     if (photoRefreshes.get(key) !== attempt || state.owner !== owner || currentAccount() !== owner) return { kind: 'discarded' };
     if (!isCurrentRow(row, owner)) {
       // The save may have landed, but the row has changed. Let a fresh read report the current connection.
@@ -255,8 +255,10 @@ export async function refreshSocialAccountPhoto(row: SocialAccount, owner: strin
     }
     const oldAddress = usablePicture(row.avatarUrl);
     if (!socialAccount) {
-      // Automatic repair may have used the provider attempt. The person can still retry the saved image once.
-      return oldAddress && pictureKnownToFail(oldAddress) ? { kind: 'retry_image', address: oldAddress, row } : { kind: 'failed' };
+      if (!retryAfterSeconds) return { kind: 'failed' };
+      // Another tab may already have saved the new picture. Read the list without another provider call.
+      loadSocialAccounts(true);
+      return { kind: 'limited', minutes: Math.ceil(retryAfterSeconds / 60) };
     }
     if (socialAccount.id !== row.id) return { kind: 'failed' };
     const address = usablePicture(socialAccount.avatarUrl);
@@ -270,8 +272,8 @@ export async function refreshSocialAccountPhoto(row: SocialAccount, owner: strin
       if (replaceRead && mine === asked && isCurrentRow(saved, owner)) loadSocialAccounts(true);
     }
     if (!address) return { kind: 'missing' };
-    if (pictureKnownToFail(address)) return { kind: 'retry_image', address, row: saved };
-    return address === oldAddress ? { kind: 'unchanged' } : { kind: 'updated', address, row: saved };
+    // A provider can reuse the same URL. Ask the image to load without modifying signed URLs.
+    return { kind: address === oldAddress ? 'retry_image' : 'updated', address, row: saved };
   } catch {
     return { kind: isCurrentRow(row, owner) && photoRefreshes.get(key) === attempt ? 'failed' : 'discarded' };
   } finally {

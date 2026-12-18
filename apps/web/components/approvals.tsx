@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
+  approvalAccounts,
   approveItems,
   draftName,
   emptyWords,
@@ -371,6 +372,7 @@ export function Approvals() {
       waiting={waiting}
       alone={items.length === 1 && items[0]!.id === draft.id}
       onApprove={() => void approve(draft)}
+      onRetry={() => void load().then(() => focusRow(draft.id, 'main'))}
       onDelete={() => void remove(draft)}
       onSkip={() => toggleSkip(draft.id)}
       onChooseTime={(from) => chooseTime(draft, from)}
@@ -462,6 +464,13 @@ export function Approvals() {
               <ul className="flex flex-col divide-y px-4 sm:px-[26px] sm:[&_:is(a,button,[tabindex])]:scroll-mt-[calc(var(--spacing-pane-header)+0.5rem)]" aria-label="Ready to approve" data-approval-list>
                 {readyRows.map(rowOf)}
               </ul>
+            ) : accounts === null && needRows.some(({ fix }) => fix === 'retry') ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-body sm:px-[26px]">
+                <p role="status">Builtiz couldn't load your social accounts. Try again before approving drafts.</p>
+                <Button variant="outline" size="sm" disabled={waiting} onClick={() => void load().then(() => window.setTimeout(() => heading.current?.focus(), 0))}>
+                  Try again
+                </Button>
+              </div>
             ) : (
               <p className="px-4 py-4 text-body text-ink-secondary sm:px-[26px]">{NOTHING_READY_YET}</p>
             )}
@@ -564,6 +573,7 @@ function ApprovalRow({
   needs,
   waiting,
   onApprove,
+  onRetry,
   onDelete,
   onSkip,
   onChooseTime,
@@ -584,6 +594,7 @@ function ApprovalRow({
   needs: readonly string[];
   waiting: boolean;
   onApprove: () => void;
+  onRetry: () => void;
   onDelete: () => void;
   onSkip: () => void;
   onChooseTime: (from?: HTMLElement | null) => void;
@@ -595,7 +606,7 @@ function ApprovalRow({
 }) {
   const more = useRef<HTMLButtonElement>(null);
   // In the order the draft chose them.
-  const chosen = draft.socialAccountIds.flatMap((id) => (accounts ?? []).filter((account) => account.id === id));
+  const chosen = approvalAccounts(draft, accounts) ?? [];
   const name = draftName(draft);
   const youtube = shownChoices(draft, accounts).youtube;
   const hint = ownWordsHint(draft, accounts);
@@ -604,10 +615,16 @@ function ApprovalRow({
   const timeLabel = at !== null ? 'Change time' : 'Choose time';
   const details = `details-${draft.id}`;
   // A refusal with no chip of its own (Builtiz's answer at the last press) is said in its sentence, always.
-  const said = problem && !chips.some((chip) => chip.sentence === problem) ? problem : null;
-  const main = alone ? null : fix === null ? (
+  // A failed list has one shared explanation and retry in Ready. A single missing account stays on its row.
+  const sharedRetry = fix === 'retry' && accounts === null;
+  const said = !sharedRetry && problem && !chips.some((chip) => chip.sentence === problem) ? problem : null;
+  const main = alone || sharedRetry ? null : fix === null ? (
       <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${name}`}>
         Approve
+      </Button>
+    ) : fix === 'retry' ? (
+      <Button data-row-main variant="secondary" className="pointer-coarse:h-11" disabled={waiting} onClick={onRetry} aria-label={`Try again: ${name}`} aria-describedby={whyId(draft.id)}>
+        Try again
       </Button>
     ) : fix === 'edit' ? (
       <Button variant="secondary" className="pointer-coarse:h-11" asChild>
@@ -629,9 +646,7 @@ function ApprovalRow({
     <li className="flex flex-col gap-1.5 py-3.5" data-approval-row={draft.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-          {accounts === null && draft.socialAccountIds.length > 0 ? (
-            <span className="text-body text-ink-secondary">Builtiz couldn't load its social accounts.</span>
-          ) : chosen.length > 0 ? (
+          {chosen.length > 0 ? (
             <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
               {chosen.map((account) => (
                 <span key={account.id} className="inline-flex items-center gap-1" title={`${shownName(account)} on ${RULES[account.network].name}`}>
@@ -762,7 +777,7 @@ function ApprovalRow({
               {youtube.madeWithAi ? <p className="text-body">Made with AI: yes</p> : null}
             </div>
           ) : null}
-          {needs.length > 0 ? (
+          {needs.length > 0 && fix !== 'retry' ? (
             <div className="flex flex-col gap-0.5 text-body text-needs-you-foreground" data-row-needs>
               <ul className="flex flex-col gap-0.5">
                 {needs.map((need) => (

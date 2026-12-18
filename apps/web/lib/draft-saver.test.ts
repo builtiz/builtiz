@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AttachedMedia, Draft, DraftVersions, MediaChoice, MediaChoices, Post, SocialNetwork } from '@builtiz/contracts';
+import { keepScheduledReview, reviewScheduled, updateWholePost, wholeLeavingOffer, wholePane, type WholePostDeps } from './post-rows';
 import { choiceChange, choicesFor, chosenAccountsSaved, createDraftSaver, forgetOpenedDrafts, formattedChange, sameChoices, sameMedia, type KeptText, type SaverDeps } from './draft-saver';
 
 /** A checked image, as the API answers one on a draft. */
@@ -941,6 +942,69 @@ function postOf(id: string, account: string | null, more: Partial<Post> = {}): P
 }
 
 describe("a draft's posts, kept by id", () => {
+  it('recovers a lost save without approving a move that arrived with the recovered revision', async () => {
+    const { saver, server } = setup();
+    server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'first')] });
+    await saver.open('a');
+    saver.change({ text: 'Only for the first account' });
+    const save = server.api.save;
+    server.api.save = async (...args) => {
+      await save(...args);
+      throw new Problem(502);
+    };
+    await saver.flush();
+    server.api.save = save;
+    expect(saver.snapshot().saveState).toBe('failed');
+    const saved = server.drafts.get('a')!;
+    server.put({ ...saved, revision: saved.revision + 1, posts: [postOf('p1', 'second')] });
+    const shown = reviewScheduled('a', saver.snapshot().posts);
+    const review = keepScheduledReview(null, shown, true);
+    const updateDraft = vi.fn();
+    const deps: WholePostDeps = {
+      api: { updateDraft, updateAndMoveDraft: vi.fn(), cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
+      now: Date.now,
+      sentenceOf: (_, fallback) => fallback,
+    };
+    expect(await updateWholePost(deps, saver, review)).toMatchObject({ ok: false });
+    expect(saver.snapshot()).toMatchObject({ revision: 3, saveState: 'saved', text: 'Only for the first account', posts: [postOf('p1', 'second')] });
+    const refreshed = reviewScheduled('a', saver.snapshot().posts);
+    const stillShown = keepScheduledReview(review, refreshed, true);
+    expect(await updateWholePost(deps, saver, stillShown)).toMatchObject({ ok: false });
+    expect(wholeLeavingOffer(saver.snapshot(), null, Date.now(), stillShown)).toEqual(expect.stringContaining('accounts'));
+    expect(updateDraft).not.toHaveBeenCalled();
+    expect(keepScheduledReview(null, refreshed, true)).toBe(refreshed);
+    expect(keepScheduledReview(review, refreshed, false)).toBe(refreshed);
+    const otherDraft = reviewScheduled('b', saver.snapshot().posts);
+    expect(keepScheduledReview(review, otherDraft, true)).toBe(otherDraft);
+  });
+
+  it('requires review when another tab schedules a draft that was open without any scheduled copies', async () => {
+    const { saver, server } = setup();
+    const draft = server.put({ id: 'a', text: 'words' });
+    await saver.open(draft.id);
+    const shown = reviewScheduled(draft.id, saver.snapshot().posts);
+    saver.change({ text: 'Words edited before reviewing the account' });
+
+    // Scheduling copies the earlier words without changing the draft revision.
+    const scheduled = postOf('p1', 'other');
+    server.put({ ...draft, posts: [scheduled] });
+    await saver.flush();
+    const saved = saver.snapshot();
+    expect(saved).toMatchObject({ revision: 2, saveState: 'saved', posts: [scheduled] });
+    const refreshed = reviewScheduled(saved.id, saved.posts);
+    const review = keepScheduledReview(shown, refreshed, wholePane(saved).changed);
+    const updateDraft = vi.fn().mockResolvedValue({ updated: [scheduled], kept: [] });
+    const deps: WholePostDeps = {
+      api: { updateDraft, updateAndMoveDraft: vi.fn(), cancelDraft: vi.fn(), restore: vi.fn(), changeTime: vi.fn() },
+      now: Date.now,
+      sentenceOf: (_, fallback) => fallback,
+    };
+
+    expect(await updateWholePost(deps, saver, review)).toMatchObject({ ok: false, message: expect.stringContaining('accounts') });
+    expect(wholeLeavingOffer(saved, null, Date.now(), review)).toEqual(expect.stringContaining('accounts'));
+    expect(updateDraft).not.toHaveBeenCalled();
+  });
+
   it('shows every live post the API answers, oldest first', async () => {
     const { saver, server } = setup();
     server.put({ id: 'a', text: 'words', posts: [postOf('p1', 'sky'), postOf('p2', 'other')] });

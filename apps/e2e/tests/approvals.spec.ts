@@ -148,6 +148,55 @@ test.describe('Approvals', () => {
     await page.screenshot({ path: info.outputPath('approvals-wide.png'), fullPage: true });
   });
 
+  test('only drafts with every destination visible can be approved, including after a failed load', async ({ page }, info) => {
+    const second = '77777777-7777-4777-8777-777777777707';
+    const draft = ids.get(PLAIN)!;
+    sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+      select '${second}', account_id, 'bluesky', 'did:plc:e2eother', 'other.bsky.social', 'Other' from drafts where id = '${draft}'`);
+    try {
+      sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${second}')`);
+      let mode: 'failed' | 'partial' | 'complete' = 'failed';
+      await page.route('**/api/social-accounts', async (route) => {
+        if (mode === 'failed') return route.fulfill({ status: 503, json: {} });
+        if (mode === 'complete') return route.continue();
+        const response = await route.fetch();
+        const data = await response.json();
+        await route.fulfill({ response, json: { ...data, accounts: data.accounts.filter((item: { id: string }) => item.id !== second) } });
+      });
+      await page.goto('/approvals');
+      const retry = row(page, PLAIN).getByRole('button', { name: `Try again: ${PLAIN}` });
+      const approve = row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` });
+      const reload = page.getByRole('button', { name: 'Try again', exact: true });
+      await expect(reload).toBeVisible();
+      await expect(retry).toHaveCount(0);
+      await expect(approve).toHaveCount(0);
+      await expect(approveAll(page)).toHaveCount(0);
+
+      await page.setViewportSize({ width: 1280, height: 900 });
+      await page.screenshot({ path: info.outputPath('accounts-unavailable.png'), fullPage: true });
+      mode = 'partial';
+      await reload.click();
+      await expect(approveAll(page)).toHaveText('Approve all 3');
+      await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
+      await expect(approve).toHaveCount(0);
+      await expect(retry).toBeVisible();
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect(row(page, PLAIN)).toContainText("Builtiz couldn't load every social account for this draft.");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+      await retry.evaluate((button) => button.scrollIntoView({ block: 'center' }));
+      await page.screenshot({ path: info.outputPath('accounts-partial.png') });
+      mode = 'complete';
+      await retry.press('Enter');
+      await expect(approve).toBeFocused();
+      await expect(approveAll(page)).toHaveText('Approve all 4');
+      expect(postsOf(PLAIN)).toBe(0);
+    } finally {
+      sql(`delete from draft_social_accounts where draft_id = '${draft}' and social_account_id = '${second}'`);
+      sql(`delete from social_accounts where id = '${second}'`);
+    }
+  });
+
   test('one row is approved alone with the keyboard, and its Undo brings it back', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(6);
