@@ -3,7 +3,7 @@ import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/c
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, isNull, ne, notLike, or, sql } from 'drizzle-orm';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
@@ -68,10 +68,15 @@ export interface ToolAnswer {
 }
 
 type StoredScheduleAnswer = ToolAnswer & {
+  data?: { posts?: Array<{ id: string; state: string; publishAt: string }> };
   destinations?: Record<string, string | null>;
   holdProblems?: Record<string, string | null>;
   undoWithheld?: boolean;
 };
+
+const TIMED_REQUEST_PREFIX = 'schedule-time-v1:';
+// A restore and a new cancellation write a different version, even if they happen in the same millisecond.
+const postVersion = sql<string>`${posts}.xmin::text`;
 
 const refused = (sentence: string): ToolAnswer => ({ sentence, refused: true });
 
@@ -171,19 +176,26 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 
   // The same draft and social accounts whatever the case or order of their ids, so a repeat is found.
   const targets = [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))];
-  const hash = requestHash(tool, {
+  const explicit = {
     ...args,
     draftId: args.draftId.toLowerCase(),
     socialAccountIds: [...targets].sort(),
-  });
+  };
+  const literalHash = requestHash(tool, explicit);
+  const publishAt = at === 'now' ? undefined : at.toISOString();
+  const hash = publishAt === undefined ? literalHash : TIMED_REQUEST_PREFIX + requestHash(tool, { ...explicit, publishAt });
   // A host may retry an old, implicit-audience call with explicit IDs after refreshing its tool list.
   // The older action has no account list to compare. Never let a retry override an Undo.
-  const implicit = requestHash(tool, { draftId: args.draftId.toLowerCase(), revision: args.revision, publishAt: args.publishAt });
+  const implicit = requestHash(tool, { draftId: explicit.draftId, revision: args.revision, publishAt: args.publishAt });
+  const hashes = [...new Set([hash, literalHash, implicit])];
   // Only the rows this request wrote. Read their approval and destination together, without replacement account details.
   const currentPosts = (reader: Database | TxDatabase, ids: string[]) => reader
-    .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, approvedAt: posts.approvedAt })
+    .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, approvedAt: posts.approvedAt, version: postVersion })
     .from(posts)
     .where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, args.draftId.toLowerCase()), inArray(posts.id, ids)));
+  type CurrentPost = Awaited<ReturnType<typeof currentPosts>>[number];
+  const matchesApproval = (row: CurrentPost, original: { publishAt: string }, destination: string | null | undefined, approvedAt: number | undefined) =>
+    row.socialAccountId === destination && row.publishAt.toISOString() === original.publishAt && row.approvedAt.getTime() === approvedAt;
   const checkPost = () => refused(`Builtiz received this request. The post may have changed. Check the post in Builtiz before trying again: ${draftLink}`);
   /**
    * A repeat of a call that already acted: its stored answer, while every post it wrote still waits or went. If one
@@ -191,20 +203,30 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
    * person's Undo or Unschedule), it is refused, so a host sending it again never posts what the person stopped.
    */
   const repeat = async (reader: Database | TxDatabase): Promise<ToolAnswer | undefined> => {
-    const [before] = await reader
+    // An older hash used the timestamp exactly as written. Its time can be checked from the saved answer, but a
+    // different spelling of that time cannot prove the old revision or targets. Ask the person to check the post.
+    const matchesHash = inArray(assistantActions.requestHash, hashes);
+    const olderTimed = publishAt === undefined ? undefined : and(eq(assistantActions.draftId, explicit.draftId),
+      eq(assistantActions.tool, tool), notLike(assistantActions.requestHash, `${TIMED_REQUEST_PREFIX}%`));
+    const recent = await reader
       .select({ hash: assistantActions.requestHash, answer: assistantActions.answer, postId: assistantActions.postId, createdAt: assistantActions.createdAt })
       .from(assistantActions)
-      .where(and(eq(assistantActions.assistantId, assistant.id), inArray(assistantActions.requestHash, [hash, implicit]), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
-      .orderBy(desc(assistantActions.createdAt))
-      .limit(1);
+      .where(and(eq(assistantActions.assistantId, assistant.id), or(matchesHash, olderTimed), gt(assistantActions.createdAt, sql`now() - make_interval(mins => ${REPEAT_MINUTES})`)))
+      .orderBy(desc(assistantActions.createdAt));
+    const before = recent.find((action) => {
+      if (hashes.includes(action.hash)) return true;
+      const savedPosts = (action.answer as StoredScheduleAnswer).data?.posts;
+      return !savedPosts?.length || savedPosts.some((post) => post.publishAt === publishAt);
+    });
     if (!before) return undefined;
     if (before.hash === implicit) {
       return refused(`Builtiz received an earlier request without a list of accounts. ${nothing} Check the post in Builtiz before trying again: ${draftLink}`);
     }
+    if (!hashes.includes(before.hash)) return checkPost();
     const saved = before.answer as StoredScheduleAnswer | { pending: true };
     if ('pending' in saved) return checkPost();
     const { destinations, holdProblems, undoWithheld, ...stored } = saved;
-    const confirmed = (stored.data?.posts as Array<{ id: string; state: string; publishAt: string }> | undefined) ?? [];
+    const confirmed = stored.data?.posts ?? [];
     const ids = confirmed.map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
     if (ids.length === 0) return checkPost();
@@ -212,12 +234,12 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     // A move keeps the post ID. Never repeat the old destination or name its replacement, even if the assistant
     // was allowed both. Before we stored the pairs, only a single explicit target proves which account it was.
     for (const row of rows) {
-      if (row.status !== 'scheduled' && row.status !== 'on_hold') continue;
+      if (row.status !== 'scheduled' && row.status !== 'on_hold' && row.status !== 'canceled') continue;
       const original = confirmed.find((one) => one.id === row.id);
       const account = destinations ? destinations[row.id] : targets.length === 1 ? targets[0] : undefined;
       // Both timestamps start at the same transaction's now(). Update post renews the approval, even for images.
-      if (!original || account !== row.socialAccountId || original.state !== row.status) return checkPost();
-      if (original.publishAt !== row.publishAt.toISOString() || row.approvedAt.getTime() !== before.createdAt.getTime()) return checkPost();
+      if (!original || !matchesApproval(row, original, account, before.createdAt.getTime())) return checkPost();
+      if (row.status !== 'canceled' && original.state !== row.status) return checkPost();
       if (row.status === 'on_hold' && holdProblems?.[row.id] !== row.problem) return checkPost();
     }
     const moved = ids.filter((id) => {
@@ -230,10 +252,13 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       return refused(`You already asked for this, and Builtiz did it. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} Its post may be posting or posted now: read it with get_draft, or the person can see it in Builtiz: ${draftLink}`);
     }
     const own = await reader
-      .select({ postId: assistantActions.postId })
+      .select({ postId: assistantActions.postId, version: sql<string | null>`${assistantActions.answer}->>'canceledVersion'` })
       .from(assistantActions)
-      .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved), gt(assistantActions.createdAt, before.createdAt)));
-    if (moved.every((id) => own.some((row) => row.postId === id))) return undefined;
+      .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.outcome, 'unscheduled'), inArray(assistantActions.postId, moved)));
+    if (moved.every((id) => {
+      const canceled = rows.find((row) => row.id === id && row.status === 'canceled');
+      return canceled && own.some((row) => row.postId === id && row.version === canceled.version);
+    })) return undefined;
     return refused(`This post was moved back to drafts in Builtiz after you asked for it. ${nothing} If the person wants it again, they can schedule it in Builtiz: ${draftLink}`);
   };
   const earlier = await repeat(db);
@@ -383,7 +408,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         for (const post of writtenPosts) {
           const row = rows.find((one) => one.id === post.id);
           if (!row || (row.status !== 'scheduled' && row.status !== 'on_hold')) continue;
-          if (row.socialAccountId !== destinations[post.id] || row.publishAt.toISOString() !== post.publishAt || row.approvedAt.getTime() !== approvalTime) continue;
+          if (!matchesApproval(row, post, destinations[post.id], approvalTime)) continue;
           // The plan can hold or release a post. Keep the approved account and content, never a replacement's.
           settled.push({ ...post, state: row.status, problem: POST_PROBLEMS.find((problem) => problem === row.problem) ?? null });
         }
@@ -404,6 +429,13 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       // web app's 15 seconds, and it would be told to try again for a post that is already going.
       if (undo) await Promise.race([emailUndo(deps, assistant, writtenPosts, undo, timeZone, now, postChanged), new Promise((resolve) => setTimeout(resolve, UNDO_EMAIL_WAIT_MS).unref())]);
       if (storedAs) await db.update(assistantActions).set({ answer: { ...receipt(stored), undoWithheld } }).where(eq(assistantActions.id, storedAs));
+      if (undo && !postChanged) {
+        const rows = await currentPosts(db, writtenPosts.map((post) => post.id));
+        postChanged = writtenPosts.some((post) => {
+          const row = rows.find((one) => one.id === post.id);
+          return !row || row.status !== post.state || row.problem !== post.problem || !matchesApproval(row, post, destinations[post.id], approvalTime);
+        });
+      }
       return postChanged ? checkPost() : stored;
     }
     case 'existing': {
@@ -584,7 +616,9 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
           sentence: `Unscheduled the post on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing will post there.${still} Its draft is in Builtiz: ${appUrl}/drafts/${result.draftId}`,
           data: { post: { id, state: 'unscheduled' }, draftId: result.draftId, link: `${appUrl}/drafts/${result.draftId}` },
         };
-        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer });
+        const [canceled] = await tx.select({ version: postVersion }).from(posts)
+          .where(and(eq(posts.accountId, assistant.accountId), eq(posts.id, id)));
+        await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'unschedule_post', requestHash: requestHash('unschedule_post', args), draftId: result.draftId, postId: id, outcome: 'unscheduled', answer: { ...answer, canceledVersion: canceled!.version } });
         return answer;
       }
     }

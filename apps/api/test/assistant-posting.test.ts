@@ -1028,6 +1028,57 @@ describe('races with a change of destination', () => {
 });
 
 describe('races with Disconnect and repeats', () => {
+  it.each(['current', 'legacy explicit', 'legacy implicit'] as const)('changing the spelling of a canceled request time cannot schedule it again (%s)', async (receipt) => {
+    const { person, claude, draft } = await ready();
+    const publishAt = new Date(Math.ceil(Date.parse(inHours(0.5)) / 1000) * 1000).toISOString();
+    const args = { ...draft.reviewed, publishAt: publishAt.replace('.000Z', 'Z') };
+    expect((await tool(claude.token, 'schedule_post', args)).isError).toBe(false);
+    if (receipt !== 'current') {
+      // Mimic an older client sending the same instant with an offset.
+      const legacyTime = new Date(Date.parse(publishAt) - 7 * 60 * 60_000).toISOString().replace('.000Z', '-07:00');
+      const original = { draftId: draft.id, revision: draft.revision, publishAt: legacyTime };
+      const input = receipt === 'legacy implicit' ? original : { ...original, socialAccountIds: draft.reviewed.socialAccountIds };
+      await handle.db.update(assistantActions).set({ requestHash: requestHash('schedule_post', input) }).where(eq(assistantActions.tool, 'schedule_post'));
+    }
+    const [post] = await livePosts(draft.id);
+    await person.agent.post(`/api/posts/${post!.id}/cancel`).set('x-builtiz-client', 'web').expect(200);
+    const repeat = await tool(claude.token, 'schedule_post', { ...args, publishAt });
+    expect.soft(repeat.isError, repeat.text).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
+
+    const newTime = { ...draft.reviewed, publishAt: inHours(4) };
+    expect((await tool(claude.token, 'schedule_post', newTime)).isError).toBe(false);
+    expect(await livePosts(draft.id)).toMatchObject([{ publishAt: new Date(newTime.publishAt), status: 'scheduled' }]);
+  });
+
+  it.each(['canceled', 'moved'] as const)('the first reply checks a post %s while its Undo mail is sending', async (change) => {
+    const { person, claude, draft } = await ready();
+    const other = await socialAccount(person, 'private.test');
+    const send = api.mailer.send;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const delayed = vi.fn(async () => { await gate; });
+    api.mailer.send = delayed;
+    const original = tool(claude.token, 'post_now', draft.reviewed);
+    try {
+      await waitFor(async () => delayed.mock.calls[0], 5_000, 10);
+      const [post] = await livePosts(draft.id);
+      const endpoint = `/api/posts/${post!.id}`;
+      if (change === 'canceled') await person.agent.post(`${endpoint}/cancel`).set('x-builtiz-client', 'web').expect(200);
+      else await person.agent.patch(endpoint).send({ socialAccountId: other }).expect(200);
+      release();
+      const first = await original;
+      expect(first.isError, first.text).toBe(true);
+      expect(first.text).toContain('Check the post in Builtiz');
+      expect(first.text).not.toMatch(/ada\.test|private\.test|emailing/);
+    } finally {
+      release();
+      await Promise.allSettled([original]);
+      api.mailer.send = send;
+    }
+  });
+
   it('a repeat reports the current reason when a post stays on hold', async () => {
     const { person, social, claude, draft } = await ready();
     const args = { ...draft.reviewed, publishAt: inHours(3) };
@@ -1212,6 +1263,20 @@ describe('races with Disconnect and repeats', () => {
     const again = await tool(claude.token, 'schedule_post', args);
     expect(again.isError, again.text).toBe(false);
     expect(await livePosts(draft.id)).toHaveLength(1);
+  });
+
+  it('an earlier assistant unschedule cannot override a later web cancellation of the restored post', async () => {
+    const { person, claude, draft } = await ready();
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    expect((await tool(claude.token, 'schedule_post', args)).isError).toBe(false);
+    const [post] = await livePosts(draft.id);
+    expect((await tool(claude.token, 'unschedule_post', { id: post!.id })).isError).toBe(false);
+    await person.agent.post(`/api/posts/${post!.id}/restore`).expect(200);
+    await person.agent.post(`/api/posts/${post!.id}/cancel`).set('x-builtiz-client', 'web').expect(200);
+    const repeat = await tool(claude.token, 'schedule_post', args);
+    expect.soft(repeat.isError, repeat.text).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+    expect(await handle.db.select().from(assistantActions).where(eq(assistantActions.tool, 'schedule_post'))).toHaveLength(1);
   });
 
   it('the 5 minutes are checked again by the database clock after waiting for the draft', async () => {
