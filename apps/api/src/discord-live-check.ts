@@ -16,14 +16,14 @@ import { asNetworkAccount, freshSecrets, type Networks } from './networks/social
  *
  *   DATABASE_URL=… TOKEN_KEYS=… pnpm --filter @builtiz/api run discord-live-check -- --post
  *
- * Without --post it only checks that the webhook is there, for the channel Builtiz has, and posts nothing.
- * --post sends ONE message to the channel (pinging no one), reads it back by its id, deletes it, and checks it is gone.
- * --limits, once the one message posted, also sends 1,000 rockets (2,000 UTF-16 units: Discord must take them), 1,001
- * rockets (2,002 units: whether Discord takes them says how it counts) and 2,001 plain characters (Discord must refuse
- * them). Any of them Discord kept is deleted at once. It prints the limit headers Discord sends a webhook. A first
- * message that did not clearly post stops the run before any long one.
- * --images, once the one message posted, also sends ONE message with three pictures made on the spot (a JPEG, a PNG
- * and a GIF), reads back their types and descriptions in order, then deletes the message and checks it is gone.
+ * With none of --post, --images or --limits it only checks the stored webhook and its channel.
+ * Each of those three flags independently sends one text message, checks its words and channel and that it pinged
+ * no one, then deletes it. A read returning Discord's Unknown Message (404, code 10008) confirms the deletion.
+ * Once the earlier checks pass, --images also sends ONE message containing a JPEG, a PNG and a GIF, checks
+ * their types and descriptions in order, then deletes the message and checks it is gone.
+ * --limits also sends 1,000 rockets (2,000 UTF-16 units), 1,001 rockets (2,002 units) and 2,001 plain characters
+ * to check how Discord counts. It deletes and confirms removal of any message Discord accepts and prints the
+ * webhook's limit headers. Use a dedicated test channel.
  * --keep-seconds 60 waits before deleting, so the message can be seen. SOCIAL_ACCOUNT_ID names the channel: needed to
  * post on any database but this machine's, and when more than one is connected. With DISCORD_DEV_URL set it runs against the stand-in Discord instead.
  * A message whose answer is unclear is never sent again: the check stops and says so. The webhook is never printed.
