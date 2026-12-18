@@ -48,6 +48,25 @@ async function screenshot(page: Page, name: string) {
 const summary = (page: Page, title: string) => page.locator('summary').filter({ hasText: title });
 const csv = (page: Page) => page.getByRole('button', { name: 'Export CSV' });
 
+test('keeps the same matching version in the totals, network chart and export', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  await page.getByPlaceholder('Search posts').fill('Bluesky release excerpt');
+  const totals = page.locator('dl').filter({ hasText: 'Days active' });
+  await expect(totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd')).toHaveText('1');
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  await expect(chart.getByRole('button')).toHaveCount(1);
+  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('');
+  const download = page.waitForEvent('download');
+  await csv(page).click();
+  const contents = await readFile(await (await download).path(), 'utf8');
+  expect(contents).toContain(RELEASE_BLUESKY_URL);
+  expect(contents).not.toContain(RELEASE_LINKEDIN_URL);
+});
+
 test('groups deliveries, shows their versions, and filters the downloaded history', async ({ page, traffic }) => {
   const posts = samplePosts();
   await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));

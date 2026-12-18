@@ -59,25 +59,41 @@ describe('delivery report', () => {
     expect(report).toMatchObject({ deliveries: [end, start], activity: [['2026-03-08', 2]], activeDays: 1 });
   });
 
-  it('shows sibling versions for a title or excerpt match while keeping date, account and network filters in scope', () => {
-    const sky = delivery('sky', { draftId: 'release', excerpt: 'Short update', socialAccount: bluesky });
+  it('counts and exports only deliveries whose title or excerpt matches', () => {
+    const sky = delivery('sky', { draftId: 'release', excerpt: 'Unrelated short update', postedAt: '2026-03-07T19:00:00Z', socialAccount: bluesky });
     const linked = delivery('linked', { draftId: 'release', title: 'March release', network: 'linkedin', socialAccount: linkedin });
     const other = delivery('other', { excerpt: 'The release is public', socialAccount: bluesky });
     const secondSky = delivery('second-sky', { excerpt: 'Release with another account', socialAccount: { ...bluesky, id: 'sky-b' } });
-    const old = delivery('old', { draftId: 'release', postedAt: '2026-02-20T22:00:00Z', socialAccount: bluesky });
+    const old = delivery('old', { draftId: 'release', title: 'Old release', postedAt: '2026-02-20T22:00:00Z', socialAccount: bluesky });
     const rows = [sky, linked, other, secondSky, old];
     const search = '  ReLeAsE ';
     const report = reportFor(rows, LA, TODAY, { ...filters, search });
 
     expect(report).toMatchObject({
-      groups: [[sky, linked], [other], [secondSky]],
-      deliveries: [sky, linked, other, secondSky],
+      groups: [[linked], [other], [secondSky]],
+      deliveries: [linked, other, secondSky],
       activeDays: 1, accounts: 3,
-      networks: [['bluesky', 3], ['linkedin', 1]],
+      networks: [['bluesky', 2], ['linkedin', 1]],
     });
+    expect(report?.activity.filter(([, count]) => count > 0)).toEqual([['2026-03-08', 3]]);
+    expect(reportFor(rows, LA, TODAY, { ...filters, search, period: 'custom', start: '2026-03-07', end: '2026-03-07' })?.deliveries).toEqual([]);
+    const csv = deliveryCsv(report!.deliveries, LA);
+    expect(csv.split('\r\n')).toHaveLength(4);
+    expect(csv).toContain('March release');
+    expect(csv).toContain('The release is public');
+    expect(csv).not.toContain('Unrelated short update');
+    expect(csv).not.toContain('Old release');
     expect(reportFor(rows, LA, TODAY, { ...filters, search, network: 'bluesky', account: bluesky.id })?.deliveries).toEqual([other]);
     expect(reportFor(rows, LA, TODAY, { ...filters, search, network: 'linkedin', account: linkedin.id })?.deliveries).toEqual([linked]);
     expect(reportFor(rows, LA, TODAY, { ...filters, search, network: 'linkedin', account: bluesky.id })?.deliveries).toEqual([]);
+  });
+
+  it('keeps all versions with a matching shared title in one group', () => {
+    const shared = { draftId: 'release', title: 'March release' };
+    const sky = delivery('sky', { ...shared, excerpt: 'Short update', socialAccount: bluesky });
+    const linked = delivery('linked', { ...shared, excerpt: 'Longer update', network: 'linkedin', socialAccount: linkedin });
+    const report = reportFor([sky, linked], LA, TODAY, { ...filters, search: 'release' });
+    expect(report?.groups).toEqual([[sky, linked]]);
   });
 
   it('orders each group by its latest in-range delivery and counts only confirmed deliveries', () => {

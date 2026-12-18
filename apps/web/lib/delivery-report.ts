@@ -33,12 +33,12 @@ export function reportFor(rows: readonly PostSummary[], zone: string, today: str
   const networkCounts = new Map<PostSummary['network'], number>();
   const query = filters.search.trim().toLowerCase();
   const accounts = new Set<string>();
-  // Group before matching titles or excerpts so a match in one version still shows its siblings.
   const groups = groupDeliveries(rows).map((group) => group.filter((post) => {
     if (filters.network && post.network !== filters.network) return false;
     if (filters.account && post.socialAccount?.id !== filters.account) return false;
+    if (query && ![post.title, post.excerpt].some((text) => text.toLowerCase().includes(query))) return false;
     return counts.has(deliveryDay(post.postedAt!, zone));
-  })).filter((group) => group.some((post) => !query || [post.title, post.excerpt].some((text) => text.toLowerCase().includes(query))));
+  })).filter((group) => group.length > 0);
   groups.sort((a, b) => Date.parse(b[0]!.postedAt!) - Date.parse(a[0]!.postedAt!));
   const deliveries = groups.flat();
   for (const post of deliveries) {
