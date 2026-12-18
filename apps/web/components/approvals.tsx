@@ -408,7 +408,7 @@ export function Approvals() {
           {allApproved ? (
             <EmptyState
               action={
-                <Button variant="secondary" asChild>
+                <Button asChild>
                   <Link href="/?view=scheduled">Open Scheduled</Link>
                 </Button>
               }
@@ -420,13 +420,13 @@ export function Approvals() {
               title={words.title}
               action={
                 words.action ? (
-                  <Button variant="secondary" asChild>
+                  <Button variant={assistants === null ? 'secondary' : 'default'} asChild>
                     <Link href={words.action.href}>{words.action.label}</Link>
                   </Button>
                 ) : undefined
               }
             >
-              {words.line ? <p>{words.line}</p> : null}
+              {words.line ? <p className="max-w-card text-balance">{words.line}</p> : null}
             </EmptyState>
           )}
         </Section>

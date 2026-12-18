@@ -315,7 +315,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'List posts',
       description:
-        'Lists posts, 50 at a time. `scheduled` gives posts waiting for their time, soonest first. `posted` and `failed` give the newest first. Send `after` as the `next` value to read the next page.',
+        'Lists up to 50 results per page, one per post and social account. Search filters the results. `total` counts unique posts by `draftId` across the whole view before search. `scheduled` includes posts waiting to post, posting now, being checked or on hold, earliest scheduled time first. `posted` and `failed` give the newest first. Send `after` as the `next` value to read the next page.',
       inputSchema: z.object({ view: z.enum(POST_VIEWS), search: z.string().max(100).optional(), after: z.string().max(200).optional() }),
       annotations: { ...READ, title: 'List posts' },
     },
@@ -325,8 +325,9 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const page = await listPosts(db, assistant.accountId, view, cursor, search ?? '');
       const timeZone = await zoneOf(db, assistant.accountId);
       const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`, timeZone));
-      const what = view === 'scheduled' ? count(page.total, 'post is scheduled', 'posts are scheduled') : view === 'posted' ? count(page.total, 'post was posted', 'posts were posted') : count(page.total, 'post failed', 'posts failed');
-      return answer(`${what}. This page has ${posts.length}. ${earlierLine(page.posts, { named: true })}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
+      const section = view === 'scheduled' ? 'Scheduled' : view === 'posted' ? 'Posted' : 'Failed';
+      const beforeSearch = search?.trim() ? ' before search' : '';
+      return answer(`${count(page.total, 'post', 'posts')} in ${section}${beforeSearch}. This page shows ${count(posts.length, 'result', 'results')}. A post appears once for each social account. ${earlierLine(page.posts, { named: true })}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
     }),
   );
 

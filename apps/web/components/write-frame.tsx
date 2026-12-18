@@ -153,7 +153,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const count = drafts.length;
   const listPane = (
           <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
-            <div className="flex flex-col gap-2 border-b p-2.5">
+            <div className="flex flex-col gap-2 rounded-t-2xl border-b border-input bg-rail p-2.5 lg:rounded-tr-none">
               {/* One filter for the whole list. One stop for the keyboard: arrow keys move between the lists. */}
               {/* Four lists do not fit one row of this pane: with Failed they stand two by two. */}
               <TabsList aria-label="Show" className={anyFailed ? 'grid h-auto! w-full grid-cols-2 gap-0.5' : 'w-full'}>
@@ -317,7 +317,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
       <div className="flex min-h-0 flex-1 rounded-2xl bg-card shadow-card md:h-pane md:flex-none">
         <Section
           aria-label="Your drafts and posts"
-          className={`${draftOpen ? 'hidden wide:flex' : 'flex'} w-full rounded-none bg-transparent shadow-none md:min-h-0 lg:w-list lg:shrink-0 lg:border-r`}
+          className={`${draftOpen ? 'hidden wide:flex' : 'flex'} w-full rounded-none bg-transparent shadow-none md:min-h-0 lg:w-list lg:shrink-0 lg:border-r lg:border-input`}
         >
           {listOpen ? null : listPane}
         </Section>

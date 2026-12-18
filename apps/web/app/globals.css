@@ -70,9 +70,38 @@
   --shadow-write: 0 1px 2px rgb(27 29 34 / 0.08), 0 30px 60px -30px rgb(27 29 34 / 0.28);
 }
 
+/* A light field of dots, as on the assistant guides. Keep copy and controls on paper. */
+[data-workspace] {
+  --paper-blue: #c0d5ff;
+  --paper-dots: radial-gradient(circle, rgb(27 29 34 / 14%) 0.85px, transparent 1px) 0 0 / 12px 12px;
+}
+[data-workspace] .workspace-title,
+[data-workspace] main:has(> header.workspace-paper) [data-section-heading] {
+  font-family: var(--font-fredoka), var(--font-schibsted), system-ui, sans-serif;
+  font-weight: 600;
+}
+[data-workspace] main:has(> header.workspace-paper) [data-section-heading] {
+  font-size: var(--text-title);
+}
+/* The page-not-found header also appears outside the signed-in layout. */
+.workspace-paper {
+  background: var(--card);
+}
+[data-workspace] .workspace-paper {
+  background:
+    linear-gradient(100deg, var(--card) 20%, transparent 88%),
+    var(--paper-dots),
+    #e4ecff;
+}
+[data-workspace] .workspace-sketch {
+  background:
+    var(--paper-dots),
+    #e4ecff;
+}
+
 /* The public pages' type (brand direction D): Figtree for text, Fredoka for headings and buttons, Plex Mono for
    numbers. Fredoka and Figtree load in app/(site)/layout.tsx, Plex Mono from the home page only
-   (components/site/numbers-font.ts), so the app never fetches them. Fredoka's heaviest weight is
+   (components/site/numbers-font.ts), so the app only shares Fredoka. Fredoka's heaviest weight is
    700, so the 800 of the shared heading sizes reads as 600 here. */
 [data-site] h1,
 [data-site] h2,
@@ -163,6 +192,7 @@ body:has(> [data-site]) {
   --text-statement--letter-spacing: -0.02em;
   --container-site: 75rem; /* 1200px: the widest a public page's content goes */
   --spacing-section: 6rem; /* 96px between a public page's sections; 64px under 640px */
+  --container-accounts: 66rem; /* One account list, a gap and the connection card. */
   --container-column: 42.5rem; /* 680px: one comfortable column of writing */
   --container-card: 22.5rem; /* 360px: the one card of a sign-in screen */
   --spacing-menu: 13.25rem; /* 212px: the side menu */

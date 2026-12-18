@@ -290,6 +290,7 @@ test('shows a retry on a failed read and the empty state once a read succeeds', 
   await expect(empty).toBeVisible();
   await expect(retry).toHaveCount(0);
   await screenshot(page, 'analytics-empty');
+  await expect(page.getByRole('link', { name: 'Write a post' })).toHaveAttribute('href', '/drafts/new');
 
   const posts = samplePosts();
   await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));

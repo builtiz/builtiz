@@ -5,6 +5,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { BarChart3, ChevronDown, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
+import { countValues, metrics } from '../lib/compare-posts';
 import { rangeOf } from '../lib/calendar-dates';
 import { deliveryCsv, postLink, reportDates, reportFor, type DeliveryFilters } from '../lib/delivery-report';
 import { deliveryDay, loadDeliveries } from '../lib/publishing-analytics';
@@ -14,12 +15,13 @@ import { theSession } from '../lib/session-store';
 import { shownName } from '../lib/shown-name';
 import { useTimeZone } from '../lib/time-zone';
 import { NetworkIcon, NetworkMarks, placeWords } from './network-mark';
+import { ComparePosts } from './compare-posts';
 import { TopBar } from './top-bar';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { NativeSelect } from './ui/native-select';
 
-const card = 'min-w-0 rounded-xl bg-card p-4 shadow-card md:p-5';
+const card = 'min-w-0 rounded-2xl bg-card p-4 shadow-card md:p-5';
 const hint = 'text-sm text-ink-secondary';
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium';
 const dateLabel = (day: string) => new Date(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
@@ -42,7 +44,7 @@ function Activity({ report, focusDay }: { report: Report; focusDay: (day: string
   return (
     <section className={card}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-base font-semibold">Delivery activity</h2>
+        <h2 className="workspace-title text-lg">Delivery activity</h2>
         <NativeSelect className="sm:w-52" aria-label="Delivery day" value={chosenDay}
           onChange={(event) => { if (event.target.value) focusDay(event.target.value); }}>
           <option value="" disabled>Choose a day</option>
@@ -110,11 +112,8 @@ function PostCounts({ id, network, owner }: { id: string; network: keyof typeof 
     }
   }
   const words = countWords[network];
-  const counts = result?.status === 'available'
-    ? 'network' in result
-      ? [['Favorites', result.favourites], ['Replies', result.replies], ['Boosts', result.boosts], ['Accepted quotes', result.acceptedQuotes]] as const
-      : [['Likes', result.likes], ['Replies', result.replies], ['Reposts', result.reposts], ['Quotes', result.quotes]] as const
-    : null;
+  const values = result && countValues(network, result);
+  const counts = values && metrics[network].map((label, index) => [label, values[index] ?? null] as const);
 
   return (
     <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-3">
@@ -229,7 +228,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
   }
   return (
     <>
-      <TopBar title="Analytics">
+      <TopBar title="Analytics" illustration="analytics">
         <Button variant="ghost" onClick={refresh} disabled={!bounds || !result}><RefreshCw aria-hidden />Refresh</Button>
       </TopBar>
       <section className={card} aria-label="Filters">
@@ -288,7 +287,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           <BarChart3 className="size-8 text-ink-secondary" aria-hidden />
           <h2 className="text-lg font-semibold">No posts in this period</h2>
           <p className={hint}>Choose other dates or write a post to get started.</p>
-          <Button asChild><Link href="/">Write a post</Link></Button>
+          <Button asChild><Link href="/drafts/new">Write a post</Link></Button>
         </div> :
         !report.groups.length ? <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
           <p className={hint}>Try a different date range or clear your search.</p></div> :
@@ -300,7 +299,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
             <Activity report={report} focusDay={(day) => update({ period: 'custom', start: day, end: day })} />
             <section className={card}>
-              <h2 className="text-base font-semibold">Deliveries by network</h2>
+              <h2 className="workspace-title text-lg">Deliveries by network</h2>
               <p className={hint}>One post can reach several accounts.</p>
               <div className="mt-2">
                 {report.networks.map(([network, count]) => (
@@ -315,8 +314,10 @@ function History({ owner, zone }: { owner: string; zone: string }) {
               </div>
             </section>
           </div>
+          <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries}
+            network={filters.network || (filters.account && selectedAccount?.network) || ''} />
           <section className={card}>
-            <h2 className="text-base font-semibold">Posts</h2>
+            <h2 className="workspace-title text-lg">Posts</h2>
             <p className={`${hint} mb-3`}>Open a post to see what went to each account.</p>
             {report.groups.slice(0, limit).map((group) => <PostGroup key={group[0]!.draftId} posts={group} zone={zone} owner={owner} />)}
             {limit < report.groups.length && <Button variant="outline" onClick={() => setLimit(limit + 10)}>Show more posts</Button>}

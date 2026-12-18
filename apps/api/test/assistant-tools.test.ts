@@ -13,7 +13,7 @@ import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The MCP server's tools (docs/architecture.md, "AI assistants"), called the way an assistant's server calls them,
@@ -838,6 +838,80 @@ describe('drafts from an assistant', () => {
     expect(list.text).toMatch(/^1 draft is not scheduled\. This page has 1\. Nothing was changed\./);
     const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
     expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
+  });
+
+  it('keeps the whole view total when one draft straddles two pages of search results', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const second = await socialAccount(ada, 'ada.second');
+    const token = await connect(ada);
+    const postedAt = new Date('2026-12-17T12:00:00Z');
+    const receipt = { accountId: ada.accountId, network: 'bluesky', status: 'posted', publishAt: postedAt, postedAt, socialAccountId: first } as const;
+    await seedPost(handle, { ...receipt, text: 'Other' });
+    await seedPost(handle, { ...receipt, text: 'Another' });
+    for (let i = 0; i < 49; i++) await seedPost(handle, { ...receipt, text: 'Launch' });
+    const earlier = { ...receipt, text: 'Launch day', postedAt: new Date('2026-12-16T12:00:00Z'), publishAt: new Date('2026-12-16T12:00:00Z') };
+    const shared = await seedPost(handle, earlier);
+    await handle.db.insert(posts).values({ ...earlier, draftId: shared.draftId, socialAccountId: second });
+
+    const args = { view: 'posted', search: 'Launch' };
+    const start = await tool(token, 'list_posts', args);
+    expect(start.data.next).toEqual(expect.any(String));
+    const end = await tool(token, 'list_posts', { ...args, after: start.data.next });
+    expect(start.data.total).toBe(52);
+    expect(end.data.total).toBe(52);
+    expect(start.data.posts).toHaveLength(50);
+    expect(end.data.posts).toHaveLength(1);
+    expect(start.data.posts[49].draftId).toBe(shared.draftId);
+    expect(end.data.posts[0].draftId).toBe(shared.draftId);
+    expect(end.data.posts[0].id).not.toBe(start.data.posts[49].id);
+    expect(end.data.next).toBeNull();
+    expect(end.text).toContain('52 posts in Posted before search. This page shows 1 result.');
+  });
+
+  it('explains which posts still appear in Scheduled while delivery is pending', async () => {
+    const ada = await api.person();
+    const socialAccountId = await socialAccount(ada);
+    const token = await connect(ada);
+    const publishAt = new Date('2026-12-17T12:00:00Z');
+    for (const status of ['scheduled', 'publishing', 'unconfirmed', 'on_hold', 'failed'] as const) {
+      await seedPost(handle, { accountId: ada.accountId, socialAccountId, network: 'bluesky', status, publishAt, text: 'Launch' });
+    }
+    const page = await tool(token, 'list_posts', { view: 'scheduled' });
+    expect(page.data.posts.map((post: { state: string }) => post.state).sort()).toEqual(['checking', 'on_hold', 'posting', 'scheduled']);
+    const { message } = await rpc(undefined, 'tools/list');
+    const list = message.result.tools.find((one: { name: string }) => one.name === 'list_posts');
+    expect(list.description).toContain('waiting to post, posting now, being checked or on hold');
+  });
+
+  it('counts each posted draft once and explains the separate results for its social accounts', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const second = await socialAccount(ada, 'ada.second');
+    const token = await connect(ada);
+    const postedAt = new Date('2026-12-17T12:00:00Z');
+    const receipt = { accountId: ada.accountId, network: 'bluesky', status: 'posted', publishAt: postedAt, postedAt } as const;
+    for (let i = 0; i < 7; i++) {
+      await seedPost(handle, { ...receipt, socialAccountId: first, text: 'One account' });
+    }
+    const shared = await seedPost(handle, { ...receipt, socialAccountId: first, text: 'Both accounts' });
+    await handle.db.insert(posts).values({ ...receipt, draftId: shared.draftId, socialAccountId: second, text: 'Both accounts' });
+
+    const listed = await tool(token, 'list_posts', { view: 'posted' });
+    expect(listed.data.total).toBe(8);
+    expect(listed.data.posts).toHaveLength(9);
+    expect(new Set(listed.data.posts.map((post: { id: string }) => post.id)).size).toBe(9);
+    expect(new Set(listed.data.posts.map((post: { draftId: string }) => post.draftId)).size).toBe(8);
+    expect(listed.data.next).toBeNull();
+    const found = await tool(token, 'list_posts', { view: 'posted', search: 'Both accounts' });
+    expect(found.data.total).toBe(8);
+    expect(found.data.posts).toHaveLength(2);
+    expect(found.data.posts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ draftId: shared.draftId, handle: 'ada.test' }),
+      expect.objectContaining({ draftId: shared.draftId, handle: 'ada.second' }),
+    ]));
+    expect(listed.text).toContain('8 posts in Posted. This page shows 9 results. A post appears once for each social account.');
+    expect(found.text).toContain('8 posts in Posted before search. This page shows 2 results.');
   });
 
   it('reads social accounts, posts and the approve link; the person\'s own draft stays out of Approvals', async () => {

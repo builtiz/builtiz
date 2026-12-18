@@ -16,10 +16,10 @@ export default async function SettingsPage() {
   const choices = pickerChoices(new Date());
   return (
     <>
-      <TopBar title="Settings" />
+      <TopBar title="Settings" illustration="settings" />
       <SettingsTimeZone />
-      <SettingsSecurity />
       <SettingsAssistants choices={choices} />
+      <SettingsSecurity />
       <SettingsPrivacy />
     </>
   );

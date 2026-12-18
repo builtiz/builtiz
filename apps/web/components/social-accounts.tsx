@@ -148,8 +148,8 @@ export function SocialAccountsScreen() {
   return (
     <>
       {/* No orange button here: each network's own Connect is in the list below, and none is the one main action. */}
-      <TopBar title="Social accounts" />
-      <div className="flex w-full max-w-column flex-col gap-4">
+      <TopBar title="Social accounts" illustration="accounts" wide={status === 'ready' && turnedOn} />
+      <div className={`grid w-full grid-cols-1 items-start gap-4 [&>*]:col-span-full ${status === 'ready' && turnedOn ? 'max-w-column xl:max-w-accounts xl:grid-cols-[minmax(0,1fr)_var(--container-card)] xl:[&>section]:col-span-1' : 'max-w-column'}`}>
         {status === 'ready' && !turnedOn ? (
           <Notice tone="note" role="status">
             {NOT_TURNED_ON}
@@ -198,12 +198,17 @@ export function SocialAccountsScreen() {
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length === 0 ? (
-            <EmptyState title="No social account connected yet">
-              <p>{turnedOn ? 'Connect one so Builtiz can post there. You can write first.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
+            <EmptyState title="No accounts connected">
+              <p>{turnedOn ? 'Choose a network to connect your first account. You can write drafts anytime.' : 'You can write and schedule posts. They will not appear anywhere.'}</p>
             </EmptyState>
           ) : null}
           {status === 'ready' && accounts.length > 0 ? (
-            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="divide-y rounded-2xl px-4 py-1 sm:px-[22px]">
+            <SectionHeader title="Your accounts">
+              <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-semibold text-ink-secondary tabular-nums">{accounts.length}</span>
+            </SectionHeader>
+          ) : null}
+          {status === 'ready' && accounts.length > 0 ? (
+            <ul ref={list} tabIndex={-1} data-accounts-list aria-label="Your social accounts" className="divide-y divide-input rounded-2xl px-4 py-1 sm:px-[22px]">
               {accounts.map((account) => (
                 <AccountRow
                   key={account.id}

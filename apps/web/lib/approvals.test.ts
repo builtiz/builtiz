@@ -405,15 +405,14 @@ describe('what "Show all" holds that two lines do not', () => {
 
 describe('the empty screen', () => {
   it('offers to connect an AI assistant only when none is connected', () => {
-    expect(emptyWords([])).toEqual({ title: 'Nothing waits for your approval', line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } });
-    // Not known (the read failed): the same as before, never a wrong promise.
-    expect(emptyWords(null).action?.label).toBe('Connect an AI assistant');
-    expect(emptyWords(['Claude Code'])).toEqual({ title: 'Nothing waits for your approval', line: 'Ask Claude Code to draft a post. It waits here until you approve it.', action: { label: 'New post', href: '/' } });
-    expect(emptyWords(['Claude Code', 'ChatGPT']).line).toBe('Ask one of your AI assistants to draft a post. It waits here until you approve it.');
+    expect(emptyWords([])).toEqual({ title: 'No drafts to review', line: 'Connect an AI assistant to review its drafts here before scheduling them.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } });
+    expect(emptyWords(null).action).toEqual({ label: 'Check connections', href: '/settings#ai-assistants' });
+    expect(emptyWords(['Claude Code'])).toEqual({ title: 'No drafts to review', line: 'Ask Claude Code to draft a post, then review it here.', action: { label: 'New post', href: '/drafts/new' } });
+    expect(emptyWords(['Claude Code', 'ChatGPT']).line).toBe('Ask one of your AI assistants to draft a post, then review it here.');
   });
 
   it('says only its title until the assistants are read, so a connected one is never told to connect', () => {
-    expect(emptyWords(undefined)).toEqual({ title: 'Nothing waits for your approval', line: null, action: null });
+    expect(emptyWords(undefined)).toEqual({ title: 'No drafts to review', line: null, action: null });
   });
 
   it('says why Ready is empty while drafts wait below', () => {
