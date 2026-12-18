@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { SignInEnded, type Http } from '../src/contract.js';
+import { ConnectRefused, SignInEnded, type Http } from '../src/contract.js';
 import { startYoutubeStandIn } from '../src/testing/youtube-stand-in.js';
 import { nextPacificMidnight, youtubeConnector } from '../src/youtube/connector.js';
 import { isShort, YOUTUBE_RULES } from '../src/youtube/rules.js';
@@ -54,8 +54,11 @@ describe("YouTube's video rules", () => {
   it('takes 5,000 characters of description', () => expect(YOUTUBE_RULES.text.max).toBe(5_000));
 });
 
-describe('YouTube renewal against the stand-in', () => {
-  async function renewal(scenario: 'same channel' | 'another channel' | 'multiple channels' | 'another page' | 'quota' | 'lost read') {
+describe('YouTube sign-in and renewal against the stand-in', () => {
+  async function signInOrRenew(
+    scenario: 'same channel' | 'another channel' | 'multiple channels' | 'another page' | 'quota' | 'lost read',
+    phase: 'connect' | 'renewal' = 'renewal',
+  ) {
     const stand = await startYoutubeStandIn();
     try {
       const chosen = stand.addChannel('Chosen channel');
@@ -69,7 +72,7 @@ describe('YouTube renewal against the stand-in', () => {
         async request(input) {
           const url = new URL(input.url);
           if (url.origin !== stand.url) throw new Error('request left the stand-in');
-          const channelRead = renewing && url.pathname === '/youtube/v3/channels';
+          const channelRead = (renewing || phase === 'connect') && url.pathname === '/youtube/v3/channels';
           if (channelRead) {
             expect(url.searchParams.get('mine')).toBe('true');
             if (scenario === 'lost read') throw new Error('no channel response');
@@ -98,6 +101,7 @@ describe('YouTube renewal against the stand-in', () => {
       const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
       const connection = await connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, ctx);
       expect(connection.account.networkAccountId).toBe(chosen.id);
+      if (phase === 'connect') return { result: connection.secrets, oldAccess: connection.secrets.accessToken };
       chosen.title = 'Updated channel';
       if (scenario === 'another channel') stand.nextChannels({ as: other.id });
       if (scenario === 'quota') stand.nextChannels('quota');
@@ -108,20 +112,26 @@ describe('YouTube renewal against the stand-in', () => {
     }
   }
 
+  it.each(['multiple channels', 'another page'] as const)('refuses a new connection when the channel read names %s', async (scenario) => {
+    const error = await signInOrRenew(scenario, 'connect').then(() => undefined, (problem: unknown) => problem);
+    expect(error).toBeInstanceOf(ConnectRefused);
+    expect(error).toMatchObject({ problem: 'several_accounts' });
+  });
+
   it.each(['another channel', 'multiple channels', 'another page'] as const)('requires reconnecting when renewal names %s', async (scenario) => {
-    const error = await renewal(scenario).then(() => undefined, (problem: unknown) => problem);
+    const error = await signInOrRenew(scenario).then(() => undefined, (problem: unknown) => problem);
     expect(error).toBeInstanceOf(SignInEnded);
     expect(error).toMatchObject({ problem: 'needs_reconnecting' });
   });
 
   it('renews the access and profile when the channel still matches', async () => {
-    const { result, oldAccess } = await renewal('same channel');
+    const { result, oldAccess } = await signInOrRenew('same channel');
     expect(result).toMatchObject({ secrets: { accessToken: expect.any(String) }, profile: { name: 'Updated channel' } });
     expect(result).not.toMatchObject({ secrets: { accessToken: oldAccess } });
   });
 
   it.each(['quota', 'lost read'] as const)('renews the access without a new profile after %s', async (scenario) => {
-    const { result, oldAccess } = await renewal(scenario);
+    const { result, oldAccess } = await signInOrRenew(scenario);
     expect(result).toMatchObject({ accessToken: expect.any(String) });
     expect(result).not.toMatchObject({ accessToken: oldAccess });
     expect(result).not.toHaveProperty('profile');

@@ -373,7 +373,10 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
       }
       if (who.status === 401 || who.status === 403) throw new ConnectRefused('posting_not_allowed', detail('the channel read', who));
       if (who.status !== 200) throw new ConnectRefused('network_unreachable', detail('the channel read', who));
-      const items = json(who).items;
+      const { items, nextPageToken } = json(who);
+      if (Array.isArray(items) && (items.length > 1 || nextPageToken)) {
+        throw new ConnectRefused('several_accounts', 'the sign-in named more than one YouTube channel');
+      }
       const channel = Array.isArray(items) ? (items[0] as Record<string, any> | undefined) : undefined;
       // A Google account with no YouTube channel cannot upload; YouTube asks the person to make one first.
       if (!channel || typeof channel.id !== 'string' || !/^UC[A-Za-z0-9_-]{22}$/.test(channel.id)) throw new ConnectRefused('account_cannot_post', 'the Google account has no YouTube channel');
