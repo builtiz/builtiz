@@ -48,11 +48,13 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           <p className="mt-1 text-body text-ink-secondary">Preview only. Nothing was scheduled.</p>
         </>
       ) : (
-        <p className="mt-1 text-lead text-ink-secondary">Choose one time for all three posts. Nothing will be posted.</p>
+        <p className="mt-1 text-lead text-ink-secondary">Edit each post, then choose one time for all three. This is a preview.</p>
       )}
       <ul className="mt-5 grid divide-y border-y lg:grid-cols-3 lg:divide-x lg:divide-y-0">
         {posts.map(({ network, name, text, previous, own, sample, note, problem }) => {
           const active = !reviewing && editing === network;
+          const blank = !text.trim();
+          const source = sample ? 'Written for this sample' : own ? 'Edited for this network' : 'Uses your main post';
           const button = `edit-${network}`;
           const finish = () => {
             setEditing(null);
@@ -86,6 +88,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   aria-label={`${name} post`}
                   aria-invalid={!!problem}
                   aria-describedby={`note-${network}`}
+                  placeholder={`Write your ${name} post…`}
                   dir="auto"
                   spellCheck={false}
                   rows={4}
@@ -95,18 +98,18 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   onKeyDown={(event) => { if (event.key === 'Escape' && !event.nativeEvent.isComposing) finish(); }}
                   className="block w-full resize-y rounded-xl border border-input-edge p-3 text-base leading-6"
                 />
-              ) : (
+              ) : !blank ? (
                 <p dir="auto" className="mt-1 text-lead leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</p>
-              )}
+              ) : null}
               {!reviewing ? (
                 <div className="mt-1 flex flex-wrap items-center justify-between gap-x-3 text-body">
                   <span id={`note-${network}`} className={problem ? 'font-medium text-not-posted-foreground' : 'text-ink-secondary'}>
-                    {problem ?? (active ? note.detail : sample ? 'Sample version' : own ? 'Custom version' : 'Shared post')}
+                    {blank && !active ? `Edit to add a ${name} post.` : problem ?? (active ? note.detail : source)}
                   </span>
                   {active && (own || previous !== undefined) ? (
                     <button type="button" className="min-h-11 rounded-sm text-link underline underline-offset-4 hover:text-foreground" onClick={() => {
                       onChange(network, previous ?? null);
-                    }}>{own ? 'Use shared post' : 'Restore version'}</button>
+                    }}>{own ? 'Use main post' : 'Undo reset'}</button>
                   ) : null}
                 </div>
               ) : null}
@@ -127,7 +130,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           </select>
         </div>
       ) : null}
-      {!reviewing && blocked ? <p className="mt-3 text-body text-not-posted-foreground">Each version needs text that fits its network.</p> : null}
+      {!reviewing && blocked ? <p className="mt-3 text-body text-not-posted-foreground">Add any missing text and shorten any posts over their limit before reviewing.</p> : null}
       <Button type="button" variant="secondary" size="hero" disabled={!reviewing && blocked} className="mt-4 w-full px-4 sm:w-auto" onClick={() => review(!reviewing)}>
         {reviewing ? 'Back to editing' : <>Review schedule <ArrowRight aria-hidden="true" /></>}
       </Button>
