@@ -279,7 +279,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {waiting ? (
           <Notice tone={checksFinished ? 'needs-you' : 'note'} role="status" actions={
             <>
-              <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Check plan status</Button>
+              {/* Keep focus on the status check so Tab still leads to support after a refresh. */}
+              <Button type="button" variant="outline" size="sm" aria-disabled={loading} className="aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan(); }}>
+                Check plan status
+              </Button>
               <Button asChild variant="outline" size="sm"><a href={supportHref}>Contact Builtiz support</a></Button>
             </>
           }>

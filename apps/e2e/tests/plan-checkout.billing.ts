@@ -527,10 +527,15 @@ test('an uncertain checkout hands off its reference to support without opening o
   await expect(support).toHaveAttribute('href', '/settings/support?topic=billing');
   await expect(page.getByText(reference, { exact: false })).toHaveCount(0);
 
+  await page.setViewportSize({ width: 375, height: 812 });
   statusReference = newerReference;
-  await page.getByRole('button', { name: 'Check plan status' }).click();
+  const refresh = page.getByRole('button', { name: 'Check plan status' });
+  await refresh.press('Enter');
   await expect(support).toHaveAttribute('href', '/settings/support?ref=' + newerReference);
-  await support.click();
+  await expect(refresh).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(support).toBeFocused();
+  await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { name: 'Help and feedback' })).toBeVisible();
   await expect(page.getByLabel('Topic')).toHaveValue('Billing');
   await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(newerReference);

@@ -4,6 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { createRequire, registerHooks } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { parseArgs } from 'node:util';
 import ts from 'typescript';
 
 const apps = new URL('../apps/', import.meta.url);
@@ -47,6 +48,19 @@ export async function loadSources() {
   }
 }
 
+const hostedRegistration = {
+  'web-build-signups': 'open',
+  'web-build-billing': 'live',
+  'web-runtime-signups': 'open',
+  'web-runtime-billing': 'live',
+  'api-signups': 'open',
+  'api-billing': 'live',
+  'api-x-post-caps': 'on',
+  'worker-billing': 'live',
+  'worker-x-post-caps': 'on',
+};
+
+const billingStartupFixture = { X_POST_CAPS: 'on', SENTRY_DSN: 'https://example@invalid.example/1' };
 const person = '00000000-0000-4000-8000-000000000001';
 const other = '00000000-0000-4000-8000-000000000002';
 
@@ -101,12 +115,11 @@ export async function rejectsWrongPayer({ workBillingEvent, readPaddleEnvelope, 
 
 export async function inspectLaunch(sources) {
   const { readBilling, billingFor, PlanController, SIGNED_IN, pricingStatus, phaseFrom } = sources;
-  const config = { X_POST_CAPS: 'on', SENTRY_DSN: 'https://example@invalid.example/1' };
-  const sandbox = readBilling({ ...config, BILLING: 'sandbox', BILLING_ACCOUNTS: other });
+  const sandbox = readBilling({ ...billingStartupFixture, BILLING: 'sandbox', BILLING_ACCOUNTS: other });
   const unlisted = await sandbox.planOf(emptyAccount, person);
   let startup;
   try {
-    startup = readBilling({ ...config, BILLING: 'live' });
+    startup = readBilling({ ...billingStartupFixture, BILLING: 'live' });
   } catch {
     // Keep testing the other gates even when startup refuses live mode.
   }
@@ -130,13 +143,63 @@ export async function inspectLaunch(sources) {
   return { blockers, warnings };
 }
 
+// These declarations are the intended settings at the point registration opens. Passing this
+// preflight proves only the selected policy in local sources, using no provider credentials.
+export async function inspectHostedRegistration({ readBilling }, declarations) {
+  const blockers = [];
+  for (const [option, required] of Object.entries(hostedRegistration)) {
+    const value = declarations[option];
+    if (value === required) continue;
+    const reason = (option === 'api-billing' || option === 'worker-billing') && (value === 'off' || value === 'sandbox')
+      ? 'Billing off and unlisted sandbox accounts leave new accounts outside plan limits.'
+      : 'Copy the explicit value from the intended hosted configuration.';
+    blockers.push(`Hosted registration requires --${option}=${required}. ${reason}`);
+  }
+  if (blockers.length) return blockers;
+
+  let billing;
+  try {
+    // The API and worker both use readBilling with the same declared live mode and caps.
+    // The DSN fixture isolates plan startup from actual reporting and provider readiness.
+    billing = readBilling({ ...billingStartupFixture, BILLING: 'live' });
+  } catch {
+    return ['This release refuses live billing startup. Keep hosted signups closed until the live billing release passes its checks.'];
+  }
+  if (billing?.mode !== 'live' || (await billing.planOf(emptyAccount, person))?.name !== 'free') {
+    return ['The API and worker billing policy must give a new account without a subscription the Free plan. Keep hosted signups closed.'];
+  }
+  return [];
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const { blockers, warnings } = await inspectLaunch(await loadSources());
-    for (const warning of warnings) console.log('Warning:', warning);
-    for (const blocker of blockers) console.log('Blocked:', blocker);
-    if (blockers.length) process.exitCode = 1;
-    else console.log('Local source checks passed. Hosted verification and release approval are still required.');
+    if (process.argv[2] === '--hosted-registration') {
+      let declarations;
+      try {
+        const options = Object.fromEntries(Object.keys(hostedRegistration).map((option) => [option, { type: 'string' }]));
+        const { values, tokens } = parseArgs({ args: process.argv.slice(3), options, tokens: true });
+        if (tokens.length !== Object.keys(values).length) throw new Error('Duplicate option');
+        declarations = values;
+      } catch {
+        console.error('Blocked: hosted registration accepts each documented option once. Supply only the declared modes and X caps.');
+        process.exitCode = 1;
+      }
+      if (declarations) {
+        const blockers = await inspectHostedRegistration(await loadSources(), declarations);
+        for (const blocker of blockers) console.log('Blocked:', blocker);
+        if (blockers.length) process.exitCode = 1;
+        else console.log('Declared settings pass the local registration check only. Run the separate checkout check, verify the serving configuration and test a new account before opening signups.');
+      }
+    } else if (process.argv.length === 2) {
+      const { blockers, warnings } = await inspectLaunch(await loadSources());
+      for (const warning of warnings) console.log('Warning:', warning);
+      for (const blocker of blockers) console.log('Blocked:', blocker);
+      if (blockers.length) process.exitCode = 1;
+      else console.log('Local source checks passed. Hosted verification and release approval are still required.');
+    } else {
+      console.error('Blocked: run the source check without options or use --hosted-registration with the documented options.');
+      process.exitCode = 1;
+    }
   } catch {
     console.error('Blocked: could not verify billing sources. Build workspace dependencies and check the probe against the current code.');
     process.exitCode = 1;

@@ -79,6 +79,20 @@ Each against `dev`, behind `BILLING=off`, with tests against a provider stand-in
 
 About 10 days, plus review rounds. Pull request 6 waits on the launch gates.
 
+### Hosted registration preflight
+
+Keep public signups closed while preparing the release. After building workspace dependencies, run the source check with `node scripts/check-billing-launch.mjs`. Then compare the intended hosted configuration and the release source before opening registration. Fill each option from that service's intended setting for the release. The values shown below are the required settings. Use mode values only and omit credentials and account IDs.
+
+```sh
+node scripts/check-billing-launch.mjs --hosted-registration \
+  --web-build-signups=open --web-build-billing=live \
+  --web-runtime-signups=open --web-runtime-billing=live \
+  --api-signups=open --api-billing=live --api-x-post-caps=on \
+  --worker-billing=live --worker-x-post-caps=on
+```
+
+A blocked check means signups stay closed. Billing off and unlisted sandbox accounts bypass the Free limits. In the current release, live billing also requires the checkout release gate. Confirm the settings against the intended web build and runtime, API and worker revisions. Verify service startup, error reporting and Free enforcement for a new account without a subscription on an isolated hosted copy before opening registration. Paid checkout has its own release checks in step 6.
+
 ## 6. Connected pieces (for the founder to approve)
 
 1. **builtiz.com/pricing** (new page) and the bar's and footer's "Pricing" link.
