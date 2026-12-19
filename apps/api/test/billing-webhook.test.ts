@@ -538,6 +538,49 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
+  it('waits to cancel an early adjustment until the subscription has an account binding', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const adjustment = await received('adjustment.created', standInAdjustment(sub.id, 'chargeback', { status: 'approved' }));
+    await expect(workBillingEvent(deps, adjustment.id)).rejects.toMatchObject({ kind: 'retry' });
+    expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+
+    expect(await workBillingEvent(deps, (await received('subscription.created', sub)).id)).toBe('applied');
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('applied');
+    expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
+  });
+
+  it('refuses an approved adjustment when the provider customer differs from the bound customer', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    expect(await workBillingEvent(deps, (await received('subscription.created', sub)).id)).toBe('applied');
+
+    const differentCustomer = { ...sub, customer_id: paddleId('ctm'), updated_at: new Date(Date.now() + 1000).toISOString() };
+    stand.subscriptions.set(sub.id, differentCustomer);
+    expect(await workBillingEvent(deps, (await received('subscription.updated', differentCustomer)).id)).toBe('refused');
+    const adjustment = await received('adjustment.created', standInAdjustment(sub.id, 'chargeback', { status: 'approved' }));
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('refused');
+    expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+  });
+
+  it('refuses a full refund for a subscription whose account was removed from the sandbox allowlist', async () => {
+    const maya = await api.person();
+    const other = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    expect(await workBillingEvent(deps, (await received('subscription.created', sub)).id)).toBe('applied');
+    listed(other);
+
+    const adjustment = await received('adjustment.updated', { ...standInAdjustment(sub.id, 'refund', { status: 'approved', type: 'full' }), transaction_id: null });
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('refused');
+    expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+  });
+
   it('only an approved full refund or an approved chargeback ends the plan; pending, partial, credits, warnings and reversals do not', async () => {
     const maya = await api.person();
     listed(maya);
@@ -2597,6 +2640,18 @@ describe('the webhook and its job', () => {
     return { maya, sub, row, post, status, cancels };
   }
 
+  it('does not rebind or cancel a subscription during reconciliation when the customer differs', async () => {
+    const { sub, row, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    stand.subscriptions.set(sub.id, { ...sub, customer_id: paddleId('ctm'), updated_at: new Date(Date.now() + 1000).toISOString() });
+
+    await reconcilePlans(deps, fresh());
+    expect(cancels()).toBe(0);
+    expect(await status()).toBe('active');
+    const [stillBound] = await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id));
+    expect(stillBound?.providerCustomerId).toBe(sub.customer_id);
+  });
+
   it("an approved chargeback whose event never arrived is found by the sweep's read of Paddle's adjustments: the plan ends at Paddle and here, and a person hears", async () => {
     const { maya, sub, post, status, cancels } = await running();
     stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
@@ -2615,6 +2670,48 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, seen)).toEqual({ read: 0, applied: 0, failed: 0, unsettled: 0 });
     expect(cancels()).toBe(1);
     expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+  });
+
+  it('verifies the customer again if the provider state changes while reading adjustments', async () => {
+    const { sub, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    const changedDuringRead: BillingDeps = { ...deps, provider: { ...provider, adjustments: async (id) => {
+      const adjustments = await provider.adjustments(id);
+      stand.subscriptions.set(sub.id, { ...sub, customer_id: paddleId('ctm') });
+      return adjustments;
+    } } };
+    expect(await reconcilePlans(changedDuringRead, fresh())).toMatchObject({ failed: 1 });
+    expect(cancels()).toBe(0);
+    expect(await status()).toBe('active');
+    expect(alarms).not.toContain('BILLING_REFUND_MISSED');
+  });
+
+  it.each(['customer_id', 'id'] as const)('does not report a recovered refund when the canceled state has a different %s', async (field) => {
+    const { sub, status, cancels } = await running();
+    stand.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
+    const seen = fresh();
+    const lost: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async (id) => {
+      await provider.cancelNow(id);
+      throw new ProviderError('retry', 'paddle POST unreachable: TimeoutError');
+    } } };
+    expect(await reconcilePlans(lost, seen)).toMatchObject({ failed: 1 });
+    const canceled = stand.subscriptions.get(sub.id)!;
+    expect(canceled.status).toBe('canceled');
+    stand.subscriptions.set(sub.id, { ...canceled, [field]: paddleId(field === 'id' ? 'sub' : 'ctm') });
+
+    seen.checked.clear();
+    await reconcilePlans(deps, seen);
+    expect(alarms).not.toContain('BILLING_REFUND_MISSED');
+    expect(await status()).toBe('active');
+    expect(cancels()).toBe(1);
+
+    // Once the correct provider state is available, the original cancellation can still be recovered.
+    stand.subscriptions.set(sub.id, canceled);
+    seen.checked.clear();
+    await reconcilePlans(deps, seen);
+    expect(alarms.filter((code) => code === 'BILLING_REFUND_MISSED')).toHaveLength(1);
+    expect(await status()).toBe('canceled');
+    expect(cancels()).toBe(1);
   });
 
   it("a cancel that landed at Paddle while its answer and the read after it were lost is still said as a missed refund, once, when a later sweep finds the plan ended", async () => {

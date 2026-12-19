@@ -238,12 +238,34 @@ function logCheckoutApplied(reference: string | null, source: 'webhook' | 'recon
 /**
  * The provider's half of a refund or chargeback that ends a plan (`endsThePlan`): the subscription ended there, as it
  * stands after. Null when the adjustment does not end the plan. Shared by the event's job and the sweep's read of
- * lost ones (`reconcilePlans`), so the two cannot differ. `known`: the subscription as just read, to save a read.
+ * lost ones (`reconcilePlans`), so the two cannot differ.
  */
-async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string, known?: ProviderSubscription): Promise<ProviderSubscription | null> {
+async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string): Promise<ProviderSubscription | null> {
   if (!(await endsThePlan(deps, detail, subscriptionId))) return null;
-  const state = known ?? (await deps.provider.subscription(subscriptionId));
-  return state.status === 'canceled' ? state : canceled(deps.provider, subscriptionId);
+  const { db, billing, provider } = deps;
+  const [binding] = await db.select({
+    accountId: subscriptions.accountId,
+    customerId: subscriptions.providerCustomerId,
+  }).from(subscriptions).where(and(
+    eq(subscriptions.provider, provider.provider),
+    eq(subscriptions.providerEnv, provider.env),
+    eq(subscriptions.providerSubscriptionId, subscriptionId),
+  ));
+  // A refund can arrive before the checkout or subscription event establishes ownership. Retry without canceling.
+  if (!binding) throw new ProviderError('retry', 'the adjustment is waiting for a local subscription binding');
+  if (billing.accounts && !billing.accounts.includes(binding.accountId)) {
+    throw new ProviderError('refused', 'the adjustment account is outside the sandbox');
+  }
+  // The adjustment and payment reads can take time. Verify the current identity immediately before canceling.
+  const state = await provider.subscription(subscriptionId);
+  if (state.id !== subscriptionId || state.customerId !== binding.customerId) {
+    throw new ProviderError('refused', 'the adjustment subscription does not match its local binding');
+  }
+  const ended = state.status === 'canceled' ? state : await canceled(provider, subscriptionId);
+  if (ended.id !== subscriptionId || ended.customerId !== binding.customerId) {
+    throw new ProviderError('refused', 'the canceled subscription does not match its local binding');
+  }
+  return ended;
 }
 
 /** Builtiz's half: the ended state written, the posts settled, and on live the refund counted once per subscription. */
@@ -340,10 +362,10 @@ async function applyState(
       .for('update');
     // First ownership comes from a checkout verified against both the ledger and fresh provider state.
     // An existing subscription retains its account even if the provider's custom data changes.
-    if (checkoutBinding && (
-      (existing && (checkoutBinding.accountId !== existing.accountId || state.customerId !== existing.providerCustomerId)) ||
+    if ((existing && state.customerId !== existing.providerCustomerId) || (checkoutBinding && (
+      (existing && checkoutBinding.accountId !== existing.accountId) ||
       (checkoutBinding.existingId && checkoutBinding.existingId !== existing?.id)
-    )) {
+    ))) {
       alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId: null };
     }
@@ -443,7 +465,7 @@ async function applyState(
         eq(subscriptions.providerEnv, provider.env),
         eq(subscriptions.providerSubscriptionId, state.id),
       ));
-      if (owner?.accountId !== accountId || (checkoutBinding && owner.customerId !== state.customerId)) {
+      if (owner?.accountId !== accountId || owner.customerId !== state.customerId) {
         alarm('BILLING_SET_ASIDE');
         return { outcome: 'refused', accountId: null };
       }
@@ -691,6 +713,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       id: subscriptions.id,
       accountId: subscriptions.accountId,
       providerSubscriptionId: subscriptions.providerSubscriptionId,
+      providerCustomerId: subscriptions.providerCustomerId,
       overdue,
       // A scheduled cancel's date an hour past: its event has had its time, however new the provider's state is.
       endDue: sql<boolean>`coalesce(${subscriptions.endsAt} < now() - interval '1 hour', false)`,
@@ -745,6 +768,10 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
     let asked = false;
     try {
       const state = await provider.subscription(row.providerSubscriptionId);
+      // Recovery notices and state updates must refer to this row's subscription and customer.
+      if (state.id !== row.providerSubscriptionId || state.customerId !== row.providerCustomerId) {
+        throw new ProviderError('refused', 'the subscription read does not match its local binding');
+      }
       asked = true;
       seen.keyRefused = false;
       seen.failing.delete(row.id);
@@ -772,7 +799,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       // refunds are asked for in this sweep, and the plans' own states still are. `soon`, and a plan whose refunds
       // were not asked for: read again in an hour, overdue or not (`seen.soon`). `unwritten`: ended at the provider
       // and not yet here, so read again the next sweep.
-      const refunds = state.status === 'canceled' ? 'done' : refundsOff ? 'soon' : await lostRefund(deps, seen, row, state, now, at + budgetMs, tally);
+      const refunds = state.status === 'canceled' ? 'done' : refundsOff ? 'soon' : await lostRefund(deps, seen, row, now, at + budgetMs, tally);
       if (refunds === 'stop') refundsOff = true;
       if (refunds === 'unwritten') continue;
       seen.checked.set(row.id, at);
@@ -863,7 +890,6 @@ async function lostRefund(
   deps: BillingDeps,
   seen: PlanCheckMemory,
   row: { id: string; accountId: string; providerSubscriptionId: string },
-  state: ProviderSubscription,
   now: number,
   until: number,
   tally: { applied: number; failed: number; unsettled: number },
@@ -894,7 +920,7 @@ async function lostRefund(
       if (one.action === 'refund' && !one.transactionId) continue;
       // The sweep's time for reads is spent (a plan with many refunded payments, each answered slowly): next sweep.
       if (Date.now() > until) return 'soon';
-      ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId, state);
+      ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId);
       if (ended) break;
     }
     memory.keyRefused = false;
