@@ -1,6 +1,6 @@
 import { createAnalytics, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { PLANS } from '@builtiz/contracts';
-import { accounts, assistantActions, authUsers, billingEvents, checkoutTransactions, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, sandboxCheckouts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, authUsers, billingEvents, checkoutTransactions, deletedAccounts, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, sandboxCheckouts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import request from 'supertest';
@@ -10,7 +10,7 @@ import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, re
 import { accountsWithPlanHoldAhead, billingFor, graceEndedWithPostsWaiting, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
 import { closeErrorReports, startErrorReports } from '../src/error-reports.js';
-import { deleteAccount, planNotEnded } from '../src/delete-account.js';
+import { deleteAccount, deleteAgain, planNotEnded } from '../src/delete-account.js';
 import { claimPost } from '../src/publisher.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
@@ -1108,6 +1108,25 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(1);
   });
 
+  it('blocks deletion after restore on a different payer and accepts a verified prior cancellation without another cancel', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await received('subscription.created', sub)).id);
+    await handle.db.insert(deletedAccounts).values({ accountId: owner.accountId });
+    const replay = () => deleteAgain(handle.db, networks, { confirm: true, billing: provider });
+    stand.calls.length = 0;
+    stand.subscriptions.set(sub.id, { ...sub, customer_id: paddleId('ctm') });
+    expect(await replay()).toMatchObject({ found: 1, deleted: 0, planNotEnded: 1 });
+    expect(stand.calls).toEqual([`GET /subscriptions/${sub.id}`]);
+
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', canceled_at: new Date(Date.now() - 60_000).toISOString() });
+    expect(await replay()).toMatchObject({ found: 1, deleted: 1, planNotEnded: 0 });
+    expect(await replay()).toMatchObject({ found: 0 });
+    expect(stand.calls).toEqual([`GET /subscriptions/${sub.id}`, `GET /subscriptions/${sub.id}`]);
+  });
+
   it('deleting an account ends its plan at Paddle first; a failure or a missing subscription stops the deletion', async () => {
     const maya = await api.person();
     listed(maya);
@@ -1118,7 +1137,8 @@ describe('the webhook and its job', () => {
     // A dry run changes nothing anywhere.
     expect((await deleteAccount(handle.db, networks, maya.email, { confirm: false, billing: provider })).kind).toBe('would_delete');
     expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(0);
-    // Paddle down: nothing deleted.
+    // A failed ownership read must stop the request before a cancellation reaches Paddle.
+    stand.calls.length = 0;
     stand.next.push(500);
     expect(await deleteAccount(handle.db, networks, maya.email, { confirm: true, billing: provider })).toEqual({ kind: 'plan_not_ended', accountId: maya.accountId, reason: 'failed', world: 'sandbox' });
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(1);
@@ -1131,9 +1151,11 @@ describe('the webhook and its job', () => {
     // A live plan's line names what live alone needs.
     expect(planNotEnded({ ...(off as Extract<typeof off, { kind: 'plan_not_ended' }>), world: 'live' })).toContain('SENTRY_DSN');
     expect(said).not.toContain('SENTRY_DSN');
-    expect(stand.calls.filter((call) => call.endsWith('/cancel'))).toHaveLength(1);
+    expect(stand.calls).toEqual([`GET /subscriptions/${sub.id}`]);
+    stand.calls.length = 0;
     const deleted = await deleteAccount(handle.db, networks, maya.email, { confirm: true, billing: provider });
     expect(deleted.kind).toBe('deleted');
+    expect(stand.calls).toEqual([`GET /subscriptions/${sub.id}`, `POST /subscriptions/${sub.id}/cancel`]);
     expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(0);
     // A 404 is ambiguous even when Paddle also refuses to show the subscription.

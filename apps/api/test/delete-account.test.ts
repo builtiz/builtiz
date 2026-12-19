@@ -248,6 +248,19 @@ async function seedPendingCheckout(person: TestPerson, transactionId: string | n
   );
 }
 
+async function seedPayingSubscription(person: TestPerson) {
+  await handle.pool.query(
+    "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
+    [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
+  );
+}
+
+function boundSubscription(person: TestPerson, over: Parameters<typeof standInSubscription>[2] = {}): Response {
+  return Response.json({ data: standInSubscription(CHECKOUT_PRICE, person.accountId, {
+    id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID, ...over,
+  }) });
+}
+
 function paidCheckout(transactionId: string): Response {
   return Response.json({ data: {
     id: transactionId, status: 'completed', subscription_id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID,
@@ -302,65 +315,138 @@ describe('delete-account', () => {
     const person = await api.person();
     const id = 'txn_' + 'c'.repeat(26);
     await seedPendingCheckout(person, id);
-    await handle.pool.query(
-      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
-      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
-    );
-    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(paidCheckout(id)).mockResolvedValueOnce(Response.json({ data: {
-      ...standInSubscription(CHECKOUT_PRICE, person.accountId), id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID, status: 'canceled',
-    } }));
+    await seedPayingSubscription(person);
+    const providerFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(paidCheckout(id))
+      .mockResolvedValueOnce(boundSubscription(person))
+      .mockResolvedValueOnce(boundSubscription(person, { status: 'canceled', canceled_at: '2026-01-01T00:00:00.000Z' }));
     expect((await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) })).kind).toBe('deleted');
     expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
       [`https://paddle.invalid/transactions/${id}`, 'GET'],
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
       [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}/cancel`, 'POST'],
     ]);
   });
 
+  it.each(['matching customer', 'changed customer', 'failed closure'] as const)('handles a separate draft checkout and active plan with %s', async (result) => {
+    const person = await api.person();
+    const id = 'txn_' + 'c'.repeat(26);
+    await seedPendingCheckout(person, id);
+    await seedPayingSubscription(person);
+    const providerFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(draftCheckout(person, id))
+      .mockResolvedValueOnce(boundSubscription(person))
+      .mockResolvedValueOnce(draftCheckout(person, id))
+      .mockResolvedValueOnce(result === 'failed closure'
+        ? Response.json({ error: { code: 'not_found' } }, { status: 404 })
+        : Response.json({ data: {
+          id, status: 'canceled', custom_data: { account_id: person.accountId }, customer_id: null, subscription_id: null,
+        } }));
+    if (result === 'changed customer') providerFetch.mockResolvedValueOnce(boundSubscription(person, { customer_id: 'ctm_' + 'z'.repeat(26) }));
+    if (result === 'matching customer') providerFetch
+      .mockResolvedValueOnce(boundSubscription(person))
+      .mockResolvedValueOnce(boundSubscription(person, { status: 'canceled', canceled_at: '2026-01-01T00:00:00.000Z' }));
+
+    const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
+    if (result === 'matching customer') {
+      expect(report.kind).toBe('deleted');
+    } else {
+      expect(report).toMatchObject({ kind: 'plan_not_ended', reason: result === 'failed closure' ? 'checkout_pending' : 'failed' });
+      expect((await rowsOf(ownerOf(person))).checkout_transactions).toBe(1);
+      expect((await rowsOf(ownerOf(person))).subscriptions).toBe(1);
+    }
+    const transaction = `https://paddle.invalid/transactions/${id}`;
+    const subscription = `https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`;
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [transaction, 'GET'],
+      [subscription, 'GET'],
+      [transaction, 'GET'],
+      [transaction, 'PATCH'],
+      ...(result === 'failed closure' ? [] : [[subscription, 'GET']]),
+      ...(result === 'matching customer' ? [[`${subscription}/cancel`, 'POST']] : []),
+    ]);
+  });
+
+  it.each([
+    { defect: 'subscription', checkout: false },
+    { defect: 'customer', checkout: false },
+    { defect: 'subscription', checkout: true },
+    { defect: 'customer', checkout: true },
+    { defect: 'customer', checkout: 'draft' },
+  ] as const)('preserves the account for a mismatched provider $defect with checkout=$checkout', async ({ defect, checkout }) => {
+    const person = await api.person();
+    const id = 'txn_' + 'c'.repeat(26);
+    if (checkout) await seedPendingCheckout(person, id);
+    await seedPayingSubscription(person);
+    const providerFetch = vi.fn<typeof fetch>();
+    if (checkout) providerFetch.mockResolvedValueOnce(checkout === 'draft' ? draftCheckout(person, id) : paidCheckout(id));
+    providerFetch.mockResolvedValueOnce(Response.json({ data: standInSubscription(CHECKOUT_PRICE, person.accountId, {
+      id: defect === 'subscription' ? 'sub_' + 'z'.repeat(26) : SUBSCRIPTION_ID,
+      customer_id: defect === 'customer' ? 'ctm_' + 'z'.repeat(26) : CUSTOMER_ID,
+    }) }));
+
+    expect(await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) }))
+      .toEqual({ kind: 'plan_not_ended', accountId: person.accountId, reason: 'failed', world: 'sandbox' });
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      ...(checkout ? [[`https://paddle.invalid/transactions/${id}`, 'GET']] : []),
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
+    ]);
+    expect((await rowsOf(ownerOf(person))).subscriptions).toBe(1);
+  });
+
   it.each(['active', 'canceled', 'missing'] as const)('verifies a 404 cancellation against a %s subscription read', async (status) => {
     const person = await api.person();
-    await handle.pool.query(
-      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
-      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
-    );
+    await seedPayingSubscription(person);
     const missing = () => Response.json({ error: { code: 'not_found' } }, { status: 404 });
-    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(missing()).mockResolvedValueOnce(status === 'missing'
-      ? missing()
-      : Response.json({ data: {
-        ...standInSubscription(CHECKOUT_PRICE, person.accountId),
-        id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID, status,
-        canceled_at: status === 'canceled' ? '2026-01-01T00:00:00.000Z' : null,
-      } }));
+    const providerFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(boundSubscription(person))
+      .mockResolvedValueOnce(missing())
+      .mockResolvedValueOnce(status === 'missing'
+        ? missing()
+        : boundSubscription(person, { status, canceled_at: status === 'canceled' ? '2026-01-01T00:00:00.000Z' : null }));
     const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
     expect(report.kind).toBe(status === 'canceled' ? 'deleted' : 'plan_not_ended');
     if (status === 'missing' && report.kind === 'plan_not_ended') {
-      expect(planNotEnded(report)).toContain('ask Paddle to verify the subscription');
+      expect(planNotEnded(report)).toContain('Verify that the subscription and customer match');
+      expect(planNotEnded(report)).toContain('If either is missing or differs, stop');
     }
     expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
       [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}/cancel`, 'POST'],
       [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
     ]);
     expect((await rowsOf(ownerOf(person))).subscriptions).toBe(status === 'canceled' ? 0 : 1);
   });
 
+  it('deletes after verifying that the original subscription already ended', async () => {
+    const person = await api.person();
+    await seedPayingSubscription(person);
+    const providerFetch = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(boundSubscription(person, { status: 'canceled', canceled_at: '2026-01-01T00:00:00.000Z' }));
+    const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
+    expect(report.kind).toBe('deleted');
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
+    ]);
+    expect((await rowsOf(ownerOf(person))).subscriptions).toBe(0);
+  });
+
   it.each(['different subscription', 'different customer', 'missing stop', 'future stop'] as const)('keeps the account when cancellation proves %s', async (defect) => {
     const person = await api.person();
-    await handle.pool.query(
-      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
-      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
-    );
-    const billing = {
-      ...deletionBilling(vi.fn<typeof fetch>()),
-      cancelNow: async () => ({
-        id: defect === 'different subscription' ? 'sub_' + 'z'.repeat(26) : SUBSCRIPTION_ID,
-        customerId: defect === 'different customer' ? 'ctm_' + 'z'.repeat(26) : CUSTOMER_ID,
-        accountId: person.accountId, status: 'canceled' as const, priceId: CHECKOUT_PRICE,
-        currentPeriodStartsAt: null, currentPeriodEndsAt: null, endsAt: null,
-        discountId: null, discountEndsAt: null, updatedAt: new Date(),
-        stoppedAt: defect === 'missing stop' ? null : new Date(defect === 'future stop' ? '2099-01-01' : '2026-01-01'),
-      }),
-    };
+    await seedPayingSubscription(person);
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(boundSubscription(person));
+    const cancelNow = vi.fn(async () => ({
+      id: defect === 'different subscription' ? 'sub_' + 'z'.repeat(26) : SUBSCRIPTION_ID,
+      customerId: defect === 'different customer' ? 'ctm_' + 'z'.repeat(26) : CUSTOMER_ID,
+      accountId: person.accountId, status: 'canceled' as const, priceId: CHECKOUT_PRICE,
+      currentPeriodStartsAt: null, currentPeriodEndsAt: null, endsAt: null,
+      discountId: null, discountEndsAt: null, updatedAt: new Date(),
+      stoppedAt: defect === 'missing stop' ? null : new Date(defect === 'future stop' ? '2099-01-01' : '2026-01-01'),
+    }));
+    const billing = { ...deletionBilling(providerFetch), cancelNow };
     expect(await deleteAccount(handle.db, networks, person.email, { confirm: true, billing }))
       .toEqual({ kind: 'plan_not_ended', accountId: person.accountId, reason: 'failed', world: 'sandbox' });
+    expect(cancelNow).toHaveBeenCalledExactlyOnceWith(SUBSCRIPTION_ID);
     expect((await rowsOf(ownerOf(person))).subscriptions).toBe(1);
   });
 

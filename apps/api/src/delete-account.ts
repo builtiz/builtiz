@@ -132,16 +132,37 @@ async function endBilling(db: Database, accountId: string, options: DeletionOpti
       return { reason: 'checkout_pending', world: row.providerEnv };
     }
   }
+  const drafts: PendingCheckout[] = [];
   for (const row of pending) {
     // The checks above apply to every reservation, so an ambiguous checkout in another world blocks all provider I/O.
-    const transactionId = row.providerTransactionId!;
-    const confirmed = await verifyCheckoutForDeletion(db, provider!, accountId, row, transactionId, plans);
-    if (!confirmed) return { reason: 'checkout_pending', world: row.providerEnv };
-    proof.checkouts.add(reservationKey(row));
+    const checkout = await inspectCheckoutForDeletion(db, provider!, accountId, row, row.providerTransactionId!, plans);
+    if (checkout === 'unconfirmed') return { reason: 'checkout_pending', world: row.providerEnv };
+    if (checkout === 'draft') drafts.push(row);
+    else proof.checkouts.add(reservationKey(row));
+  }
+  if (drafts.length > 0) {
+    // Check each subscription before closing a draft. An uncertain draft closure still blocks plan cancellation.
+    for (const row of paying) {
+      try {
+        await readBoundSubscription(provider!, row);
+      } catch {
+        return { reason: 'failed', world: row.providerEnv };
+      }
+    }
+    for (const row of drafts) {
+      try {
+        const result = await checkoutCancellation(provider!)?.cancelSandboxCheckout(row.providerTransactionId!, accountId, row.plan, row.billingInterval);
+        if (result !== 'canceled') return { reason: 'checkout_pending', world: row.providerEnv };
+      } catch {
+        return { reason: 'checkout_pending', world: row.providerEnv };
+      }
+      proof.checkouts.add(reservationKey(row));
+    }
   }
   for (const row of paying) {
     try {
-      const ended = await provider!.cancelNow(row.id).catch((error: unknown) => {
+      const current = await readBoundSubscription(provider!, row);
+      const ended = current.status === 'canceled' ? current : await provider!.cancelNow(row.id).catch((error: unknown) => {
         // A missing cancellation endpoint does not prove that the subscription has stopped.
         if (error instanceof ProviderError && error.kind === 'not_found') return provider!.subscription(row.id);
         throw error;
@@ -166,10 +187,18 @@ async function endBilling(db: Database, accountId: string, options: DeletionOpti
   return proof;
 }
 
-async function verifyCheckoutForDeletion(
+async function readBoundSubscription(provider: BillingProvider, row: Awaited<ReturnType<typeof plansFor>>[number]) {
+  const current = await provider.subscription(row.id);
+  if (current.id !== row.id || current.customerId !== row.customerId) {
+    throw new ProviderError('refused', 'the subscription read does not match the account billing record');
+  }
+  return current;
+}
+
+async function inspectCheckoutForDeletion(
   db: Database, provider: BillingProvider, accountId: string, row: PendingCheckout, transactionId: string,
   plans: Awaited<ReturnType<typeof plansFor>>,
-): Promise<boolean> {
+): Promise<'confirmed' | 'draft' | 'unconfirmed'> {
   const [owned] = await db.select({ transactionId: checkoutTransactions.providerTransactionId }).from(checkoutTransactions).where(and(
     eq(checkoutTransactions.accountId, accountId),
     eq(checkoutTransactions.provider, provider.provider),
@@ -178,24 +207,27 @@ async function verifyCheckoutForDeletion(
     eq(checkoutTransactions.billingInterval, row.billingInterval),
     eq(checkoutTransactions.providerTransactionId, transactionId),
   ));
-  if (!owned) return false;
+  if (!owned) return 'unconfirmed';
   try {
     const payment = await provider.completedCheckout(transactionId);
-    if (payment === 'canceled') return true;
+    if (payment === 'canceled') return 'confirmed';
     if (payment) {
       const sold = provider.priceOf(payment.priceId);
-      if (!sold || sold.plan !== row.plan || sold.billingInterval !== row.billingInterval) return false;
+      if (!sold || sold.plan !== row.plan || sold.billingInterval !== row.billingInterval) return 'unconfirmed';
       // The worker owns first activation. Keep the ledger, and retry deletion after the verified binding exists.
       // When it does, the existing subscription is independently ended by endBilling before the final delete.
       const bound = plans.find((plan) => plan.provider === provider.provider && plan.providerEnv === row.providerEnv &&
         plan.id === payment.subscriptionId && plan.customerId === payment.customerId);
-      if (!bound) return false;
-      return bound.status === 'canceled' ? (await endedCheckout(db, accountId, row.providerEnv, payment)).length > 0 : true;
+      if (!bound) return 'unconfirmed';
+      if (bound.status === 'canceled' && (await endedCheckout(db, accountId, row.providerEnv, payment)).length === 0) {
+        return 'unconfirmed';
+      }
+      return 'confirmed';
     }
     // Paddle can confirm cancellation of an abandoned draft only after rereading its terms and ownership.
-    return await checkoutCancellation(provider)?.cancelSandboxCheckout(transactionId, accountId, row.plan, row.billingInterval) === 'canceled';
+    return checkoutCancellation(provider) ? 'draft' : 'unconfirmed';
   } catch {
-    return false;
+    return 'unconfirmed';
   }
 }
 
@@ -217,10 +249,10 @@ export const BILLING_SETTINGS = (world?: string) =>
 /** Why a paying account was not deleted, and what to do: deletion has a legal deadline, so the line names each setting. */
 export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_ended' }>) =>
   report.reason === 'checkout_pending'
-    ? `[delete-account] Account ${report.accountId} has a checkout on Paddle's ${report.world} that could not be closed safely. Nothing was deleted. Check the transaction in Paddle first. Cancel an abandoned checkout, or let Builtiz record the completed subscription before retrying. Run the command where ${BILLING_SETTINGS(report.world)} are set.`
+    ? `[delete-account] Account ${report.accountId} has a checkout on Paddle's ${report.world} that could not be closed safely. Nothing was deleted. Match the transaction to the account and checkout record in the same environment. If the payment is unresolved, keep the reservation and reconcile it before retrying. Run the command where ${BILLING_SETTINGS(report.world)} are set.`
     : report.reason === 'billing_off'
     ? `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and billing is not set up here, so the plan could not be ended first. Nothing was deleted. Run it on the API's host, or set ${BILLING_SETTINGS(report.world)} here as they are there.`
-    : `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and Paddle did not end it (it could not be reached, refused, or did not answer canceled). Nothing was deleted. Check the Paddle account and environment, then retry in a few minutes. If the subscription is active, cancel it in Paddle first. If it is missing, ask Paddle to verify the subscription and resolve the missing record before retrying. Do not assume it ended.`;
+    : `[delete-account] Builtiz could not confirm that the plan for account ${report.accountId} ended in Paddle's ${report.world} environment. Nothing was deleted. Verify that the subscription and customer match the Builtiz billing record. If either is missing or differs, stop and reconcile the records. If both match, check the current status before retrying.`;
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {
