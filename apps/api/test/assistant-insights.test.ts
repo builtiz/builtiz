@@ -86,6 +86,29 @@ it('counts confirmed deliveries per owner and network with distinct drafts', asy
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it.each([
+  { season: 'no saved time zone', timeZone: null, from: '2026-09-01T00:00:00Z', to: '2026-11-30T00:00:00Z' },
+  { season: 'spring clock change', timeZone: 'America/Los_Angeles', from: '2026-01-20T08:00:00Z', to: '2026-04-20T07:00:00Z' },
+  { season: 'fall clock change', timeZone: 'America/Los_Angeles', from: '2026-09-01T07:00:00Z', to: '2026-11-30T08:00:00Z' },
+])('allows 90 local dates during $season and rejects a millisecond on the next date', async ({ timeZone, from, to }) => {
+  if (timeZone) await owner.agent.patch('/api/account').send({ timeZone }).expect(200);
+  const socialAccountId = await place(owner);
+  // The exclusive end is never part of the report, even if a delivery occurs at that exact instant.
+  const postedAt = new Date(to);
+  await seedPost(handle, {
+    status: 'posted', network: 'bluesky', text: 'at the boundary', socialAccountId,
+    accountId: owner.accountId, publishAt: postedAt, postedAt,
+  });
+  const allowed = await tool(owner, 'get_publishing_summary', { from, to });
+  expect(allowed.structuredContent).toMatchObject({
+    from: new Date(from).toISOString(), to: postedAt.toISOString(), timeZone, deliveries: 0,
+  });
+  const tooLong = await tool(owner, 'get_publishing_summary', {
+    from, to: new Date(postedAt.getTime() + 1).toISOString(),
+  });
+  expect(tooLong).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('90 calendar days') }] });
+});
+
 it('shares the web and MCP provider reader, keeps zero and missing counts separate, and deduplicates observations', async () => {
   const id = (await seedPost(handle, {
     accountId: owner.accountId, socialAccountId: await place(owner), text: 'sample', status: 'posted',

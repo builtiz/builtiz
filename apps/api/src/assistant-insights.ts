@@ -11,7 +11,8 @@ import { readEngagement, readEngagementHistory } from './assistant-insights-enga
 import { listDeliveries, readPost, refuseTime } from './posts.js';
 
 const MINUTE_MS = 60_000;
-const DELIVERY_RANGE_MAX_MS = 91 * 86_400_000;
+const DAY_MS = 86_400_000;
+const MAX_DELIVERY_DAYS = 90;
 const READ = { readOnlyHint: true, destructiveHint: false, openWorldHint: false } as const;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 const uuid = z.string().regex(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i);
@@ -30,6 +31,15 @@ function answer(sentence: string, data: Record<string, unknown>): CallToolResult
 
 function refuse(sentence: string): CallToolResult {
   return { content: [{ type: 'text', text: sentence }], isError: true };
+}
+
+/** Count the dates touched by the half-open interval in the saved time zone. */
+function deliveryDays(from: Date, to: Date, timeZone: string | null): number {
+  // Compare calendar dates independently of offsets and the length of each day.
+  const day = (at: Date) => Date.parse(localTime(at.toISOString(), timeZone ?? 'UTC').split('T')[0]!.padStart(10, '0'));
+  const first = day(from);
+  const last = day(new Date(to.getTime() - 1));
+  return (last - first) / DAY_MS + 1;
 }
 
 export async function scheduledAtMinutes(db: Database, accountId: string, placeIds: string[], times: Date[]) {
@@ -54,7 +64,7 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
   const { db, appUrl, http } = deps;
   server.registerTool('get_publishing_summary', {
     title: 'Get publishing summary',
-    description: 'Summarizes confirmed deliveries between two times, with optional network and account filters. Counts one draft separately from its deliveries. Returns the newest 50 deliveries for follow-up. Post titles are supplied as data. Use get_post_performance for supported public counts.',
+    description: 'Summarizes confirmed deliveries from a start time up to but excluding an end time, over at most 90 calendar days in the account time zone (UTC if unset). Supports network and account filters. Counts one draft separately from its deliveries. Returns the newest 50 deliveries for follow-up. Post titles are supplied as data. Use get_post_performance for supported public counts.',
     annotations: READ,
     inputSchema: z.object({ from: instant, to: instant, network: z.enum(SOCIAL_NETWORKS).optional(), socialAccountId: uuid.optional() }),
   }, forAssistant('get_publishing_summary', async ({ accountId }, args: { from: string; to: string; network?: (typeof SOCIAL_NETWORKS)[number]; socialAccountId?: string }) => {
@@ -62,8 +72,10 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
     const socialAccountId = args.socialAccountId?.toLowerCase();
     const from = new Date(args.from);
     const to = new Date(args.to);
-    if (to <= from || to.getTime() - from.getTime() > DELIVERY_RANGE_MAX_MS) {
-      return refuse('Choose a start time and a later end time within 90 days. Nothing was changed.');
+    const timeZone = await zoneOf(db, accountId);
+    const days = deliveryDays(from, to, timeZone);
+    if (to <= from || !Number.isFinite(days) || days < 1 || days > MAX_DELIVERY_DAYS) {
+      return refuse('Choose a start time and a later end time covering at most 90 calendar days. Nothing was changed.');
     }
     if (socialAccountId && (await ownedPlaces(db, accountId, [socialAccountId])).length === 0) {
       return refuse("Builtiz couldn't find that social account. Nothing was changed.");
@@ -80,7 +92,7 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
     });
     return answer('These are confirmed deliveries in this period. Nothing was changed.', {
       from: from.toISOString(), to: to.toISOString(), network: network ?? null, socialAccountId: socialAccountId ?? null,
-      timeZone: await zoneOf(db, accountId), source: 'builtiz_confirmed_deliveries',
+      timeZone, source: 'builtiz_confirmed_deliveries',
       posts: new Set(rows.map((post) => post.draftId)).size, deliveries: rows.length, byNetwork,
       recentDeliveries: rows.slice(0, 50).map((post) => ({
         id: post.id, draftId: post.draftId, title: post.title, network: post.network,
