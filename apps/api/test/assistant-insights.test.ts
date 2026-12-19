@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { Http } from '@builtiz/connectors';
-import { postEngagementObservations, posts, socialAccounts, type DbHandle } from '@builtiz/db';
+import { drafts, postEngagementObservations, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { eq } from 'drizzle-orm';
@@ -83,6 +83,29 @@ it('counts confirmed deliveries per owner and network with distinct drafts', asy
     posts: 1, deliveries: 1, recentDeliveries: [{ id: one.id, socialAccountId }],
   });
   expect((await tool(owner, 'get_publishing_summary', { ...dates, socialAccountId: otherPlace })).isError).toBe(true);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('searches titles and displayed excerpts before counting, including saved names for disconnected destinations', async () => {
+  const [place] = await handle.db.insert(socialAccounts).values({
+    accountId: owner.accountId, network: 'linkedin', networkAccountId: randomUUID(), handle: '', name: 'Workshop', status: 'disconnected',
+  }).returning();
+  const delivery = {
+    accountId: owner.accountId, socialAccountId: place!.id, network: 'linkedin', status: 'posted' as const, publishAt: AT, postedAt: AT,
+  };
+  const first = await seedPost(handle, { ...delivery, text: 'Sunday    hours' });
+  await handle.db.update(drafts).set({ title: 'Fall release' }).where(eq(drafts.id, first.draftId));
+  await seedPost(handle, { ...delivery, text: 'x'.repeat(500) + ' Sunday hours' });
+  const period = { from: '2026-12-10T11:00:00Z', to: '2026-12-10T13:00:00Z', socialAccountId: place!.id };
+  for (const search of ['  SUNDAY hours ', 'release']) {
+    const summary = await tool(owner, 'get_publishing_summary', { ...period, search });
+    expect(summary.structuredContent).toMatchObject({
+      posts: 1, deliveries: 1, byNetwork: [{ network: 'linkedin', deliveries: 1 }],
+      recentDeliveries: [{ id: first.id, accountName: 'Workshop', accountState: 'disconnected' }],
+    });
+  }
+  const excluded = await tool(owner, 'get_publishing_summary', { ...period, search: 'release', network: 'mastodon' });
+  expect(excluded.structuredContent).toMatchObject({ posts: 0, deliveries: 0, recentDeliveries: [] });
   expect(upstream).not.toHaveBeenCalled();
 });
 

@@ -578,7 +578,7 @@ Built 4 Dec 2026 (the assistant slice, pull request 1 of 4: the sign-in base). A
 | `list_drafts`, `get_draft` | A connected assistant | As the drafts routes, with a link to each |
 | `review_draft` | A connected assistant | Checks a saved revision for every selected destination. Returns full versions, media descriptions, blockers, timing and a Builtiz review link. Viewing a review never schedules the post. |
 | `list_draft_media`, `attach_draft_media` | A connected assistant | List ready files for reuse or append them in order to a specific unscheduled revision. |
-| `get_publishing_summary` | A connected assistant | Confirmed deliveries by period, network and account. Counts distinct drafts and deliveries separately. |
+| `get_publishing_summary` | A connected assistant | Confirmed deliveries over up to 90 calendar dates in the account time zone (UTC if unset), with an exclusive end. Filter by network and account and search the title and excerpt shown in Analytics. Counts distinct drafts and deliveries separately. |
 | `get_post_performance` | A connected assistant | Public Bluesky and Mastodon counts for one confirmed delivery. Successful reads record at most one observation per UTC hour. Missing counts stay unknown. |
 | `check_schedule_availability` | A connected assistant | Checks selected times against scheduled posts. Does not reserve a time. |
 | `get_delivery` | A connected assistant | Reads current per-account results and available links for one submission. |
