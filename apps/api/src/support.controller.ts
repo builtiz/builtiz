@@ -10,7 +10,7 @@ import { z } from 'zod';
 import { signedIn } from './account.js';
 import { callLimitsOf } from './call-limit.js';
 import type { SignInConfig } from './sign-in/config.js';
-import { EmailCapReached, SupportMailCounterUnavailable, type Mailer } from './sign-in/mailer.js';
+import { EmailCapReached, SupportMailCounterUnavailable, SupportMailRefused, type Mailer } from './sign-in/mailer.js';
 import { DB, MAILER, SIGN_IN_CONFIG } from './tokens.js';
 
 export const SUPPORT_ENABLED = Symbol('SUPPORT_ENABLED');
@@ -135,10 +135,12 @@ export class SupportController {
         console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'not_sent', stage: 'mail_cap' }));
         throw limited();
       }
-      if (error instanceof SupportMailCounterUnavailable) {
-        // Only the mailer's budget checks throw this, before SMTP. Retry after releasing this claim.
+      if (error instanceof SupportMailCounterUnavailable || error instanceof SupportMailRefused) {
+        // The budget check stopped the send or SMTP explicitly refused it. Preserve rate limits.
         await release();
-        console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'not_sent', stage: 'mail_counter' }));
+        const stage = error instanceof SupportMailRefused ? 'mail_refused' : 'mail_counter';
+        console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'not_sent', stage }));
+        if (error instanceof SupportMailRefused && !error.temporary) throw new ServiceUnavailableException(UNAVAILABLE);
         throw new ServiceUnavailableException({
           code: 'support_retryable',
           message: 'Nothing was sent. Try again in a moment or email hello@builtiz.com for help.',

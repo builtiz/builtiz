@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { callLimits as createCallLimits } from '../src/call-limit.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, EmailCapReached } from '../src/sign-in/mailer.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, EmailCapReached, SupportMailRefused } from '../src/sign-in/mailer.js';
 import { supportMessage } from '../src/support.controller.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
 
@@ -205,6 +205,33 @@ describe('sending support from a signed-in account', () => {
     await person.agent.post(PATH).send(other).expect(429);
     await person.agent.post(PATH).send(other).expect(202, accepted);
     expect(fake).toHaveBeenCalledTimes(3);
+  });
+
+  it.each([
+    { temporary: true, code: 'support_retryable' },
+    { temporary: false, code: 'support_unavailable' },
+  ])('allows an identical submission after a definitive $code SMTP refusal', async ({ temporary, code }) => {
+    const person = await api.person();
+    const transportDetail = 'private SMTP refusal detail';
+    const refusal = new SupportMailRefused(temporary);
+    refusal.message = transportDetail;
+    const mail = vi.spyOn(api.mailer, 'send').mockRejectedValueOnce(refusal);
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+    const failed = await person.agent.post(PATH).send(MESSAGE).expect(503);
+    expect(failed.body).toMatchObject({ code });
+    const logs = JSON.stringify([...info.mock.calls, ...warn.mock.calls, ...errors.mock.calls]);
+    for (const privateValue of [transportDetail, person.email, person.accountId, MESSAGE.message, MESSAGE.reference]) {
+      expect(failed.text).not.toContain(privateValue);
+      expect(logs).not.toContain(privateValue);
+    }
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(0);
+
+    await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    expect(mail).toHaveBeenCalledTimes(2);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
   });
 
   it('keeps both confirmed and uncertain handoffs across an API restart', async () => {

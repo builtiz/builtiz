@@ -33,6 +33,25 @@ export interface Mailer {
   send(email: Email): Promise<void>;
 }
 
+// Only an explicit negative reply for the single support recipient proves that the message
+// wasn't accepted. A dropped connection after DATA can mean the acknowledgment alone was lost.
+export class SupportMailRefused extends Error {
+  constructor(readonly temporary: boolean) {
+    super('The mail server refused the support message.');
+    this.name = 'SupportMailRefused';
+  }
+}
+
+function smtpRefusal(error: unknown): SupportMailRefused | undefined {
+  if (!(error instanceof Error) || !('responseCode' in error) || !('command' in error) || !('code' in error)) return;
+  const { responseCode, command, code } = error;
+  if (typeof responseCode !== 'number' || !Number.isInteger(responseCode) || responseCode < 400 || responseCode >= 600) return;
+  if ((code === 'EENVELOPE' && (command === 'MAIL FROM' || command === 'RCPT TO' || command === 'DATA')) ||
+      (code === 'EMESSAGE' && command === 'DATA')) {
+    return new SupportMailRefused(responseCode < 500);
+  }
+}
+
 /**
  * Sends through any mail service that speaks SMTP: Resend on the hosted copy,
  * the self-hoster's own elsewhere. One path for both.
@@ -41,10 +60,15 @@ export function smtpMailer(smtpUrl: string, from: string): Mailer {
   const transport = createTransport(smtpUrl);
   return {
     async send(email) {
-      await transport.sendMail({
-        from, to: email.to, subject: email.subject, text: email.text,
-        ...(email.verifiedReplyTo ? { replyTo: { name: '', address: email.verifiedReplyTo } } : {}),
-      });
+      try {
+        await transport.sendMail({
+          from, to: email.to, subject: email.subject, text: email.text,
+          ...(email.verifiedReplyTo ? { replyTo: { name: '', address: email.verifiedReplyTo } } : {}),
+        });
+      } catch (error) {
+        if (email.verifiedReplyTo) throw smtpRefusal(error) ?? error;
+        throw error;
+      }
     },
   };
 }

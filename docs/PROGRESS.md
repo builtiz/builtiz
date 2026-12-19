@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
 
 - **Local rollback drill.** An older worker can mark a completed payment as ignored. With both checkout records intact, the current worker recovered one plan for the original buyer across two sweeps. A paused post resumed once at a test destination. Keep billing components compatible during a rollback. See [the recovery steps](backup-and-restore.md#rolling-back-an-application-release).
