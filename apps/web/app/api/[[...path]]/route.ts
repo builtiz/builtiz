@@ -162,6 +162,9 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
     const reference = upstream.headers.get('x-builtiz-reference');
     if (upstream.status >= 500 && reference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(reference)) passed.set('x-builtiz-reference', reference);
+    if (plan.path === '/api/support' && upstream.status === 202 && reference && /^sup_[0-9a-f]{32}$/.test(reference)) {
+      passed.set('x-builtiz-reference', reference);
+    }
     const location = upstream.headers.get('location');
     if (location) passed.set('location', location);
     for (const cookie of upstream.headers.getSetCookie()) passed.append('set-cookie', cookie);

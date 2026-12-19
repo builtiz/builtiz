@@ -336,6 +336,18 @@ describe('what the proxy passes on', () => {
     expect(forwarded('PATCH', 'analytics', { clientHeader: null })).toBe('refused 403');
   });
 
+  it('forwards only the same-origin checkout stage POST with the client header and JSON', () => {
+    const path = 'analytics/checkout';
+    expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: '/api/analytics/checkout', hasBody: true, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded('PATCH', path)).toBe('refused 404');
+    expect(forwarded('POST', path + '/other')).toBe('refused 404');
+    expect(forwarded('POST', path, { origin: 'https://other.test' })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
+  });
+
   it('refuses a change to posts or the account without the page header or as a form', () => {
     expect(forwarded('POST', `posts/${ID}/cancel`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('PATCH', 'account', { clientHeader: null })).toBe('refused 403');

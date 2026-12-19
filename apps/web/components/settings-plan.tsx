@@ -8,6 +8,7 @@ import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
+import { recordCheckoutStage, stageForPaddleEvent } from '@/lib/checkout-stage';
 import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 import { CheckoutUnconfirmed, fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
@@ -178,6 +179,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
     if (confirmedRestart !== restart?.transactionId) return;
     opening.current = true;
+    const recordStage = recordCheckoutStage(mode, account);
+    recordStage('attempted');
     setChecksFinished(false);
     setConfirmRestart(null);
     setCheckout('opening');
@@ -196,6 +199,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       const stopListening = listenToPaddleCheckout((event) => {
         if (!active.current || currentAccount() !== account) return;
         if (event.data?.transaction_id && event.data.transaction_id !== transactionId) return;
+        const stage = stageForPaddleEvent(event.name);
+        if (stage) recordStage(stage);
         if (event.name === 'checkout.completed') {
           stopListening();
           completionMarker(mode, account, transactionId);
@@ -224,11 +229,13 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         opening.current = false;
         setCheckout('idle');
         if (failure instanceof CheckoutUnconfirmed) {
+          recordStage('awaiting_confirmation');
           setUnconfirmed(true);
           setCheckoutErrorReference(failure.reference);
           return;
         }
         setNeedsCheck(true);
+        recordStage('failed');
         setProblem(sentenceOf(failure, 'Builtiz could not open checkout. Try again.'));
         void readPlan({ clearProblem: false });
       }

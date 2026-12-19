@@ -16,7 +16,9 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
   const [reference, setReference] = useState(initialReference ?? '');
   const [copied, setCopied] = useState('');
   const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'uncertain' | 'unavailable' | 'limited' | 'verify' | 'refused' | 'invalid'>('idle');
-  const draft = supportMessage(topic, message, reference);
+  const [sendReference, setSendReference] = useState<string | null>(null);
+  const followUp = sendReference ? `${message.trim()}\n\nSupport reference: ${sendReference}` : message;
+  const draft = supportMessage(topic, followUp, reference);
   const sending = useRef(false);
   const [account] = useState(currentAccount);
   async function send() {
@@ -38,6 +40,8 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       if (currentAccount() !== account) return;
       const code = result && typeof result === 'object' && 'code' in result ? result.code : null;
       if (response.status === 202 && result && typeof result === 'object' && 'accepted' in result && result.accepted === true) {
+        const receipt = response.headers.get('x-builtiz-reference');
+        if (receipt && /^sup_[0-9a-f]{32}$/.test(receipt)) setSendReference(receipt);
         return setState('sent');
       }
       if (response.status === 403) {
@@ -50,13 +54,20 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       if (response.status === 400) return setState('invalid');
       if (response.status === 429) return setState('limited');
       if (response.status === 503 && code === 'support_unavailable') return setState('unavailable');
+      if (response.status === 409 && code === 'support_unconfirmed' && result && typeof result === 'object' &&
+          'reference' in result && typeof result.reference === 'string' && /^sup_[0-9a-f]{32}$/.test(result.reference)) {
+        setSendReference(result.reference);
+      }
       // A proxy timeout can arrive while the API is still handing the message to the mail server.
       setState('uncertain');
     } catch { setState('uncertain'); } finally { sending.current = false; }
   }
   function edit() {
     setCopied('');
-    if (state !== 'sending' && state !== 'uncertain') setState('idle');
+    if (state !== 'sending' && state !== 'uncertain') {
+      setSendReference(null);
+      setState('idle');
+    }
   }
   async function copy() {
     try {
@@ -83,8 +94,8 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       <p className="text-ink-secondary">{inApp ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
       {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!message.trim() || state !== 'idle'} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
       {state === 'sending' ? <p role="status">Sending…</p> : null}
-      {state === 'sent' ? <p role="status">Your message was sent to Builtiz.</p> : null}
-      {state === 'uncertain' ? <p role="alert">We could not confirm delivery. Please do not send the same message again immediately. You can use email to follow up.</p> : null}
+      {state === 'sent' ? <p role="status" className="[overflow-wrap:anywhere]">Your message was sent to Builtiz.{sendReference ? <> For follow-up, use reference <strong>{sendReference}</strong>.</> : null}</p> : null}
+      {state === 'uncertain' ? <p role="alert" className="[overflow-wrap:anywhere]">We could not confirm delivery. Please do not send the same message again immediately. You can use email to follow up.{sendReference ? <> We included support reference <strong>{sendReference}</strong> in the email draft.</> : null}</p> : null}
       {state === 'limited' ? <p role="alert">Too many requests. Please try later or use email.</p> : null}
       {state === 'refused' ? <p role="alert">Nothing was sent. Check which account is signed in before trying again.</p> : null}
       {state === 'invalid' ? <p role="alert">Nothing was sent. Check your message and keep the reference on one line.</p> : null}

@@ -440,3 +440,40 @@ describe('whether a failed post can be tried again as it is', () => {
     expect(retryable('network_unreachable')).toBe(true);
   });
 });
+
+describe('checkout observations', () => {
+  it('requires sign-in and rejects arbitrary fields or conversion claims', async () => {
+    const path = '/api/analytics/checkout';
+    await api.browser().post(path).send({ stage: 'opened' }).expect(401);
+    const person = await api.person();
+    await person.agent.post(path).send({ stage: 'opened', email: CANARY }).expect(400);
+    await person.agent.post(path).send({ stage: 'activated' }).expect(400);
+    await person.agent.post(path).send({ stage: 'opened' }).expect(204);
+    await sent();
+    expect(named('checkout_stage')).toHaveLength(0);
+  });
+
+  it('keeps sandbox stages out, respects sharing and never equates completion with activation', async () => {
+    const person = await api.person();
+    const optedOut = await api.person();
+    await handle.db.update(accounts).set({ analyticsOffAt: new Date() }).where(eq(accounts.id, optedOut.accountId));
+    const original = networks.billing;
+    try {
+      networks.billing = { mode: 'sandbox', accounts: [person.accountId], planOf: async () => null };
+      const path = '/api/analytics/checkout';
+      await person.agent.post(path).send({ stage: 'opened' }).expect(204);
+      networks.billing = { mode: 'live', accounts: null, planOf: async () => null };
+      await optedOut.agent.post(path).send({ stage: 'failed' }).expect(204);
+      const stages = ['attempted', 'opened', 'failed', 'closed', 'awaiting_confirmation'];
+      for (const stage of stages) await person.agent.post(path).send({ stage }).expect(204);
+      await sent();
+      const events = named('checkout_stage');
+      expect(events).toHaveLength(stages.length);
+      expect(events.map(e => e.properties)).toEqual(expect.arrayContaining(stages.map(stage => ({ stage }))));
+      expect(events.every(e => e.distinctId === person.accountId)).toBe(true);
+      expect(named('subscription_started')).toHaveLength(0);
+    } finally {
+      networks.billing = original;
+    }
+  });
+});

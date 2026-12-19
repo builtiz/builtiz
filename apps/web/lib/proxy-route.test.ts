@@ -220,15 +220,20 @@ describe('server error references', () => {
 });
 
 describe('support handoff', () => {
-  it('forwards only an explicit same-origin support POST', async () => {
+  it.each([
+    ['sup_0123456789abcdef0123456789abcdef', 'sup_0123456789abcdef0123456789abcdef'],
+    ['invalid-reference', null],
+  ])('keeps only a valid receipt for an accepted support POST (%s)', async (reference, expected) => {
     await standIn((request, response) => {
       expect(request.method).toBe('POST');
       expect(request.url).toBe('/api/support');
-      response.writeHead(202, { 'content-type': 'application/json' }).end('{"accepted":true}');
+      expect(request.headers['x-builtiz-reference']).toBeUndefined();
+      response.writeHead(202, { 'content-type': 'application/json', 'x-builtiz-reference': reference }).end('{"accepted":true}');
     });
     const request = new NextRequest('https://app.builtiz.test/api/support', { method: 'POST', headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', origin: 'https://app.builtiz.test' }, body: JSON.stringify({ topic: 'Help', message: 'A question' }) });
     const response = await POST(request, { params: Promise.resolve({ path: ['support'] }) });
     expect(response.status).toBe(202);
+    expect(response.headers.get('x-builtiz-reference')).toBe(expected);
   });
 });
 

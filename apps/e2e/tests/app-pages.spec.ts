@@ -234,7 +234,7 @@ test('in-app support sends only after a person chooses send', async ({ page }) =
   await page.route('**/api/support', async route => {
     sends++;
     expect(route.request().postDataJSON()).toEqual({ topic: 'Billing', message: 'Invoice question', reference: 'ref 123' });
-    await route.fulfill({ status: 202, contentType: 'application/json', body: '{"accepted":true}' });
+    await route.fulfill({ status: 202, contentType: 'application/json', headers: { 'x-builtiz-reference': 'sup_0123456789abcdef0123456789abcdef' }, body: '{"accepted":true}' });
   });
   await page.goto('/settings/support');
   await page.getByLabel('Topic').selectOption('Billing');
@@ -242,19 +242,42 @@ test('in-app support sends only after a person chooses send', async ({ page }) =
   await page.getByLabel('Reference or other context (optional)').fill('ref 123');
   expect(sends).toBe(0);
   await page.getByRole('button', { name: 'Send to Builtiz' }).click();
-  await expect(page.getByText('Your message was sent to Builtiz.')).toBeVisible();
+  const receipt = 'sup_0123456789abcdef0123456789abcdef';
+  await expect(page.getByText('Your message was sent to Builtiz.')).toContainText(receipt);
+  await expect(page.getByRole('link', { name: 'Open email draft' })).toHaveAttribute('href', new RegExp(receipt));
+  await page.getByLabel('Your message').fill('Different issue');
+  await expect(page.getByRole('link', { name: 'Open email draft' })).not.toHaveAttribute('href', new RegExp(receipt));
   expect(sends).toBe(1);
+});
+
+test('an uncertain send carries the server reference into the email follow-up', async ({ page }) => {
+  const serverReference = 'sup_0123456789abcdef0123456789abcdef';
+  await page.route('**/api/support', route => route.fulfill({
+    status: 409, json: { code: 'support_unconfirmed', reference: serverReference },
+  }));
+  await page.goto('/settings/support');
+  await page.getByLabel('Your message').fill('Help please');
+  await page.getByLabel('Reference or other context (optional)').fill('Order details');
+  const send = page.getByRole('button', { name: 'Send to Builtiz' });
+  await send.click();
+  await expect(page.getByRole('alert').filter({ hasText: 'We could not confirm delivery' })).toContainText(serverReference);
+  const email = new URL((await page.getByRole('link', { name: 'Open email draft' }).getAttribute('href'))!);
+  expect(email.searchParams.get('body')).toContain(`Support reference: ${serverReference}`);
+  expect(email.searchParams.get('body')).toContain('Order details');
+  await expect(send).toBeDisabled();
 });
 
 for (const status of [409, 502, 503, 504]) {
   test(`an uncertain support handoff blocks another send after ${status}, even after edits`, async ({ page }) => {
-    await page.route('**/api/support', route => route.fulfill({ status, json: {} }));
+    await page.route('**/api/support', route => route.fulfill({ status, json: { code: 'support_unconfirmed', reference: 'Submitted reference' } }));
     await page.goto('/settings/support');
     const message = page.getByLabel('Your message');
     await message.fill('Help please');
     const send = page.getByRole('button', { name: 'Send to Builtiz' });
     await send.click();
-    await expect(page.getByRole('alert').filter({ hasText: 'could not confirm delivery' })).toBeVisible();
+    const alert = page.getByRole('alert').filter({ hasText: 'could not confirm delivery' });
+    await expect(alert).toBeVisible();
+    await expect(alert).not.toContainText('Submitted reference');
     await message.fill('Help please!');
     await expect(send).toBeDisabled();
   });

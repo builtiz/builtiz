@@ -173,3 +173,124 @@ export function judge(s: Snapshot): Status {
     heldNetworks: s.held.map(({ network }) => network),
   };
 }
+
+/** Counts stop at 100. The monitor only needs to know if an operator has work to do. */
+const CONFIRMATION_MONITOR_COUNT_LIMIT = 100;
+const DELIVERY_CONFIRMATION_HOURS = 2;
+const PAYMENT_CONFIRMATION_HOURS = 2;
+const UNBOUND_CHECKOUT_MINUTES = 5;
+
+export interface ConfirmationCounts {
+  workerBillingModeUnverified: boolean;
+  overdueConfirmations: number;
+  overdueUnboundCheckouts: number;
+  /** Reservations with a completed transaction event still waiting to be processed. */
+  overduePaymentEvents: number;
+}
+
+export interface PublishingStatus extends Status {
+  posts: Status['posts'] & { overdueConfirmations: number };
+  billing: Pick<ConfirmationCounts, 'overdueUnboundCheckouts' | 'overduePaymentEvents'>;
+}
+
+/**
+ * Keep this read out of the deployment check. The worker mode separates live orders from sandbox fixtures.
+ * Without a fresh worker report, use the API mode to keep its reservations visible and alert when billing is on.
+ * Checkout reservations with a provider ID can be ordinary open orders. Require a stored, non-simulated
+ * transaction.completed event before treating one as payment work. A lost event with no saved provider result
+ * cannot be distinguished from an open order here. The worker's provider reconciliation still covers that case.
+ * TikTok may report processing for hours. Its check refreshes requeued_at while the provider asks us to wait.
+ */
+export async function readConfirmationCounts(db: Database): Promise<ConfirmationCounts> {
+  const result = await db.execute<{
+    worker_billing_mode_unverified: boolean;
+    overdue_confirmations: number;
+    overdue_unbound_checkouts: number;
+    overdue_payment_events: number;
+  }>(sql`
+    with billing_mode as (
+      select distinct on (service) split_part(name, ':', 2) as service, split_part(name, ':', 3) as mode
+      from job_runs
+      where (name like 'billing-mode:worker:%' or name like 'billing-mode:api:%')
+        and last_run_at > now() - make_interval(hours => ${MODE_HOURS})
+        and last_run_at <= now()
+      order by service, last_run_at desc, name
+    ), pending as not materialized (
+      select s.account_id, s.provider_env, s.provider_transaction_id, s.created_at
+      from sandbox_checkouts s
+      where s.provider_env = coalesce(
+        (select mode from billing_mode where service = 'worker'),
+        (select mode from billing_mode where service = 'api')
+      )
+    )
+    select
+      (not exists (select 1 from billing_mode where service = 'worker') and
+        exists (select 1 from billing_mode where service = 'api' and mode in ('live', 'sandbox')))
+        as worker_billing_mode_unverified,
+      (select count(*)::int from (
+        select 1 from posts p
+        where p.status = 'unconfirmed' and p.problem is distinct from 'unclear'
+          and p.social_account_id is not null
+          and p.publish_at < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS})
+          and greatest(
+            (select max(coalesce(a.armed_at, a.claimed_at)) from publish_attempts a where a.post_id = p.id),
+            p.restored_at
+          ) < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS})
+          and (p.network <> 'tiktok' or p.requeued_at is null
+            or p.requeued_at < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS}))
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) checks) as overdue_confirmations,
+      (select count(*)::int from (
+        select 1 from pending
+        where provider_transaction_id is null
+          and created_at < now() - make_interval(mins => ${UNBOUND_CHECKOUT_MINUTES})
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) unbound) as overdue_unbound_checkouts,
+      (select count(*)::int from (
+        select 1 from pending p
+        join checkout_transactions c on c.provider = 'paddle' and c.account_id = p.account_id
+          and c.provider_env = p.provider_env and c.provider_transaction_id = p.provider_transaction_id
+        where not exists (
+          select 1 from subscriptions s where s.account_id = p.account_id
+            and s.provider_env = p.provider_env and s.status <> 'canceled'
+        )
+        and exists (
+          select 1 from billing_events e where e.provider = c.provider and e.provider_env = c.provider_env
+            and e.outcome = 'received' and e.event_type = 'transaction.completed'
+            and e.detail->>'kind' = 'checkout' and e.detail->>'transactionId' = c.provider_transaction_id
+            and (e.detail->>'simulated') is distinct from 'true'
+            and e.received_at < now() - make_interval(hours => ${PAYMENT_CONFIRMATION_HOURS})
+        )
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) paid) as overdue_payment_events
+  `);
+  const row = result.rows[0]!;
+  return {
+    workerBillingModeUnverified: row.worker_billing_mode_unverified,
+    overdueConfirmations: row.overdue_confirmations,
+    overdueUnboundCheckouts: row.overdue_unbound_checkouts,
+    overduePaymentEvents: row.overdue_payment_events,
+  };
+}
+
+export function judgePublishing(status: Status, counts: ConfirmationCounts): PublishingStatus {
+  const problems = [...status.problems];
+  const mode = status.postingService.mode;
+  if (mode !== 'active') {
+    problems.push(mode === 'paused' ? 'Posting is paused. Check whether maintenance is still in progress.'
+      : mode === 'mixed' ? 'The posting service reported both active and paused. Check whether an older version is still running.'
+      : 'Builtiz cannot confirm whether posting is active. Check the posting service and its version.');
+  }
+  const { overdueConfirmations, overdueUnboundCheckouts, overduePaymentEvents } = counts;
+  if (counts.workerBillingModeUnverified) problems.push('Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.');
+  if (overdueConfirmations > 0) problems.push('Some posts have waited too long for an automatic delivery check. Check the publishing worker and network responses.');
+  if (overdueUnboundCheckouts > 0) problems.push('Some checkout orders still need to be matched to their provider transactions. Payment has not been confirmed.');
+  if (overduePaymentEvents > 0) problems.push('Some confirmed checkout payments are still waiting for plan activation. Check the billing worker.');
+  return {
+    ...status,
+    status: problems.length ? 'failing' : 'ok',
+    problems,
+    posts: { ...status.posts, overdueConfirmations },
+    billing: { overdueUnboundCheckouts, overduePaymentEvents },
+  };
+}

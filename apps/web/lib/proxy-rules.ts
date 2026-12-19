@@ -321,6 +321,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (method === 'GET') return { kind: 'forward', path: '/api/analytics', hasBody: false, search: 'none' };
     return method === 'PATCH' ? { kind: 'forward', path: '/api/analytics', hasBody: true, search: 'none' } : NOT_FOUND;
   }
+  if (area === 'analytics' && rest.length === 1 && rest[0] === 'checkout') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/analytics/checkout', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;
   }

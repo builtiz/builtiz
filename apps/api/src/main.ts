@@ -13,6 +13,7 @@ import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { CHECKOUT_READY, liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
+import { startRequestMetrics } from './request-metrics.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -80,9 +81,11 @@ async function main(): Promise<void> {
   // A Create account link that ran out takes its email with it (sign-up-by-link.ts).
   setInterval(() => void forgetEndedSignUps(db).catch(() => undefined), 60 * 60 * 1000).unref();
 
+  const stopRequestMetrics = startRequestMetrics(app.getHttpServer());
   const shutdown = async (signal: string) => {
     console.log(`[api] ${signal} received, shutting down`);
     await app.close();
+    stopRequestMetrics();
     await queue.stop();
     // Events of requests just finished: their gates read the database, so before it closes. At most 5 seconds.
     await shutdownAnalytics();

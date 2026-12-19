@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local launch checks.** The publishing monitor flags overdue automatic delivery checks, unmatched checkout reservations and delayed processing of completed payments. Support retries can share a receipt with the original request. The checkout funnel separates browser observations from verified plan activation. These changes do not enable billing.
+
 - **Local monitoring.** The API host’s `/api/status/publishing` checks for an active publisher even with no queued posts. Deployment checks still work during an intentional pause. A missed checkout alert can be traced to its support reference through the worker log. Hosted alert delivery remains unverified.
 
 - **Local delivery support.** From a post that Builtiz is checking or that needs confirmation, each destination opens Help with its own post reference. Opening Help leaves the delivery unchanged. Existing checkout links still select Billing.

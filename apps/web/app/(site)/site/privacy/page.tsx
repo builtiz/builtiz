@@ -248,12 +248,14 @@ export default function PrivacyPage() {
             <li>Whether you let an assistant post, and how many of its drafts you approved at once.</li>
             <li>Which kind of assistant it is, from a fixed list of names. Never the name it gives itself.</li>
             <li>How many social accounts and AI assistants you have connected.</li>
+            <li>Whether you tried to open checkout, saw it open or close, had trouble paying or waited for confirmation.</li>
+            <li>When a subscription starts, changes or ends, the plan and how often you pay, and whether a payment was refunded.</li>
             <li>The day you signed up, and how you sign in.</li>
             <li>The time, and your account’s ID, a code. PostHog cannot tell who you are from it.</li>
           </List>
           <P>
-            {COUNTING_LINES.never} Builtiz sends them from its own systems. The app loads no counting code in your browser. PostHog keeps one record for
-            your account, with only these details.
+            {COUNTING_LINES.never} Your browser can tell Builtiz which checkout steps you reached. Builtiz checks your sharing setting before
+            sending details to PostHog. The app does not load PostHog in your browser. PostHog keeps one record for your account.
           </P>
           <P>
             Accounts made under this policy start with counting on. Accounts made before it start with it off, until you turn it on. Once counting starts,

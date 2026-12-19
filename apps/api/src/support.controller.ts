@@ -69,20 +69,38 @@ export class SupportController {
 
     const hash = (input: unknown) => createHmac('sha256', this.config.secret).update(JSON.stringify(input)).digest('hex');
     const key = `support-message:${hash([accountId, userId, user.email, topic, message, reference])}`;
+    // An opaque receipt for this attempt. The HMAC uses a separate domain from the dedupe key.
+    // Use the database epoch so the receipt survives restarts and time zone changes.
+    const receiptOf = (epoch: string) => `sup_${hash(['support-receipt', key, epoch]).slice(0, 32)}`;
+    const uncertain = (receipt?: string) => new ConflictException({
+      code: 'support_unconfirmed', message: WAIT, ...(receipt ? { reference: receipt } : {}),
+    });
     // Use the existing short-lived counter table. Here 1 means reserved or uncertain, and 2 means the
     // mailer returned successfully. The database claim survives a server restart and concurrent clicks.
-    const claim = await this.db.execute<{ mark: string }>(sql`
+    const claim = await this.db.execute<{ mark: string; epoch: string }>(sql`
       insert into call_limits (key, window_started_at, calls) values (${key}, now(), 1)
       on conflict (key) do update set window_started_at = now(), calls = 1
       where call_limits.window_started_at <= now() - make_interval(secs => ${HOUR})
-      returning window_started_at::text as mark`);
-    const mark = claim.rows[0]?.mark;
-    if (!mark) {
-      const prior = await this.db.execute<{ calls: number }>(sql`select calls from call_limits where key = ${key}`);
-      if (prior.rows[0]?.calls === 2) return ACCEPTED;
-      throw new ConflictException(WAIT);
+      returning window_started_at::text as mark, extract(epoch from window_started_at)::text as epoch`);
+    const reservation = claim.rows[0];
+    if (!reservation) {
+      const prior = await this.db.execute<{ calls: number; epoch: string }>(sql`
+        select calls, extract(epoch from window_started_at)::text as epoch from call_limits where key = ${key}`);
+      const previous = prior.rows[0];
+      if (!previous) throw uncertain();
+      const receipt = receiptOf(previous.epoch);
+      response.setHeader('X-Builtiz-Reference', receipt);
+      if (previous.calls === 2) return ACCEPTED;
+      throw uncertain(receipt);
     }
 
+    const { mark, epoch } = reservation;
+    const receipt = receiptOf(epoch);
+    const recordUncertainty = (stage: 'transport' | 'recording') => {
+      console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'uncertain', stage }));
+      response.setHeader('X-Builtiz-Reference', receipt);
+      return uncertain(receipt);
+    };
     const release = async () => {
       await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
     };
@@ -102,28 +120,33 @@ export class SupportController {
       throw error;
     }
 
+    console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'sending' }));
     try {
       await this.mailer.send({
         to: SUPPORT_ADDRESS,
         verifiedReplyTo: user.email,
         subject: `Builtiz support · ${topic}`,
-        text: [`Reply email: ${user.email}`, ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
+        text: [`Support reference: ${receipt}`, `Reply email: ${user.email}`, ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
       });
     } catch (error) {
       if (error instanceof EmailCapReached) {
         // The capped mailer throws this before calling its inner transport.
         await release();
+        console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'not_sent', stage: 'mail_cap' }));
         throw limited();
       }
-      throw new ConflictException(WAIT);
+      throw recordUncertainty('transport');
     }
 
+    // The transport accepted the message. Delivery to the recipient's inbox can still fail.
+    console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'handed_off' }));
     try {
       await this.db.execute(sql`update call_limits set calls = 2 where key = ${key} and window_started_at = ${mark}::timestamptz`);
     } catch {
       // A successful handoff followed by a database failure must still suppress resends.
-      throw new ConflictException(WAIT);
+      throw recordUncertainty('recording');
     }
+    response.setHeader('X-Builtiz-Reference', receipt);
     return ACCEPTED;
   }
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { accounts, authUsers, callLimits, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
@@ -11,6 +12,7 @@ const PATH = '/api/support';
 const TO = 'hello@builtiz.com';
 const MESSAGE = { topic: 'Billing', message: 'I cannot find my invoice.', reference: 'Invoice 24' };
 const accepted = { accepted: true };
+const SUPPORT_REFERENCE = /^sup_[0-9a-f]{32}$/;
 
 describe('support message validation', () => {
   it('accepts each topic and normalizes surrounding space and line endings', () => {
@@ -45,7 +47,7 @@ describe('sending support from a signed-in account', () => {
     await forgetEveryone(handle);
     api = await testApp(handle, queue, { supportEnabled: true });
   });
-  afterEach(async () => { await api?.close(); });
+  afterEach(async () => { vi.restoreAllMocks(); await api?.close(); });
   afterAll(async () => {
     await queue?.stop();
     await handle?.pool.end();
@@ -72,12 +74,20 @@ describe('sending support from a signed-in account', () => {
 
   it('sends once to the fixed destination with the current verified email and no user-controlled headers', async () => {
     const person = await api.person();
-    await person.agent.post(PATH).send({ ...MESSAGE, to: 'other@builtiz.test', email: 'other@builtiz.test', replyTo: 'third@builtiz.test', verifiedReplyTo: 'fourth@builtiz.test', subject: 'Supplied subject' })
+    const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const sent = await person.agent.post(PATH).send({ ...MESSAGE, to: 'other@builtiz.test', email: 'other@builtiz.test', replyTo: 'third@builtiz.test', verifiedReplyTo: 'fourth@builtiz.test', subject: 'Supplied subject' })
       .expect(202, accepted);
-    await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    const reference = sent.headers['x-builtiz-reference'];
+    expect(reference).toMatch(SUPPORT_REFERENCE);
+    const retry = await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    expect(retry.headers['x-builtiz-reference']).toBe(reference);
+    expect(log.mock.calls.map(([line]) => line).filter(line => typeof line === 'string' && line.includes('"event":"support_send"'))).toEqual([
+      JSON.stringify({ event: 'support_send', reference, outcome: 'sending' }),
+      JSON.stringify({ event: 'support_send', reference, outcome: 'handed_off' }),
+    ]);
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([{
       to: TO, verifiedReplyTo: person.email, subject: 'Builtiz support · Billing',
-      text: `Reply email: ${person.email}\nReference: Invoice 24\n\nI cannot find my invoice.`,
+      text: `Support reference: ${reference}\nReply email: ${person.email}\nReference: Invoice 24\n\nI cannot find my invoice.`,
     }]);
     const keys = (await handle.db.select({ key: callLimits.key }).from(callLimits)).map(({ key }) => key);
     expect(keys.filter((key) => key.startsWith('support-'))).toHaveLength(3);
@@ -130,6 +140,57 @@ describe('sending support from a signed-in account', () => {
     expect(fake).toHaveBeenCalledTimes(1);
   });
 
+  it('correlates uncertain sends without trusting submitted references or logging private fields', async () => {
+    const person = await api.person();
+    const spoofed = randomUUID();
+    const transportDetails = 'private transport credentials';
+    const fields = { ...MESSAGE, reference: spoofed };
+    const fake = vi.spyOn(api.mailer, 'send').mockRejectedValueOnce(new Error(transportDetails));
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const first = await person.agent.post(PATH).set('x-builtiz-reference', spoofed).send(fields).expect(409);
+    expect(first.body).toMatchObject({ code: 'support_unconfirmed', reference: expect.stringMatching(SUPPORT_REFERENCE) });
+    expect(first.headers['x-builtiz-reference']).toBe(first.body.reference);
+
+    const retry = await person.agent.post(PATH).send(fields).expect(409);
+    expect(retry.body.reference).toBe(first.body.reference);
+    expect(fake).toHaveBeenCalledTimes(1);
+
+    const events = warnings.mock.calls.map(([line]) => line).filter(line => typeof line === 'string' && line.includes('"event":"support_send"'));
+    expect(events).toEqual([JSON.stringify({ event: 'support_send', reference: first.body.reference, outcome: 'uncertain', stage: 'transport' })]);
+    for (const privateValue of [transportDetails, spoofed, person.email, TO, MESSAGE.topic, MESSAGE.message, person.accountId]) {
+      expect(JSON.stringify(events)).not.toContain(privateValue);
+    }
+    expect(fake.mock.calls[0]?.[0].text).toContain(`Support reference: ${first.body.reference}\n`);
+  });
+
+  it('keeps a handoff reserved when recording the result fails', async () => {
+    const person = await api.person();
+    await handle.pool.query(`
+      create function refuse_support_recording() returns trigger language plpgsql as $$
+      begin
+        raise exception 'private database detail';
+      end $$;
+      create trigger refuse_support_recording before update on call_limits for each row
+      when (new.key like 'support-message:%' and new.calls = 2)
+      execute function refuse_support_recording();
+    `);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const uncertain = await (async () => {
+      try {
+        return await person.agent.post(PATH).send(MESSAGE).expect(409);
+      } finally {
+        await handle.pool.query(`drop trigger refuse_support_recording on call_limits; drop function refuse_support_recording();`);
+      }
+    })();
+
+    const reference = uncertain.body.reference;
+    expect(reference).toMatch(SUPPORT_REFERENCE);
+    expect(warnings).toHaveBeenCalledWith(JSON.stringify({ event: 'support_send', reference, outcome: 'uncertain', stage: 'recording' }));
+    const retry = await person.agent.post(PATH).send(MESSAGE).expect(409);
+    expect(retry.body.reference).toBe(reference);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
+  });
+
   it('blocks repeat attempts after an uncertain mail result but releases a known-unsent cap rejection', async () => {
     const person = await api.person();
     const fake = vi.spyOn(api.mailer, 'send');
@@ -149,15 +210,18 @@ describe('sending support from a signed-in account', () => {
   it('keeps both confirmed and uncertain handoffs across an API restart', async () => {
     const person = await api.person();
     const other = { ...MESSAGE, message: 'An update on the original message.' };
-    await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    const sent = await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
     vi.spyOn(api.mailer, 'send').mockRejectedValueOnce(new Error('transport timeout'));
-    await person.agent.post(PATH).send(other).expect(409);
+    const uncertain = await person.agent.post(PATH).send(other).expect(409);
+    expect(uncertain.body.reference).toMatch(SUPPORT_REFERENCE);
     await api.close();
     api = await testApp(handle, queue, { supportEnabled: true, keepCounts: true });
     const browser = api.browser();
     await browser.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
-    await browser.post(PATH).send(MESSAGE).expect(202, accepted);
-    await browser.post(PATH).send(other).expect(409);
+    const sentAfterRestart = await browser.post(PATH).send(MESSAGE).expect(202, accepted);
+    const uncertainAfterRestart = await browser.post(PATH).send(other).expect(409);
+    expect(sentAfterRestart.headers['x-builtiz-reference']).toBe(sent.headers['x-builtiz-reference']);
+    expect(uncertainAfterRestart.body.reference).toBe(uncertain.body.reference);
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
   });
 
