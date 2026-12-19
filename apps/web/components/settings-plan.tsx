@@ -129,7 +129,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const subscription = status?.subscription;
   const uncertain = unconfirmed !== null || reservation?.state === 'uncertain';
   const reference = unconfirmed?.reference;
-  const supportHref = reference ? `/settings/support?ref=${encodeURIComponent(reference)}` : '/settings/support';
+  const supportHref = reference ? `/settings/support?ref=${encodeURIComponent(reference)}` : '/settings/support?topic=billing';
   const pending = !subscription && !uncertain && (completedTransaction !== null || reservation?.state === 'processing');
 
   useEffect(() => {
@@ -155,6 +155,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
   const choosing = checkout === 'idle' || checkout === 'closed';
   const canChoose = Boolean(mode && checkoutConfig?.mode === mode && allowsPaddleCheckout(mode) && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
+
+  const unavailable = !loading && !problem && !canChoose && !pending && !uncertain && !subscription && checkout === 'idle';
 
   const begin = async (confirmedRestart?: string) => {
     if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
@@ -236,8 +238,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {subscription ? (
           <>
             {subscription.status === 'active' ? <Notice tone="posted" role="status">{sandbox ? 'Your sandbox plan is active.' : 'Your plan is active.'}</Notice> : null}
-            {subscription.status === 'past_due' ? <Notice>Payment is past due.</Notice> : null}
-            {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'}</Notice> : null}
+            {subscription.status === 'past_due' ? <Notice>Payment is past due. Check your payment method in Paddle or contact support below.</Notice> : null}
+            {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'} Contact support below to check how to resume it.</Notice> : null}
             <dl className="space-y-2">
               <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
               {subscriptionDateLabel ? (
@@ -274,8 +276,19 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Try again</Button>
           ) : null}>{problem}</Notice>
         ) : null}
-        {!loading && !problem && !canChoose && !pending && !uncertain && !subscription && checkout === 'idle' ? (
-          <p className="text-ink-secondary">{sandbox ? 'Sandbox checkout is unavailable for this account.' : 'Checkout is unavailable for this account.'}</p>
+        {unavailable ? (
+          <>
+            <Notice tone="note" role="status">
+              <span className="block font-semibold">{sandbox ? 'Sandbox checkout is unavailable for this account.' : 'Checkout is unavailable for this account.'}</span>
+              {reservation ? 'Contact support to check your existing order before trying again.'
+                : status?.plan === 'free' ? `Free includes up to ${PLANS.free.postsPerMonth} posts a month outside X. Posting on X requires a paid plan.`
+                : 'You can keep writing drafts. Contact support if you expected access to checkout.'}
+            </Notice>
+            <div className="flex flex-wrap items-center gap-3">
+              {!reservation ? <Button asChild className="min-h-11"><a href="/">Back to Write</a></Button> : null}
+              <a className="text-link underline underline-offset-4" href={supportHref}>Get help with billing</a>
+            </div>
+          </>
         ) : null}
         {canChoose ? (
           <>
@@ -365,7 +378,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {refundHref && (canChoose || subscription || pending) ? (
           <a className="w-fit text-link underline underline-offset-4" href={refundHref}>Refund policy</a>
         ) : null}
-        <a className="w-fit text-link underline underline-offset-4" href="/settings/support">Get help with billing</a>
+        {!unavailable && !uncertain ? <a className="w-fit text-link underline underline-offset-4" href={supportHref}>Get help with billing</a> : null}
       </SectionBody>
     </Section>
   );

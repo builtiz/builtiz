@@ -142,7 +142,7 @@ describe('the pricing page', () => {
     expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: CLOSED_WORDS, email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
-    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: null, email: false });
+    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: `Start with Free for up to ${PLANS.free.postsPerMonth} posts a month outside X.`, email: false });
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toMatch(/^When plans start, Paddle sells them/);
   });
 

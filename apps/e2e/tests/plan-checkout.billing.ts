@@ -426,3 +426,19 @@ test('an uncertain checkout hands off its reference to support without opening o
   expect(checkoutCalls).toBe(1);
   expect(scriptLoads).toBe(0);
 });
+
+test('a Free account with upgrades unavailable can continue writing or get billing help without paying', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.route('**/api/plan', route => route.fulfill({ json: { plan: 'free', checkoutAvailable: false } }));
+  await page.goto('/settings/plan');
+  await expect(page.getByText(/X requires a paid plan/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Back to Write' })).toHaveAttribute('href', '/');
+  await expect(page.getByRole('button', { name: /Continue to .*checkout/ })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Get help with billing' }).click();
+  await expect(page.getByLabel('Topic')).toHaveValue('Billing');
+  await expect(page.getByRole('link', { name: /Open Plan and billing/ })).toHaveCount(0);
+  await expect(page.getByText(/Write a message to enable sending/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeDisabled();
+  await page.getByLabel('Your message').fill('When will upgrades be available?');
+  await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeEnabled();
+});

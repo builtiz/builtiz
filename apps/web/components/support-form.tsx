@@ -10,8 +10,8 @@ import { currentAccount } from '@/lib/current-account';
 import { ACCOUNT_HEADER } from '@/lib/drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from '@/lib/proxy-rules';
 
-export function SupportForm({ inApp, initialReference }: { inApp: boolean; initialReference?: string | null }) {
-  const [topic, setTopic] = useState(initialReference ? 'Billing' : 'Help');
+export function SupportForm({ inApp, initialReference, billing }: { inApp: boolean; billing?: boolean; initialReference?: string | null }) {
+  const [topic, setTopic] = useState(initialReference || billing ? 'Billing' : 'Help');
   const [message, setMessage] = useState('');
   const [reference, setReference] = useState(initialReference ?? '');
   const [copied, setCopied] = useState('');
@@ -76,10 +76,10 @@ export function SupportForm({ inApp, initialReference }: { inApp: boolean; initi
       </select>
       <label htmlFor="support-message" className="font-semibold">Your message</label>
       <textarea id="support-message" aria-describedby="support-limit" maxLength={2000} value={message} disabled={state === 'sending'} onChange={event => { edit(); setMessage(event.target.value); }} rows={6} className="w-full rounded-lg border bg-card p-2" placeholder="What would you like us to know?" />
-      <p id="support-limit" className="text-ink-secondary">{message.length} of 2,000 characters</p>
+      <p id="support-limit" className="text-ink-secondary">{message.length} of 2,000 characters{inApp && !message.trim() && state === 'idle' ? ' · Write a message to enable sending.' : ''}</p>
       <label htmlFor="support-reference" className="font-semibold">Reference or other context (optional)</label>
       <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
-      {topic === 'Billing' ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan">Open Plan and billing</a></p> : null}
+      {topic === 'Billing' && !billing && !initialReference ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan" target="_blank" rel="noreferrer">Open Plan and billing<span className="sr-only"> (opens in a new tab)</span></a></p> : null}
       <p className="text-ink-secondary">{inApp ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
       {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!message.trim() || state !== 'idle'} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
       {state === 'sending' ? <p role="status">Sending…</p> : null}

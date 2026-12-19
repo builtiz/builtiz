@@ -63,6 +63,9 @@ test('missing, malformed and repeated links keep checkout unavailable', async ({
   for (const query of ['', '?_ptxn=txn_invalid', `?_ptxn=${transactionId}&_ptxn=${transactionId}`]) {
     expect((await page.goto(`/pay${query}`))?.status()).toBe(200);
     await expect(page.getByText('This sandbox payment link is unavailable.')).toBeVisible();
+    const recovery = page.getByRole('link', { name: 'Check my plan' });
+    await expect(recovery).toHaveAttribute('href', '/settings/plan');
+    await expect(recovery).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(page.getByRole('button', { name: 'Continue to sandbox checkout' })).toHaveCount(0);
   }
   expect(loads).toBe(0);

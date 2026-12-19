@@ -163,7 +163,7 @@ export function pricingStatus(env: Record<string, string | undefined> = process.
 export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string | null; email: boolean } {
   return {
     strong: 'Paid plans aren’t available yet.',
-    rest: prelaunch ? CLOSED_WORDS : null,
+    rest: prelaunch ? CLOSED_WORDS : `Start with Free for up to ${PLANS.free.postsPerMonth} posts a month outside X.`,
     email: prelaunch && emailList,
   };
 }
