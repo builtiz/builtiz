@@ -11,7 +11,7 @@ import { ACCOUNT_HEADER } from '@/lib/drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from '@/lib/proxy-rules';
 
 export function SupportForm({ inApp, initialReference, billing }: { inApp: boolean; billing?: boolean; initialReference?: string | null }) {
-  const [topic, setTopic] = useState(initialReference || billing ? 'Billing' : 'Help');
+  const [topic, setTopic] = useState(billing ? 'Billing' : 'Help');
   const [message, setMessage] = useState('');
   const [reference, setReference] = useState(initialReference ?? '');
   const [copied, setCopied] = useState('');

@@ -31,3 +31,26 @@ it('pre-fills a validated billing reference for the support page', async () => {
   expect(invalid).toContain('<option selected="">Help</option>');
   expect(invalid).not.toContain('private-canary');
 });
+
+it('routes an unresolved delivery to Help, keeping the post reference separate from billing', async () => {
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { default: page } = await import('../app/(app)/settings/support/page');
+  const reference = '123e4567-e89b-42d3-a456-426614174000';
+  const html = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ topic: 'publishing', ref: reference }) }));
+  expect(html).toContain('<option selected="">Help</option>');
+  expect(html).toContain(`value="${reference}"`);
+  const invalid = renderToStaticMarkup(await page({ searchParams: Promise.resolve({ topic: 'publishing', ref: [reference, reference] }) }));
+  expect(invalid).not.toContain(reference);
+  expect(invalid).toContain('<option selected="">Help</option>');
+});
+
+it('links only the unresolved destination, without the text or account', async () => {
+  const { deliverySupportHref } = await import('./support-message');
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  const post = { id, state: 'checking', text: 'Private text', socialAccount: { id: 'private-account' } } as const;
+  expect(deliverySupportHref(post)).toBe(`/settings/support?topic=publishing&ref=${id}`);
+  expect(deliverySupportHref({ ...post, id: 'invalid&topic=billing' })).toBeNull();
+  for (const state of ['scheduled', 'posting', 'posted', 'failed', 'on_hold'] as const) {
+    expect(deliverySupportHref({ id, state })).toBeNull();
+  }
+});

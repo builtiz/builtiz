@@ -9,7 +9,8 @@ export const dynamic = 'force-dynamic';
 
 export default async function SupportPage({ searchParams }: { searchParams: Promise<{ ref?: string | string[]; topic?: string | string[] }> }) {
   const { ref, topic } = await searchParams;
-  const billing = topic === 'billing';
   const reference = supportReference(ref);
-  return <><TopBar title="Help and feedback" /><SupportForm key={reference ?? (billing ? 'billing' : 'help')} billing={billing} inApp={process.env.SUPPORT_IN_APP === 'on'} initialReference={reference} /></>;
+  // Existing checkout links include a reference without an explicit topic.
+  const billing = topic === 'billing' || (topic === undefined && reference !== null);
+  return <><TopBar title="Help and feedback" /><SupportForm key={`${billing ? 'billing' : 'help'}-${reference ?? ''}`} billing={billing} inApp={process.env.SUPPORT_IN_APP === 'on'} initialReference={reference} /></>;
 }
