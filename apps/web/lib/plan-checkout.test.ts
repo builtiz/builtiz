@@ -94,6 +94,30 @@ describe('checkout recovery', () => {
   const pending = { ...terms, state: 'processing' };
   const uncertain = { ...terms, state: 'uncertain' };
 
+  const reference = '123e4567-e89b-42d3-a456-426614174000';
+
+  it.each(['processing', 'uncertain'])('preserves a valid %s checkout reference', async (state) => {
+    readAccountWith(() => 'a');
+    const response = { plan: 'free', checkoutAvailable: false, checkout: { ...terms, state, reference } };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json(response)));
+    await expect(fetchCheckoutPlan('a')).resolves.toEqual(response);
+  });
+
+  it.each([
+    { ...uncertain, reference: 'private-order-value' },
+    { ...uncertain, reference: ` ${reference}` },
+    { ...pending, reference: null },
+    { ...pending, reference: { id: reference } },
+    { ...open, reference },
+    { ...restart, reference },
+  ])('ignores a reference it cannot attach to a pending checkout %#', async ({ reference: suppliedReference, ...checkout }) => {
+    readAccountWith(() => 'a');
+    const checkoutAvailable = checkout.state === 'open' || checkout.state === 'restart';
+    const response = { plan: 'free', checkoutAvailable, checkout };
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ ...response, checkout: { ...checkout, reference: suppliedReference } })));
+    await expect(fetchCheckoutPlan('a')).resolves.toEqual(response);
+  });
+
   it.each([
     { plan: 'free', checkoutAvailable: true, checkout: open },
     { plan: 'free', checkoutAvailable: true, checkout: restart },

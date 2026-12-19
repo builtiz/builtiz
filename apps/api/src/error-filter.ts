@@ -6,6 +6,13 @@ import { randomUUID } from 'node:crypto';
 import { STATUS_CODES } from 'node:http';
 import { reportError } from './error-reports.js';
 
+// This key is attached by the controller after checking ownership. It is never taken
+// from the request body or an HTTP header, and does not grant access to an order.
+const checkoutReferences = new WeakMap<object, string>();
+export function attachCheckoutReference(request: object, reference: string): void {
+  checkoutReferences.set(request, reference);
+}
+
 // Only static route templates have a label. Never copy an incoming URL, query or user-controlled error text.
 const operations = new Map([
   ['/api/plan/checkout', 'checkout_start'],
@@ -25,12 +32,13 @@ export class ReportingExceptionFilter extends BaseExceptionFilter {
     const statusCode = exception && typeof exception === 'object' && 'statusCode' in exception ? exception.statusCode : undefined;
     const safeClientStatus = typeof statusCode === 'number' && Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500 && STATUS_CODES[statusCode] ? statusCode : undefined;
     if (host.getType() === 'http' && (!(exception instanceof HttpException) ? !safeClientStatus : exception.getStatus() >= 500)) {
-      const reference = randomUUID();
       const http = host.switchToHttp();
+      const request = http.getRequest<Request>();
+      const reference = checkoutReferences.get(request) ?? randomUUID();
       if (!http.getResponse().headersSent) http.getResponse().setHeader('X-Builtiz-Reference', reference);
       const status = exception instanceof HttpException ? exception.getStatus() : 500;
-      const method = http.getRequest<Request>().method;
-      const path = (http.getRequest<Request>().route as { path?: unknown } | undefined)?.path;
+      const method = request.method;
+      const path = (request.route as { path?: unknown } | undefined)?.path;
       const operation = typeof path === 'string' ? operations.get(path) : undefined;
       console.error(JSON.stringify({ event: 'api_error', reference, status, operation, method: /^(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)$/.test(method) ? method : 'OTHER' }));
       if (!(exception instanceof HttpException)) {

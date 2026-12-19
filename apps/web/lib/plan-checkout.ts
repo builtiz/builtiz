@@ -74,7 +74,10 @@ function readCheckout(raw: unknown): NonNullable<CheckoutPlanStatus['checkout']>
   if ((state === 'open' || state === 'restart') && typeof transactionId === 'string' && /^txn_[a-z0-9]{26}$/.test(transactionId)) {
     return { plan, billingInterval, state, transactionId };
   }
-  if (state === 'processing' || state === 'uncertain') return { plan, billingInterval, state };
+  if (state === 'processing' || state === 'uncertain') {
+    const reference = supportReference(record.reference);
+    return { plan, billingInterval, state, ...(reference ? { reference } : {}) };
+  }
   throw new ApiRefusal(502, null);
 }
 

@@ -149,7 +149,9 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       if (verified === 'pending') throw new ProviderError('retry', 'Paddle has not confirmed the completed checkout');
       if (verified === 'canceled') throw new ProviderError('refused', 'Paddle canceled the checkout');
       if (verified) {
-        const done = await applyState(deps, verified.state, from, 0, undefined, verified.accountId);
+        const done = await applyState(deps, verified.state, from, 0, () => {
+          logCheckoutApplied(verified.reference, 'webhook');
+        }, verified.accountId);
         return finish(done.outcome, done.accountId);
       }
     }
@@ -211,7 +213,11 @@ async function checkoutSubscription(deps: BillingDeps, transactionId: string, ex
   if (!sold || sold.plan !== checkout.plan || sold.billingInterval !== checkout.billingInterval || state.priceId !== completed.priceId) {
     throw new ProviderError('refused', 'the checkout and subscription do not match the plan selected');
   }
-  return { state, accountId: checkout.accountId };
+  return { state, accountId: checkout.accountId, reference: checkout.reference };
+}
+
+function logCheckoutApplied(reference: string | null, source: 'webhook' | 'reconciliation'): void {
+  if (reference) console.info(JSON.stringify({ event: 'checkout_applied', reference, source }));
 }
 
 /**
@@ -601,6 +607,7 @@ async function reconcilePendingCheckouts(
       if (verified !== 'canceled') {
         const applied = await overAMoment(deps, () => applyState(deps, verified.state, null, 0, () => {
           tally.applied += 1;
+          logCheckoutApplied(verified.reference, 'reconciliation');
           alarm('BILLING_EVENT_MISSED');
         }, verified.accountId));
         if (applied.outcome !== 'applied' && applied.outcome !== 'older') continue;

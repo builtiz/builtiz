@@ -1480,7 +1480,7 @@ export type CheckoutPlanStatus =
       activeInterval?: 'month' | 'year';
       checkout?: CheckoutSelection & (
         | { state: 'open' | 'restart'; transactionId: string }
-        | { state: 'processing' | 'uncertain' }
+        | { state: 'processing' | 'uncertain'; reference?: string }
       );
       subscription?: {
         status: 'active' | 'past_due' | 'paused';

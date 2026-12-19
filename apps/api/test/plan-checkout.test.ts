@@ -13,6 +13,7 @@ const OTHER_TRANSACTION_ID = 'txn_' + 'b'.repeat(26);
 const BUILDER_PRICE = 'pri_' + 'a'.repeat(26);
 const PRO_PRICE = 'pri_' + 'b'.repeat(26);
 const RESTART_CUSTOMER = 'ctm_' + 'c'.repeat(26);
+const CHECKOUT_REFERENCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const MONTHLY_BUILDER = { plan: 'builder', billingInterval: 'month' };
 const YEARLY_PRO = { plan: 'pro', billingInterval: 'year' };
 const BILLING_TEST_PATH = '/api/plan/checkout';
@@ -134,11 +135,13 @@ describe('sandbox checkout', () => {
       .mockResolvedValueOnce(transaction(person.accountId))
       .mockResolvedValueOnce(transaction(person.accountId));
     await person.agent.post(BILLING_TEST_PATH).send({
-      ...MONTHLY_BUILDER, accountId: other.accountId, priceId: PRO_PRICE,
+      ...MONTHLY_BUILDER, accountId: other.accountId, priceId: PRO_PRICE, reference: 'spoofed',
     }).expect(200, { transactionId: TRANSACTION_ID });
+    const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(reservation?.reference).toMatch(CHECKOUT_REFERENCE);
     expect(await handle.db.select().from(checkoutTransactions)).toMatchObject([{
       accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox', providerTransactionId: TRANSACTION_ID,
-      plan: 'builder', billingInterval: 'month',
+      plan: 'builder', billingInterval: 'month', reference: reservation!.reference,
     }]);
     const [url, init] = fixtureFetch.mock.calls[1]!;
     expect(url).toBe('https://paddle.invalid/transactions');
@@ -149,6 +152,7 @@ describe('sandbox checkout', () => {
     });
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200, { transactionId: TRANSACTION_ID });
     await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(409);
+    expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId))).toEqual([reservation]);
     expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
     expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, person.accountId))).toEqual([]);
   });
@@ -166,6 +170,23 @@ describe('sandbox checkout', () => {
     await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(200, { transactionId: TRANSACTION_ID });
   });
 
+  it.each([true, false])('leaves a replacement reservation untouched when an earlier request settles (accepted %s)', async (accepted) => {
+    const replacement = randomUUID();
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockImplementationOnce(async () => {
+        await handle.db.update(sandboxCheckouts).set({ reference: replacement })
+          .where(eq(sandboxCheckouts.accountId, person.accountId));
+        return accepted ? transaction(person.accountId) : json({}, 400);
+      });
+
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(accepted ? 404 : 503);
+    expect(fixtureFetch).toHaveBeenCalledTimes(2);
+    expect(await handle.db.select().from(sandboxCheckouts)).toEqual([
+      expect.objectContaining({ reference: replacement, providerTransactionId: null }),
+    ]);
+    expect(await handle.db.select().from(checkoutTransactions)).toEqual([]);
+  });
+
   it('rejects a second start while Paddle is answering and after an ambiguous failure', async () => {
     let attempted!: () => void;
     let rejectProvider!: (error: Error) => void;
@@ -178,17 +199,26 @@ describe('sandbox checkout', () => {
       });
     const first = person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).then((response) => response);
     await called;
+    let reference: string;
     try {
-      await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+      const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+      expect(reservation?.reference).toMatch(CHECKOUT_REFERENCE);
+      reference = reservation!.reference!;
+      const concurrent = await person.agent.post(BILLING_TEST_PATH)
+        .set('x-builtiz-reference', randomUUID()).send(MONTHLY_BUILDER).expect(503);
+      expect(concurrent.headers['x-builtiz-reference']).toBe(reference);
       expect(fixtureFetch).toHaveBeenCalledTimes(2);
     } finally {
       rejectProvider(new Error('lost response'));
     }
-    expect((await first).status).toBe(503);
+    const original = await first;
+    expect(original.status).toBe(503);
+    expect(original.headers['x-builtiz-reference']).toBe(reference);
     await person.agent.get('/api/plan').expect(200, {
-      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain', reference },
     });
-    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+    const retry = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+    expect(retry.headers['x-builtiz-reference']).toBe(reference);
     expect(fixtureFetch).toHaveBeenCalledTimes(2);
   });
 
@@ -205,12 +235,27 @@ describe('sandbox checkout', () => {
     expect(response.body.transactionId).toBeUndefined();
     const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
     expect(reservation).toMatchObject({ ...MONTHLY_BUILDER, providerTransactionId: null });
+    expect(reservation?.reference).toMatch(CHECKOUT_REFERENCE);
+    expect(response.headers['x-builtiz-reference']).toBe(reservation!.reference);
     await person.agent.get('/api/plan').expect(200, {
-      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain', reference: reservation!.reference },
     });
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
     expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId))).toEqual([reservation]);
     expect(fixtureFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'POST']);
+  });
+
+  it('keeps an unbound legacy reservation on hold without exposing a checkout reference', async () => {
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, plan: 'builder', billingInterval: 'month',
+      providerTransactionId: null, reference: null,
+    });
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+    });
+    const failure = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(failure.headers['x-builtiz-reference']).toMatch(CHECKOUT_REFERENCE);
+    expect(fixtureFetch).not.toHaveBeenCalled();
   });
 
   it('never opens a second transaction while payment is processing and can replace a canceled one', async () => {
@@ -222,8 +267,19 @@ describe('sandbox checkout', () => {
       .mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, plan: 'pro' }));
 
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    const [original] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(original?.reference).toMatch(CHECKOUT_REFERENCE);
     await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(409);
     await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(200, { transactionId: OTHER_TRANSACTION_ID });
+    const [replacement] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(replacement?.reference).toMatch(CHECKOUT_REFERENCE);
+    expect(replacement?.reference).not.toBe(original?.reference);
+    const ledger = await handle.db.select().from(checkoutTransactions).where(eq(checkoutTransactions.accountId, person.accountId));
+    expect(ledger.map(({ providerTransactionId, reference }) => ({ providerTransactionId, reference }))).toEqual(expect.arrayContaining([
+      { providerTransactionId: TRANSACTION_ID, reference: original!.reference },
+      { providerTransactionId: OTHER_TRANSACTION_ID, reference: replacement!.reference },
+    ]));
+    expect(ledger).toHaveLength(2);
     expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(2);
   });
 
@@ -258,8 +314,10 @@ describe('sandbox checkout', () => {
       ? json(price(PRO_PRICE, '49000', 'year'))
       : transaction(person.accountId, details));
 
+    const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(reservation?.reference).toMatch(CHECKOUT_REFERENCE);
     await person.agent.get('/api/plan').expect(200, {
-      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain', reference: reservation!.reference },
     });
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
     await person.agent.post(BILLING_TEST_PATH).send({ ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID }).expect(409);
@@ -274,17 +332,27 @@ describe('sandbox checkout', () => {
       .mockResolvedValueOnce(transaction(person.accountId))
       .mockResolvedValueOnce(transaction(person.accountId, { status: 'completed' }))
       .mockRejectedValueOnce(new Error('provider unavailable'))
+      .mockRejectedValueOnce(new Error('provider still unavailable'))
       .mockResolvedValueOnce(transaction(person.accountId, { status: 'canceled' }));
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
     await person.agent.get('/api/plan').expect(200, {
       plan: 'free', checkoutAvailable: true,
       checkout: { ...MONTHLY_BUILDER, state: 'open', transactionId: TRANSACTION_ID },
     });
+    const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(reservation?.reference).toMatch(CHECKOUT_REFERENCE);
     for (const state of ['processing', 'uncertain']) {
       await person.agent.get('/api/plan').expect(200, {
-        plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state },
+        plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state, reference: reservation!.reference },
       });
     }
+    const failedCheck = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(failedCheck.headers['x-builtiz-reference']).toBe(reservation!.reference);
+    const other = await api.person();
+    listed.push(other.accountId);
+    allowlist.set(other.accountId, 'free');
+    await other.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
+    await other.agent.get('/api/plan').set('x-builtiz-account', person.accountId).expect(403);
     await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
   });
 
@@ -567,11 +635,15 @@ describe('sandbox checkout', () => {
         await readBegan;
         start = person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).then((reply) => reply);
         await priceBegan;
+        const [replacement] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+        expect(replacement?.reference).toMatch(CHECKOUT_REFERENCE);
         allowRead();
         expect((await refresh).body).toEqual({
-          plan: 'free', checkoutAvailable: false, checkout: { ...YEARLY_PRO, state: 'uncertain' },
+          plan: 'free', checkoutAvailable: false,
+          checkout: { ...YEARLY_PRO, state: 'uncertain', reference: replacement!.reference },
         });
-        await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+        const concurrent = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+        expect(concurrent.headers['x-builtiz-reference']).toBe(replacement!.reference);
       } finally {
         allowRead();
         allowPrice();

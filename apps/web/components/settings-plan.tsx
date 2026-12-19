@@ -61,7 +61,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const [completedTransaction, setCompletedTransaction] = useState<string | null>(null);
   const [needsCheck, setNeedsCheck] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [unconfirmed, setUnconfirmed] = useState<CheckoutUnconfirmed | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const [checkoutErrorReference, setCheckoutErrorReference] = useState<string | null>(null);
   const [checksFinished, setChecksFinished] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState<string | null>(null);
   const [account] = useState(currentAccount);
@@ -86,10 +87,12 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     if (clearProblem) setProblem(null);
     try {
       const latest = await fetchCheckoutPlan(account);
-      if (!active.current) return;
+      if (!active.current || currentAccount() !== account) return;
       setStatus(latest);
+      // After a successful read, use only the reference supplied for the current checkout.
+      setCheckoutErrorReference(null);
       // A change to processing or a temporary loss of billing access is not a resolution.
-      if (latest.subscription || latest.checkoutAvailable) setUnconfirmed(null);
+      if (latest.subscription || latest.checkoutAvailable) setUnconfirmed(false);
       setNeedsCheck(false);
       if (firstRead.current && latest.checkout && !fromPricing) {
         const { plan, billingInterval } = latest.checkout;
@@ -129,8 +132,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
 
   const reservation = status?.checkout;
   const subscription = status?.subscription;
-  const uncertain = reservation?.state === 'uncertain' || (unconfirmed !== null && reservation?.state !== 'processing');
-  const reference = unconfirmed?.reference;
+  const uncertain = reservation?.state === 'uncertain' || (unconfirmed && reservation?.state !== 'processing');
+  const statusReference = reservation?.state === 'processing' || reservation?.state === 'uncertain'
+    ? reservation.reference : undefined;
+  const reference = statusReference ?? checkoutErrorReference;
   const supportHref = reference ? `/settings/support?ref=${encodeURIComponent(reference)}` : '/settings/support?topic=billing';
   const pending = !subscription && !uncertain && (completedTransaction !== null || reservation?.state === 'processing');
 
@@ -213,13 +218,14 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       setCheckout('open');
       paddle.Checkout.open({ transactionId });
     } catch (failure) {
-      if (active.current) {
+      if (active.current && currentAccount() === account) {
         stopCheckout.current?.();
         stopCheckout.current = null;
         opening.current = false;
         setCheckout('idle');
         if (failure instanceof CheckoutUnconfirmed) {
-          setUnconfirmed(failure);
+          setUnconfirmed(true);
+          setCheckoutErrorReference(failure.reference);
           return;
         }
         setNeedsCheck(true);

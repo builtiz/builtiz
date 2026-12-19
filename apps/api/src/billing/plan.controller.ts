@@ -2,6 +2,8 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Headers,
 import type { CheckoutPlanStatus, PlanName, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
 import { checkoutTransactions, inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, ne, sql } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { attachCheckoutReference } from '../error-filter.js';
 import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
@@ -113,11 +115,12 @@ export class PlanController {
       if (current) return subscribedPlan(plan.name, current);
       const [latest] = await tx.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
       if (!latest) return { plan: plan.name, checkoutAvailable: true };
-      if (latest.providerTransactionId !== transactionId || latest.plan !== selected.plan || latest.billingInterval !== selected.billingInterval) {
+      const support = latest.reference ? { reference: latest.reference } : {};
+      if (latest.reference !== pending.reference || latest.providerTransactionId !== transactionId || latest.plan !== selected.plan || latest.billingInterval !== selected.billingInterval) {
         return {
           plan: plan.name,
           checkoutAvailable: false,
-          checkout: { plan: latest.plan, billingInterval: latest.billingInterval, state: 'uncertain' },
+          checkout: { ...support, plan: latest.plan, billingInterval: latest.billingInterval, state: 'uncertain' },
         };
       }
       const completed = typeof state === 'object';
@@ -127,7 +130,7 @@ export class PlanController {
       if ((state === 'open' || state === 'restart') && transactionId) {
         return { plan: plan.name, checkoutAvailable: true, checkout: { ...selected, state, transactionId } };
       }
-      return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
+      return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, ...support, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
     });
   }
 
@@ -140,6 +143,7 @@ export class PlanController {
     if (!eligible(billing, accountId, mode) || checkout?.env !== billing.mode) throw notAvailable();
     const env = billing.mode;
     const { replaceTransactionId, restart, ...input } = selection(body);
+    const reference = randomUUID();
 
     // Commit the reservation first. Local failures or ambiguous remote replies cannot trigger a duplicate create.
     const mayStart = async (tx: TxDatabase) => {
@@ -157,11 +161,12 @@ export class PlanController {
         }
         return pending;
       }
-      await tx.insert(sandboxCheckouts).values({ accountId, providerEnv: env, ...input });
+      await tx.insert(sandboxCheckouts).values({ reference, accountId, providerEnv: env, ...input });
       return undefined;
     });
 
     if (pending) {
+      if (pending.reference) attachCheckoutReference(request, pending.reference);
       if (!pending.providerTransactionId) throw uncertain();
       const transactionId = pending.providerTransactionId;
       // Keep the checkout available if the replacement price is stale or unreachable.
@@ -177,7 +182,7 @@ export class PlanController {
         if (error instanceof CheckoutTermsError) {
           throw new ConflictException('This checkout changed. Refresh your plan or contact Builtiz support before starting another checkout.');
         }
-        throw new ServiceUnavailableException('Builtiz could not check your existing checkout. Try again in a minute.');
+        throw uncertain();
       });
       if (status === 'restart') throw staleCheckout();
       if (status === 'open') {
@@ -191,13 +196,17 @@ export class PlanController {
         await mayStart(tx);
         if (typeof status === 'object' && !await completedCheckoutEnded(tx, accountId, env, status)) throw waitingForPayment();
         const replaced = await tx.update(sandboxCheckouts).set({
-          ...input, providerTransactionId: null, createdAt: new Date(),
+          ...input, reference, providerTransactionId: null, createdAt: new Date(),
         }).where(and(pendingFor(accountId, env), eq(sandboxCheckouts.providerTransactionId, transactionId)))
           .returning({ accountId: sandboxCheckouts.accountId });
         if (replaced.length === 0) throw staleCheckout();
       });
     }
 
+    // A delayed provider response may only bind or release this exact reservation.
+    attachCheckoutReference(request, reference);
+    const reserved = and(pendingFor(accountId, env), eq(sandboxCheckouts.reference, reference),
+      sql`${sandboxCheckouts.providerTransactionId} is null`);
     let transactionId: string;
     try {
       transactionId = await checkout.startSandboxCheckout(accountId, input.plan, input.billingInterval);
@@ -205,18 +214,18 @@ export class PlanController {
       // A failed catalog read or an explicit Paddle validation rejection happened before any usable checkout.
       // All other failures leave the reservation in place until the transaction is reconciled in Paddle.
       if (!(error instanceof CheckoutPriceError) && !(error instanceof ProviderError && error.kind === 'refused' && error.status === 400)) throw uncertain();
-      await this.db.delete(sandboxCheckouts).where(pendingFor(accountId, env));
+      await this.db.delete(sandboxCheckouts).where(reserved);
       if (error instanceof CheckoutPriceError) throw new ServiceUnavailableException('Builtiz could not confirm the price. No checkout was opened.');
       throw new ServiceUnavailableException('Paddle could not open checkout. Contact support if this continues.');
     }
     await inTransaction(this.db, async ({ db: tx }) => {
       await lockPlan(tx, accountId);
       const saved = await tx.update(sandboxCheckouts).set({ providerTransactionId: transactionId })
-        .where(and(pendingFor(accountId, env), sql`${sandboxCheckouts.providerTransactionId} is null`))
+        .where(reserved)
         .returning({ accountId: sandboxCheckouts.accountId });
       if (saved.length === 0) throw notAvailable();
       await tx.insert(checkoutTransactions).values({
-        accountId, provider: 'paddle', providerEnv: env, providerTransactionId: transactionId, ...input,
+        reference, accountId, provider: 'paddle', providerEnv: env, providerTransactionId: transactionId, ...input,
       });
     });
     return { transactionId };

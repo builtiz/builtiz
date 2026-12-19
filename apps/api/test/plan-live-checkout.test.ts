@@ -88,7 +88,7 @@ describe('future live checkout with the gate mocked in this file', () => {
     const person = await setup('live', 'live');
     await handle.db.insert(sandboxCheckouts).values({
       accountId: person.accountId, providerEnv: 'sandbox',
-      plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN,
+      plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN, reference: null,
     });
     const before = await person.agent.get('/api/plan').set(BILLING_MODE_HEADER, 'live').expect(200);
     expect(before.body).toMatchObject({ plan: 'free', checkoutAvailable: true });
@@ -100,12 +100,14 @@ describe('future live checkout with the gate mocked in this file', () => {
     await person.agent.post('/api/plan/checkout').set(BILLING_MODE_HEADER, 'live').send(CHOICE).expect(200, { transactionId: LIVE_TXN });
     const pending = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
     expect(pending).toHaveLength(2);
+    const reference = pending.find(({ providerEnv }) => providerEnv === 'live')?.reference;
+    expect(reference).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
     expect(pending).toEqual(expect.arrayContaining([
-      expect.objectContaining({ providerEnv: 'sandbox', plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN }),
+      expect.objectContaining({ providerEnv: 'sandbox', plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN, reference: null }),
       expect.objectContaining({ providerEnv: 'live', ...CHOICE, providerTransactionId: LIVE_TXN }),
     ]));
     expect(await handle.db.select().from(checkoutTransactions)).toMatchObject([{
-      accountId: person.accountId, provider: 'paddle', providerEnv: 'live', providerTransactionId: LIVE_TXN, ...CHOICE,
+      accountId: person.accountId, provider: 'paddle', providerEnv: 'live', providerTransactionId: LIVE_TXN, ...CHOICE, reference,
     }]);
     expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
       [`https://paddle.invalid/prices/${BUILD_PRICE}`, 'GET'],

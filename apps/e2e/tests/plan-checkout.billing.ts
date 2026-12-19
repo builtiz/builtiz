@@ -409,6 +409,9 @@ test('a checkout with payer details requires explicit confirmation before restar
 
 test('an uncertain checkout hands off its reference to support without opening or repeating checkout', async ({ page }) => {
   const reference = '123e4567-e89b-42d3-a456-426614174000';
+  const initialReference = 'd0f566b7-4d7c-47f9-8b58-b7b1d2f801a8';
+  const newerReference = '345e6789-e89b-42d3-a456-426614174000';
+  let statusReference: string | undefined = reference;
   let checkoutCalls = 0;
   let scriptLoads = 0;
   await page.route(PADDLE_SCRIPT, (route) => { scriptLoads++; return route.abort(); });
@@ -421,24 +424,27 @@ test('an uncertain checkout hands off its reference to support without opening o
     checks++;
     return route.fulfill({ json: {
       plan: 'free', checkoutAvailable: false,
-      checkout: { plan: 'builder', billingInterval: 'month', state: checks % 2 ? 'processing' : 'uncertain' },
+      checkout: { plan: 'builder', billingInterval: 'month', state: checks % 2 ? 'processing' : 'uncertain', reference: statusReference },
     } });
   });
   await page.route('**/api/plan/checkout', (route) => {
     checkoutCalls++;
     return route.fulfill({
-      status: 503, headers: { 'x-builtiz-reference': reference }, json: { code: 'checkout_unconfirmed' },
+      status: 503, headers: { 'x-builtiz-reference': initialReference }, json: { code: 'checkout_unconfirmed' },
     });
   });
 
   await page.goto('/settings/plan');
   await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
   await expect(page.getByText(/checking your checkout status/)).toBeVisible();
+  await expect(page.getByText(initialReference, { exact: false })).toBeVisible();
   for (const delay of [2, 4, 8, 16]) {
     const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/plan');
     await page.clock.fastForward(delay * 1_000);
     await response;
     await expect(page.getByText(checks % 2 ? /Waiting for payment confirmation/ : /checking your checkout status|taking longer/)).toBeVisible();
+    await expect(page.getByText(reference, { exact: false })).toBeVisible();
+    await expect(page.getByText(initialReference, { exact: false })).toHaveCount(0);
   }
   await expect(page.getByText(/taking longer than usual/)).toBeVisible();
   await page.clock.fastForward(60_000);
@@ -446,10 +452,23 @@ test('an uncertain checkout hands off its reference to support without opening o
   await page.clock.resume();
   await expect(page.getByText(reference, { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: /sandbox checkout|try again/i })).toHaveCount(0);
-  await page.getByRole('link', { name: 'Contact Builtiz support' }).click();
+  await page.reload();
+  await expect(page.getByText(reference, { exact: false })).toBeVisible();
+  const support = page.getByRole('link', { name: 'Contact Builtiz support' });
+  await expect(support).toHaveAttribute('href', '/settings/support?ref=' + reference);
+
+  statusReference = undefined;
+  await page.getByRole('button', { name: 'Check plan status' }).click();
+  await expect(support).toHaveAttribute('href', '/settings/support?topic=billing');
+  await expect(page.getByText(reference, { exact: false })).toHaveCount(0);
+
+  statusReference = newerReference;
+  await page.getByRole('button', { name: 'Check plan status' }).click();
+  await expect(support).toHaveAttribute('href', '/settings/support?ref=' + newerReference);
+  await support.click();
   await expect(page.getByRole('heading', { name: 'Help and feedback' })).toBeVisible();
   await expect(page.getByLabel('Topic')).toHaveValue('Billing');
-  await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(reference);
+  await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(newerReference);
   expect(checkoutCalls).toBe(1);
   expect(scriptLoads).toBe(0);
 });

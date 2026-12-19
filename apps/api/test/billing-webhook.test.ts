@@ -1132,6 +1132,10 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(strict, (await received('subscription.activated', sub)).id)).toBe('unmatched');
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
     const payment = await storedCheckout(stand, owner.accountId, sub);
+    const reference = '8a6f6b39-28d8-4452-8385-de5fcf359d40';
+    await handle.db.update(checkoutTransactions).set({ reference })
+      .where(eq(checkoutTransactions.providerTransactionId, payment.id));
+    using log = vi.spyOn(console, 'info').mockImplementation(() => {});
 
     const completed = await received('transaction.completed', { id: payment.id, subscription_id: paddleId('sub') });
     expect(completed.detail).toMatchObject({ kind: 'checkout', transactionId: payment.id });
@@ -1139,9 +1143,13 @@ describe('the webhook and its job', () => {
     expect(created.detail).toMatchObject({ kind: 'subscription', transactionId: payment.id });
     expect(await workBillingEvent(strict, completed.id)).toBe('applied');
     expect(await workBillingEvent(strict, created.id)).toBe('applied');
+    expect(await workBillingEvent(strict, completed.id)).toBe('done_before');
     expect(await handle.db.select().from(subscriptions)).toMatchObject([
       { accountId: owner.accountId, providerSubscriptionId: sub.id },
     ]);
+    expect(log.mock.calls).toEqual([[
+      JSON.stringify({ event: 'checkout_applied', reference, source: 'webhook' }),
+    ]]);
   });
 
   it('retains an in-flight checkout and refuses wrong customer, price, or environment bindings', async () => {
@@ -1211,6 +1219,10 @@ describe('the webhook and its job', () => {
     const sub = standInSubscription(PRICES.builderMonth, other.accountId);
     stand.subscriptions.set(sub.id, sub);
     const payment = await storedCheckout(stand, owner.accountId, sub);
+    const reference = '8a6f6b39-28d8-4452-8385-de5fcf359d40';
+    await handle.db.update(checkoutTransactions).set({ reference })
+      .where(eq(checkoutTransactions.providerTransactionId, payment.id));
+    using log = vi.spyOn(console, 'info').mockImplementation(() => {});
     await pendingCheckout(owner, payment.id);
 
     expect(await handle.db.select().from(billingEvents)).toEqual([]);
@@ -1226,6 +1238,9 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(strict, late.id)).toBe('applied');
     expect(await handle.db.select().from(subscriptions)).toHaveLength(1);
     expect(alarms.filter((code) => code === 'BILLING_EVENT_MISSED')).toHaveLength(1);
+    expect(log.mock.calls).toEqual([[
+      JSON.stringify({ event: 'checkout_applied', reference, source: 'reconciliation' }),
+    ]]);
   });
 
   it.each(['missing', 'future', 'other-customer', 'effective'] as const)('keeps the checkout rejoin guard until cancellation is effective (%s)', async (condition) => {
