@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local rollback drill.** An older worker can mark a completed payment as ignored. With both checkout records intact, the current worker recovered one plan for the original buyer across two sweeps. A paused post resumed once at a test destination. Keep billing components compatible during a rollback. See [the recovery steps](backup-and-restore.md#rolling-back-an-application-release).
+
 - **Local launch checks.** The publishing monitor flags overdue automatic delivery checks, unmatched checkout reservations and delayed processing of completed payments. Support retries can share a receipt with the original request. The checkout funnel separates browser observations from verified plan activation. A matching late payment confirmation supersedes a dismissal or error. Concurrent first updates count one subscription start. Refunds and chargebacks require a matching local subscription and provider customer before cancellation. Early adjustments retry while the subscription record is missing. The hosted registration preflight checks declared web, API and worker settings and whether a new account receives Free. Checkout and deployed settings need separate verification. These changes do not enable billing.
 
 - **Local monitoring.** The API host’s `/api/status/publishing` checks for an active publisher even with no queued posts. Deployment checks still work during an intentional pause. A missed checkout alert can be traced to its support reference through the worker log. Hosted alert delivery remains unverified.

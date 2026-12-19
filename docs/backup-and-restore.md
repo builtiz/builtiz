@@ -34,6 +34,14 @@ scripts/restore-drill.sh
 
 The drill checks table counts. It cannot check files or tell you which accounts were deleted after the snapshot.
 
+## Rolling back an application release
+
+Keep the migrated database in place. A successful startup against the current schema does not prove the old worker understands current jobs.
+
+- **Before switching versions**, stop new checkout starts and check for pending orders, active plans, incoming provider events and queued billing work. If billing has been in use, keep a compatible webhook handler, worker and account deletion command. Roll forward with a fix if those components cannot stay compatible. Disabling billing can also remove plan limits.
+- **If a payment was missed**, preserve the checkout reservation, transaction ledger and event history. An older worker can mark a completed transaction as ignored. Repeating the same event ID leaves it ignored. A compatible worker can recover the plan from the matching reservation and ledger by checking the payment and subscription with the provider. Verify the buyer, plan and scheduled posts before closing the incident. If either record is missing, keep checkout on hold and reconcile with the provider. Never ask the customer to pay again to test recovery.
+- **Before resuming posting**, check the running API and worker versions. A publishing pause still permits billing work. A completed queue job can leave its post scheduled during a pause. Check the post and delivery attempts before deciding whether any action is needed. Wait for the publishing monitor to report active after old heartbeats expire. A missing monitor, mixed worker reports or an unknown mode leave recovery unverified.
+
 ## Before reopening a restored copy
 
 Keep the API and both kinds of workers stopped while you reconcile deletions and check files. Even without traffic the API can send analytics deletion requests after startup. Check both database settings before running any command. The deletion and settlement commands prefer `DIRECT_DATABASE_URL` when set.

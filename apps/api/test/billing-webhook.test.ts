@@ -1256,7 +1256,7 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(subscriptions)).toEqual([]);
   });
 
-  it('recovers a completed checkout with no initial webhook and never grants the provider-named account', async () => {
+  it.each(['missing', 'ignored by the legacy worker'] as const)('recovers a completed checkout when its webhook is %s and never grants the provider-named account', async (initialWebhook) => {
     const owner = await api.person();
     const other = await api.person();
     listed(owner, other);
@@ -1270,7 +1270,23 @@ describe('the webhook and its job', () => {
     using log = vi.spyOn(console, 'info').mockImplementation(() => {});
     await pendingCheckout(owner, payment.id);
 
-    expect(await handle.db.select().from(billingEvents)).toEqual([]);
+    const payload = { id: payment.id };
+    let legacyEventId: string | undefined;
+    if (initialWebhook === 'ignored by the legacy worker') {
+      const legacy = await received('transaction.completed', payload);
+      legacyEventId = legacy.eventId;
+      await handle.db.update(billingEvents).set({ detail: { kind: 'ignored' }, outcome: 'ignored', doneAt: new Date() })
+        .where(eq(billingEvents.id, legacy.id));
+      await handle.db.execute(sql`delete from pgboss.job where name = 'billing-event'`);
+      const replay = await received('transaction.completed', payload, { eventId: legacyEventId });
+      expect(replay).toMatchObject({ id: legacy.id, outcome: 'ignored', doneAt: expect.any(Date) });
+      expect((await jobs()).n).toBe(0);
+      expect(await workBillingEvent(strict, replay.id)).toBe('done_before');
+      expect(stand.calls).toEqual([]);
+      expect(await handle.db.select().from(subscriptions)).toEqual([]);
+    } else {
+      expect(await handle.db.select().from(billingEvents)).toEqual([]);
+    }
     expect(await reconcilePlans(strict, fresh())).toMatchObject({ read: 1, applied: 1, failed: 0 });
     expect(await handle.db.select().from(subscriptions)).toMatchObject([
       { accountId: owner.accountId, providerSubscriptionId: sub.id, providerEnv: 'sandbox' },
@@ -1279,8 +1295,9 @@ describe('the webhook and its job', () => {
       .toMatchObject([{ providerTransactionId: payment.id }]);
     await reconcilePlans(strict, fresh());
     expect(stand.calls.filter((call) => call === `GET /transactions/${payment.id}`)).toHaveLength(1);
-    const late = await received('transaction.completed', { id: payment.id });
-    expect(await workBillingEvent(strict, late.id)).toBe('applied');
+    const late = await received('transaction.completed', payload, legacyEventId ? { eventId: legacyEventId } : undefined);
+    expect(await workBillingEvent(strict, late.id)).toBe(legacyEventId ? 'done_before' : 'applied');
+    if (legacyEventId) expect((await jobs()).n).toBe(0);
     expect(await handle.db.select().from(subscriptions)).toHaveLength(1);
     expect(alarms.filter((code) => code === 'BILLING_EVENT_MISSED')).toHaveLength(1);
     expect(log.mock.calls).toEqual([[
