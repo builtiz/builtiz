@@ -262,7 +262,7 @@ test('support lets a person retry the same message when the server confirms noth
   await page.getByLabel('Your message').fill('Help please');
   const send = page.getByRole('button', { name: 'Send to Builtiz' });
   await send.click();
-  await expect(page.getByRole('alert')).toContainText('Nothing was sent.');
+  await expect(page.getByRole('alert').filter({ hasText: 'Nothing was sent. Try again in a moment or use email.' })).toBeVisible();
   await expect(send).toBeEnabled();
   await send.click();
   await expect(page.getByText('Your message was sent to Builtiz.')).toBeVisible();
