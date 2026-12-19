@@ -1,4 +1,6 @@
-// Paddle.js is loaded after a person asks for sandbox checkout. It holds the payment fields in Paddle's overlay.
+import { allowsPaddleCheckout, paddleClientToken, type PaddleCheckoutConfig } from './billing-config';
+
+// Paddle.js is loaded after a person asks for checkout. It holds the payment fields in Paddle's overlay.
 type CheckoutEvent = { name?: string; data?: { transaction_id?: string } };
 type CheckoutListener = (event: CheckoutEvent) => void;
 
@@ -11,22 +13,29 @@ interface PaddleCheckoutSdk {
   };
 }
 
-let sdk: Promise<PaddleCheckoutSdk> | undefined;
+let sdk: { config: PaddleCheckoutConfig; loading: Promise<PaddleCheckoutSdk> } | undefined;
 let listener: CheckoutListener | undefined;
 
-export function loadSandboxPaddle(token: string): Promise<PaddleCheckoutSdk> {
+export function loadPaddleCheckout(config: PaddleCheckoutConfig): Promise<PaddleCheckoutSdk> {
+  const { mode, token } = config;
+  const unavailable = () => new Error('The payment form could not load.');
+  if (!allowsPaddleCheckout(mode) || !paddleClientToken(mode, token)) return Promise.reject(unavailable());
+  if (sdk && (sdk.config.mode !== mode || sdk.config.token !== token)) return Promise.reject(unavailable());
   // A URL must never choose the transaction that Paddle.js opens automatically on initialization.
   const here = new URL(window.location.href);
   if (here.searchParams.has('_ptxn')) {
     here.searchParams.delete('_ptxn');
     window.history.replaceState(window.history.state, '', here);
   }
-  sdk ??= new Promise<PaddleCheckoutSdk>((resolve, reject) => {
+  if (sdk) return sdk.loading;
+  const loading = new Promise<PaddleCheckoutSdk>((resolve, reject) => {
     const script = document.createElement('script');
     const failed = () => {
       window.clearTimeout(timeout);
       script.remove();
-      reject(new Error('The sandbox payment form could not load.'));
+      script.onload = null;
+      script.onerror = null;
+      reject(unavailable());
     };
     const timeout = window.setTimeout(failed, 15_000);
     script.src = 'https://cdn.paddle.com/paddle/v2/paddle.js';
@@ -37,7 +46,8 @@ export function loadSandboxPaddle(token: string): Promise<PaddleCheckoutSdk> {
       const paddle = (window as Window & { Paddle?: PaddleCheckoutSdk }).Paddle;
       try {
         if (!paddle || new URL(window.location.href).searchParams.has('_ptxn')) return failed();
-        paddle.Environment.set('sandbox');
+        // Production is Paddle.js's default environment. A loaded sandbox instance is never reused on live.
+        if (mode === 'sandbox') paddle.Environment.set('sandbox');
         paddle.Initialize({ token, eventCallback: (event) => listener?.(event) });
         resolve(paddle);
       } catch {
@@ -49,7 +59,8 @@ export function loadSandboxPaddle(token: string): Promise<PaddleCheckoutSdk> {
     sdk = undefined;
     throw failure;
   });
-  return sdk;
+  sdk = { config: { mode, token }, loading };
+  return loading;
 }
 
 export function listenToPaddleCheckout(onEvent: CheckoutListener): () => void {

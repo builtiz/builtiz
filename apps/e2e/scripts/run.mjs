@@ -198,6 +198,7 @@ await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready
 
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {
+  SUPPORT_IN_APP: 'on',
   PADDLE_SANDBOX_CLIENT_TOKEN: 'test_builtiz_checkout',
   PADDLE_SANDBOX_PORTAL_URL: 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26),
   SITE_HOST: E2E.siteHost,

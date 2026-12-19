@@ -1,4 +1,4 @@
-import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
+import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, postMedia, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
@@ -13,16 +13,13 @@ import { nothingCanStillPost } from '../late-success.js';
  * keeps today's behaviour. The plan is the account's subscription in that world (`subscriptions`), else Free. On the
  * sandbox only, until checkout exists (pull request 4), an id may name the plan it has without one (`<id>=builder`).
  * `live` reads subscriptions only, and an `=plan` is refused at start-up: an address never grants a paid plan there.
- * `live` itself is refused at start-up until checkout exists (`CHECKOUT_READY`).
+ * `live` itself is refused at start-up until the shared checkout release gate opens.
  */
 export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
 
-/**
- * Whether checkout exists (billing pull request 4). Until then `live` is refused at start-up: on live the job binds a
- * new subscription to an account only through a checkout Builtiz's server made, so every paying person would be on Free.
- */
-export const CHECKOUT_READY = false;
+/** One release gate for the API, web checkout and public pricing. */
+export const CHECKOUT_READY = PAID_CHECKOUT_READY;
 
 type Reader = Database | TxDatabase;
 
@@ -80,7 +77,7 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
   }
   // A set-aside event, a lost webhook or a refused key is told to a person only through error reports.
   if (mode === 'live' && !env.SENTRY_DSN?.trim()) throw new Error('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
-  if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+  if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout enabled in this release. Use off or sandbox.');
   return billingFor(mode as 'sandbox' | 'live', listed);
 }
 

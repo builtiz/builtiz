@@ -4,11 +4,13 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Notice } from '@/components/notice';
 import { Button } from '@/components/ui/button';
-import { listenToPaddleCheckout, loadSandboxPaddle } from '@/lib/paddle-checkout';
+import type { PaddleCheckoutConfig } from '@/lib/billing-config';
+import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 
 type PaymentLinkState = 'ready' | 'opening' | 'open' | 'closed' | 'error' | 'returned';
 
-export function PaymentLink({ token, transactionId }: { token: string; transactionId: string }) {
+export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheckoutConfig; transactionId: string }) {
+  const sandbox = checkout.mode === 'sandbox';
   const [state, setState] = useState<PaymentLinkState>('ready');
   const opening = useRef(false);
   const active = useRef(false);
@@ -30,7 +32,7 @@ export function PaymentLink({ token, transactionId }: { token: string; transacti
       // Paddle.js automatically opens the _ptxn in the address. Consume the query before loading it so one press opens
       // only the validated transaction, once. Keep the ID in page memory for a retry if the provider cannot open.
       window.history.replaceState(null, '', window.location.pathname);
-      const paddle = await loadSandboxPaddle(token);
+      const paddle = await loadPaddleCheckout(checkout);
       if (!active.current) return;
       const stopListening = listenToPaddleCheckout(({ name, data }) => {
         if (data?.transaction_id && data.transaction_id !== transactionId) return;
@@ -61,9 +63,9 @@ export function PaymentLink({ token, transactionId }: { token: string; transacti
 
   return (
     <>
-      <p className="text-ink-secondary">Paddle opens the test payment form for this link.</p>
+      <p className="text-ink-secondary">{sandbox ? 'Paddle opens the test payment form for this link.' : 'Continue to review and pay with Paddle.'}</p>
       {state === 'closed' ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
-      {state === 'error' ? <Notice tone="not-posted">The sandbox payment form could not open. Try again.</Notice> : null}
+      {state === 'error' ? <Notice tone="not-posted">The payment form could not open. Try again.</Notice> : null}
       {state === 'returned' ? (
         <>
           <Notice tone="note" role="status">Check your plan in Builtiz for the payment status.</Notice>
@@ -72,7 +74,7 @@ export function PaymentLink({ token, transactionId }: { token: string; transacti
       ) : (
         <div>
           <Button type="button" disabled={state === 'opening' || state === 'open'} onClick={() => void open()}>
-            {state === 'opening' ? 'Opening checkout…' : 'Continue to sandbox checkout'}
+            {state === 'opening' ? 'Opening checkout…' : sandbox ? 'Continue to sandbox checkout' : 'Continue to checkout'}
           </Button>
         </div>
       )}

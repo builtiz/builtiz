@@ -7,6 +7,7 @@ import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request, Response } from 'express';
 import { DraftsController } from './drafts.controller.js';
 import { EarlyAccessController } from './early-access.controller.js';
+import { SUPPORT_ENABLED, SupportController } from './support.controller.js';
 import { PlanController } from './billing/plan.controller.js';
 import type { SandboxCheckoutProvider } from './billing/provider.js';
 import { HealthController } from './health.controller.js';
@@ -46,7 +47,7 @@ import type { Storage } from './media/storage.js';
 import { AnalyticsController } from './analytics.controller.js';
 import { ReportingExceptionFilter } from './error-filter.js';
 import { KeyNotInUseFilter } from './key-not-in-use-filter.js';
-import { errorReportsOn, reportError } from './error-reports.js';
+import { reportError } from './error-reports.js';
 import type { SwitchDeps } from './analytics-switch.js';
 
 export interface AppDeps {
@@ -58,6 +59,8 @@ export interface AppDeps {
   signIn: SignIn;
   signInConfig: SignInConfig;
   mailer: Mailer;
+  /** Explicit opt-in. No support email is accepted when the API has no SMTP configuration. */
+  supportEnabled?: boolean;
   /** The networks a social account can be on, and the keys that encrypt their stored sign-ins. */
   networks: Networks;
   /** "Share how I use Builtiz": how a turned-off account's data is deleted at PostHog. None: nothing is deleted there. */
@@ -95,7 +98,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PlanController, AnalyticsController, AssistantsController, AssistantReviewController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController, PostImagesController],
+      controllers: [HealthController, PlanController, AnalyticsController, AssistantsController, AssistantReviewController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, SupportController, ToolsController, UndoLinksController, MediaController, PostImagesController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
@@ -103,6 +106,7 @@ export class AppModule {
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
+        { provide: SUPPORT_ENABLED, useValue: deps.supportEnabled ?? false },
         { provide: STATUS_KEPT_MS, useValue: deps.statusKeptMs ?? 0 },
         { provide: NETWORKS, useValue: deps.networks },
         { provide: SANDBOX_CHECKOUT, useValue: deps.sandboxCheckout ?? null },
@@ -207,7 +211,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
   app.use(readBody());
   app.setGlobalPrefix('api');
   // An error a route did not expect goes to Sentry too, only when error reports are on; the answer is the same.
-  if (errorReportsOn()) app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
+  app.useGlobalFilters(new ReportingExceptionFilter(app.getHttpAdapter()));
   // After the one above, so it is asked first: a sign-in that cannot be saved for this API's key gets a plain sentence.
   app.useGlobalFilters(new KeyNotInUseFilter(deps.db));
   // The proxy's secret first, then the signed-in person: every route but the open ones needs both.

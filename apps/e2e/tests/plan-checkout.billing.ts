@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
+import { PERSON } from './person.ts';
 
 const PADDLE_SCRIPT = 'https://cdn.paddle.com/paddle/v2/paddle.js';
 const PORTAL_URL = 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26);
@@ -107,8 +108,25 @@ test('closing checkout preserves the transaction until the person switches plans
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText('Checkout closed.', { exact: true })).toBeVisible();
 
-    // Reopen from a new page load, even when the link names another selection.
-    await page.goto('/settings/plan?plan=pro&interval=year');
+    // Use the URL rendered by the public pricing page when paid checkout opens. The sandbox
+    // keeps the public gate closed. Sign-in must return to the new choice without replacing anything.
+    const link = '/settings/plan?plan=pro&interval=year';
+    const attempts: string[] = [];
+    page.on('request', (request) => {
+      if (new URL(request.url()).pathname === '/api/plan/checkout') attempts.push(request.method());
+    });
+    await page.context().clearCookies();
+    await page.goto(link);
+    await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === link);
+    await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
+    await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL(url => url.pathname + url.search === link);
+    await expect(page.getByRole('radio', { name: /^Pro/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Yearly' })).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Replace sandbox checkout' })).toBeVisible();
+    await page.getByRole('button', { name: 'Keep Builder monthly' }).click();
+    expect(attempts).toEqual([]);
     await expect(page.getByText('You have a sandbox checkout in progress.')).toBeVisible();
     await expect(page.getByRole('radio', { name: /^Builder/ })).toBeChecked();
     await expect(page.getByRole('radio', { name: 'Monthly' })).toBeChecked();
@@ -122,7 +140,7 @@ test('closing checkout preserves the transaction until the person switches plans
 
     await page.getByRole('radio', { name: /^Pro/ }).check();
     await page.getByRole('radio', { name: 'Yearly' }).check();
-    await expect(page.getByText('This will close your Builder monthly checkout and open a new one.')).toBeVisible();
+    await expect(page.getByText('To continue with Pro yearly, replace your open Builder monthly checkout.')).toBeVisible();
     const provider = transactionOnFixture(transactionId);
     const previousStatus = async () => {
       const response = await fetch(`${provider}/transactions/${transactionId}`);
@@ -141,6 +159,14 @@ test('closing checkout preserves the transaction until the person switches plans
     expect(newId).not.toBe(transactionId);
     expect(await previousStatus()).toBe('canceled');
     await expect(dialog).toHaveAttribute('data-transaction', newId);
+    await dialog.getByRole('button', { name: 'Close test checkout' }).click();
+
+    // Settings has no explicit selection. Restore the open checkout rather than the default.
+    await page.goto('/settings/plan');
+    await expect(page.getByRole('radio', { name: /^Pro/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Yearly' })).toBeChecked();
+    await expect(page.getByRole('button', { name: 'Resume sandbox checkout' })).toBeVisible();
+    expect(attempts).toEqual(['POST', 'POST']);
   } finally {
     await reportFixtureStatus(transactionToClean, 'cancel');
   }
@@ -320,4 +346,16 @@ test('a verified cancellation releases a completed checkout in the same tab', as
   } finally {
     await reportFixtureStatus(transactionToClean, 'cancel');
   }
+});
+
+test('a checkout error displays a support reference for the customer to copy', async ({ page }) => {
+  const reference = '123e4567-e89b-42d3-a456-426614174000';
+  await page.route('**/api/plan/checkout', route => route.fulfill({ status: 503, contentType: 'application/json', headers: { 'x-builtiz-reference': reference }, body: '{}' }));
+  await page.goto('/settings/plan?plan=builder&interval=month');
+  await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+  await expect(page.getByText(new RegExp(reference))).toBeVisible();
+  await page.goto('/settings/support');
+  await page.getByLabel('Reference or other context (optional)').fill(reference);
+  await page.getByText('Show text to copy').click();
+  await expect(page.getByText(new RegExp(reference))).toBeVisible();
 });

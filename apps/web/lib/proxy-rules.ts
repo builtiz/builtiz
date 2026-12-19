@@ -141,6 +141,7 @@ const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email', 'oauth2/authorize
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
+  if (area === 'support' && method === 'POST' && rest.length === 0) return { kind: 'forward', path: '/api/support', hasBody: true, search: 'none' };
   if (area === 'plan') {
     if (method === 'GET' && rest.length === 0) return { kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' };
     if (method === 'POST' && rest.length === 1 && rest[0] === 'checkout') return { kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' };

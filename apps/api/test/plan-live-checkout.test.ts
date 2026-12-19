@@ -1,0 +1,144 @@
+import { checkoutTransactions, sandboxCheckouts, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { paddleProvider, type PaddleConfig } from '../src/billing/paddle.js';
+import { billingFor } from '../src/billing/plans.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+
+// Exercise the future live request path without changing the real gate, credentials, or provider endpoint.
+vi.mock('@builtiz/contracts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@builtiz/contracts')>(),
+  PAID_CHECKOUT_READY: true,
+}));
+
+const BILLING_MODE_HEADER = 'x-builtiz-billing-mode';
+const BUILD_PRICE = 'pri_' + 'a'.repeat(26);
+const LIVE_TXN = 'txn_' + 'l'.repeat(26);
+const SANDBOX_TXN = 'txn_' + 's'.repeat(26);
+const CHOICE = { plan: 'builder', billingInterval: 'month' } as const;
+const PRICE = {
+  id: BUILD_PRICE,
+  status: 'active',
+  unit_price: { amount: '2900', currency_code: 'USD' },
+  billing_cycle: { interval: 'month', frequency: 1 },
+  trial_period: null,
+};
+
+function checkoutResponse(accountId: string): Response {
+  return Response.json({ data: {
+    id: LIVE_TXN,
+    status: 'draft',
+    custom_data: { account_id: accountId },
+    customer_id: null,
+    subscription_id: null,
+    discount_id: null,
+    currency_code: 'USD',
+    collection_mode: 'automatic',
+    items: [{ price: PRICE, quantity: 1 }],
+    details: { line_items: [{ price_id: BUILD_PRICE, quantity: 1, proration: null, unit_totals: { subtotal: '2900' } }] },
+  } });
+}
+
+describe('future live checkout with the gate mocked in this file', () => {
+  let handle: DbHandle;
+  let queue: Queue;
+  let api: TestApp | undefined;
+  let providerFetch: ReturnType<typeof vi.fn<typeof fetch>>;
+
+  async function setup(world: 'live' | 'sandbox', providerEnv: PaddleConfig['env']) {
+    const sandboxAccounts = new Map<string, 'free'>();
+    const billing = billingFor(world, sandboxAccounts);
+    api = await testApp(handle, queue, {
+      networks: { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), billing },
+      sandboxCheckout: paddleProvider({
+        env: providerEnv,
+        apiKey: 'unused-fixture-key',
+        apiUrl: 'https://paddle.invalid',
+        webhookSecrets: [],
+        prices: { [BUILD_PRICE]: CHOICE },
+        foundingDiscounts: [],
+      }, providerFetch),
+    });
+    const person = await api.person();
+    if (world === 'sandbox') {
+      (billing.accounts as string[]).push(person.accountId);
+      sandboxAccounts.set(person.accountId, 'free');
+    }
+    return person;
+  }
+
+  beforeAll(async () => {
+    handle = await freshDb();
+    queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  });
+  beforeEach(async () => {
+    await forgetEveryone(handle);
+    providerFetch = vi.fn<typeof fetch>();
+  });
+  afterEach(async () => { await api?.close(); api = undefined; });
+  afterAll(async () => {
+    await queue?.stop();
+    await handle?.pool.end();
+  });
+
+  it('records a live transaction and leaves the same account’s pending sandbox checkout unchanged', async () => {
+    const person = await setup('live', 'live');
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, providerEnv: 'sandbox',
+      plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN,
+    });
+    const before = await person.agent.get('/api/plan').set(BILLING_MODE_HEADER, 'live').expect(200);
+    expect(before.body).toMatchObject({ plan: 'free', checkoutAvailable: true });
+    expect(before.body.checkout).toBeUndefined();
+    expect(providerFetch).not.toHaveBeenCalled();
+
+    providerFetch.mockResolvedValueOnce(Response.json({ data: PRICE }))
+      .mockResolvedValueOnce(checkoutResponse(person.accountId));
+    await person.agent.post('/api/plan/checkout').set(BILLING_MODE_HEADER, 'live').send(CHOICE).expect(200, { transactionId: LIVE_TXN });
+    const pending = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(pending).toHaveLength(2);
+    expect(pending).toEqual(expect.arrayContaining([
+      expect.objectContaining({ providerEnv: 'sandbox', plan: 'pro', billingInterval: 'year', providerTransactionId: SANDBOX_TXN }),
+      expect.objectContaining({ providerEnv: 'live', ...CHOICE, providerTransactionId: LIVE_TXN }),
+    ]));
+    expect(await handle.db.select().from(checkoutTransactions)).toMatchObject([{
+      accountId: person.accountId, provider: 'paddle', providerEnv: 'live', providerTransactionId: LIVE_TXN, ...CHOICE,
+    }]);
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [`https://paddle.invalid/prices/${BUILD_PRICE}`, 'GET'],
+      ['https://paddle.invalid/transactions', 'POST'],
+    ]);
+  });
+
+  it.each([null, 'sandbox'])('refuses live checkout when the web billing mode is %s', async (webMode) => {
+    const person = await setup('live', 'live');
+    const status = person.agent.get('/api/plan');
+    const start = person.agent.post('/api/plan/checkout').send(CHOICE);
+    if (webMode !== null) {
+      status.set(BILLING_MODE_HEADER, webMode);
+      start.set(BILLING_MODE_HEADER, webMode);
+    }
+    expect((await status.expect(200)).body).toMatchObject({ checkoutAvailable: false });
+    await start.expect(404);
+    expect(await handle.db.select().from(sandboxCheckouts)).toEqual([]);
+    expect(await handle.db.select().from(checkoutTransactions)).toEqual([]);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
+  it.each([['live', 'sandbox'], ['sandbox', 'live']] as const)('refuses %s checkout using the %s provider', async (world, providerEnv) => {
+    const person = await setup(world, providerEnv);
+    const status = person.agent.get('/api/plan');
+    const start = person.agent.post('/api/plan/checkout').send(CHOICE);
+    if (world === 'live') {
+      status.set(BILLING_MODE_HEADER, 'live');
+      start.set(BILLING_MODE_HEADER, 'live');
+    }
+    expect((await status.expect(200)).body).toMatchObject({ checkoutAvailable: false });
+    await start.expect(404);
+    expect(await handle.db.select().from(sandboxCheckouts)).toEqual([]);
+    expect(await handle.db.select().from(checkoutTransactions)).toEqual([]);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+});

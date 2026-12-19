@@ -3,7 +3,8 @@ import Link from 'next/link';
 import { SettingsPlan } from '@/components/settings-plan';
 import { TopBar } from '@/components/top-bar';
 import { Button } from '@/components/ui/button';
-import { checkoutChoice, sandboxClientToken, sandboxPortalUrl } from '@/lib/plan-checkout';
+import { readWebBilling } from '@/lib/billing-config';
+import { checkoutChoice } from '@/lib/plan-checkout';
 import { legalLinks } from '@/lib/legal-links';
 
 export const metadata: Metadata = { title: 'Plan & billing' };
@@ -13,6 +14,7 @@ export default async function PlanPage({ searchParams }: {
 }) {
   const { plan, interval } = await searchParams;
   const choice = checkoutChoice(plan, interval);
+  const billing = readWebBilling(process.env);
   return (
     <>
       <TopBar title="Plan & billing">
@@ -21,9 +23,10 @@ export default async function PlanPage({ searchParams }: {
       <SettingsPlan
         key={`${choice.plan}-${choice.billingInterval}`}
         initialChoice={choice}
-        portalHref={sandboxPortalUrl(process.env.PADDLE_SANDBOX_PORTAL_URL)}
+        mode={billing?.mode ?? null}
+        portalHref={billing?.portalHref ?? null}
         refundHref={legalLinks()?.refunds ?? null}
-        token={sandboxClientToken(process.env.PADDLE_SANDBOX_CLIENT_TOKEN)}
+        checkoutConfig={billing?.checkout ?? null}
       />
     </>
   );

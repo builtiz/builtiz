@@ -44,7 +44,7 @@ export const SENT_EVENTS: ReadonlySet<string> = new Set(['$pageview', ...Object.
 // Add the label here before sharing a new link. Unknown tags do not prevent counting the visit.
 const CAMPAIGN_LABELS = new Map<string, ReadonlySet<string>>([
   ['utm_source', new Set([
-    'bluesky', 'bsky', 'discord', 'linkedin', 'mastodon', 'telegram', 'x', 'twitter',
+    'bluesky', 'bsky', 'discord', 'instagram', 'linkedin', 'mastodon', 'telegram', 'threads', 'tiktok', 'x', 'twitter', 'youtube',
     'github', 'hackernews', 'hn', 'producthunt', 'reddit', 'newsletter',
     'claude', 'chatgpt', 'codex', 'mcp', 'google', 'bing', 'duckduckgo',
   ])],

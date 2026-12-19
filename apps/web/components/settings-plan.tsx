@@ -1,13 +1,15 @@
 'use client';
 
+import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type CheckoutSelection, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
 import { Notice } from '@/components/notice';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
-import { listenToPaddleCheckout, loadSandboxPaddle } from '@/lib/paddle-checkout';
-import { fetchCheckoutPlan, startSandboxCheckout } from '@/lib/plan-checkout';
+import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
+import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
+import { fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
 import { sentenceOf } from '@/lib/posts-api';
 import { dateWords, dayOf } from '@/lib/calendar-dates';
 import { useSession } from '@/lib/session-store';
@@ -18,14 +20,18 @@ const CYCLES = [{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Y
 type CheckoutState = 'idle' | 'opening' | 'open' | 'closed';
 const RECHECK_DELAYS = [2_000, 4_000, 8_000, 16_000];
 
+function selectionLabel(selection: CheckoutSelection) {
+  return `${PLAN_LABELS[selection.plan]} ${selection.billingInterval === 'month' ? 'monthly' : 'yearly'}`;
+}
+
 function sameSelection(left: CheckoutSelection, right: CheckoutSelection) {
   return left.plan === right.plan && left.billingInterval === right.billingInterval;
 }
 
 /** A completion seen in this tab can block reopening, but only the server can report an active plan. */
-function completionMarker(account: string, update?: string | null): string | null {
+function completionMarker(mode: PaddleMode, account: string, update?: string | null): string | null {
   try {
-    const key = `builtiz:sandbox-checkout-completed:${account}`;
+    const key = `builtiz:${mode}-checkout-completed:${account}`;
     if (update === null) window.sessionStorage.removeItem(key);
     else if (update !== undefined) window.sessionStorage.setItem(key, update);
     return window.sessionStorage.getItem(key);
@@ -34,13 +40,20 @@ function completionMarker(account: string, update?: string | null): string | nul
   }
 }
 
-export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
+export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, portalHref }: {
   initialChoice: CheckoutSelection;
-  token: string | null;
+  mode: PaddleMode | null;
+  checkoutConfig: PaddleCheckoutConfig | null;
   refundHref: string | null;
   portalHref: string | null;
 }) {
+  const sandbox = mode === 'sandbox';
   const [choice, setChoice] = useState(initialChoice);
+  // The server also supplies defaults on a bare Settings visit. Only a complete, unambiguous
+  // pricing link should take precedence over the customer's open checkout.
+  const query = useSearchParams();
+  const fromPricing = query.getAll('plan').length === 1 && query.get('plan') === initialChoice.plan &&
+    query.getAll('interval').length === 1 && query.get('interval') === initialChoice.billingInterval;
   const [status, setStatus] = useState<CheckoutPlanStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkout, setCheckout] = useState<CheckoutState>('idle');
@@ -58,7 +71,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
 
   const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
     // An existing payer can still get invoices when new checkouts are disabled.
-    if (!account || (!token && !portalHref)) {
+    if (!account || !mode) {
       setLoading(false);
       return;
     }
@@ -71,7 +84,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
       if (!active.current) return;
       setStatus(latest);
       setNeedsCheck(false);
-      if (firstRead.current && latest.checkout) {
+      if (firstRead.current && latest.checkout && !fromPricing) {
         const { plan, billingInterval } = latest.checkout;
         setChoice({ plan, billingInterval });
       }
@@ -79,12 +92,12 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
       // Only a verified resolution or a different open transaction releases a completion in this tab.
       // A provider lagging behind the callback can still report that same transaction as open.
       if (latest.subscription || (latest.checkoutAvailable && !latest.checkout)) {
-        completionMarker(account, null);
+        completionMarker(mode, account, null);
         setCompletedTransaction(null);
       } else if (latest.checkout?.state === 'open') {
         const openId = latest.checkout.transactionId;
-        const saved = completionMarker(account);
-        if (saved && saved !== openId) completionMarker(account, null);
+        const saved = completionMarker(mode, account);
+        if (saved && saved !== openId) completionMarker(mode, account, null);
         setCompletedTransaction((seen) => (seen ?? saved) === openId ? openId : null);
       }
     } catch (failure) {
@@ -96,7 +109,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
       reading.current = false;
       if (active.current) setLoading(false);
     }
-  }, [account, token, portalHref]);
+  }, [account, mode, fromPricing]);
 
   useEffect(() => {
     active.current = true;
@@ -133,10 +146,10 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
 
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
   const choosing = checkout === 'idle' || checkout === 'closed';
-  const canChoose = Boolean(token && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
+  const canChoose = Boolean(mode && checkoutConfig?.mode === mode && allowsPaddleCheckout(mode) && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
 
   const begin = async () => {
-    if (!token || !account || !canChoose || !choosing || opening.current) return;
+    if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
     opening.current = true;
     setCheckout('opening');
     setProblem(null);
@@ -144,19 +157,19 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
       ? { ...choice, replaceTransactionId: replacement.transactionId }
       : choice;
     try {
-      const { transactionId } = await startSandboxCheckout(account, request);
+      const { transactionId } = await startPlanCheckout(account, mode, request);
       if (!active.current || currentAccount() !== account) return;
       setStatus((previous) => previous?.plan
         ? { ...previous, checkout: { ...choice, state: 'open', transactionId } }
         : previous);
-      const paddle = await loadSandboxPaddle(token);
+      const paddle = await loadPaddleCheckout(checkoutConfig);
       if (!active.current || currentAccount() !== account) return;
       const stopListening = listenToPaddleCheckout((event) => {
         if (!active.current || currentAccount() !== account) return;
         if (event.data?.transaction_id && event.data.transaction_id !== transactionId) return;
         if (event.name === 'checkout.completed') {
           stopListening();
-          completionMarker(account, transactionId);
+          completionMarker(mode, account, transactionId);
           setCompletedTransaction(transactionId);
           opening.current = false;
           setCheckout('idle');
@@ -166,7 +179,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
           stopCheckout.current = null;
           opening.current = false;
           setCheckout(event.name === 'checkout.closed' ? 'closed' : 'idle');
-          if (event.name === 'checkout.error') setProblem('The sandbox payment form could not open. Try again.');
+          if (event.name === 'checkout.error') setProblem('The payment form could not open. Try again.');
         }
       });
       stopCheckout.current = () => {
@@ -182,7 +195,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
         opening.current = false;
         setCheckout('idle');
         setNeedsCheck(true);
-        setProblem(sentenceOf(failure, 'Builtiz could not open sandbox checkout. Try again.'));
+        setProblem(sentenceOf(failure, 'Builtiz could not open checkout. Try again.'));
         void readPlan({ clearProblem: false });
       }
     }
@@ -208,9 +221,9 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
         {checkout === 'closed' && !reservation && !pending && !subscription ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
         {subscription ? (
           <>
-            {subscription.status === 'active' ? <Notice tone="posted" role="status">Your sandbox plan is active.</Notice> : null}
+            {subscription.status === 'active' ? <Notice tone="posted" role="status">{sandbox ? 'Your sandbox plan is active.' : 'Your plan is active.'}</Notice> : null}
             {subscription.status === 'past_due' ? <Notice>Payment is past due.</Notice> : null}
-            {subscription.status === 'paused' ? <Notice>Your sandbox plan is paused.</Notice> : null}
+            {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'}</Notice> : null}
             <dl className="space-y-2">
               <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
               {subscriptionDateLabel ? (
@@ -240,11 +253,11 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
           ) : null}>{problem}</Notice>
         ) : null}
         {!loading && !problem && !canChoose && !pending && !uncertain && !subscription && checkout === 'idle' ? (
-          <p className="text-ink-secondary">Sandbox checkout is unavailable for this account.</p>
+          <p className="text-ink-secondary">{sandbox ? 'Sandbox checkout is unavailable for this account.' : 'Checkout is unavailable for this account.'}</p>
         ) : null}
         {canChoose ? (
           <>
-            {reservation?.state === 'open' && !replacement ? <Notice tone="note" role="status">{checkout === 'closed' ? 'Checkout closed.' : 'You have a sandbox checkout in progress.'}</Notice> : null}
+            {reservation?.state === 'open' && !replacement ? <Notice tone="note" role="status">{checkout === 'closed' ? 'Checkout closed.' : sandbox ? 'You have a sandbox checkout in progress.' : 'You have a checkout in progress.'}</Notice> : null}
             <fieldset disabled={!choosing}>
               <legend className="mb-2 font-semibold">Billing period</legend>
               <div className="flex flex-wrap items-center gap-x-6">
@@ -276,12 +289,18 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
             <p>Both plans include unlimited posts outside X.</p>
             <div className="border-t pt-4">
               <p className="text-lead font-bold" aria-live="polite">{PLAN_LABELS[choice.plan]} · ${price} USD per {choice.billingInterval}</p>
-              <p className="mt-1 text-ink-secondary">Renews each {choice.billingInterval} until canceled. Paddle shows the total with tax before you confirm. Use test payment details only.</p>
+              <p className="mt-1 text-ink-secondary">Renews each {choice.billingInterval} until canceled. Paddle shows the total with tax before you confirm. {sandbox ? 'Use test payment details only.' : null}</p>
             </div>
-            {replacement && choosing ? <Notice>This will close your {PLAN_LABELS[replacement.plan]} {replacement.billingInterval === 'month' ? 'monthly' : 'yearly'} checkout and open a new one.</Notice> : null}
+            {replacement && choosing ? (
+              <Notice actions={
+                <Button type="button" variant="outline" size="sm" onClick={() => setChoice({ plan: replacement.plan, billingInterval: replacement.billingInterval })}>
+                  Keep {selectionLabel(replacement)}
+                </Button>
+              }>To continue with {selectionLabel(choice)}, replace your open {selectionLabel(replacement)} checkout.</Notice>
+            ) : null}
             <div>
               <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!choosing} onClick={() => void begin()}>
-                {checkout === 'opening' ? 'Opening checkout…' : replacement ? 'Replace sandbox checkout' : reservation?.state === 'open' ? 'Resume sandbox checkout' : 'Continue to sandbox checkout'}
+                {checkout === 'opening' ? 'Opening checkout…' : replacement ? (sandbox ? 'Replace sandbox checkout' : 'Replace checkout') : reservation?.state === 'open' ? (sandbox ? 'Resume sandbox checkout' : 'Resume checkout') : (sandbox ? 'Continue to sandbox checkout' : 'Continue to checkout')}
               </Button>
             </div>
           </>
@@ -296,13 +315,14 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
             </p>
             <p className="text-ink-secondary">Sign in to Paddle with the email you used at checkout.</p>
             <Button asChild variant={subscription ? 'default' : 'outline'} className="h-auto min-h-11 w-full whitespace-normal py-2 text-center sm:w-auto">
-              <a href={portalHref} referrerPolicy="no-referrer">Manage sandbox billing in Paddle</a>
+              <a href={portalHref} referrerPolicy="no-referrer">{sandbox ? 'Manage sandbox billing in Paddle' : 'Manage billing in Paddle'}</a>
             </Button>
           </section>
         ) : null}
         {refundHref && (canChoose || subscription || pending) ? (
           <a className="w-fit text-link underline underline-offset-4" href={refundHref}>Refund policy</a>
         ) : null}
+        <a className="w-fit text-link underline underline-offset-4" href="/settings/support">Get help with billing</a>
       </SectionBody>
     </Section>
   );

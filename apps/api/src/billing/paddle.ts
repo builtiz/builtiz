@@ -1,6 +1,6 @@
-import { PLAN_PRICES_USD } from '@builtiz/contracts';
+import { PAID_CHECKOUT_READY, PLAN_PRICES_USD } from '@builtiz/contracts';
 import { onThisMachine } from '../networks/networks.js';
-import type { AdjustmentFacts, BillingInterval, BillingProvider, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SandboxCheckoutProvider, SandboxCheckoutStatus, SubscriptionStatus } from './provider.js';
+import type { AdjustmentFacts, BillingInterval, BillingProvider, CompletedCheckout, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SandboxCheckoutProvider, SandboxCheckoutStatus, SubscriptionStatus } from './provider.js';
 import { CheckoutPriceError, CheckoutTermsError, ProviderError } from './provider.js';
 
 /**
@@ -217,7 +217,13 @@ export function readPaddleEnvelope(rawBody: Buffer, env: ProviderEnv): ReadEnvel
   let event: ProviderEvent = { kind: 'ignored' };
   if (eventType.startsWith('subscription.')) {
     const id = text(data.id);
-    event = id && SUBSCRIPTION_ID.test(id) ? { kind: 'subscription', subscriptionId: id } : { kind: 'ignored' };
+    const transactionId = eventType === 'subscription.created' ? text(data.transaction_id) : null;
+    if (id && SUBSCRIPTION_ID.test(id)) {
+      event = { kind: 'subscription', subscriptionId: id, ...(transactionId && TRANSACTION_ID.test(transactionId) ? { transactionId } : {}) };
+    }
+  } else if (eventType === 'transaction.completed') {
+    const transactionId = text(data.id);
+    if (transactionId && TRANSACTION_ID.test(transactionId)) event = { kind: 'checkout', transactionId };
   } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
     event = { kind: 'adjustment', ...readAdjustment(data) };
   }
@@ -231,6 +237,15 @@ function matchesCheckoutPrice(value: unknown, priceId: string, plan: PaidPlan, i
   return price.id === priceId && price.status === 'active' && base.currency_code === 'USD' &&
     base.amount === String(PLAN_PRICES_USD[plan][interval] * 100) &&
     cycle.interval === interval && cycle.frequency === 1 && price.trial_period === null;
+}
+
+function completedLink(transaction: Record<string, unknown>): CompletedCheckout | null {
+  if (transaction.status !== 'completed') return null;
+  const subscriptionId = text(transaction.subscription_id);
+  const customerId = text(transaction.customer_id);
+  return subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) && customerId && /^ctm_[a-z0-9]{26}$/.test(customerId)
+    ? { subscriptionId, customerId }
+    : null;
 }
 
 function checkoutIsOpen(transaction: Record<string, unknown>): boolean {
@@ -299,7 +314,7 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
   };
 
   async function verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string> {
-    if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
+    if (config.env !== 'sandbox' && !(config.env === 'live' && PAID_CHECKOUT_READY)) throw new ProviderError('refused', 'checkout unavailable');
     const price = checkoutPriceId(plan, billingInterval);
     const catalogPrice = await call('GET', `/prices/${price}`).catch(() => { throw new CheckoutPriceError(); });
     if (!matchesCheckoutPrice(catalogPrice, price, plan, billingInterval)) throw new CheckoutPriceError();
@@ -307,20 +322,21 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
   }
 
   const transactionPath = (id: string) => `/transactions/${checkedId(id, TRANSACTION_ID)}`;
+  async function readCheckout(id: string): Promise<Record<string, unknown>> {
+    const transaction = record(await call('GET', transactionPath(id)));
+    if (transaction.id !== id) throw new ProviderError('refused', 'Paddle returned a different checkout');
+    return transaction;
+  }
   async function sandboxCheckoutStatus(
     id: string, accountId: string, plan: PaidPlan, interval: BillingInterval,
   ): Promise<SandboxCheckoutStatus> {
-    if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
-    const transaction = record(await call('GET', transactionPath(id)));
-    if (transaction.id !== id) throw new ProviderError('refused', 'Paddle returned a different checkout');
+    if (config.env !== 'sandbox' && !(config.env === 'live' && PAID_CHECKOUT_READY)) throw new ProviderError('refused', 'checkout unavailable');
+    const transaction = await readCheckout(id);
     // A completed transaction is bound by its provider-issued subscription and customer ids. The caller must
     // match both to a verified, ended subscription for its own account before allowing another checkout.
     if (transaction.status === 'completed') {
-      const subscriptionId = text(transaction.subscription_id);
-      const customerId = text(transaction.customer_id);
-      return subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) && customerId && /^ctm_[a-z0-9]{26}$/.test(customerId)
-        ? { state: 'completed', subscriptionId, customerId }
-        : 'processing';
+      const link = completedLink(transaction);
+      return link ? { state: 'completed', ...link } : 'processing';
     }
     if (record(transaction.custom_data).account_id !== accountId) {
       throw new ProviderError('refused', 'Paddle returned a different checkout');
@@ -353,6 +369,19 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
         throw new ProviderError('retry', 'Paddle created an unreadable checkout');
       }
       return id;
+    },
+    async completedCheckout(id) {
+      const transaction = await readCheckout(id);
+      if (transaction.status === 'canceled') return 'canceled';
+      const link = completedLink(transaction);
+      if (!link) return null;
+      const items = transaction.items;
+      const item = Array.isArray(items) && items.length === 1 ? record(items[0]) : {};
+      const priceId = text(record(item.price).id);
+      if (transaction.collection_mode !== 'automatic' || item.quantity !== 1 || !priceId || !PRICE.test(priceId)) {
+        throw new ProviderError('refused', 'Paddle returned checkout terms Builtiz cannot bind');
+      }
+      return { ...link, priceId };
     },
     sandboxCheckoutStatus,
     async cancelSandboxCheckout(transactionId, accountId, plan, interval) {

@@ -9,6 +9,7 @@
  */
 
 import { RULES, type Network } from '@builtiz/connectors/rules';
+import { PAID_CHECKOUT_READY } from '@builtiz/contracts';
 
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
@@ -140,7 +141,7 @@ export function networksSentence(names: string[]): string {
  */
 export const FEATURES = {
   aiDrafting: false,
-  billing: false,
+  billing: PAID_CHECKOUT_READY,
   export: false,
   foundingOpen: false,
   inAppDelete: false,

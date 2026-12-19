@@ -1,7 +1,7 @@
 import { xCountsAsLinkPost } from '@builtiz/connectors';
-import { accounts, billingEvents, inTransaction, posts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
+import { accounts, billingEvents, checkoutTransactions, inTransaction, posts, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
@@ -24,12 +24,8 @@ export interface BillingDeps {
   provider: BillingProvider;
   /** Where what needs a person goes: Sentry (`reportBillingAlarm`) unless a test listens. */
   alarm?: Alarm;
-  /**
-   * On live, the only source of a new subscription's account: the checkout Builtiz's server made (a server-side
-   * record of each checkout, pull request 4). Until it exists, only tests pass one: the worker passes none, so on live
-   * a new subscription is bound to no account (`unmatched`, and reported), never by the unsigned `custom_data` alone.
-   */
-  checkoutAccountOf?: (subscriptionId: string) => Promise<string | null>;
+  /** Legacy billing fixtures predate server-issued transactions. The worker never enables this. */
+  allowFixtureSandboxAccount?: boolean;
   /** The wait before a settle that yielded is tried again (`overAMoment`). Only tests pass one: a barrier, not time. */
   pause?: (ms: number) => Promise<void>;
 }
@@ -47,7 +43,8 @@ export const BILLING_ALARMS = {
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
   BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, or Paddle refused or does not have what it names): someone may be paying without a plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
-  BILLING_EVENT_MISSED: 'a stored plan was behind Paddle by over an hour and the sweep brought it up to date: a webhook was lost or is late',
+  BILLING_EVENT_MISSED: 'the sweep restored a missing plan or corrected an overdue plan: a webhook was lost or is late',
+  BILLING_CHECKOUT_NOT_READ: 'an outstanding checkout older than four days could not be read: check its transaction in Paddle before granting a plan',
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
   BILLING_WEBHOOK_CLOCK: "two webhooks Paddle signed at different times were refused for their age within an hour: the API's clock and Paddle's differ by more than the signature window, and every webhook is refused until the clock is set right; the log has the seconds",
   BILLING_REFUND_MISSED: 'the sweep found an approved refund or chargeback Builtiz had not applied, and ended the subscription at Paddle: its webhook was lost or is over an hour late',
@@ -68,6 +65,7 @@ const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_SET_ASIDE: 'billing-set-aside',
   BILLING_UNSOLD_PRICE: 'billing-unsold-price',
   BILLING_EVENT_MISSED: 'billing-missed',
+  BILLING_CHECKOUT_NOT_READ: 'billing-checkout-not-read',
   BILLING_PLAN_NOT_READ: 'billing-not-read',
   BILLING_WEBHOOK_CLOCK: 'billing-clock',
   BILLING_REFUND_MISSED: 'billing-refund-missed',
@@ -99,7 +97,8 @@ type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
 
 /** What the route read from the event's body when it came, kept with the event for the job. */
 export type EventDetail = (
-  | { kind: 'subscription' }
+  | { kind: 'subscription'; transactionId?: string }
+  | { kind: 'checkout'; transactionId: string }
   | { kind: 'adjustment'; action: string; status: string; type: string | null; transactionId?: string | null }
   | { kind: 'ignored' }
 ) & {
@@ -143,6 +142,15 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       console.log(`[billing] event ${event.eventType} simulated: not applied`);
       return finish(subscriptionId ? 'refused' : 'ignored');
     }
+    if ((detail.kind === 'checkout' || detail.kind === 'subscription') && detail.transactionId) {
+      const verified = await checkoutSubscription(deps, detail.transactionId, subscriptionId);
+      if (verified === 'pending') throw new ProviderError('retry', 'Paddle has not confirmed the completed checkout');
+      if (verified === 'canceled') throw new ProviderError('refused', 'Paddle canceled the checkout');
+      if (verified) {
+        const done = await applyState(deps, verified.state, from, 0, undefined, verified.accountId);
+        return finish(done.outcome, done.accountId);
+      }
+    }
     if (detail.kind === 'subscription' && subscriptionId) {
       const state = await deps.provider.subscription(subscriptionId);
       const done = await applyState(deps, state, from);
@@ -170,6 +178,38 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
     }
     throw error;
   }
+}
+
+/**
+ * A signed event locates a transaction. The ledger proves who opened it and fresh provider reads prove what it paid
+ * for. Provider custom data and subscription ids in the event cannot move a payment to another account.
+ */
+async function checkoutSubscription(deps: BillingDeps, transactionId: string, expectedSubscriptionId: string | null) {
+  const { db, provider, billing } = deps;
+  const [checkout] = await db.select().from(checkoutTransactions).where(and(
+    eq(checkoutTransactions.provider, provider.provider),
+    eq(checkoutTransactions.providerEnv, provider.env),
+    eq(checkoutTransactions.providerTransactionId, transactionId),
+  ));
+  if (!checkout) return null;
+  if (billing.accounts && !billing.accounts.includes(checkout.accountId)) {
+    throw new ProviderError('refused', 'the checkout account is outside the sandbox');
+  }
+  const completed = await provider.completedCheckout(transactionId);
+  if (!completed) return 'pending' as const;
+  if (completed === 'canceled') return 'canceled' as const;
+  if (expectedSubscriptionId !== null && completed.subscriptionId !== expectedSubscriptionId) {
+    throw new ProviderError('refused', 'the checkout points to a different subscription');
+  }
+  const state = await provider.subscription(completed.subscriptionId);
+  if (state.id !== completed.subscriptionId || state.customerId !== completed.customerId) {
+    throw new ProviderError('refused', 'the checkout and subscription identify different customers or subscriptions');
+  }
+  const sold = provider.priceOf(completed.priceId);
+  if (!sold || sold.plan !== checkout.plan || sold.billingInterval !== checkout.billingInterval || state.priceId !== completed.priceId) {
+    throw new ProviderError('refused', 'the checkout and subscription do not match the plan selected');
+  }
+  return { state, accountId: checkout.accountId };
 }
 
 /**
@@ -257,6 +297,7 @@ async function applyState(
   depth = 0,
   /** Told once this call's own write of `state` has committed, before the settle: never for a state already stored. */
   onWrite?: () => void,
+  checkoutAccountId?: string,
 ): Promise<Written> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
@@ -271,13 +312,15 @@ async function applyState(
       .from(subscriptions)
       .where(and(eq(subscriptions.provider, provider.provider), eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, state.id)))
       .for('update');
-    // The account comes from the stored row; a row never moves to another account. A new subscription's account: on
-    // the sandbox, the one its unsigned `custom_data` names (set by Builtiz's checkout, which anyone could imitate);
-    // on live, only a checkout Builtiz's server recorded (pull request 4), never `custom_data` alone.
+    // First ownership comes from a checkout verified against both the ledger and fresh provider state.
+    // An existing subscription retains its account even if the provider's custom data changes.
+    if (existing && checkoutAccountId && checkoutAccountId !== existing.accountId) {
+      alarm('BILLING_SET_ASIDE');
+      return { outcome: 'refused', accountId: null };
+    }
     if (existing && state.accountId && state.accountId !== existing.accountId) console.log(`[billing] subscription ${state.id} names another account now: kept on its own`);
-    let accountId = existing?.accountId ?? null;
-    if (!existing) accountId = provider.env === 'live' ? ((await deps.checkoutAccountOf?.(state.id)) ?? null) : state.accountId;
-    if (!existing && provider.env === 'live' && !accountId && state.accountId) console.log(`[billing] subscription ${state.id} names an account only in its custom data: not bound on live`);
+    const accountId = existing?.accountId ?? checkoutAccountId ??
+      (provider.env === 'sandbox' && deps.allowFixtureSandboxAccount ? state.accountId : null);
     const [account] = accountId ? await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('share') : [];
     if (!accountId || !account) {
       console.log(`[billing] subscription ${state.id} matches no account: nothing changed`);
@@ -353,11 +396,22 @@ async function applyState(
       .onConflictDoUpdate({
         target: [subscriptions.provider, subscriptions.providerEnv, subscriptions.providerSubscriptionId],
         set: values,
-        setWhere: sql`${subscriptions.providerUpdatedAt} < excluded.provider_updated_at`,
+        setWhere: and(eq(subscriptions.accountId, accountId), sql`${subscriptions.providerUpdatedAt} < excluded.provider_updated_at`),
       })
       .returning({ id: subscriptions.id });
     // Another job wrote a state as new or newer between the read and the write: this one changed nothing.
-    if (rows.length === 0) return { outcome: 'older', accountId };
+    if (rows.length === 0) {
+      const [owner] = await tx.select({ accountId: subscriptions.accountId }).from(subscriptions).where(and(
+        eq(subscriptions.provider, provider.provider),
+        eq(subscriptions.providerEnv, provider.env),
+        eq(subscriptions.providerSubscriptionId, state.id),
+      ));
+      if (owner?.accountId !== accountId) {
+        alarm('BILLING_SET_ASIDE');
+        return { outcome: 'refused', accountId: null };
+      }
+      return { outcome: 'older', accountId };
+    }
     // Once per state written, so a repeat of the same state is quiet: the person may be paying for another plan.
     if (!sold && state.status !== 'canceled') alarm('BILLING_UNSOLD_PRICE');
     change = {
@@ -383,14 +437,14 @@ async function applyState(
     if (!otherState || otherState.status === 'canceled') {
       if (otherState) await applyState(deps, otherState, null, depth + 1);
       else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
-      return applyState(deps, state, from, depth + 1, onWrite);
+      return applyState(deps, state, from, depth + 1, onWrite, checkoutAccountId);
     }
     // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
     // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
     console.error(`[billing] a second subscription ${state.id} for one account: canceled at the provider; refund it by hand`);
     alarm('BILLING_SECOND_SUBSCRIPTION');
     const ended = state.status === 'canceled' ? state : await canceled(provider, state.id);
-    await applyState(deps, ended, null, depth + 1);
+    await applyState(deps, ended, null, depth + 1, undefined, checkoutAccountId);
     return { outcome: 'refused', accountId: written.accountId };
   }
   if (written.accountId && (written.outcome === 'applied' || written.outcome === 'older')) {
@@ -421,6 +475,8 @@ export interface PlanCheckMemory {
   keyRefused: boolean;
   /** Rows to read again in an hour though not overdue: their refunds were not read, or one is under an hour old. */
   soon?: Set<string>;
+  /** Cursor and short-lived polling delays for checkouts still eligible for first activation. */
+  checkouts?: { after?: string; readAfter: Map<string, number> };
   /**
    * The same three for the read of a plan's refunds and chargebacks (`lostRefund`); made on first use. `ending`: plans
    * whose cancel for a refund was sent and not answered, so it may have landed (`saidIfEnded`).
@@ -454,6 +510,101 @@ const FAILING_ALARM_MS = 6 * 3_600_000;
 /** No new read starts once a sweep's reads have taken this long: each may wait 15 seconds, and the sweep's job has 240. */
 const READS_BUDGET_MS = 150_000;
 
+const CHECKOUT_READS_PER_SWEEP = 4;
+const CHECKOUT_CANDIDATES_PER_SWEEP = 24;
+type PlanSweepTally = { read: number; applied: number; failed: number; unsettled: number };
+
+/**
+ * The current pending row limits which ledger entries are polled. Superseded attempts and accounts with a
+ * running subscription are excluded. Older unresolved attempts still get a turn, with a slower retry cadence.
+ * A provider-confirmed cancellation or completed ownership retires only the matching pending row.
+ */
+async function reconcilePendingCheckouts(
+  deps: BillingDeps, seen: PlanCheckMemory, slots: number, deadline: number, tally: PlanSweepTally,
+): Promise<boolean> {
+  if (slots < 1 || Date.now() >= deadline || deps.billing.accounts?.length === 0) return false;
+  const { db, provider, billing } = deps;
+  const alarm = deps.alarm ?? reportBillingAlarm;
+  const pending: NonNullable<PlanCheckMemory['checkouts']> = (seen.checkouts ??= { readAfter: new Map() });
+  const now = Date.now();
+  for (const [id, after] of pending.readAfter) if (after <= now) pending.readAfter.delete(id);
+  const rows = await db.select({
+    accountId: checkoutTransactions.accountId,
+    transactionId: checkoutTransactions.providerTransactionId,
+    old: sql<boolean>`${checkoutTransactions.createdAt} < now() - interval '4 days'`,
+  }).from(checkoutTransactions).innerJoin(sandboxCheckouts, and(
+    eq(sandboxCheckouts.accountId, checkoutTransactions.accountId),
+    eq(sandboxCheckouts.providerEnv, checkoutTransactions.providerEnv),
+    eq(sandboxCheckouts.providerTransactionId, checkoutTransactions.providerTransactionId),
+  )).where(and(
+    eq(checkoutTransactions.provider, provider.provider),
+    eq(checkoutTransactions.providerEnv, provider.env),
+    billing.accounts ? inArray(checkoutTransactions.accountId, [...billing.accounts]) : undefined,
+    pending.after ? gt(checkoutTransactions.providerTransactionId, pending.after) : undefined,
+    sql`not exists (select 1 from subscriptions s
+      where s.account_id = checkout_transactions.account_id and s.provider = checkout_transactions.provider
+      and s.provider_env = checkout_transactions.provider_env and s.status <> 'canceled')`,
+  )).orderBy(asc(checkoutTransactions.providerTransactionId)).limit(CHECKOUT_CANDIDATES_PER_SWEEP);
+  let visited = 0;
+  for (const row of rows) {
+    if (slots < 1 || Date.now() >= deadline) break;
+    visited += 1;
+    pending.after = row.transactionId;
+    if (pending.readAfter.has(row.transactionId)) continue;
+    slots -= 1;
+    tally.read += 1;
+    pending.readAfter.set(row.transactionId, now + (row.old ? RECHECK_MS : RECHECK_OVERDUE_MS));
+    if (pending.readAfter.size > 1024) {
+      const oldest = pending.readAfter.keys().next();
+      if (!oldest.done) pending.readAfter.delete(oldest.value);
+    }
+    let verified: Awaited<ReturnType<typeof checkoutSubscription>>;
+    try {
+      verified = await checkoutSubscription(deps, row.transactionId, null);
+      seen.keyRefused = false;
+    } catch (error) {
+      tally.failed += 1;
+      if (!(error instanceof ProviderError)) {
+        reportError(error, { where: 'worker', route: 'billing' });
+        continue;
+      }
+      if (error.status === 401 || error.status === 403) {
+        if (!seen.keyRefused) seen.keyRefused = !dropped(alarm('BILLING_KEY_REFUSED'));
+        return true;
+      }
+      if (error.kind !== 'retry') {
+        if (dropped(alarm('BILLING_SET_ASIDE'))) pending.readAfter.delete(row.transactionId);
+      } else if (row.old) {
+        if (dropped(alarm('BILLING_CHECKOUT_NOT_READ'))) pending.readAfter.delete(row.transactionId);
+      }
+      if (error.kind === 'retry' && (error.status === undefined || error.status === 429)) return true;
+      continue;
+    }
+    if (!verified || verified === 'pending') continue;
+    try {
+      if (verified !== 'canceled') {
+        const applied = await overAMoment(deps, () => applyState(deps, verified.state, null, 0, () => {
+          tally.applied += 1;
+          alarm('BILLING_EVENT_MISSED');
+        }, verified.accountId));
+        if (applied.outcome !== 'applied' && applied.outcome !== 'older') continue;
+      }
+      await db.delete(sandboxCheckouts).where(and(
+        eq(sandboxCheckouts.accountId, row.accountId),
+        eq(sandboxCheckouts.providerEnv, provider.env),
+        eq(sandboxCheckouts.providerTransactionId, row.transactionId),
+      ));
+      pending.readAfter.delete(row.transactionId);
+    } catch (error) {
+      tally.unsettled += 1;
+      seen.unsettled.add(row.accountId);
+      if (!(error instanceof ProviderError && error.kind === 'retry')) reportError(error, { where: 'worker', route: 'billing' });
+    }
+  }
+  if (visited === rows.length && rows.length < CHECKOUT_CANDIDATES_PER_SWEEP) delete pending.after;
+  return false;
+}
+
 /**
  * The worker's sweep reads stored plans from the provider again, so a webhook that never arrived (the provider gave
  * up, the job's tries ran out, the event was set aside) cannot leave a plan wrong for good: a canceled plan paid for
@@ -467,9 +618,8 @@ const READS_BUDGET_MS = 150_000;
  * have taken 150 seconds, so a provider that hangs or answers slowly cannot hold the sweep past its time. The state read goes through the job's own write (`applyState`): only a newer one is written,
  * and the account's posts are settled.
  *
- * Not found by it: a subscription that has no row here (a lost first event; on live only a recorded checkout can
- * name its account, pull request 4, whose read after checkout covers it). A refund or chargeback whose event
- * was lost is found by the step after each read (`lostRefund`).
+ * A small share of reads also checks outstanding server-recorded checkouts whose first event may have been lost.
+ * Refunds and chargebacks whose events were lost are found in the step after each plan read (`lostRefund`).
  */
 export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, { limit = 20, budgetMs = READS_BUDGET_MS }: { limit?: number; budgetMs?: number } = {}): Promise<{ read: number; applied: number; failed: number; unsettled: number }> {
   const { db, provider } = deps;
@@ -523,8 +673,11 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
   }
   const at = Date.now();
   const due = rows.filter((row) => at - (seen.checked.get(row.id) ?? -Infinity) >= (row.overdue || seen.soon?.has(row.id) ? RECHECK_OVERDUE_MS : RECHECK_MS)).slice(0, limit);
+  // Leave a small share for new checkouts even while stored plans have a backlog.
+  const checkoutSlots = Math.min(CHECKOUT_READS_PER_SWEEP, Math.max(limit > 1 ? 1 : 0, limit - due.length));
+  if (await reconcilePendingCheckouts(deps, seen, checkoutSlots, at + Math.min(budgetMs, 35_000), tally)) return tally;
   let refundsOff = false;
-  for (const row of due) {
+  for (const row of due.slice(0, limit - tally.read)) {
     // Always one read a sweep, so the first plan in line is never starved.
     if (tally.read > 0 && Date.now() - at > budgetMs) break;
     tally.read += 1;

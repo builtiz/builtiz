@@ -70,7 +70,7 @@ export interface ProviderAdjustment extends AdjustmentFacts {
 }
 
 /** What an event asks of Builtiz, read from a signed webhook. */
-export type ProviderEvent = { kind: 'subscription'; subscriptionId: string } | ({ kind: 'adjustment' } & AdjustmentFacts) | { kind: 'ignored' };
+export type ProviderEvent = { kind: 'subscription'; subscriptionId: string; transactionId?: string } | { kind: 'checkout'; transactionId: string } | ({ kind: 'adjustment' } & AdjustmentFacts) | { kind: 'ignored' };
 
 /** The envelope of a webhook: its id (each is applied once), type and time. */
 export interface WebhookEnvelope {
@@ -110,13 +110,12 @@ export class CheckoutPriceError extends Error {}
 /** A previously opened sandbox transaction no longer matches the checkout Builtiz can safely present. */
 export class CheckoutTermsError extends Error {}
 
-export interface CompletedSandboxCheckout {
-  state: 'completed';
+export interface CompletedCheckout {
   subscriptionId: string;
   customerId: string;
 }
 
-export type SandboxCheckoutStatus = 'open' | 'canceled' | 'processing' | CompletedSandboxCheckout;
+export type SandboxCheckoutStatus = 'open' | 'canceled' | 'processing' | ({ state: 'completed' } & CompletedCheckout);
 
 export interface SandboxCheckoutProvider {
   readonly env: ProviderEnv;
@@ -137,6 +136,8 @@ export interface BillingProvider {
   cancelNow(id: string): Promise<ProviderSubscription>;
   /** A payment with its approved refunds. Throws `ProviderError`. */
   transaction(id: string): Promise<ProviderTransaction>;
+  /** Fresh provider proof of the paid recurring checkout for this exact transaction, or null while Paddle settles. */
+  completedCheckout(id: string): Promise<(CompletedCheckout & { priceId: string }) | 'canceled' | null>;
   /**
    * The subscription's approved refunds and chargebacks, the newest first, at most 50 (one answer of the provider's).
    * Every one names this subscription: an answer wider than what was asked is narrowed here. Throws `ProviderError`.

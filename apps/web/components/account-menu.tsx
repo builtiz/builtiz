@@ -90,6 +90,9 @@ export function AccountMenu() {
           <DropdownMenuItem asChild>
             <Link href="/settings">Settings</Link>
           </DropdownMenuItem>
+          <DropdownMenuItem asChild>
+            <Link href="/settings/support">Help and feedback</Link>
+          </DropdownMenuItem>
           {legal ? (
             <DropdownMenuItem asChild>
               <a href={legal.privacy} target="_blank" rel="noopener">

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { sandboxCheckouts, subscriptions, type DbHandle } from '@builtiz/db';
+import { checkoutTransactions, sandboxCheckouts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -133,6 +133,10 @@ describe('sandbox checkout', () => {
     await person.agent.post(BILLING_TEST_PATH).send({
       ...MONTHLY_BUILDER, accountId: other.accountId, priceId: PRO_PRICE,
     }).expect(200, { transactionId: TRANSACTION_ID });
+    expect(await handle.db.select().from(checkoutTransactions)).toMatchObject([{
+      accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox', providerTransactionId: TRANSACTION_ID,
+      plan: 'builder', billingInterval: 'month',
+    }]);
     const [url, init] = fixtureFetch.mock.calls[1]!;
     expect(url).toBe('https://paddle.invalid/transactions');
     expect(JSON.parse(String(init?.body))).toEqual({
@@ -149,7 +153,7 @@ describe('sandbox checkout', () => {
   it('refuses a stale catalog price before creating any transaction and permits retry after correction', async () => {
     fixtureFetch.mockResolvedValueOnce(json(price(PRO_PRICE, '59000', 'year')));
     const rejected = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
-    expect(rejected.body.message).toContain('could not confirm the sandbox price');
+    expect(rejected.body.message).toContain('could not confirm the price');
     expect(fixtureFetch.mock.calls[0]?.[0]).toBe(`https://paddle.invalid/prices/${PRO_PRICE}`);
     expect(fixtureFetch).toHaveBeenCalledTimes(1);
     expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId))).toEqual([]);

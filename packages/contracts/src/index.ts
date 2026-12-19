@@ -1464,6 +1464,9 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
+/** Release gate for live paid acquisitions and public billing claims. */
+export const PAID_CHECKOUT_READY = false;
+
 /** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];

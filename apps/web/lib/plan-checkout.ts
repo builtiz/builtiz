@@ -1,4 +1,5 @@
 import { PLAN_NAMES, type CheckoutPlanStatus, type StartCheckoutRequest, type StartCheckoutResponse } from '@builtiz/contracts';
+import { allowsPaddleCheckout, type PaddleMode } from './billing-config';
 import { currentAccount } from './current-account';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { ApiRefusal } from './posts-api';
@@ -7,16 +8,6 @@ import { refusedForNotSignedIn } from './refused';
 
 export function checkoutChoice(plan: unknown, interval: unknown): StartCheckoutRequest {
   return { plan: plan === 'pro' ? 'pro' : 'builder', billingInterval: interval === 'year' ? 'year' : 'month' };
-}
-
-export function sandboxClientToken(value: string | undefined): string | null {
-  // Paddle calls this a public token. Keep every live or malformed value out of the page.
-  return value && /^test_[a-zA-Z0-9_]+$/.test(value) ? value : null;
-}
-
-/** Only the public sandbox homepage. Paddle verifies the payer separately by email. */
-export function sandboxPortalUrl(value: string | undefined): string | null {
-  return value && /^https:\/\/sandbox-customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}\/?$/.test(value) ? value : null;
 }
 
 async function planRequest(account: string, choice?: StartCheckoutRequest): Promise<unknown> {
@@ -33,11 +24,13 @@ async function planRequest(account: string, choice?: StartCheckoutRequest): Prom
   if (response.status === 401) refusedForNotSignedIn();
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
+    const reference = response.headers.get('x-builtiz-reference');
+    const suffix = reference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(reference) ? ` Reference: ${reference}` : '';
     if (response.status === 503 && asRecord(value)?.code === 'checkout_unconfirmed') {
-      throw new ApiRefusal(503, 'Builtiz could not confirm whether checkout started. Check the transaction in Paddle before trying again.');
+      throw new ApiRefusal(503, `Builtiz could not confirm whether checkout started. Check the transaction in Paddle before trying again.${suffix}`);
     }
     const message = asRecord(value)?.message;
-    throw new ApiRefusal(response.status, response.status < 500 && typeof message === 'string' ? message : null);
+    throw new ApiRefusal(response.status, response.status < 500 && typeof message === 'string' ? message : suffix ? `Builtiz could not complete this request.${suffix}` : null);
   }
   return value;
 }
@@ -100,7 +93,8 @@ export async function fetchCheckoutPlan(account: string): Promise<CheckoutPlanSt
   };
 }
 
-export async function startSandboxCheckout(account: string, choice: StartCheckoutRequest): Promise<StartCheckoutResponse> {
+export async function startPlanCheckout(account: string, mode: PaddleMode, choice: StartCheckoutRequest): Promise<StartCheckoutResponse> {
+  if (!allowsPaddleCheckout(mode)) throw new ApiRefusal(503, null);
   const value = asRecord(await planRequest(account, choice));
   const transactionId = value?.transactionId;
   if (typeof transactionId !== 'string' || !/^txn_[a-z0-9]{26}$/.test(transactionId)) throw new ApiRefusal(502, null);

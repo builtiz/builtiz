@@ -9,7 +9,7 @@ import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { buttonVariants } from '@/components/ui/button';
 import { PlanTable } from '@/components/site/plan-table';
 import { H2, H2_REFERENCE, LEAD } from '@/components/site/site-pieces';
-import { closedLine, emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { type BillingPeriod, freeNetworks, periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
@@ -34,9 +34,9 @@ const SMALL = 'text-body text-ink-secondary';
 export default function PricingPage() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const emailList = prelaunch && emailListOpen();
-  const checkoutOpen = pricingStatus() === 'open';
+  const status = pricingStatus();
+  const checkoutOpen = status === 'open';
   const notice = checkoutOpen ? null : pricingNotice({ prelaunch, emailList });
-  const registration = closedLine({ prelaunch, emailList });
   const columns = planColumns();
   const actions = columns.map(({ name, label }) => {
     if (name === 'free') {
@@ -69,13 +69,8 @@ export default function PricingPage() {
           <p className={`mt-3 ${LEAD}`}>{words.lead}</p>
           {notice ? (
             <p className="mt-3 text-title leading-7 text-ink-secondary">
-              <strong className="font-semibold text-foreground">{notice.strong}</strong> {notice.rest}
+              <strong className="font-semibold text-foreground">{notice.strong}</strong>{notice.rest ? <> {notice.rest}</> : null}
               {notice.email ? <> <TextLink href={`#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.</> : null}
-            </p>
-          ) : registration ? (
-            <p className="mt-3 text-title leading-7 text-ink-secondary">
-              {registration.words}
-              {registration.email ? <> <TextLink href={`#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.</> : null}
             </p>
           ) : null}
         </GuideIntro>
@@ -140,7 +135,7 @@ export default function PricingPage() {
             <p className="mt-2 text-lead"><TextLink href="/refunds">Read the refund policy</TextLink></p>
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
-            {pricingQuestions().map(({ q, a }) => <HelpRow key={q} title={q}>{a}</HelpRow>)}
+            {pricingQuestions(status).map(({ q, a }) => <HelpRow key={q} title={q}>{a}</HelpRow>)}
             <div id="promise" className="scroll-mt-24">
               <HelpRow title={words.promise}>{words.promiseWhile} {words.promiseX} {words.promiseYearly}</HelpRow>
             </div>

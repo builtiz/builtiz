@@ -54,6 +54,7 @@ const TABLES: Record<string, string | null> = {
   // What the account paid for: ended at the provider first, then deleted with the account.
   subscriptions: 'select count(*) from subscriptions where account_id = $1',
   sandbox_checkouts: 'select count(*) from sandbox_checkouts where account_id = $1',
+  checkout_transactions: 'select count(*) from checkout_transactions where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
@@ -202,6 +203,10 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(
     "insert into sandbox_checkouts (account_id, plan, billing_interval) values ($1, 'builder', 'month')",
     [person.accountId],
+  );
+  await handle.pool.query(
+    "insert into checkout_transactions (account_id, provider, provider_env, provider_transaction_id, plan, billing_interval) values ($1, 'paddle', 'sandbox', $2, 'builder', 'month')",
+    [person.accountId, `txn_${randomUUID()}`],
   );
   // An AI assistant allowed on the account, with its tokens, as the library keeps them.
   const clientId = `https://assistant-${randomUUID()}.test/client.json`;

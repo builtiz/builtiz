@@ -11,7 +11,7 @@ import { sayBillingMode } from './billing/billing-agree.js';
 import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { liveNeedsErrorReports } from './billing/plans.js';
+import { CHECKOUT_READY, liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
@@ -55,10 +55,11 @@ async function main(): Promise<void> {
   const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
   // The sandbox already serves some test accounts. Checkout is a separate opt-in.
-  const sandboxCheckout = process.env.BILLING_SANDBOX_CHECKOUT?.trim() === 'on' && paddle?.provider.env === 'sandbox'
+  const sandboxCheckout = (paddle?.provider.env === 'live' && CHECKOUT_READY)
+    || (paddle?.provider.env === 'sandbox' && process.env.BILLING_SANDBOX_CHECKOUT?.trim() === 'on')
     ? paddle.provider
     : undefined;
-  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(sandboxCheckout ? { sandboxCheckout } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, supportEnabled: process.env.SUPPORT_IN_APP === 'on', networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(sandboxCheckout ? { sandboxCheckout } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

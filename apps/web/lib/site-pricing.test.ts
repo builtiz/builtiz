@@ -133,11 +133,16 @@ describe('the pricing page', () => {
 
   it('sells nothing while plans cannot be paid for', () => {
     expect(FEATURES.billing).toBe(false);
-    expect(pricingStatus()).toBe('before');
+    expect(pricingStatus({
+      SIGNUPS: 'open',
+      BILLING: 'live',
+      PADDLE_LIVE_CLIENT_TOKEN: 'live_synthetic_token',
+      PADDLE_LIVE_PORTAL_URL: 'https://customer-portal.paddle.com/cpl_' + 'a'.repeat(26),
+    })).toBe('before');
     expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: CLOSED_WORDS, email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
-    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: 'Nothing is charged.', email: false });
+    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: null, email: false });
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toMatch(/^When plans start, Paddle sells them/);
   });
 

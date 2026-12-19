@@ -1,0 +1,120 @@
+import { createHmac } from 'node:crypto';
+import {
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, HttpCode, HttpException,
+  HttpStatus, Inject, Post, Req, Res, ServiceUnavailableException,
+} from '@nestjs/common';
+import { authUsers, memberships, type Database } from '@builtiz/db';
+import { and, eq, sql } from 'drizzle-orm';
+import type { Response } from 'express';
+import { signedIn } from './account.js';
+import { callLimitsOf } from './call-limit.js';
+import type { SignInConfig } from './sign-in/config.js';
+import { EmailCapReached, type Mailer } from './sign-in/mailer.js';
+import { DB, MAILER, SIGN_IN_CONFIG } from './tokens.js';
+
+export const SUPPORT_ENABLED = Symbol('SUPPORT_ENABLED');
+const SUPPORT_ADDRESS = 'hello@builtiz.com';
+const TOPICS = ['Help', 'Bug report', 'Billing', 'Feedback', 'Feature request'] as const;
+const HOUR = 3600;
+const ACCOUNT_LIMIT = 3;
+const TOTAL_LIMIT = 6;
+const ACCEPTED = { accepted: true } as const;
+const UNAVAILABLE = 'Support messages are unavailable here. Email hello@builtiz.com for help.';
+const WAIT = 'Builtiz could not confirm that your message was sent. If you email hello@builtiz.com, let us know you used this form.';
+const LIMITED = 'Builtiz did not send this message because the sending limit was reached. Try again later, or email hello@builtiz.com.';
+
+export function supportMessage(body: unknown) {
+  const fields = typeof body === 'object' && body !== null && !Array.isArray(body) ? body as Record<string, unknown> : {};
+  const topic = TOPICS.find((value) => value === fields.topic);
+  if (!topic) throw new BadRequestException('Choose a support topic.');
+  const message = typeof fields.message === 'string' ? fields.message.replace(/\r\n?/g, '\n').trim() : '';
+  if (!message || message.length > 2000 || /\p{Cc}/u.test(message.replace(/[\n\t]/g, ''))) {
+    throw new BadRequestException('Write a message between 1 and 2,000 characters.');
+  }
+  const reference = typeof fields.reference === 'string' ? fields.reference.trim() : '';
+  if ((fields.reference !== undefined && typeof fields.reference !== 'string') ||
+      reference.length > 120 || /\p{Cc}/u.test(reference)) {
+    throw new BadRequestException('Keep the reference to one line of up to 120 characters.');
+  }
+  return { topic, message, reference };
+}
+
+@Controller('support')
+export class SupportController {
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(MAILER) private readonly mailer: Mailer,
+    @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
+    @Inject(SUPPORT_ENABLED) private readonly enabled: boolean,
+  ) {}
+
+  @Post()
+  @HttpCode(202)
+  async send(@Req() request: object, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    const { accountId, userId } = signedIn(request);
+    if (!this.enabled || !this.config.mail) throw new ServiceUnavailableException(UNAVAILABLE);
+    const { topic, message, reference } = supportMessage(body);
+    const [user] = await this.db.select({ email: authUsers.email }).from(authUsers)
+      .innerJoin(memberships, eq(memberships.userId, authUsers.id))
+      .where(and(eq(authUsers.id, userId), eq(authUsers.emailVerified, true), eq(memberships.accountId, accountId)));
+    if (!user) throw new ForbiddenException('Confirm your account email before sending a support message. You can also email hello@builtiz.com.');
+
+    const hash = (input: unknown) => createHmac('sha256', this.config.secret).update(JSON.stringify(input)).digest('hex');
+    const key = `support-message:${hash([accountId, userId, user.email, topic, message, reference])}`;
+    // Use the existing short-lived counter table. Here 1 means reserved or uncertain, and 2 means the
+    // mailer returned successfully. The database claim survives a server restart and concurrent clicks.
+    const claim = await this.db.execute<{ mark: string }>(sql`
+      insert into call_limits (key, window_started_at, calls) values (${key}, now(), 1)
+      on conflict (key) do update set window_started_at = now(), calls = 1
+      where call_limits.window_started_at <= now() - make_interval(secs => ${HOUR})
+      returning window_started_at::text as mark`);
+    const mark = claim.rows[0]?.mark;
+    if (!mark) {
+      const prior = await this.db.execute<{ calls: number }>(sql`select calls from call_limits where key = ${key}`);
+      if (prior.rows[0]?.calls === 2) return ACCEPTED;
+      throw new ConflictException(WAIT);
+    }
+
+    const release = async () => {
+      await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
+    };
+    const limited = (seconds?: number) => {
+      if (seconds !== undefined) response.setHeader('Retry-After', String(seconds));
+      return new HttpException(LIMITED, HttpStatus.TOO_MANY_REQUESTS);
+    };
+    try {
+      const limits = callLimitsOf(this.db);
+      const account = await limits.take(`support-account:${hash(accountId)}`, ACCOUNT_LIMIT, HOUR);
+      if (!account.allowed) throw limited(account.retryAfterSeconds);
+      const all = await limits.take('support-all', TOTAL_LIMIT, HOUR);
+      if (!all.allowed) throw limited(all.retryAfterSeconds);
+    } catch (error) {
+      // No call to the mailer has happened yet, so another attempt cannot double-send.
+      await release();
+      throw error;
+    }
+
+    try {
+      await this.mailer.send({
+        to: SUPPORT_ADDRESS,
+        subject: `Builtiz support · ${topic}`,
+        text: [`Reply email: ${user.email}`, ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
+      });
+    } catch (error) {
+      if (error instanceof EmailCapReached) {
+        // The capped mailer throws this before calling its inner transport.
+        await release();
+        throw limited();
+      }
+      throw new ConflictException(WAIT);
+    }
+
+    try {
+      await this.db.execute(sql`update call_limits set calls = 2 where key = ${key} and window_started_at = ${mark}::timestamptz`);
+    } catch {
+      // A successful handoff followed by a database failure must still suppress resends.
+      throw new ConflictException(WAIT);
+    }
+    return ACCEPTED;
+  }
+}

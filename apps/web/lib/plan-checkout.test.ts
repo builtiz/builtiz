@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readAccountWith } from './current-account';
-import { checkoutChoice, fetchCheckoutPlan, sandboxClientToken, sandboxPortalUrl, startSandboxCheckout } from './plan-checkout';
+import { checkoutChoice, fetchCheckoutPlan, startPlanCheckout } from './plan-checkout';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 
 afterEach(() => {
@@ -14,18 +14,19 @@ describe('sandbox checkout', () => {
     expect(checkoutChoice(['pro', 'builder'], 'day')).toEqual({ plan: 'builder', billingInterval: 'month' });
   });
 
-  it('exposes only a sandbox Paddle client token', () => {
-    expect(sandboxClientToken('test_checkout_1')).toBe('test_checkout_1');
-    expect(sandboxClientToken('live_checkout_1')).toBeNull();
-    expect(sandboxClientToken('test_')).toBeNull();
-    expect(sandboxClientToken(undefined)).toBeNull();
+  it('never starts a live checkout while paid acquisitions are closed', async () => {
+    readAccountWith(() => 'account-a');
+    const fetcher = vi.fn();
+    vi.stubGlobal('fetch', fetcher);
+    await expect(startPlanCheckout('account-a', 'live', checkoutChoice('pro', 'year'))).rejects.toMatchObject({ status: 503 });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 
   it('creates a checkout with the selected terms and the account that chose them', async () => {
     readAccountWith(() => 'account-a');
     const fetcher = vi.fn().mockResolvedValue(Response.json({ transactionId: 'txn_00000000000000000000000003' }));
     vi.stubGlobal('fetch', fetcher);
-    await expect(startSandboxCheckout('account-a', { plan: 'pro', billingInterval: 'year' })).resolves.toEqual({
+    await expect(startPlanCheckout('account-a', 'sandbox', { plan: 'pro', billingInterval: 'year' })).resolves.toEqual({
       transactionId: 'txn_00000000000000000000000003',
     });
     expect(fetcher).toHaveBeenCalledWith('/api/plan/checkout', {
@@ -65,21 +66,7 @@ describe('sandbox checkout', () => {
       .mockResolvedValueOnce(Response.json({ plan: 'enterprise', checkoutAvailable: true }))
       .mockResolvedValueOnce(Response.json({ transactionId: 'https://example.test/checkout' })));
     await expect(fetchCheckoutPlan('account-a')).rejects.toMatchObject({ status: 502 });
-    await expect(startSandboxCheckout('account-a', checkoutChoice('pro', 'year'))).rejects.toMatchObject({ status: 502 });
-  });
-});
-
-describe('sandbox billing portal', () => {
-  const host = 'https://sandbox-customer-portal.paddle.com';
-  const home = host + '/cpl_' + 'a'.repeat(26);
-  it('accepts a public sandbox homepage only', () => {
-    expect(sandboxPortalUrl(home)).toBe(home);
-    expect(sandboxPortalUrl(home + '/')).toBe(home + '/');
-    for (const value of [
-      undefined, '', host, home.replace('sandbox-', ''), home.replace('https:', 'http:'),
-      home.replace('paddle.com', 'paddle.com.example.org'), home + '?token=example',
-      home + '#session', home + '/payments', home.slice(0, -1), home + '0',
-    ]) expect(sandboxPortalUrl(value)).toBeNull();
+    await expect(startPlanCheckout('account-a', 'sandbox', checkoutChoice('pro', 'year'))).rejects.toMatchObject({ status: 502 });
   });
 });
 
@@ -127,13 +114,20 @@ describe('checkout recovery', () => {
     const fetcher = vi.fn().mockResolvedValue(Response.json({ transactionId: 'txn_00000000000000000000000002' }));
     vi.stubGlobal('fetch', fetcher);
     const request = { plan: 'pro', billingInterval: 'year', replaceTransactionId: transactionId } as const;
-    await startSandboxCheckout('a', request);
+    await startPlanCheckout('a', 'sandbox', request);
     expect(fetcher).toHaveBeenCalledWith('/api/plan/checkout', expect.objectContaining({ body: JSON.stringify(request) }));
   });
 
   it('preserves a reconciliation warning instead of inviting another checkout', async () => {
     readAccountWith(() => 'a');
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ code: 'checkout_unconfirmed' }, { status: 503 })));
-    await expect(startSandboxCheckout('a', terms)).rejects.toMatchObject({ status: 503, sentence: expect.stringContaining('could not confirm') });
+    await expect(startPlanCheckout('a', 'sandbox', terms)).rejects.toMatchObject({ status: 503, sentence: expect.stringContaining('could not confirm') });
   });
+});
+
+it('shows only a validated support reference for a server error', async () => {
+  readAccountWith(() => 'a');
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503, headers: { 'x-builtiz-reference': '123e4567-e89b-42d3-a456-426614174000' } })).mockResolvedValueOnce(Response.json({}, { status: 503, headers: { 'x-builtiz-reference': 'secret-value' } })));
+  await expect(fetchCheckoutPlan('a')).rejects.toMatchObject({ sentence: expect.stringContaining('123e4567-e89b-42d3-a456-426614174000') });
+  await expect(fetchCheckoutPlan('a')).rejects.toMatchObject({ sentence: null });
 });
