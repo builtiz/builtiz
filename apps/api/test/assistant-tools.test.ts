@@ -566,6 +566,22 @@ describe('without sign-in', () => {
 });
 
 describe('reviewing a draft', () => {
+  it('publishes the review presentation guidance at initialization and in the tool list', async () => {
+    const initialized = await rpc(undefined, 'initialize', {
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+    });
+    const { message } = await rpc(undefined, 'tools/list');
+    const review = (message.result.tools as Array<{ name: string; description: string; _meta?: unknown }>)
+      .find((one) => one.name === 'review_draft');
+    expect(review?._meta).toMatchObject({ ui: { resourceUri: 'ui://builtiz/draft-review.html' } });
+    for (const guidance of [initialized.message.result.instructions, review?.description]) {
+      expect(guidance).toContain('Briefly summarize the review status and any blockers in plain text.');
+      expect(guidance).toContain('If you cannot tell whether the card appeared, use the same summary.');
+      expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
+      expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
+    }
+  });
+
   it('checks each destination with its exact text, reports permission blockers and reads the saved time', async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
@@ -585,6 +601,8 @@ describe('reviewing a draft', () => {
         { socialAccountId: bluesky, text: 'Shared words', blockers: [] },
       ],
     });
+    const fallback = JSON.parse(checked.text.split('\n\n')[1]!);
+    expect(fallback).toEqual(checked.data);
     expect(new URL(checked.data.link).pathname).toBe(`/drafts/${draftId}/review`);
     const ready = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
     expect(ready.data).toMatchObject({ ready: true, snapshot: expect.any(String) });

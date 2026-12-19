@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
+
 - **In this branch, video conversion** — The worker writes fast-start MP4s without edit lists for Instagram and YouTube. Local checks cover trimmed frames, delayed audio and video, variable frame rates, phone rotation, poster selection and inconsistent durations. The image job checks a silent recording with a long final frame using the production converter.
 - **In this branch** — Review every selected account from Write or an assistant. A signed-in review checks the full saved versions and settings before scheduling them together. Compatible clients can display a read-only card. All clients receive a link. Assistants can reuse saved files, check times, read delivery results and undo eligible scheduled posts. Claude and ChatGPT displayed the same sample draft for five accounts, then four after excluding a blocked account from the preview. Local checks cover the button label for text-only tabs, the saved account labels and the Post now undo window. Codex read the sample through its MCP client. Claude Code connected to the sample server. Local sign-in tests preserve both review destinations, require confirmation and refuse a stale link after an edit.
 - **In this branch** — Analytics can compare periods even when the current filters return zero deliveries. The daily and weekly charts explain when the same post appears in multiple bars. Assistants can read publishing totals and check supported post counts. Public Bluesky and Mastodon counts accumulate only as posts are checked, at most once per hour per delivery.
@@ -146,7 +148,7 @@ As of 18 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Next
 
-- Check the revised button in both chat clients and the full conversation in terminal assistants. Verify the hosted handoff and each delivery result separately before release.
+- Recheck the shorter assistant response in chat and the complete text review in terminal clients. Verify the hosted handoff and each delivery result separately.
 
 **First, before anything new** (the founder, 15 Dec): what merged from 10 to 15 Dec is made solid, one pull request per piece, each finding read again in the code before its fix. This pull request makes the docs true; then switches that fail safely in the API and the worker, proof of exactly once on YouTube, TikTok and Instagram (done against stand-ins, #202; the runs on the real networks are owed), media that does not lose a person's work, Approvals finished (#208), and the composer's new pieces brought to the design system (16 Dec: one focus outline in the whole app, held by `lib/focus-style.test.ts`; the media tiles' states; each TikTok and YouTube problem under its field, with the keyboard sent there when Schedule refuses; Sign out asks while a file uploads). No new feature, network, page or assistant until those are merged.
 
