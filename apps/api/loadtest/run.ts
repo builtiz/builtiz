@@ -10,7 +10,7 @@
  * Results go to loadtest/results/ (not committed). See docs/load-test.md.
  */
 import { spawn, type ChildProcess, execSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync, createWriteStream } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync, createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
@@ -19,6 +19,7 @@ import { createQueue, installQueue, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
+import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
 const resultsDir = fileURLToPath(new URL('./results/', import.meta.url));
@@ -110,17 +111,6 @@ function stop(proc: Proc, signal: NodeJS.Signals): void {
   proc.child.kill(signal);
 }
 
-function rssMb(pid: number | undefined): number | null {
-  if (!pid) return null;
-  try {
-    const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-    const kb = Number(status.match(/VmRSS:\s+(\d+)/)?.[1]);
-    return Number.isFinite(kb) ? Math.round((kb / 1024) * 10) / 10 : null;
-  } catch {
-    return null;
-  }
-}
-
 // ---------- the fake network ----------
 
 class Network {
@@ -199,7 +189,7 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
   const net = await safe(() => network.stats());
   return {
     at,
-    workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, alive: w.exitedAt === undefined, rssMb: w.exitedAt === undefined ? rssMb(w.child.pid) : null })),
+    workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, alive: w.exitedAt === undefined, rssMb: w.exitedAt === undefined ? measureWorkerRssMb(w.child.pid) : null })),
     connections,
     totalConnections,
     jobs,
@@ -494,7 +484,8 @@ function printReport(name: string, r: CheckResult, ok: boolean, workers: unknown
   console.log(`every post settled once: ${ok ? 'yes' : 'NO'} (sent twice: ${r.sentTwice}, still claimed: ${r.stuckPublishing}, never sent: ${r.missed})`);
   console.log(JSON.stringify({ ...r, lateness: undefined }, null, 0));
   console.log(`lateness (s): ${JSON.stringify(r.lateness)}`);
-  console.log(`worker RSS MB: ${JSON.stringify(summarize(rss))}; connections: max ${Math.max(0, ...conns)}; ready backlog: max ${Math.max(0, ...backlog)}`);
+  const memorySummary = rss.length > 0 ? JSON.stringify(summarize(rss)) : 'unavailable (no samples)';
+  console.log(`worker RSS MB: ${memorySummary}; connections: max ${Math.max(0, ...conns)}; ready backlog: max ${Math.max(0, ...backlog)}`);
   console.log(`network: ${JSON.stringify({ requests: net.requests, creates: net.creates, maxInFlight: net.maxInFlight, maxInFlightPerAccount: net.maxInFlightPerAccount })}`);
   console.log(`workers: ${JSON.stringify(workers)}\n`);
 }
@@ -652,14 +643,6 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   await sleep(1_500);
   stop(networkProc, 'SIGTERM');
 
-  // Memory slope after a 10-minute warm-up, in MB per hour.
-  const points = samples
-    .map((s) => ({ t: (Date.parse(s.at) - start) / 3_600_000, rss: s.workers[0]?.rssMb ?? null }))
-    .filter((p): p is { t: number; rss: number } => p.rss !== null && p.t > 10 / 60);
-  const n = points.length;
-  const mt = points.reduce((a, p) => a + p.t, 0) / Math.max(1, n);
-  const mr = points.reduce((a, p) => a + p.rss, 0) / Math.max(1, n);
-  const slope = points.reduce((a, p) => a + (p.t - mt) * (p.rss - mr), 0) / Math.max(1e-9, points.reduce((a, p) => a + (p.t - mt) ** 2, 0));
   const report = {
     runId,
     scenario: 'soak',
@@ -669,13 +652,14 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
     settledSecondsAfterEnd: (settledAt - end) / 1000,
     result,
     exactlyOnce: exactlyOnceHolds(result),
-    rssSlopeMbPerHour: Math.round(slope * 10) / 10,
+    ...summarizeSoakMemory(samples, start),
     networkStats: netStats,
     samples,
   };
   writeFileSync(`${dir}report.json`, JSON.stringify(report, null, 2));
   printReport('soak', result, report.exactlyOnce, [{ name: 'worker-1', exitCode: workers[0]!.exitCode ?? null }], netStats, samples);
-  console.log(`rss slope after warm-up: ${report.rssSlopeMbPerHour} MB/hour over ${n} samples; pgboss bytes first/last: ${samples[0]?.pgbossBytes} / ${samples.at(-1)?.pgbossBytes}`);
+  const memorySlope = report.rssSlopeMbPerHour === null ? 'inconclusive' : `${report.rssSlopeMbPerHour} MB/hour`;
+  console.log(`rss slope after warm-up: ${memorySlope} over ${report.rssSamplesAfterWarmup} samples; pgboss bytes first/last: ${samples[0]?.pgbossBytes} / ${samples.at(-1)?.pgbossBytes}`);
   return report;
 }
 
