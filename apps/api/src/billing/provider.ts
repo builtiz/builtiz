@@ -115,13 +115,13 @@ export interface CompletedCheckout {
   customerId: string;
 }
 
-export type SandboxCheckoutStatus = 'open' | 'canceled' | 'processing' | ({ state: 'completed' } & CompletedCheckout);
+export type SandboxCheckoutStatus = 'open' | 'restart' | 'canceled' | 'processing' | ({ state: 'completed' } & CompletedCheckout);
 
 export interface SandboxCheckoutProvider {
   readonly env: ProviderEnv;
   verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
   startSandboxCheckout(accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
-  cancelSandboxCheckout(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'canceled' | 'processing'>;
+  cancelSandboxCheckout(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval, expected?: 'open' | 'restart'): Promise<'canceled' | 'processing'>;
   sandboxCheckoutStatus(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<SandboxCheckoutStatus>;
 }
 

@@ -2,6 +2,7 @@ import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName 
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, postMedia, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
+import type { CompletedCheckout, ProviderEnv } from './provider.js';
 import { nothingCanStillPost } from '../late-success.js';
 
 /**
@@ -20,6 +21,20 @@ export type BillingMode = (typeof BILLING_MODES)[number];
 
 /** One release gate for the API, web checkout and public pricing. */
 export const CHECKOUT_READY = PAID_CHECKOUT_READY;
+
+// A completed transaction may release its reservation only once its own subscription has actually ended.
+// Both the checkout request and the reconciliation worker use the database clock and the same owner check.
+export function endedCheckout(db: Database | TxDatabase, accountId: string, env: ProviderEnv, completed: CompletedCheckout) {
+  return db.select({ id: subscriptions.id }).from(subscriptions).where(and(
+    eq(subscriptions.accountId, accountId),
+    eq(subscriptions.provider, 'paddle'),
+    eq(subscriptions.providerEnv, env),
+    eq(subscriptions.providerSubscriptionId, completed.subscriptionId),
+    eq(subscriptions.providerCustomerId, completed.customerId),
+    eq(subscriptions.status, 'canceled'),
+    sql`${subscriptions.stoppedAt} <= now()`,
+  )).limit(1);
+}
 
 type Reader = Database | TxDatabase;
 

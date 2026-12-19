@@ -1,6 +1,8 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { refusedForNotSignedIn } from '@/lib/refused';
+import { theSession } from '@/lib/session-store';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { SUPPORT_EMAIL, supportMessage } from '@/lib/support-message';
@@ -8,17 +10,17 @@ import { currentAccount } from '@/lib/current-account';
 import { ACCOUNT_HEADER } from '@/lib/drafts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from '@/lib/proxy-rules';
 
-export function SupportForm({ inApp }: { inApp: boolean }) {
-  const [topic, setTopic] = useState('Help');
+export function SupportForm({ inApp, initialReference }: { inApp: boolean; initialReference?: string | null }) {
+  const [topic, setTopic] = useState(initialReference ? 'Billing' : 'Help');
   const [message, setMessage] = useState('');
-  const [reference, setReference] = useState('');
+  const [reference, setReference] = useState(initialReference ?? '');
   const [copied, setCopied] = useState('');
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'uncertain' | 'unavailable' | 'limited' | 'verify'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'uncertain' | 'unavailable' | 'limited' | 'verify' | 'refused' | 'invalid'>('idle');
   const draft = supportMessage(topic, message, reference);
   const sending = useRef(false);
+  const [account] = useState(currentAccount);
   async function send() {
-    const account = currentAccount();
-    if (!account || !message.trim() || state !== 'idle' || sending.current) return;
+    if (!account || currentAccount() !== account || !message.trim() || state !== 'idle' || sending.current) return;
     sending.current = true;
     setState('sending');
     try {
@@ -26,20 +28,35 @@ export function SupportForm({ inApp }: { inApp: boolean }) {
         method: 'POST', headers: { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE, [ACCOUNT_HEADER]: account },
         body: JSON.stringify({ topic, message: message.trim(), ...(reference.trim() ? { reference: reference.trim() } : {}) }),
       });
-      if (currentAccount() !== account) return setState('uncertain');
-      if (response.status === 202) {
-        const result: unknown = await response.json().catch(() => null);
-        return setState(result && typeof result === 'object' && 'accepted' in result && result.accepted === true ? 'sent' : 'uncertain');
+      if (currentAccount() !== account) return;
+      if (response.status === 401) {
+        setState('idle');
+        refusedForNotSignedIn();
+        return;
       }
-      if (response.status === 409) return setState('uncertain');
-      if (response.status === 403) return setState('verify');
+      const result: unknown = await response.json().catch(() => null);
+      if (currentAccount() !== account) return;
+      const code = result && typeof result === 'object' && 'code' in result ? result.code : null;
+      if (response.status === 202 && result && typeof result === 'object' && 'accepted' in result && result.accepted === true) {
+        return setState('sent');
+      }
+      if (response.status === 403) {
+        if (code === 'support_email_unverified') return setState('verify');
+        setState('refused');
+        // A different person may have signed in elsewhere. The session gate clears the previous form.
+        void theSession().check();
+        return;
+      }
+      if (response.status === 400) return setState('invalid');
       if (response.status === 429) return setState('limited');
-      setState('unavailable');
+      if (response.status === 503 && code === 'support_unavailable') return setState('unavailable');
+      // A proxy timeout can arrive while the API is still handing the message to the mail server.
+      setState('uncertain');
     } catch { setState('uncertain'); } finally { sending.current = false; }
   }
   function edit() {
     setCopied('');
-    if (state === 'sent' || state === 'unavailable') setState('idle');
+    if (state !== 'sending' && state !== 'uncertain') setState('idle');
   }
   async function copy() {
     try {
@@ -69,6 +86,8 @@ export function SupportForm({ inApp }: { inApp: boolean }) {
       {state === 'sent' ? <p role="status">Your message was sent to Builtiz.</p> : null}
       {state === 'uncertain' ? <p role="alert">We could not confirm delivery. Please do not send the same message again immediately. You can use email to follow up.</p> : null}
       {state === 'limited' ? <p role="alert">Too many requests. Please try later or use email.</p> : null}
+      {state === 'refused' ? <p role="alert">Nothing was sent. Check which account is signed in before trying again.</p> : null}
+      {state === 'invalid' ? <p role="alert">Nothing was sent. Check your message and keep the reference on one line.</p> : null}
       {state === 'verify' ? <p role="alert">Confirm your email before sending, or use your email app.</p> : null}
       {state === 'unavailable' ? <p role="alert">Support is unavailable. Please use email or copy your message.</p> : null}
       <div className="flex flex-wrap gap-2">{draft.href.length <= 1800 ? <Button variant={inApp ? "secondary" : "default"} asChild><a href={draft.href}>Open email draft</a></Button> : <p>Your message is too long for an email link. Copy it below.</p>}<Button variant="secondary" onClick={() => void copy()}>Copy email</Button></div>

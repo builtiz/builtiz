@@ -247,6 +247,12 @@ test('billing history is hidden for an account outside the sandbox allowlist', a
     update memberships set account_id = '${other}' where account_id = '${allowed}';
     commit;`);
   try {
+    const settingsPlan = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/plan' &&
+      response.request().method() === 'GET');
+    await page.goto('/settings');
+    expect(await (await settingsPlan).json()).toEqual({ plan: null, checkoutAvailable: false });
+    await expect(page.getByRole('link', { name: 'Plan & billing' })).toHaveCount(0);
+
     const plan = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/plan' &&
       response.request().method() === 'GET');
     await page.goto('/settings/plan');
@@ -358,4 +364,65 @@ test('a checkout error displays a support reference for the customer to copy', a
   await page.getByLabel('Reference or other context (optional)').fill(reference);
   await page.getByText('Show text to copy').click();
   await expect(page.getByText(new RegExp(reference))).toBeVisible();
+});
+
+
+test('a checkout with payer details requires explicit confirmation before restart', async ({ page }) => {
+  const previousId = 'txn_00000000000000000000000001';
+  const newId = 'txn_00000000000000000000000002';
+  const requests: unknown[] = [];
+  await standInForCheckout(page);
+  await page.route('**/api/plan', (route) => route.fulfill({ json: {
+    plan: 'free', checkoutAvailable: true,
+    checkout: { plan: 'builder', billingInterval: 'month', state: 'restart', transactionId: previousId },
+  } }));
+  await page.route('**/api/plan/checkout', (route) => {
+    requests.push(route.request().postDataJSON());
+    return route.fulfill({ json: { transactionId: newId } });
+  });
+
+  await page.goto('/settings/plan?plan=pro&interval=year');
+  const review = page.getByRole('button', { name: 'Review restart' });
+  const confirmation = page.getByRole('alertdialog', { name: 'Restart checkout?' });
+  const provider = page.getByRole('dialog', { name: 'Payment provider stand-in' });
+  await expect(page.getByRole('button', { name: /resume.*checkout/i })).toHaveCount(0);
+  await review.click();
+  await expect(confirmation).toContainText('Builder monthly');
+  await expect(confirmation).toContainText('Pro yearly');
+  await confirmation.getByRole('button', { name: 'Go back' }).click();
+  await expect(confirmation).toHaveCount(0);
+  await expect(review).toBeFocused();
+  await expect(provider).toHaveCount(0);
+  expect(requests).toEqual([]);
+
+  await review.click();
+  await confirmation.getByRole('button', { name: 'Close and start new checkout' }).click();
+  await expect(provider).toHaveAttribute('data-transaction', newId);
+  expect(requests).toEqual([{ plan: 'pro', billingInterval: 'year', replaceTransactionId: previousId, restart: true }]);
+});
+
+test('an uncertain checkout hands off its reference to support without opening or repeating checkout', async ({ page }) => {
+  const reference = '123e4567-e89b-42d3-a456-426614174000';
+  let checkoutCalls = 0;
+  let scriptLoads = 0;
+  await page.route(PADDLE_SCRIPT, (route) => { scriptLoads++; return route.abort(); });
+  await page.route('**/api/plan', (route) => route.fulfill({ json: { plan: 'free', checkoutAvailable: true } }));
+  await page.route('**/api/plan/checkout', (route) => {
+    checkoutCalls++;
+    return route.fulfill({
+      status: 503, headers: { 'x-builtiz-reference': reference }, json: { code: 'checkout_unconfirmed' },
+    });
+  });
+
+  await page.goto('/settings/plan');
+  await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+  await expect(page.getByText('Contact Builtiz support before trying again.', { exact: false })).toBeVisible();
+  await expect(page.getByText(reference, { exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: /sandbox checkout|try again/i })).toHaveCount(0);
+  await page.getByRole('link', { name: 'Contact Builtiz support' }).click();
+  await expect(page.getByRole('heading', { name: 'Help and feedback' })).toBeVisible();
+  await expect(page.getByLabel('Topic')).toHaveValue('Billing');
+  await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(reference);
+  expect(checkoutCalls).toBe(1);
+  expect(scriptLoads).toBe(0);
 });

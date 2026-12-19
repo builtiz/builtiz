@@ -1479,7 +1479,7 @@ export type CheckoutPlanStatus =
       checkoutAvailable: boolean;
       activeInterval?: 'month' | 'year';
       checkout?: CheckoutSelection & (
-        | { state: 'open'; transactionId: string }
+        | { state: 'open' | 'restart'; transactionId: string }
         | { state: 'processing' | 'uncertain' }
       );
       subscription?: {
@@ -1498,6 +1498,8 @@ export interface CheckoutSelection {
 export interface StartCheckoutRequest extends CheckoutSelection {
   /** The open transaction the customer explicitly chose to replace. Never taken from a URL. */
   replaceTransactionId?: string;
+  /** Explicitly confirms canceling the payer-attached checkout before starting a new one. */
+  restart?: true;
 }
 
 export interface StartCheckoutResponse {

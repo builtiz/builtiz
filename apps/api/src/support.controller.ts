@@ -6,6 +6,7 @@ import {
 import { authUsers, memberships, type Database } from '@builtiz/db';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Response } from 'express';
+import { z } from 'zod';
 import { signedIn } from './account.js';
 import { callLimitsOf } from './call-limit.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -19,7 +20,8 @@ const HOUR = 3600;
 const ACCOUNT_LIMIT = 3;
 const TOTAL_LIMIT = 6;
 const ACCEPTED = { accepted: true } as const;
-const UNAVAILABLE = 'Support messages are unavailable here. Email hello@builtiz.com for help.';
+const UNAVAILABLE = { code: 'support_unavailable', message: 'Support messages are unavailable here. Email hello@builtiz.com for help.' };
+const REPLY_ADDRESS = z.email();
 const WAIT = 'Builtiz could not confirm that your message was sent. If you email hello@builtiz.com, let us know you used this form.';
 const LIMITED = 'Builtiz did not send this message because the sending limit was reached. Try again later, or email hello@builtiz.com.';
 
@@ -54,10 +56,16 @@ export class SupportController {
     const { accountId, userId } = signedIn(request);
     if (!this.enabled || !this.config.mail) throw new ServiceUnavailableException(UNAVAILABLE);
     const { topic, message, reference } = supportMessage(body);
-    const [user] = await this.db.select({ email: authUsers.email }).from(authUsers)
+    const [user] = await this.db.select({ email: authUsers.email, verified: authUsers.emailVerified }).from(authUsers)
       .innerJoin(memberships, eq(memberships.userId, authUsers.id))
-      .where(and(eq(authUsers.id, userId), eq(authUsers.emailVerified, true), eq(memberships.accountId, accountId)));
-    if (!user) throw new ForbiddenException('Confirm your account email before sending a support message. You can also email hello@builtiz.com.');
+      .where(and(eq(authUsers.id, userId), eq(memberships.accountId, accountId)));
+    if (!user) throw new ForbiddenException('This account is no longer available. Nothing was sent.');
+    if (!user.verified) throw new ForbiddenException({
+      code: 'support_email_unverified',
+      message: 'Confirm your account email before sending a support message. You can also email hello@builtiz.com.',
+    });
+    // The reply address is a single verified mailbox. Never interpret request fields as mail headers.
+    if (!REPLY_ADDRESS.safeParse(user.email).success) throw new ServiceUnavailableException(UNAVAILABLE);
 
     const hash = (input: unknown) => createHmac('sha256', this.config.secret).update(JSON.stringify(input)).digest('hex');
     const key = `support-message:${hash([accountId, userId, user.email, topic, message, reference])}`;
@@ -97,6 +105,7 @@ export class SupportController {
     try {
       await this.mailer.send({
         to: SUPPORT_ADDRESS,
+        verifiedReplyTo: user.email,
         subject: `Builtiz support · ${topic}`,
         text: [`Reply email: ${user.email}`, ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
       });

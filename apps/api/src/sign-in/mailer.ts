@@ -8,6 +8,8 @@ import { nameForEmail } from '../networks/email-name.js';
 /** One email, as plain text. Every word in it follows docs/ui-copy.md. */
 export interface Email {
   to: string;
+  /** For support replies only. A single verified account address from the database. */
+  verifiedReplyTo?: string;
   subject: string;
   text: string;
   /**
@@ -39,7 +41,10 @@ export function smtpMailer(smtpUrl: string, from: string): Mailer {
   const transport = createTransport(smtpUrl);
   return {
     async send(email) {
-      await transport.sendMail({ from, to: email.to, subject: email.subject, text: email.text });
+      await transport.sendMail({
+        from, to: email.to, subject: email.subject, text: email.text,
+        ...(email.verifiedReplyTo ? { replyTo: { name: '', address: email.verifiedReplyTo } } : {}),
+      });
     },
   };
 }
@@ -102,11 +107,11 @@ export function emailCapsFromEnv(env: Record<string, string | undefined>): Email
 /** Thrown for an email that was not sent because a cap was reached. Every caller already handles a failed send. */
 export class EmailCapReached extends Error {
   /** What the error report carries: it sends an error's type and code, never its message (error-reports.ts). */
-  readonly code: 'EMAIL_CAP_HOUR' | 'EMAIL_CAP_DAY' | 'EMAIL_CAP_SIGN_IN_HOUR' | 'EMAIL_CAP_SIGN_IN_DAY';
-  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' = 'all') {
-    super(`EMAIL_CAP_REACHED: the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
+  readonly code: `EMAIL_CAP_${'' | 'SIGN_IN_' | 'SUPPORT_'}${'HOUR' | 'DAY'}`;
+  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' | 'support' = 'all') {
+    super(`EMAIL_CAP_REACHED: the cap of ${cap} ${budget === 'all' ? '' : budget + ' '}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
     this.name = 'EmailCapReached';
-    this.code = `EMAIL_CAP_${budget === 'sign-in' ? 'SIGN_IN_' : ''}${window === 'hour' ? 'HOUR' : 'DAY'}`;
+    this.code = `EMAIL_CAP_${budget === 'sign-in' ? 'SIGN_IN_' : budget === 'support' ? 'SUPPORT_' : ''}${window === 'hour' ? 'HOUR' : 'DAY'}`;
   }
 }
 
@@ -131,7 +136,10 @@ export class EmailRecipientCapReached extends Error {
  *   `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour of each kind (links, notices), counted under `recipientKey`: the ones
  *   over it are logged, count nowhere else and are not reported, since a stranger can cause them at will. Without
  *   `recipientKey` (the worker, which sends none of these) that count is not made.
- * - Every other email counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
+ * - Direct support submissions first have to fit a fifth of each general limit (6/hour and 10/day by
+ *   default). No extra capacity is added. With fewer than five slots, all are reserved for ordinary mail.
+ *   Support is optional, so unlike account recovery it must never send uncounted.
+ * - Every other email, including admitted support submissions, counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
  * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
  *   the first of each kind in a day always goes, then `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and
  *   `SECURITY_EMAILS_TO_ONE_ADDRESS_PER_DAY` a day for all kinds together, since a signed-in person can cause them
@@ -141,7 +149,7 @@ export class EmailRecipientCapReached extends Error {
  *
  * An email over a cap is never dropped in silence: each one is logged by its subject (Builtiz's own words, never an
  * address), `alarm` is told once per window in each process (the error report, so a person hears), and `send` throws
- * `EmailCapReached` like any failed send. A count that cannot be made (the database did not answer) sends the email.
+ * `EmailCapReached` like any failed send. If counting fails, only support is held.
  */
 export function cappedMailer(
   inner: Mailer,
@@ -156,6 +164,10 @@ export function cappedMailer(
       { window: 'hour', key: 'email-hour', cap: caps.perHour, seconds: HOUR_SECONDS },
       { window: 'day', key: 'email-day', cap: caps.perDay, seconds: 86_400 },
     ],
+    support: [
+      { window: 'hour', key: 'email-support-hour', cap: Math.floor(caps.perHour / 5), seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-support-day', cap: Math.floor(caps.perDay / 5), seconds: 86_400 },
+    ],
     'sign-in': [
       { window: 'hour', key: 'email-sign-in-hour', cap: caps.signInPerHour, seconds: HOUR_SECONDS },
       { window: 'day', key: 'email-sign-in-day', cap: caps.signInPerDay, seconds: 86_400 },
@@ -164,6 +176,8 @@ export function cappedMailer(
   const uncounted = (error: unknown) => log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
   return {
     async send(email) {
+      const support = email.verifiedReplyTo !== undefined;
+      if (support && (email.anyoneCanAsk || email.security)) throw new Error('Support cannot use a sign-in or security exemption.');
       if (email.anyoneCanAsk && recipientKey) {
         let allowed = true;
         try {
@@ -199,6 +213,18 @@ export function cappedMailer(
           throw new EmailRecipientCapReached();
         }
       }
+      // Check support first so a refused submission cannot spend an ordinary mail slot. Use separate
+      // keys because the shared counter caches a refusal for the whole window, across mail types.
+      if (support) {
+        for (const { window, key, cap, seconds } of budgets.support) {
+          const told = limits.refused(key) !== undefined;
+          if ((await limits.take(key, cap, seconds)).allowed) continue;
+          const reached = new EmailCapReached(window, cap, 'support');
+          if (!told) alarm(reached);
+          log(`[mail] NOT SENT, support reached its cap of ${cap} per ${window}`);
+          throw reached;
+        }
+      }
       const budget = email.anyoneCanAsk ? 'sign-in' : 'all';
       let past: string | undefined;
       for (const { window, key, cap, seconds } of budgets[budget]) {
@@ -207,11 +233,12 @@ export function cappedMailer(
         try {
           allowed = (await limits.take(key, cap, seconds)).allowed;
         } catch (error) {
+          if (support) throw error;
           uncounted(error);
         }
         if (allowed) continue;
         const reached = new EmailCapReached(window, cap, budget);
-        const which = `the cap of ${cap} ${budget === 'sign-in' ? 'sign-in ' : ''}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
+        const which = `the cap of ${cap} ${budget === 'all' ? '' : budget + ' '}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`;
         if (!told) alarm(reached);
         // Nobody can sign in without these, and one address already gets only a few an hour (above): sent past
         // their own cap, which is there to report a flood, not to lock everyone out (Register 13 Dec).

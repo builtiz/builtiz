@@ -246,11 +246,44 @@ test('in-app support sends only after a person chooses send', async ({ page }) =
   expect(sends).toBe(1);
 });
 
-test('an uncertain support handoff blocks another send', async ({ page }) => {
-  await page.route('**/api/support', route => route.fulfill({ status: 409, contentType: 'application/json', body: '{}' }));
+for (const status of [409, 502, 503, 504]) {
+  test(`an uncertain support handoff blocks another send after ${status}, even after edits`, async ({ page }) => {
+    await page.route('**/api/support', route => route.fulfill({ status, json: {} }));
+    await page.goto('/settings/support');
+    const message = page.getByLabel('Your message');
+    await message.fill('Help please');
+    const send = page.getByRole('button', { name: 'Send to Builtiz' });
+    await send.click();
+    await expect(page.getByRole('alert').filter({ hasText: 'could not confirm delivery' })).toBeVisible();
+    await message.fill('Help please!');
+    await expect(send).toBeDisabled();
+  });
+}
+
+for (const [status, code, text] of [
+  [503, 'support_unavailable', 'Support is unavailable'],
+  [403, 'support_email_unverified', 'Confirm your email'],
+  [403, undefined, 'Check which account is signed in'],
+] as const) {
+  test(`support explains a known refusal for ${code ?? 'a stale account'}`, async ({ page }) => {
+    await page.route('**/api/support', route => route.fulfill({ status, json: { code } }));
+    await page.goto('/settings/support');
+    await page.getByLabel('Your message').fill('Help please');
+    await page.getByRole('button', { name: 'Send to Builtiz' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: text })).toBeVisible();
+    await expect(page.getByText(/could not confirm delivery/)).toHaveCount(0);
+  });
+}
+
+test('an expired session opens sign-in without resending a support request', async ({ page }) => {
+  let attempts = 0;
+  await page.route('**/api/support', route => {
+    attempts++;
+    return route.fulfill({ status: 401, json: {} });
+  });
   await page.goto('/settings/support');
   await page.getByLabel('Your message').fill('Help please');
   await page.getByRole('button', { name: 'Send to Builtiz' }).click();
-  await expect(page.getByRole('alert').filter({ hasText: 'could not confirm delivery' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeDisabled();
+  await expect(page.getByRole('dialog', { name: 'Sign in again' })).toBeVisible();
+  expect(attempts).toBe(1);
 });

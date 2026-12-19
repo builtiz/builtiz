@@ -56,7 +56,8 @@ describe('sending support from a signed-in account', () => {
     await api.close();
     api = await testApp(handle, queue);
     const person = await api.person();
-    await person.agent.post(PATH).send(MESSAGE).expect(503);
+    const unavailable = await person.agent.post(PATH).send(MESSAGE).expect(503);
+    expect(unavailable.body.code).toBe('support_unavailable');
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
   });
 
@@ -64,17 +65,18 @@ describe('sending support from a signed-in account', () => {
     await api.close();
     api = await testApp(handle, queue, { supportEnabled: true, signIn: { mail: undefined } });
     const person = await api.person();
-    await person.agent.post(PATH).send(MESSAGE).expect(503);
+    const unavailable = await person.agent.post(PATH).send(MESSAGE).expect(503);
+    expect(unavailable.body.code).toBe('support_unavailable');
     expect(api.mailer.sent).toEqual([]);
   });
 
   it('sends once to the fixed destination with the current verified email and no user-controlled headers', async () => {
     const person = await api.person();
-    await person.agent.post(PATH).send({ ...MESSAGE, to: 'other@builtiz.test', email: 'other@builtiz.test', subject: 'Supplied subject' })
+    await person.agent.post(PATH).send({ ...MESSAGE, to: 'other@builtiz.test', email: 'other@builtiz.test', replyTo: 'third@builtiz.test', verifiedReplyTo: 'fourth@builtiz.test', subject: 'Supplied subject' })
       .expect(202, accepted);
     await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([{
-      to: TO, subject: 'Builtiz support · Billing',
+      to: TO, verifiedReplyTo: person.email, subject: 'Builtiz support · Billing',
       text: `Reply email: ${person.email}\nReference: Invoice 24\n\nI cannot find my invoice.`,
     }]);
     const keys = (await handle.db.select({ key: callLimits.key }).from(callLimits)).map(({ key }) => key);
@@ -85,10 +87,27 @@ describe('sending support from a signed-in account', () => {
   it('refuses an unverified or deleted sender even with a prior authenticated browser', async () => {
     const person = await api.person();
     await handle.db.update(authUsers).set({ emailVerified: false }).where(eq(authUsers.id, person.userId));
-    await person.agent.post(PATH).send(MESSAGE).expect(403);
+    const unverified = await person.agent.post(PATH).send(MESSAGE).expect(403);
+    expect(unverified.body.code).toBe('support_email_unverified');
     await handle.db.delete(authUsers).where(eq(authUsers.id, person.userId));
     await handle.db.delete(accounts).where(eq(accounts.id, person.accountId));
     await person.agent.post(PATH).send(MESSAGE).expect(401);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
+  });
+
+  it('distinguishes a stale account from an unverified email and sends nothing', async () => {
+    const previous = await api.person();
+    const current = await api.person();
+    const refused = await current.agent.post(PATH).set('x-builtiz-account', previous.accountId).send(MESSAGE).expect(403);
+    expect(refused.body.code).toBeUndefined();
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
+  });
+
+  it('does not treat a list of addresses as a verified mailbox', async () => {
+    const person = await api.person();
+    await handle.db.update(authUsers).set({ email: 'one@builtiz.test,two@builtiz.test' }).where(eq(authUsers.id, person.userId));
+    const refused = await person.agent.post(PATH).send(MESSAGE).expect(503);
+    expect(refused.body.code).toBe('support_unavailable');
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
   });
 

@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Local sandbox checkout.** Customers can return to an open order, explicitly change the plan or period, and check a pending payment again. Settings shows a plan link when configured. A subscription supplies renewal or access-end dates. Payers can reach the configured Paddle portal for invoices even after returning to Free. To start a new checkout after a completed payment, the original transaction must match the customer and an ended, canceled subscription on that account. Public sales and signups remain closed.
+- **Local sandbox checkout.** Customers can return to an open order, explicitly change the plan or period, and check a pending payment again. Settings shows a plan link only for eligible accounts. An unfinished checkout with payer details requires confirmation to close it and start again. Uncertain payments stay on hold for review. Account deletion requires evidence that the payment and subscription have ended. A subscription supplies renewal or access-end dates. Payers can reach the configured Paddle portal for invoices even after returning to Free. To start a new checkout after a completed payment, the original transaction must match the customer and an ended, canceled subscription on that account. Public sales and signups remain closed.
 
 - Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
 

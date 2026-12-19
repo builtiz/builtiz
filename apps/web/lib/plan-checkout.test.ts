@@ -75,11 +75,13 @@ describe('checkout recovery', () => {
   const terms = { plan: 'builder', billingInterval: 'month' } as const;
   const active = { status: 'active', billingInterval: 'year', periodEndsAt: '2027-12-18T03:00:00.000Z', cancelAt: null };
   const open = { ...terms, state: 'open', transactionId };
+  const restart = { ...open, state: 'restart' };
   const pending = { ...terms, state: 'processing' };
   const uncertain = { ...terms, state: 'uncertain' };
 
   it.each([
     { plan: 'free', checkoutAvailable: true, checkout: open },
+    { plan: 'free', checkoutAvailable: true, checkout: restart },
     { plan: 'free', checkoutAvailable: false, checkout: pending },
     { plan: 'free', checkoutAvailable: false, checkout: uncertain },
     { plan: 'pro', checkoutAvailable: false, activeInterval: 'year', subscription: active },
@@ -97,6 +99,7 @@ describe('checkout recovery', () => {
     { plan: 'free', checkoutAvailable: true, checkout: uncertain },
     { plan: 'free', checkoutAvailable: true, checkout: pending },
     { plan: 'free', checkoutAvailable: true, checkout: { ...open, transactionId: 'txn_short' } },
+    { plan: 'free', checkoutAvailable: true, checkout: { ...restart, transactionId: undefined } },
     { plan: 'free', checkoutAvailable: true, checkout: { ...open, billingInterval: 'week' } },
     { plan: 'free', checkoutAvailable: true, checkout: { ...open, state: 'expired' } },
     { plan: 'builder', checkoutAvailable: false, activeInterval: 'month', subscription: active },
@@ -118,10 +121,27 @@ describe('checkout recovery', () => {
     expect(fetcher).toHaveBeenCalledWith('/api/plan/checkout', expect.objectContaining({ body: JSON.stringify(request) }));
   });
 
-  it('preserves a reconciliation warning instead of inviting another checkout', async () => {
+  it('forwards an explicitly confirmed restart for the current transaction', async () => {
     readAccountWith(() => 'a');
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ code: 'checkout_unconfirmed' }, { status: 503 })));
-    await expect(startPlanCheckout('a', 'sandbox', terms)).rejects.toMatchObject({ status: 503, sentence: expect.stringContaining('could not confirm') });
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ transactionId: 'txn_00000000000000000000000002' }));
+    vi.stubGlobal('fetch', fetcher);
+    const request = { ...terms, replaceTransactionId: transactionId, restart: true } as const;
+    await startPlanCheckout('a', 'sandbox', request);
+    expect(fetcher).toHaveBeenCalledWith('/api/plan/checkout', expect.objectContaining({ body: JSON.stringify(request) }));
+  });
+
+  it.each([
+    ['123e4567-e89b-42d3-a456-426614174000', '123e4567-e89b-42d3-a456-426614174000'],
+    ['private-canary', null],
+  ])('keeps a support reference only when valid and directs the customer to support', async (value, reference) => {
+    readAccountWith(() => 'a');
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({ code: 'checkout_unconfirmed' }, {
+      status: 503, headers: { 'x-builtiz-reference': value },
+    })));
+    await expect(startPlanCheckout('a', 'sandbox', terms)).rejects.toMatchObject({
+      status: 503, code: 'checkout_unconfirmed', reference,
+      sentence: expect.stringContaining('Contact Builtiz support before trying again.'),
+    });
   });
 });
 

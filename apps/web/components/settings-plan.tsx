@@ -5,11 +5,12 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type CheckoutSelection, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
 import { Notice } from '@/components/notice';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
 import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
-import { fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
+import { CheckoutUnconfirmed, fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
 import { sentenceOf } from '@/lib/posts-api';
 import { dateWords, dayOf } from '@/lib/calendar-dates';
 import { useSession } from '@/lib/session-store';
@@ -60,6 +61,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const [completedTransaction, setCompletedTransaction] = useState<string | null>(null);
   const [needsCheck, setNeedsCheck] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const [unconfirmed, setUnconfirmed] = useState<CheckoutUnconfirmed | null>(null);
+  const [confirmRestart, setConfirmRestart] = useState<string | null>(null);
   const [account] = useState(currentAccount);
   const { me } = useSession();
   const { shown: zone } = useTimeZone();
@@ -68,6 +71,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const reading = useRef(false);
   const stopCheckout = useRef<(() => void) | null>(null);
   const opening = useRef(false);
+  const checkoutButton = useRef<HTMLButtonElement>(null);
 
   const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
     // An existing payer can still get invoices when new checkouts are disabled.
@@ -83,6 +87,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       const latest = await fetchCheckoutPlan(account);
       if (!active.current) return;
       setStatus(latest);
+      if (latest.checkout?.state !== 'uncertain') setUnconfirmed(null);
       setNeedsCheck(false);
       if (firstRead.current && latest.checkout && !fromPricing) {
         const { plan, billingInterval } = latest.checkout;
@@ -94,7 +99,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       if (latest.subscription || (latest.checkoutAvailable && !latest.checkout)) {
         completionMarker(mode, account, null);
         setCompletedTransaction(null);
-      } else if (latest.checkout?.state === 'open') {
+      } else if (latest.checkout?.state === 'open' || latest.checkout?.state === 'restart') {
         const openId = latest.checkout.transactionId;
         const saved = completionMarker(mode, account);
         if (saved && saved !== openId) completionMarker(mode, account, null);
@@ -122,7 +127,9 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
 
   const reservation = status?.checkout;
   const subscription = status?.subscription;
-  const uncertain = reservation?.state === 'uncertain';
+  const uncertain = unconfirmed !== null || reservation?.state === 'uncertain';
+  const reference = unconfirmed?.reference;
+  const supportHref = reference ? `/settings/support?ref=${encodeURIComponent(reference)}` : '/settings/support';
   const pending = !subscription && !uncertain && (completedTransaction !== null || reservation?.state === 'processing');
 
   useEffect(() => {
@@ -144,18 +151,21 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     };
   }, [pending, readPlan]);
 
+  const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
   const choosing = checkout === 'idle' || checkout === 'closed';
   const canChoose = Boolean(mode && checkoutConfig?.mode === mode && allowsPaddleCheckout(mode) && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
 
-  const begin = async () => {
+  const begin = async (confirmedRestart?: string) => {
     if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
+    if (confirmedRestart !== restart?.transactionId) return;
     opening.current = true;
+    setConfirmRestart(null);
     setCheckout('opening');
     setProblem(null);
-    const request: StartCheckoutRequest = replacement
-      ? { ...choice, replaceTransactionId: replacement.transactionId }
-      : choice;
+    const request: StartCheckoutRequest = restart
+      ? { ...choice, replaceTransactionId: restart.transactionId, restart: true }
+      : replacement ? { ...choice, replaceTransactionId: replacement.transactionId } : choice;
     try {
       const { transactionId } = await startPlanCheckout(account, mode, request);
       if (!active.current || currentAccount() !== account) return;
@@ -194,6 +204,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         stopCheckout.current = null;
         opening.current = false;
         setCheckout('idle');
+        if (failure instanceof CheckoutUnconfirmed) {
+          setUnconfirmed(failure);
+          return;
+        }
         setNeedsCheck(true);
         setProblem(sentenceOf(failure, 'Builtiz could not open checkout. Try again.'));
         void readPlan({ clearProblem: false });
@@ -233,12 +247,20 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
           </>
         ) : null}
-        {pending || uncertain ? (
-          <Notice tone={uncertain ? 'needs-you' : 'note'} role="status" actions={
-            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>
-              Check plan status
-            </Button>
-          }>{uncertain ? 'Builtiz could not confirm whether checkout started. Check the transaction before trying again.' : 'Waiting for payment confirmation.'}</Notice>
+        {uncertain ? (
+          <Notice tone="needs-you" role="status" actions={
+            <>
+              <Button asChild variant="outline" size="sm"><a href={supportHref}>Contact Builtiz support</a></Button>
+              <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Check plan status</Button>
+            </>
+          }>
+            {unconfirmed?.sentence ?? 'Builtiz could not confirm whether checkout started. Contact Builtiz support before trying again.'}
+            {reference ? <> Reference {reference}</> : null}
+          </Notice>
+        ) : pending ? (
+          <Notice tone="note" role="status" actions={
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Check plan status</Button>
+          }>Waiting for payment confirmation.</Notice>
         ) : null}
         {pending ? (
           <div className="space-y-1">
@@ -298,12 +320,33 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
                 </Button>
               }>To continue with {selectionLabel(choice)}, replace your open {selectionLabel(replacement)} checkout.</Notice>
             ) : null}
+            {restart && choosing ? <Notice>Start a new checkout after closing your unfinished {selectionLabel(restart)} checkout.</Notice> : null}
             <div>
-              <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!choosing} onClick={() => void begin()}>
-                {checkout === 'opening' ? 'Opening checkout…' : replacement ? (sandbox ? 'Replace sandbox checkout' : 'Replace checkout') : reservation?.state === 'open' ? (sandbox ? 'Resume sandbox checkout' : 'Resume checkout') : (sandbox ? 'Continue to sandbox checkout' : 'Continue to checkout')}
+              <Button ref={checkoutButton} type="button" className="min-h-11 w-full sm:w-auto" disabled={!choosing} onClick={() => restart ? setConfirmRestart(restart.transactionId) : void begin()}>
+                {checkout === 'opening' ? 'Opening checkout…' : restart ? 'Review restart' : replacement ? (sandbox ? 'Replace sandbox checkout' : 'Replace checkout') : reservation?.state === 'open' ? (sandbox ? 'Resume sandbox checkout' : 'Resume checkout') : (sandbox ? 'Continue to sandbox checkout' : 'Continue to checkout')}
               </Button>
             </div>
           </>
+        ) : null}
+        {canChoose && restart ? (
+          <AlertDialog open={confirmRestart === restart.transactionId} onOpenChange={(open) => { if (!open) setConfirmRestart(null); }}>
+            <AlertDialogContent onCloseAutoFocus={(event) => {
+              if (!checkoutButton.current || checkoutButton.current.disabled) return;
+              event.preventDefault();
+              checkoutButton.current.focus();
+            }}>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Restart checkout?</AlertDialogTitle>
+                <AlertDialogDescription>
+                  This closes your unfinished {selectionLabel(restart)} checkout and opens a new one for {selectionLabel(choice)}.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Go back</AlertDialogCancel>
+                <AlertDialogAction onClick={() => void begin(restart.transactionId)}>Close and start new checkout</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
         ) : null}
         {portalHref && status?.plan && !loading ? (
           <section aria-labelledby="billing-history" className="space-y-2 border-t pt-4">

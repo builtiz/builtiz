@@ -327,9 +327,9 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
     if (transaction.id !== id) throw new ProviderError('refused', 'Paddle returned a different checkout');
     return transaction;
   }
-  async function sandboxCheckoutStatus(
+  async function inspectCheckout(
     id: string, accountId: string, plan: PaidPlan, interval: BillingInterval,
-  ): Promise<SandboxCheckoutStatus> {
+  ): Promise<Exclude<SandboxCheckoutStatus, 'restart'> | { restartCustomer: string }> {
     if (config.env !== 'sandbox' && !(config.env === 'live' && PAID_CHECKOUT_READY)) throw new ProviderError('refused', 'checkout unavailable');
     const transaction = await readCheckout(id);
     // A completed transaction is bound by its provider-issued subscription and customer ids. The caller must
@@ -343,11 +343,23 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
     }
     if (transaction.status === 'canceled') return 'canceled';
     if (transaction.status === 'paid') return 'processing';
-    if (!checkoutIsOpen(transaction) || transaction.customer_id !== null || transaction.subscription_id !== null ||
+    if (!checkoutIsOpen(transaction) || transaction.subscription_id !== null ||
         !checkoutMatchesSelection(transaction, checkoutPriceId(plan, interval), plan, interval)) {
       throw new CheckoutTermsError();
     }
-    return 'open';
+    if (transaction.customer_id === null) return 'open';
+    // Never reopen a checkout with saved payer details. Only an unpaid ready
+    // transaction may be discarded, after explicit confirmation and a fresh read.
+    const customer = text(transaction.customer_id);
+    if (transaction.status !== 'ready' || !customer || !/^ctm_[a-z0-9]{26}$/.test(customer) ||
+        !Array.isArray(transaction.payments) || !transaction.payments.every((entry) => {
+          const attempt = record(entry);
+          // A decline is final for that attempt. Never cancel an authorization, a
+          // bank check, an unknown result, or a payment awaiting authentication.
+          return attempt.status === 'error' && attempt.captured_at === null &&
+            (attempt.error_code === 'declined' || attempt.error_code === 'not_enough_balance');
+        })) throw new CheckoutTermsError();
+    return { restartCustomer: customer };
   }
 
   return {
@@ -383,16 +395,21 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
       }
       return { ...link, priceId };
     },
-    sandboxCheckoutStatus,
-    async cancelSandboxCheckout(transactionId, accountId, plan, interval) {
-      const state = await sandboxCheckoutStatus(transactionId, accountId, plan, interval);
-      if (typeof state === 'object') return 'processing';
-      if (state !== 'open') return state;
+    async sandboxCheckoutStatus(transactionId, accountId, plan, interval) {
+      const state = await inspectCheckout(transactionId, accountId, plan, interval);
+      return typeof state === 'object' && 'restartCustomer' in state ? 'restart' : state;
+    },
+    async cancelSandboxCheckout(transactionId, accountId, plan, interval, expected) {
+      const state = await inspectCheckout(transactionId, accountId, plan, interval);
+      if (state === 'processing' || state === 'canceled') return state;
+      if (typeof state === 'object' && 'state' in state) return 'processing';
+      const customer = state === 'open' ? null : state.restartCustomer;
+      if (expected && expected !== (customer ? 'restart' : 'open')) throw new CheckoutTermsError();
       // Paddle has no conditional cancellation. Re-read ownership, terms and links directly before the PATCH.
       // A payment that completed concurrently makes it ineligible for this update.
       const canceled = record(await call('PATCH', transactionPath(transactionId), { status: 'canceled' }));
       if (canceled.id !== transactionId || record(canceled.custom_data).account_id !== accountId ||
-          canceled.status !== 'canceled' || canceled.customer_id !== null || canceled.subscription_id !== null) {
+          canceled.status !== 'canceled' || canceled.customer_id !== customer || canceled.subscription_id !== null) {
         throw new ProviderError('retry', 'Paddle did not confirm cancellation of the abandoned checkout');
       }
       return 'canceled';

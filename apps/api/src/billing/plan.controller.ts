@@ -6,7 +6,7 @@ import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
 import { TRANSACTION_ID } from './paddle.js';
-import { CHECKOUT_READY, lockPlan, type Billing } from './plans.js';
+import { CHECKOUT_READY, endedCheckout, lockPlan, type Billing } from './plans.js';
 import { CheckoutPriceError, CheckoutTermsError, ProviderError, type CompletedCheckout, type ProviderEnv, type SandboxCheckoutProvider } from './provider.js';
 
 const notAvailable = () => new NotFoundException('Checkout is unavailable for this account.');
@@ -15,7 +15,7 @@ const staleCheckout = () => new ConflictException('This checkout has changed. Re
 const waitingForPayment = () => new ConflictException('Builtiz is checking this checkout with Paddle. No new checkout was opened. Refresh your plan after the payment is confirmed.');
 const uncertain = () => new ServiceUnavailableException({
   code: 'checkout_unconfirmed',
-  message: 'Builtiz could not confirm whether Paddle opened a checkout. Check the transaction in Paddle before trying again.',
+  message: 'Builtiz could not confirm whether Paddle opened a checkout. Contact Builtiz support before trying again.',
 });
 const alreadySubscribed = () => new ConflictException('This account already has a subscription. No new checkout was opened.');
 
@@ -38,7 +38,10 @@ function selection(body: unknown): StartCheckoutRequest {
   if (replaceTransactionId !== undefined && (typeof replaceTransactionId !== 'string' || !TRANSACTION_ID.test(replaceTransactionId))) {
     throw new BadRequestException('Choose an existing checkout to replace. No checkout was changed.');
   }
-  return { plan: fields.plan, billingInterval: fields.billingInterval, ...(replaceTransactionId === undefined ? {} : { replaceTransactionId }) };
+  if (fields.restart !== undefined && (fields.restart !== true || !replaceTransactionId)) {
+    throw new BadRequestException('Confirm which checkout to restart. No checkout was changed.');
+  }
+  return { ...(fields.restart === true ? { restart: true as const } : {}), plan: fields.plan, billingInterval: fields.billingInterval, ...(replaceTransactionId === undefined ? {} : { replaceTransactionId }) };
 }
 
 async function currentSubscription(db: Database | TxDatabase, accountId: string, env: ProviderEnv) {
@@ -71,16 +74,7 @@ function subscribedPlan(plan: PlanName, subscription: NonNullable<Awaited<Return
 }
 
 async function completedCheckoutEnded(db: TxDatabase, accountId: string, env: ProviderEnv, completed: CompletedCheckout): Promise<boolean> {
-  const [ended] = await db.select({ id: subscriptions.id }).from(subscriptions).where(and(
-    eq(subscriptions.accountId, accountId),
-    eq(subscriptions.provider, 'paddle'),
-    eq(subscriptions.providerEnv, env),
-    eq(subscriptions.providerSubscriptionId, completed.subscriptionId),
-    eq(subscriptions.providerCustomerId, completed.customerId),
-    eq(subscriptions.status, 'canceled'),
-    sql`${subscriptions.stoppedAt} <= now()`,
-  )).limit(1);
-  return ended !== undefined;
+  return (await endedCheckout(db, accountId, env, completed)).length > 0;
 }
 
 @Controller('plan')
@@ -130,7 +124,7 @@ export class PlanController {
       if (state === 'canceled' || (completed && await completedCheckoutEnded(tx, accountId, env, state))) {
         return { plan: plan.name, checkoutAvailable: true };
       }
-      if (state === 'open' && transactionId) {
+      if ((state === 'open' || state === 'restart') && transactionId) {
         return { plan: plan.name, checkoutAvailable: true, checkout: { ...selected, state, transactionId } };
       }
       return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
@@ -145,7 +139,7 @@ export class PlanController {
     const checkout = this.checkout;
     if (!eligible(billing, accountId, mode) || checkout?.env !== billing.mode) throw notAvailable();
     const env = billing.mode;
-    const { replaceTransactionId, ...input } = selection(body);
+    const { replaceTransactionId, restart, ...input } = selection(body);
 
     // Commit the reservation first. Local failures or ambiguous remote replies cannot trigger a duplicate create.
     const mayStart = async (tx: TxDatabase) => {
@@ -158,7 +152,7 @@ export class PlanController {
       const [pending] = await tx.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
       if (replaceTransactionId && pending?.providerTransactionId !== replaceTransactionId) throw staleCheckout();
       if (pending) {
-        if (replaceTransactionId && pending.plan === input.plan && pending.billingInterval === input.billingInterval) {
+        if (replaceTransactionId && !restart && pending.plan === input.plan && pending.billingInterval === input.billingInterval) {
           throw new ConflictException('This checkout already matches your plan and billing interval. Reopen it to continue.');
         }
         return pending;
@@ -178,13 +172,14 @@ export class PlanController {
         });
       }
       const status = await (replaceTransactionId
-        ? checkout.cancelSandboxCheckout(transactionId, accountId, pending.plan, pending.billingInterval)
+        ? checkout.cancelSandboxCheckout(transactionId, accountId, pending.plan, pending.billingInterval, restart ? 'restart' : 'open')
         : checkout.sandboxCheckoutStatus(transactionId, accountId, pending.plan, pending.billingInterval)).catch((error: unknown) => {
         if (error instanceof CheckoutTermsError) {
-          throw new ConflictException('This checkout changed or has a customer attached. Check the transaction in Paddle before starting another checkout.');
+          throw new ConflictException('This checkout changed. Refresh your plan or contact Builtiz support before starting another checkout.');
         }
         throw new ServiceUnavailableException('Builtiz could not check your existing checkout. Try again in a minute.');
       });
+      if (status === 'restart') throw staleCheckout();
       if (status === 'open') {
         if (pending.plan !== input.plan || pending.billingInterval !== input.billingInterval) throw existingCheckout();
         return { transactionId };

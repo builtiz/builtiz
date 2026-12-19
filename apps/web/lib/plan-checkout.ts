@@ -5,6 +5,13 @@ import { ACCOUNT_HEADER } from './drafts-api';
 import { ApiRefusal } from './posts-api';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
+import { supportReference } from './support-message';
+
+export class CheckoutUnconfirmed extends ApiRefusal {
+  constructor(readonly reference: string | null) {
+    super(503, 'Builtiz could not confirm whether checkout started. Contact Builtiz support before trying again.', 'checkout_unconfirmed');
+  }
+}
 
 export function checkoutChoice(plan: unknown, interval: unknown): StartCheckoutRequest {
   return { plan: plan === 'pro' ? 'pro' : 'builder', billingInterval: interval === 'year' ? 'year' : 'month' };
@@ -24,10 +31,10 @@ async function planRequest(account: string, choice?: StartCheckoutRequest): Prom
   if (response.status === 401) refusedForNotSignedIn();
   const value: unknown = await response.json().catch(() => null);
   if (!response.ok) {
-    const reference = response.headers.get('x-builtiz-reference');
-    const suffix = reference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(reference) ? ` Reference: ${reference}` : '';
+    const reference = supportReference(response.headers.get('x-builtiz-reference'));
+    const suffix = reference ? ` Reference: ${reference}` : '';
     if (response.status === 503 && asRecord(value)?.code === 'checkout_unconfirmed') {
-      throw new ApiRefusal(503, `Builtiz could not confirm whether checkout started. Check the transaction in Paddle before trying again.${suffix}`);
+      throw new CheckoutUnconfirmed(reference);
     }
     const message = asRecord(value)?.message;
     throw new ApiRefusal(response.status, response.status < 500 && typeof message === 'string' ? message : suffix ? `Builtiz could not complete this request.${suffix}` : null);
@@ -64,7 +71,7 @@ function readCheckout(raw: unknown): NonNullable<CheckoutPlanStatus['checkout']>
     throw new ApiRefusal(502, null);
   }
   const { state, transactionId } = record;
-  if (state === 'open' && typeof transactionId === 'string' && /^txn_[a-z0-9]{26}$/.test(transactionId)) {
+  if ((state === 'open' || state === 'restart') && typeof transactionId === 'string' && /^txn_[a-z0-9]{26}$/.test(transactionId)) {
     return { plan, billingInterval, state, transactionId };
   }
   if (state === 'processing' || state === 'uncertain') return { plan, billingInterval, state };
@@ -80,7 +87,7 @@ export async function fetchCheckoutPlan(account: string): Promise<CheckoutPlanSt
   if (interval !== undefined && (plan === 'free' || value.checkoutAvailable || (interval !== 'month' && interval !== 'year'))) throw new ApiRefusal(502, null);
   const subscription = value.subscription === undefined ? undefined : readSubscription(value.subscription);
   const checkout = value.checkout === undefined ? undefined : readCheckout(value.checkout);
-  if ((value.checkoutAvailable && (plan !== 'free' || subscription || (checkout && checkout.state !== 'open'))) ||
+  if ((value.checkoutAvailable && (plan !== 'free' || subscription || (checkout && checkout.state !== 'open' && checkout.state !== 'restart'))) ||
       (checkout && (subscription || plan !== 'free')) ||
       (subscription && interval && (subscription.status !== 'active' || subscription.billingInterval !== interval))) {
     throw new ApiRefusal(502, null);

@@ -1,12 +1,12 @@
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, billingEvents, checkoutTransactions, inTransaction, posts, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
 import { releasePlanHoldsIn } from '../networks/social-accounts.js';
-import { accountsWithPlanHoldAhead, graceEndedWithPostsWaiting, lockPlan, mayStillPost, planMonth, postImageCount, type Billing, type PlanInForce } from './plans.js';
+import { accountsWithPlanHoldAhead, endedCheckout, graceEndedWithPostsWaiting, lockPlan, mayStillPost, planMonth, postImageCount, type Billing, type PlanInForce } from './plans.js';
 import { ProviderError, type BillingProvider, type ProviderSubscription, type ProviderTransaction } from './provider.js';
 import { reportRevenue, type RevenueChange } from './revenue-events.js';
 
@@ -44,6 +44,7 @@ export const BILLING_ALARMS = {
   BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, or Paddle refused or does not have what it names): someone may be paying without a plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
   BILLING_EVENT_MISSED: 'the sweep restored a missing plan or corrected an overdue plan: a webhook was lost or is late',
+  BILLING_CHECKOUT_UNBOUND: 'a checkout reservation has no transaction after five minutes. Reconcile it with Paddle before allowing another attempt',
   BILLING_CHECKOUT_NOT_READ: 'an outstanding checkout older than four days could not be read: check its transaction in Paddle before granting a plan',
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
   BILLING_WEBHOOK_CLOCK: "two webhooks Paddle signed at different times were refused for their age within an hour: the API's clock and Paddle's differ by more than the signature window, and every webhook is refused until the clock is set right; the log has the seconds",
@@ -65,6 +66,7 @@ const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_SET_ASIDE: 'billing-set-aside',
   BILLING_UNSOLD_PRICE: 'billing-unsold-price',
   BILLING_EVENT_MISSED: 'billing-missed',
+  BILLING_CHECKOUT_UNBOUND: 'billing-checkout-unbound',
   BILLING_CHECKOUT_NOT_READ: 'billing-checkout-not-read',
   BILLING_PLAN_NOT_READ: 'billing-not-read',
   BILLING_WEBHOOK_CLOCK: 'billing-clock',
@@ -476,7 +478,7 @@ export interface PlanCheckMemory {
   /** Rows to read again in an hour though not overdue: their refunds were not read, or one is under an hour old. */
   soon?: Set<string>;
   /** Cursor and short-lived polling delays for checkouts still eligible for first activation. */
-  checkouts?: { after?: string; readAfter: Map<string, number> };
+  checkouts?: { unbound?: { count: number; newest: string }; after?: string; readAfter: Map<string, number> };
   /**
    * The same three for the read of a plan's refunds and chargebacks (`lostRefund`); made on first use. `ending`: plans
    * whose cancel for a refund was sent and not answered, so it may have landed (`saidIfEnded`).
@@ -517,7 +519,7 @@ type PlanSweepTally = { read: number; applied: number; failed: number; unsettled
 /**
  * The current pending row limits which ledger entries are polled. Superseded attempts and accounts with a
  * running subscription are excluded. Older unresolved attempts still get a turn, with a slower retry cadence.
- * A provider-confirmed cancellation or completed ownership retires only the matching pending row.
+ * Keep completed checkouts until the matching subscription has ended. The query skips active subscribers.
  */
 async function reconcilePendingCheckouts(
   deps: BillingDeps, seen: PlanCheckMemory, slots: number, deadline: number, tally: PlanSweepTally,
@@ -527,6 +529,20 @@ async function reconcilePendingCheckouts(
   const alarm = deps.alarm ?? reportBillingAlarm;
   const pending: NonNullable<PlanCheckMemory['checkouts']> = (seen.checkouts ??= { readAfter: new Map() });
   const now = Date.now();
+  // An interrupted create can lose the transaction ID before the ledger write. Never
+  // expire that hold on a timer. Report the incident even when there's no ledger to read.
+  const [unbound] = await db.select({
+    count: sql<number>`count(*)::int`,
+    newest: sql<string>`max(${sandboxCheckouts.createdAt})::text`,
+  }).from(sandboxCheckouts).where(and(
+    eq(sandboxCheckouts.providerEnv, provider.env),
+    billing.accounts ? inArray(sandboxCheckouts.accountId, [...billing.accounts]) : undefined,
+    sql`${sandboxCheckouts.providerTransactionId} is null and ${sandboxCheckouts.createdAt} < now() - interval '5 minutes'`,
+  ));
+  if (!unbound?.count) delete pending.unbound;
+  else if (!pending.unbound || unbound.count > pending.unbound.count || unbound.newest > pending.unbound.newest) {
+    if (!dropped(alarm('BILLING_CHECKOUT_UNBOUND'))) pending.unbound = unbound;
+  } else pending.unbound = unbound;
   for (const [id, after] of pending.readAfter) if (after <= now) pending.readAfter.delete(id);
   const rows = await db.select({
     accountId: checkoutTransactions.accountId,
@@ -589,12 +605,17 @@ async function reconcilePendingCheckouts(
         }, verified.accountId));
         if (applied.outcome !== 'applied' && applied.outcome !== 'older') continue;
       }
-      await db.delete(sandboxCheckouts).where(and(
+      const retired = await db.delete(sandboxCheckouts).where(and(
         eq(sandboxCheckouts.accountId, row.accountId),
         eq(sandboxCheckouts.providerEnv, provider.env),
         eq(sandboxCheckouts.providerTransactionId, row.transactionId),
-      ));
-      pending.readAfter.delete(row.transactionId);
+        // A stale payment read can return an older or equal subscription revision. Successful
+        // processing alone cannot authorize another checkout. Require the same evidence as rejoining.
+        verified === 'canceled' ? undefined : exists(endedCheckout(db, row.accountId, provider.env, {
+          subscriptionId: verified.state.id, customerId: verified.state.customerId,
+        })),
+      )).returning({ accountId: sandboxCheckouts.accountId });
+      if (retired.length > 0) pending.readAfter.delete(row.transactionId);
     } catch (error) {
       tally.unsettled += 1;
       seen.unsettled.add(row.accountId);
