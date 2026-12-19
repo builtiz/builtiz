@@ -15,7 +15,7 @@ function sql(statement: string) {
   return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', statement]).toString().trim();
 }
 
-test('the signed-in customer reviews each saved version and confirms both destinations', async ({ page, traffic }) => {
+test('sign-in preserves both reviewed destinations and an old link cannot approve a changed draft', async ({ page, traffic }) => {
   const [owner, user] = sql(`select memberships.account_id, auth_users.id from memberships
     join auth_users on auth_users.id = memberships.user_id where auth_users.email = '${PERSON.email}'`).split('|');
   expect(owner).toMatch(/^[a-f0-9-]{36}$/);
@@ -46,7 +46,14 @@ test('the signed-in customer reviews each saved version and confirms both destin
     expect(proposal.ready).toBe(true);
     const link = new URL(proposal.link);
     expect(link.pathname).toBe(`/drafts/${draft}/review`);
+    // Simulate opening the assistant link in a browser without a Builtiz session.
+    await page.context().clearCookies();
     await page.goto(link.pathname + link.search);
+    await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === link.pathname + link.search);
+    await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
+    await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await expect(page).toHaveURL(link.href);
     await expect(page.getByRole('heading', { name: 'Review post', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Assistant review sample', exact: true })).toBeVisible();
     await expect(page.getByText('Short release note', { exact: true }).first()).toBeVisible();
@@ -60,6 +67,12 @@ test('the signed-in customer reviews each saved version and confirms both destin
       where draft_id = '${draft}' order by network`)).toBe(
       'bluesky|Short release note|scheduled|t\nmastodon|A longer note for the community|scheduled|t',
     );
+    // A later edit must require another review even if the person still has the link in chat.
+    sql(`update drafts set title = 'Later title', revision = revision + 1 where id = '${draft}'`);
+    await page.reload();
+    await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
     expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
   } finally {
     sql(`begin;
