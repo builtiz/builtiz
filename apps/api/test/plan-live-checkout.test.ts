@@ -32,6 +32,7 @@ function checkoutResponse(accountId: string): Response {
     status: 'draft',
     custom_data: { account_id: accountId },
     customer_id: null,
+    payments: [],
     subscription_id: null,
     discount_id: null,
     currency_code: 'USD',

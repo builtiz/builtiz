@@ -38,15 +38,15 @@ function price(id: string, amount: string, interval: 'month' | 'year') {
 const json = (data: object, status = 200) => Response.json({ data }, { status });
 function transaction(
   accountId: string,
-  { id = TRANSACTION_ID, status = 'draft', plan = 'builder', changed = false, customerId = null, subscriptionId = null, payments }:
+  { id = TRANSACTION_ID, status = 'draft', plan = 'builder', changed = false, customerId = null, subscriptionId = null, payments = [], omitPayments = false }:
   { id?: string; status?: string; plan?: 'builder' | 'pro'; changed?: boolean; customerId?: string | null;
-    subscriptionId?: string | null; payments?: readonly object[] } = {},
+    subscriptionId?: string | null; payments?: readonly object[] | null; omitPayments?: boolean } = {},
 ) {
   const priceId = plan === 'builder' ? BUILDER_PRICE : PRO_PRICE;
   const amount = plan === 'builder' ? '2900' : '49000';
   return json({
     id, status, custom_data: { account_id: accountId }, customer_id: customerId, subscription_id: subscriptionId, discount_id: null,
-    ...(payments === undefined ? {} : { payments }),
+    ...(omitPayments ? {} : { payments }),
     currency_code: 'USD', collection_mode: 'automatic',
     items: [{ quantity: 1, price: price(priceId, amount, plan === 'builder' ? 'month' : 'year') }],
     details: { line_items: [{
@@ -192,6 +192,27 @@ describe('sandbox checkout', () => {
     expect(fixtureFetch).toHaveBeenCalledTimes(2);
   });
 
+  it.each([
+    { name: 'an existing payment', details: { payments: [{ status: 'captured' }] } },
+    { name: 'missing payment evidence', details: { omitPayments: true } },
+    { name: 'malformed payment evidence', details: { payments: null } },
+  ])('retains the reservation without returning checkout when creation returns $name', async ({ details }) => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId, details));
+
+    const response = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(response.body).toMatchObject({ code: 'checkout_unconfirmed' });
+    expect(response.body.transactionId).toBeUndefined();
+    const [reservation] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(reservation).toMatchObject({ ...MONTHLY_BUILDER, providerTransactionId: null });
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+    });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId))).toEqual([reservation]);
+    expect(fixtureFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'POST']);
+  });
+
   it('never opens a second transaction while payment is processing and can replace a canceled one', async () => {
     fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
       .mockResolvedValueOnce(transaction(person.accountId))
@@ -220,6 +241,31 @@ describe('sandbox checkout', () => {
       expect(response.body.transactionId).toBeUndefined();
     }
     expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it.each([
+    { name: 'a captured payment on a draft', details: { payments: [{ status: 'captured' }] } },
+    { name: 'an authorized payment on a ready transaction', details: { status: 'ready', payments: [{ status: 'authorized' }] } },
+    { name: 'missing payment evidence', details: { omitPayments: true } },
+    { name: 'malformed payment evidence', details: { payments: null } },
+  ])('holds a checkout without a customer when Paddle returns $name', async ({ details }) => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId));
+
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    fixtureFetch.mockClear();
+    fixtureFetch.mockImplementation(async (resource) => String(resource).includes('/prices/')
+      ? json(price(PRO_PRICE, '49000', 'year'))
+      : transaction(person.accountId, details));
+
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+    });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
+    await person.agent.post(BILLING_TEST_PATH).send({ ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID }).expect(409);
+    expect(fixtureFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET', 'GET', 'GET']);
+    const [stored] = await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId));
+    expect(stored).toMatchObject({ ...MONTHLY_BUILDER, providerTransactionId: TRANSACTION_ID });
   });
 
   it('restores open, processing, uncertain and canceled checkout states on refresh', async () => {
@@ -348,7 +394,7 @@ describe('sandbox checkout', () => {
     it.each([
       { name: 'changed terms', details: { changed: true } },
       { name: 'malformed payer id', details: { customerId: 'wrong-customer' } },
-      { name: 'missing payment evidence', details: { payments: undefined } },
+      { name: 'missing payment evidence', details: { omitPayments: true } },
       { name: 'a decline followed by another attempt', details: { payments: [declined, { status: 'action_required' }] } },
       { name: 'a conflicting capture timestamp', details: { payments: [{ ...declined, captured_at: new Date().toISOString() }] } },
       { name: 'an existing payment attempt', details: { payments: [{ status: 'authorized' }] } },

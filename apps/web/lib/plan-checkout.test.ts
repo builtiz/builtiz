@@ -14,6 +14,21 @@ describe('sandbox checkout', () => {
     expect(checkoutChoice(['pro', 'builder'], 'day')).toEqual({ plan: 'builder', billingInterval: 'month' });
   });
 
+  it('bounds a stalled status read without starting checkout', async () => {
+    readAccountWith(() => 'account-a');
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+    const fetcher = vi.fn().mockResolvedValue(Response.json({ plan: 'free', checkoutAvailable: false }));
+    vi.stubGlobal('fetch', fetcher);
+    try {
+      await fetchCheckoutPlan('account-a');
+      expect(timeout).toHaveBeenCalledWith(15_000);
+      expect(fetcher).toHaveBeenCalledWith('/api/plan', expect.objectContaining({ signal: timeout.mock.results[0]?.value }));
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    } finally {
+      timeout.mockRestore();
+    }
+  });
+
   it('never starts a live checkout while paid acquisitions are closed', async () => {
     readAccountWith(() => 'account-a');
     const fetcher = vi.fn();
@@ -140,7 +155,7 @@ describe('checkout recovery', () => {
     })));
     await expect(startPlanCheckout('a', 'sandbox', terms)).rejects.toMatchObject({
       status: 503, code: 'checkout_unconfirmed', reference,
-      sentence: expect.stringContaining('Contact Builtiz support before trying again.'),
+      sentence: expect.stringContaining('Checkout is on hold'),
     });
   });
 });

@@ -62,6 +62,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const [needsCheck, setNeedsCheck] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [unconfirmed, setUnconfirmed] = useState<CheckoutUnconfirmed | null>(null);
+  const [checksFinished, setChecksFinished] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState<string | null>(null);
   const [account] = useState(currentAccount);
   const { me } = useSession();
@@ -87,7 +88,8 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       const latest = await fetchCheckoutPlan(account);
       if (!active.current) return;
       setStatus(latest);
-      if (latest.checkout?.state !== 'uncertain') setUnconfirmed(null);
+      // A change to processing or a temporary loss of billing access is not a resolution.
+      if (latest.subscription || latest.checkoutAvailable) setUnconfirmed(null);
       setNeedsCheck(false);
       if (firstRead.current && latest.checkout && !fromPricing) {
         const { plan, billingInterval } = latest.checkout;
@@ -127,29 +129,38 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
 
   const reservation = status?.checkout;
   const subscription = status?.subscription;
-  const uncertain = unconfirmed !== null || reservation?.state === 'uncertain';
+  const uncertain = reservation?.state === 'uncertain' || (unconfirmed !== null && reservation?.state !== 'processing');
   const reference = unconfirmed?.reference;
   const supportHref = reference ? `/settings/support?ref=${encodeURIComponent(reference)}` : '/settings/support?topic=billing';
   const pending = !subscription && !uncertain && (completedTransaction !== null || reservation?.state === 'processing');
 
+  // A checkout can alternate between processing and unknown. Share one retry budget.
+  const waiting = pending || uncertain;
   useEffect(() => {
-    if (!pending) return;
+    if (!waiting) return;
     let stopped = false;
+    let index = 0;
     let timer: ReturnType<typeof setTimeout>;
-    const recheck = (index: number) => {
-      const delay = RECHECK_DELAYS[index];
-      if (stopped || delay === undefined) return;
-      timer = setTimeout(async () => {
-        await readPlan({ quiet: true });
-        recheck(index + 1);
-      }, delay);
+    const check = async () => {
+      if (stopped) return;
+      if (document.hidden) {
+        document.addEventListener('visibilitychange', check);
+        return;
+      }
+      document.removeEventListener('visibilitychange', check);
+      await readPlan({ quiet: true });
+      if (stopped) return;
+      const delay = RECHECK_DELAYS[++index];
+      if (delay === undefined) setChecksFinished(true);
+      else timer = setTimeout(check, delay);
     };
-    recheck(0);
+    timer = setTimeout(check, RECHECK_DELAYS[0]);
     return () => {
       stopped = true;
       clearTimeout(timer);
+      document.removeEventListener('visibilitychange', check);
     };
-  }, [pending, readPlan]);
+  }, [waiting, readPlan]);
 
   const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
@@ -162,6 +173,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
     if (confirmedRestart !== restart?.transactionId) return;
     opening.current = true;
+    setChecksFinished(false);
     setConfirmRestart(null);
     setCheckout('opening');
     setProblem(null);
@@ -249,30 +261,26 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
           </>
         ) : null}
-        {uncertain ? (
-          <Notice tone="needs-you" role="status" actions={
+        {waiting ? (
+          <Notice tone={checksFinished ? 'needs-you' : 'note'} role="status" actions={
             <>
-              <Button asChild variant="outline" size="sm"><a href={supportHref}>Contact Builtiz support</a></Button>
               <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Check plan status</Button>
+              <Button asChild variant="outline" size="sm"><a href={supportHref}>Contact Builtiz support</a></Button>
             </>
           }>
-            {unconfirmed?.sentence ?? 'Builtiz could not confirm whether checkout started. Contact Builtiz support before trying again.'}
-            {reference ? <> Reference {reference}</> : null}
+            <span className="block font-semibold">
+              {checksFinished ? 'Confirmation is taking longer than usual.' : uncertain ? 'We’re checking your checkout status.' : 'Waiting for payment confirmation.'}
+            </span>
+            {reservation ? <span className="block">{PLAN_LABELS[reservation.plan]} · {reservation.billingInterval === 'year' ? 'Yearly' : 'Monthly'}</span> : null}
+            {checksFinished
+              ? 'Checkout is on hold to prevent a second payment. Return to Plan and billing later or contact support for help.'
+              : 'This page updates automatically. You don’t need to pay again.'}
+            {reference ? <span className="block break-all">Reference {reference}</span> : null}
           </Notice>
-        ) : pending ? (
-          <Notice tone="note" role="status" actions={
-            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Check plan status</Button>
-          }>Waiting for payment confirmation.</Notice>
-        ) : null}
-        {pending ? (
-          <div className="space-y-1">
-            {reservation ? <p className="font-semibold">{PLAN_LABELS[reservation.plan]} · {reservation.billingInterval === 'year' ? 'Yearly' : 'Monthly'}</p> : null}
-            <p>You don’t need to pay again. You can leave this page and check back later.</p>
-          </div>
         ) : null}
         {loading ? <p className="text-ink-secondary" role="status">Checking your plan…</p> : null}
-        {problem ? (
-          <Notice tone="not-posted" actions={needsCheck && !pending && !uncertain ? (
+        {problem && !waiting ? (
+          <Notice tone="not-posted" actions={needsCheck ? (
             <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Try again</Button>
           ) : null}>{problem}</Notice>
         ) : null}
@@ -378,7 +386,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {refundHref && (canChoose || subscription || pending) ? (
           <a className="w-fit text-link underline underline-offset-4" href={refundHref}>Refund policy</a>
         ) : null}
-        {!unavailable && !uncertain ? <a className="w-fit text-link underline underline-offset-4" href={supportHref}>Get help with billing</a> : null}
+        {!unavailable && !waiting ? <a className="w-fit text-link underline underline-offset-4" href={supportHref}>Get help with billing</a> : null}
       </SectionBody>
     </Section>
   );

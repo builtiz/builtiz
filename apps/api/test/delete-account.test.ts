@@ -259,6 +259,7 @@ function draftCheckout(person: TestPerson, transactionId: string): Response {
   return Response.json({ data: {
     id: transactionId, status: 'draft', custom_data: { account_id: person.accountId },
     customer_id: null, subscription_id: null, discount_id: null, currency_code: 'USD', collection_mode: 'automatic',
+    payments: [],
     items: [{ quantity: 1, price: {
       id: CHECKOUT_PRICE, status: 'active', unit_price: { amount: '2900', currency_code: 'USD' },
       billing_cycle: { interval: 'month', frequency: 1 }, trial_period: null,

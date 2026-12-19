@@ -252,6 +252,11 @@ function checkoutIsOpen(transaction: Record<string, unknown>): boolean {
   return transaction.status === 'draft' || transaction.status === 'ready';
 }
 
+function hasNoPaymentAttempts(transaction: Record<string, unknown>): boolean {
+  // Paddle returns the payment attempt history even when the checkout has no customer ID.
+  return Array.isArray(transaction.payments) && transaction.payments.length === 0;
+}
+
 function checkoutMatchesSelection(transaction: Record<string, unknown>, priceId: string, plan: PaidPlan, interval: BillingInterval): boolean {
   const items = transaction.items;
   const lines = record(transaction.details).line_items;
@@ -347,7 +352,10 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
         !checkoutMatchesSelection(transaction, checkoutPriceId(plan, interval), plan, interval)) {
       throw new CheckoutTermsError();
     }
-    if (transaction.customer_id === null) return 'open';
+    if (transaction.customer_id === null) {
+      if (!hasNoPaymentAttempts(transaction)) throw new CheckoutTermsError();
+      return 'open';
+    }
     // Never reopen a checkout with saved payer details. Only an unpaid ready
     // transaction may be discarded, after explicit confirmation and a fresh read.
     const customer = text(transaction.customer_id);
@@ -376,7 +384,7 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
       const id = text(transaction.id);
       if (!id || !TRANSACTION_ID.test(id) || record(transaction.custom_data).account_id !== accountId ||
           transaction.customer_id !== null || transaction.subscription_id !== null || !checkoutIsOpen(transaction) ||
-          !checkoutMatchesSelection(transaction, price, plan, billingInterval)) {
+          !hasNoPaymentAttempts(transaction) || !checkoutMatchesSelection(transaction, price, plan, billingInterval)) {
         // Paddle may already have saved the transaction. Keep the reservation for reconciliation.
         throw new ProviderError('retry', 'Paddle created an unreadable checkout');
       }

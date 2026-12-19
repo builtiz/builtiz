@@ -12,10 +12,10 @@ import { CheckoutPriceError, CheckoutTermsError, ProviderError, type CompletedCh
 const notAvailable = () => new NotFoundException('Checkout is unavailable for this account.');
 const existingCheckout = () => new ConflictException('There is an open checkout for a different plan or billing interval. Reopen that checkout or confirm that you want to replace it.');
 const staleCheckout = () => new ConflictException('This checkout has changed. Refresh your plan before trying again.');
-const waitingForPayment = () => new ConflictException('Builtiz is checking this checkout with Paddle. No new checkout was opened. Refresh your plan after the payment is confirmed.');
+const waitingForPayment = () => new ConflictException('Builtiz is checking this checkout with Paddle. No new checkout was opened.');
 const uncertain = () => new ServiceUnavailableException({
   code: 'checkout_unconfirmed',
-  message: 'Builtiz could not confirm whether Paddle opened a checkout. Contact Builtiz support before trying again.',
+  message: 'Checkout is on hold while we confirm its status. You don’t need to pay again.',
 });
 const alreadySubscribed = () => new ConflictException('This account already has a subscription. No new checkout was opened.');
 

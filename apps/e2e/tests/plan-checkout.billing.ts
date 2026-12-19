@@ -297,23 +297,29 @@ test('a declined checkout never loads the payment form supplied in a URL', async
   expect(loads).toBe(0);
 });
 
-test('an uncertain payment cannot be reopened and a status check can recover it', async ({ page }) => {
-  let confirmed = false;
-  await page.route('**/api/plan', (route) => route.fulfill({ json: confirmed ? {
-    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
-    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: '2028-06-01T12:00:00.000Z' },
-  } : {
-    plan: 'free', checkoutAvailable: false,
-    checkout: { plan: 'builder', billingInterval: 'month', state: 'uncertain' },
-  } }));
+test('a delayed checkout recovers automatically after a failed status read without opening checkout', async ({ page }) => {
+  let checks = 0;
+  let checkoutCalls = 0;
+  await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
+  await page.route('**/api/plan', route => {
+    checks++;
+    if (checks === 2) return route.fulfill({ status: 503, json: {} });
+    return route.fulfill({ json: checks > 2 ? {
+      plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+      subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: '2028-06-01T12:00:00.000Z' },
+    } : {
+      plan: 'free', checkoutAvailable: false,
+      checkout: { plan: 'builder', billingInterval: 'month', state: 'uncertain' },
+    } });
+  });
   await page.goto('/settings/plan');
-  await expect(page.getByText(/could not confirm whether checkout started/)).toBeVisible();
+  await expect(page.getByText(/checking your checkout status/)).toBeVisible();
   await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
-  confirmed = true;
-  await page.getByRole('button', { name: 'Check plan status' }).click();
-  await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+  await expect(page.getByText('Access ends', { exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  expect(checks).toBe(3);
+  expect(checkoutCalls).toBe(0);
 });
 
 test('a completion callback blocks another checkout across a reload while the provider still reports open', async ({ page }) => {
@@ -406,7 +412,18 @@ test('an uncertain checkout hands off its reference to support without opening o
   let checkoutCalls = 0;
   let scriptLoads = 0;
   await page.route(PADDLE_SCRIPT, (route) => { scriptLoads++; return route.abort(); });
-  await page.route('**/api/plan', (route) => route.fulfill({ json: { plan: 'free', checkoutAvailable: true } }));
+  let checks = 0;
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+  await page.route('**/api/plan', route => {
+    if (!checkoutCalls) return route.fulfill({ json: { plan: 'free', checkoutAvailable: true } });
+    checks++;
+    return route.fulfill({ json: {
+      plan: 'free', checkoutAvailable: false,
+      checkout: { plan: 'builder', billingInterval: 'month', state: checks % 2 ? 'processing' : 'uncertain' },
+    } });
+  });
   await page.route('**/api/plan/checkout', (route) => {
     checkoutCalls++;
     return route.fulfill({
@@ -416,7 +433,17 @@ test('an uncertain checkout hands off its reference to support without opening o
 
   await page.goto('/settings/plan');
   await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
-  await expect(page.getByText('Contact Builtiz support before trying again.', { exact: false })).toBeVisible();
+  await expect(page.getByText(/checking your checkout status/)).toBeVisible();
+  for (const delay of [2, 4, 8, 16]) {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/plan');
+    await page.clock.fastForward(delay * 1_000);
+    await response;
+    await expect(page.getByText(checks % 2 ? /Waiting for payment confirmation/ : /checking your checkout status|taking longer/)).toBeVisible();
+  }
+  await expect(page.getByText(/taking longer than usual/)).toBeVisible();
+  await page.clock.fastForward(60_000);
+  expect(checks).toBe(4);
+  await page.clock.resume();
   await expect(page.getByText(reference, { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: /sandbox checkout|try again/i })).toHaveCount(0);
   await page.getByRole('link', { name: 'Contact Builtiz support' }).click();

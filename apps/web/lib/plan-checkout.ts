@@ -9,7 +9,7 @@ import { supportReference } from './support-message';
 
 export class CheckoutUnconfirmed extends ApiRefusal {
   constructor(readonly reference: string | null) {
-    super(503, 'Builtiz could not confirm whether checkout started. Contact Builtiz support before trying again.', 'checkout_unconfirmed');
+    super(503, 'Checkout is on hold while we confirm its status. You don’t need to pay again.', 'checkout_unconfirmed');
   }
 }
 
@@ -24,7 +24,7 @@ async function planRequest(account: string, choice?: StartCheckoutRequest): Prom
       [ACCOUNT_HEADER]: account,
       ...(choice ? { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}),
     },
-    ...(choice ? { method: 'POST', body: JSON.stringify(choice) } : {}),
+    ...(choice ? { method: 'POST', body: JSON.stringify(choice) } : { signal: AbortSignal.timeout(15_000) }),
     cache: 'no-store',
   });
   if (currentAccount() !== account) throw new ApiRefusal(401, null);
