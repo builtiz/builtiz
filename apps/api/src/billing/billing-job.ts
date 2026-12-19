@@ -388,15 +388,20 @@ async function applyState(
       return { outcome: 'refused', accountId };
     }
     if (!sold) console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell now: its plan is kept, its status follows`);
-    // The same state again (a retry after a failure later on) is written already: its posts are still settled below.
+    // Keep the last non-overdue state across updates. A delayed notice from an earlier
+    // failure must not consume the current payment's grace period, even on an equal read.
+    const pastDueAfter = existing?.status === 'past_due' ? existing.pastDueAfter : existing?.providerUpdatedAt ?? null;
+    const notice = from?.eventType === 'subscription.past_due' ? from.occurredAt : null;
+    const currentNotice = notice && pastDueAfter && notice > pastDueAfter ? notice : null;
+    const at = (value: Date) => sql`${value.toISOString()}::timestamptz`;
+    const priorFailure = existing?.status === 'past_due' ? existing.pastDueSince : null;
+    // Without a known boundary (including pre-migration rows), keep the recorded date.
+    // A current notice can backdate a later observation but can never extend grace.
+    const refined = currentNotice && priorFailure && currentNotice < priorFailure
+      ? sql`date_trunc('milliseconds', least(${at(currentNotice)}, now()))` : null;
     if (existing && existing.providerUpdatedAt.getTime() >= state.updatedAt.getTime()) {
-      // Another event of the same change may have written it first, with the time it was read: the failed payment's
-      // own event still brings its time back to when it failed (the earliest seen).
-      if (from?.eventType === 'subscription.past_due' && existing.status === 'past_due' && existing.pastDueSince) {
-        await tx
-          .update(subscriptions)
-          .set({ pastDueSince: sql`date_trunc('milliseconds', least(${subscriptions.pastDueSince}, ${from.occurredAt.toISOString()}::timestamptz, now()))` })
-          .where(eq(subscriptions.id, existing.id));
+      if (refined && state.status === 'past_due' && state.updatedAt.getTime() === existing.providerUpdatedAt.getTime()) {
+        await tx.update(subscriptions).set({ pastDueSince: refined }).where(eq(subscriptions.id, existing.id));
       }
       return { outcome: existing.providerUpdatedAt.getTime() > state.updatedAt.getTime() ? 'older' : 'applied', accountId };
     }
@@ -411,16 +416,13 @@ async function applyState(
         return { outcome: 'refused', accountId };
       }
     }
-    // When the payment failed: the earliest past due seen. A `subscription.past_due` event says when (its
-    // `occurred_at`, never later than now); any other event read past due says now. Never before the stored state
-    // that was not past due, so an event queued again days later cannot shorten the 7 days; a later sighting never
-    // moves it on.
-    const at = (value: Date) => sql`${value.toISOString()}::timestamptz`;
-    // Read with no event (the sweep, the one-off fill): the state's own time, which is when it failed or later.
-    const failedAt = from?.eventType === 'subscription.past_due' ? sql`least(${at(from.occurredAt)}, now())` : from ? sql`now()` : sql`least(${at(state.updatedAt)}, now())`;
-    const seen = existing && existing.status !== 'past_due' ? sql`greatest(${failedAt}, ${at(existing.providerUpdatedAt)})` : failedAt;
-    const earliest = existing?.status === 'past_due' && existing.pastDueSince ? sql`least(${at(existing.pastDueSince)}, ${seen})` : seen;
-    const pastDueSince = state.status === 'past_due' ? sql`date_trunc('milliseconds', ${earliest})` : null;
+    // On first binding, even a completion callback can find a long-overdue plan.
+    // Use the fresh subscription date when there is no earlier row, on sweeps and
+    // for obsolete notices. A later generic update cannot restart the clock.
+    const observed = currentNotice ?? (!existing || !from || notice ? state.updatedAt : null);
+    const firstSeen = observed ? sql`least(${at(observed)}, now())` : sql`now()`;
+    const pastDueSince = state.status === 'past_due'
+      ? refined ?? priorFailure ?? sql`date_trunc('milliseconds', ${firstSeen})` : null;
     const founding = (existing?.founding ?? false) || (state.discountId !== null && provider.isFounding(state.discountId));
     const foundingEndsAt = state.discountId !== null && provider.isFounding(state.discountId) ? state.discountEndsAt : (existing?.foundingEndsAt ?? null);
     const values = {
@@ -436,6 +438,7 @@ async function applyState(
       stoppedAt: state.stoppedAt ? (existing?.stoppedAt ?? (existing && state.stoppedAt < existing.providerUpdatedAt ? state.updatedAt : state.stoppedAt)) : null,
       endsAt: state.endsAt,
       pastDueSince,
+      pastDueAfter: state.status === 'past_due' ? pastDueAfter : null,
       founding,
       foundingEndsAt,
       providerUpdatedAt: state.updatedAt,

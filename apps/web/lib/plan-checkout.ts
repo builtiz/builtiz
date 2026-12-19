@@ -63,7 +63,12 @@ function readSubscription(raw: unknown): NonNullable<CheckoutPlanStatus['subscri
   const billingInterval = record?.billingInterval;
   if (!record || (status !== 'active' && status !== 'past_due' && status !== 'paused') ||
       (billingInterval !== 'month' && billingInterval !== 'year')) throw new ApiRefusal(502, null);
-  return { status, billingInterval, periodEndsAt: billingDate(record.periodEndsAt), cancelAt: billingDate(record.cancelAt) };
+  const subscription = { status, billingInterval, periodEndsAt: billingDate(record.periodEndsAt), cancelAt: billingDate(record.cancelAt) } as const;
+  if (record.xGrace === undefined) return subscription;
+  const grace = asRecord(record.xGrace);
+  const endsAt = billingDate(grace?.endsAt);
+  if (status !== 'past_due' || !endsAt || typeof grace?.expired !== 'boolean') throw new ApiRefusal(502, null);
+  return { ...subscription, xGrace: { endsAt, expired: grace.expired } };
 }
 
 function readCheckout(raw: unknown): NonNullable<CheckoutPlanStatus['checkout']> {

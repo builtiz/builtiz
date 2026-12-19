@@ -1,0 +1,1 @@
+ALTER TABLE "subscriptions" ADD COLUMN "past_due_after" timestamp (3) with time zone;

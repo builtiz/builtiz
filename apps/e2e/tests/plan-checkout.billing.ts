@@ -302,6 +302,46 @@ test('an active subscriber keeps access to past invoices after returning to Free
   }
 });
 
+test('a failed renewal explains the X cutoff and rechecks after returning from Paddle without a new checkout', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let checkoutCalls = 0;
+  let expired = false;
+  let recovered = false;
+  const endsAt = new Date(Date.now() + 86_400_000).toISOString();
+  await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
+  await page.route('**/api/plan', route => route.fulfill({ json: {
+    plan: 'builder', checkoutAvailable: false,
+    subscription: {
+      billingInterval: 'month', periodEndsAt: null, cancelAt: null,
+      ...(recovered ? { status: 'active' } : { status: 'past_due', xGrace: { endsAt, expired } }),
+    },
+  } }));
+  await page.route(PORTAL_URL, route => route.fulfill({ contentType: 'text/html', body: '<h1>Payment methods</h1>' }));
+  await page.goto('/settings/plan');
+  await expect(page.getByText(/Posting on X will pause on/)).toBeVisible();
+  await expect(page.locator('time[datetime="' + endsAt + '"]')).toBeVisible();
+  await expect(page.getByText(/limits on other networks stay the same/)).toBeVisible();
+  await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+
+  // Even if the local clock is behind, the server decides when the hold starts.
+  expired = true;
+  await page.getByRole('button', { name: 'Check plan status' }).press('Enter');
+  await expect(page.getByText(/Posting on X is on hold/)).toBeVisible();
+  await expect(page.getByText(/Reschedule any missed posts/)).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Get help with billing' })).toHaveAttribute('href', '/settings/support?topic=billing');
+  const portal = page.getByRole('link', { name: PORTAL_LABEL });
+  await expect(portal).toHaveAttribute('referrerpolicy', 'no-referrer');
+  await portal.click();
+  await expect(page.getByRole('heading', { name: 'Payment methods' })).toBeVisible();
+  recovered = true;
+  await page.goBack();
+  await expect(page.getByText('Your sandbox plan is active.')).toBeVisible();
+  await expect(page.getByText(/Payment is past due/)).toHaveCount(0);
+  expect(checkoutCalls).toBe(0);
+});
+
 test('billing history is hidden for an account outside the sandbox allowlist', async ({ page }) => {
   const allowed = billingSql('select id from accounts order by created_at limit 1');
   if (!/^[a-f0-9-]{36}$/.test(allowed)) throw new Error('Missing the browser fixture account.');

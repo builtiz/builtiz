@@ -1484,6 +1484,8 @@ export type CheckoutPlanStatus =
       );
       subscription?: {
         status: 'active' | 'past_due' | 'paused';
+        /** When a missed payment stops X posts, evaluated against the same database clock as publishing. */
+        xGrace?: { endsAt: string; expired: boolean };
         billingInterval: 'month' | 'year';
         periodEndsAt: string | null;
         cancelAt: string | null;

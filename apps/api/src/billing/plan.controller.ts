@@ -9,7 +9,7 @@ import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
 import { TRANSACTION_ID } from './paddle.js';
-import { CHECKOUT_READY, endedCheckout, lockPlan, type Billing } from './plans.js';
+import { CHECKOUT_READY, endedCheckout, lockPlan, PAST_DUE_GRACE_DAYS, type Billing } from './plans.js';
 import { CheckoutPriceError, CheckoutTermsError, ProviderError, type CompletedCheckout, type ProviderEnv, type SandboxCheckoutProvider } from './provider.js';
 
 const notAvailable = () => new NotFoundException('Checkout is unavailable for this account.');
@@ -48,7 +48,10 @@ function selection(body: unknown): StartCheckoutRequest {
 }
 
 async function currentSubscription(db: Database | TxDatabase, accountId: string, env: ProviderEnv) {
+  const graceEnd = sql`${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS})`;
   const [subscription] = await db.select({
+    graceEnd: sql<number | null>`extract(epoch from (${graceEnd})) * 1000`.mapWith(Number),
+    graceExpired: sql<boolean | null>`(${graceEnd}) <= now()`,
     plan: subscriptions.plan,
     status: subscriptions.status,
     billingInterval: subscriptions.billingInterval,
@@ -69,6 +72,8 @@ function subscribedPlan(plan: PlanName, subscription: NonNullable<Awaited<Return
     ...(subscription.status === 'active' ? { activeInterval: subscription.billingInterval } : {}),
     subscription: {
       status: subscription.status,
+      ...(subscription.status === 'past_due' && subscription.graceEnd !== null && subscription.graceExpired !== null
+        ? { xGrace: { endsAt: new Date(subscription.graceEnd).toISOString(), expired: subscription.graceExpired } } : {}),
       billingInterval: subscription.billingInterval,
       periodEndsAt: subscription.periodEndsAt?.toISOString() ?? null,
       cancelAt: subscription.cancelAt?.toISOString() ?? null,

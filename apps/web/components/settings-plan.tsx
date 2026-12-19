@@ -169,6 +169,28 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     };
   }, [waiting, readPlan]);
 
+  const pastDue = subscription?.status === 'past_due';
+  const xGrace = subscription?.xGrace;
+  const cutoff = xGrace && !xGrace.expired ? xGrace.endsAt : null;
+  // Paddle may open in another tab or the browser may restore this page from its back cache.
+  // A return or a deadline triggers a read. Only the server decides whether X can post.
+  useEffect(() => {
+    if (!pastDue || waiting) return;
+    const refresh = () => {
+      if (!document.hidden && currentAccount() === account) void readPlan({ quiet: true });
+    };
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('pageshow', onShow);
+    const delay = cutoff ? Date.parse(cutoff) - Date.now() : 0;
+    const timer = delay > 0 && delay < 2_147_483_647 ? setTimeout(refresh, delay) : undefined;
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('pageshow', onShow);
+    };
+  }, [account, cutoff, pastDue, waiting, readPlan]);
+
   const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
   const choosing = checkout === 'idle' || checkout === 'closed';
@@ -244,6 +266,9 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     }
   };
 
+  const cutoffLabel = cutoff ? new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(new Date(cutoff)) : null;
   const subscriptionDate = subscription?.status === 'active' ? subscription.cancelAt ?? subscription.periodEndsAt : null;
   const subscriptionMoment = subscriptionDate ? Date.parse(subscriptionDate) : NaN;
   const subscriptionDateLabel = Number.isFinite(subscriptionMoment)
@@ -265,7 +290,18 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {subscription ? (
           <>
             {subscription.status === 'active' ? <Notice tone="posted" role="status">{sandbox ? 'Your sandbox plan is active.' : 'Your plan is active.'}</Notice> : null}
-            {subscription.status === 'past_due' ? <Notice>Payment is past due. Check your payment method in Paddle or contact support below.</Notice> : null}
+            {pastDue ? (
+              <Notice>
+                <span className="block font-semibold">Payment is past due. Update your payment method in Paddle.</span>
+                {xGrace?.expired
+                  ? 'Posting on X is on hold.'
+                  : cutoff
+                    ? <>Posting on X will pause on <time dateTime={cutoff}>{cutoffLabel}</time> unless payment goes through.</>
+                    : 'Posting on X pauses after 7 days without payment.'}
+                {' '}Your limits on other networks stay the same while payment is past due.
+                <span className="mt-2 block">Once payment is confirmed, only eligible X posts scheduled for later resume automatically. Reschedule any missed posts.</span>
+              </Notice>
+            ) : null}
             {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'} Contact support below to check how to resume it.</Notice> : null}
             <dl className="space-y-2">
               <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
@@ -274,6 +310,12 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
               ) : null}
             </dl>
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
+            {pastDue ? (
+              <Button type="button" variant="outline" className="min-h-11 aria-disabled:opacity-50" aria-disabled={loading}
+                onClick={() => { if (!loading) void readPlan(); }}>
+                Check plan status
+              </Button>
+            ) : null}
           </>
         ) : null}
         {waiting ? (

@@ -126,6 +126,9 @@ describe('checkout recovery', () => {
     { plan: 'pro', checkoutAvailable: false, activeInterval: 'year', subscription: active },
     { plan: 'pro', checkoutAvailable: false, activeInterval: 'year', subscription: { ...active, cancelAt: active.periodEndsAt } },
     { plan: 'builder', checkoutAvailable: false, subscription: { ...active, status: 'past_due' } },
+    // The server decides whether X is paused, regardless of the clock on this device.
+    { plan: 'builder', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: { endsAt: '2020-01-01T00:00:00.000Z', expired: false } } },
+    { plan: 'builder', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: { endsAt: '2099-01-01T00:00:00.000Z', expired: true } } },
     { plan: 'free', checkoutAvailable: false, subscription: { ...active, status: 'paused', periodEndsAt: null } },
   ])('preserves a server decision on return %#', async (response) => {
     readAccountWith(() => 'a');
@@ -143,6 +146,12 @@ describe('checkout recovery', () => {
     { plan: 'free', checkoutAvailable: true, checkout: { ...open, state: 'expired' } },
     { plan: 'builder', checkoutAvailable: false, activeInterval: 'month', subscription: active },
     { plan: 'pro', checkoutAvailable: false, subscription: { ...active, cancelAt: 'yesterday' } },
+    { plan: 'pro', checkoutAvailable: false, subscription: { ...active, xGrace: { endsAt: active.periodEndsAt, expired: false } } },
+    { plan: 'free', checkoutAvailable: false, subscription: { ...active, status: 'paused', xGrace: { endsAt: active.periodEndsAt, expired: true } } },
+    { plan: 'pro', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: null } },
+    { plan: 'pro', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: { endsAt: null, expired: false } } },
+    { plan: 'pro', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: { endsAt: '2026-06-01', expired: true } } },
+    { plan: 'pro', checkoutAvailable: false, subscription: { ...active, status: 'past_due', xGrace: { endsAt: active.periodEndsAt, expired: 'false' } } },
     { plan: 'free', checkoutAvailable: false, subscription: active, checkout: open },
     { plan: 'free', checkoutAvailable: false, subscription: { ...active, status: 'unknown' } },
   ])('rejects inconsistent or unrecognizable checkout state %#', async (response) => {

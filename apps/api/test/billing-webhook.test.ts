@@ -1188,6 +1188,30 @@ describe('the webhook and its job', () => {
     return payment;
   }
 
+  it('uses the provider date when the first verified checkout already has an overdue subscription', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const failed = new Date(Date.now() - 8 * 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId, { status: 'past_due', updated_at: failed.toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    const completed = await received('transaction.completed', { id: payment.id, subscription_id: sub.id });
+    expect(await workBillingEvent(strict, completed.id)).toBe('applied');
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({
+      accountId: owner.accountId, pastDueSince: failed, pastDueAfter: null,
+    });
+    // With no known prior active state, neither an older notice nor a later retry can reset the clock.
+    const [old] = await handle.db.insert(billingEvents).values({
+      provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due',
+      occurredAt: new Date(Date.now() - 38 * 86_400_000), providerSubscriptionId: sub.id, detail: { kind: 'subscription' },
+    }).returning();
+    await workBillingEvent(strict, old!.id);
+    stand.subscriptions.set(sub.id, { ...sub, updated_at: new Date().toISOString() });
+    await workBillingEvent(strict, (await received('subscription.updated', sub)).id);
+    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(failed);
+  });
+
   it('binds the server-recorded sandbox account from signed checkout events, independent of provider custom data', async () => {
     const owner = await api.person();
     const other = await api.person();
@@ -2002,17 +2026,88 @@ describe('the webhook and its job', () => {
     expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(failed);
   });
 
-  it('a past_due event whose time is before the stored state (an old event queued again) never shortens the 7 days', async () => {
+  it.each(['equal', 'newer'] as const)('preserves current grace when a stale past_due event reads an %s provider state', async (version) => {
     const maya = await api.person();
     listed(maya);
-    const active = new Date(Date.now() - 86_400_000);
+    const now = Date.now();
+    const daysAgo = (days: number) => new Date(now - days * 86_400_000);
+    const active = daysAgo(3);
+    const failed = daysAgo(1);
     const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { updated_at: active.toISOString() });
     stand.subscriptions.set(sub.id, sub);
     await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
-    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: new Date().toISOString() });
-    const [old] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due', occurredAt: new Date(Date.now() - 10 * 86_400_000), providerSubscriptionId: sub.id, detail: { kind: 'subscription' } }).returning();
+    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: failed.toISOString() });
+    const notice = async (occurredAt: Date) => {
+      const [event] = await handle.db.insert(billingEvents).values({
+        provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due',
+        occurredAt, providerSubscriptionId: sub.id, detail: { kind: 'subscription' },
+      }).returning();
+      return workBillingEvent(deps, event!.id);
+    };
+    await notice(failed);
+    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(failed);
+
+    const freshRead = version === 'newer' ? new Date(failed.getTime() + 1000) : failed;
+    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: freshRead.toISOString() });
+    await notice(daysAgo(31));
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({
+      status: 'past_due', pastDueSince: failed, providerUpdatedAt: freshRead,
+    });
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
+  });
+
+  it('preserves the second grace period after recovery and a delayed notice from the first failure', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Date.now();
+    const daysAgo = (days: number) => new Date(now - days * 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { updated_at: daysAgo(22).toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const notice = async (occurredAt: Date) => {
+      const [event] = await handle.db.insert(billingEvents).values({
+        provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due',
+        occurredAt, providerSubscriptionId: sub.id, detail: { kind: 'subscription' },
+      }).returning();
+      return workBillingEvent(deps, event!.id);
+    };
+
+    const firstFailure = daysAgo(21);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: firstFailure.toISOString() });
+    await notice(firstFailure);
+    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(firstFailure);
+
+    stand.subscriptions.set(sub.id, { ...sub, status: 'active', updated_at: daysAgo(10).toISOString() });
+    await workBillingEvent(deps, (await recorded('subscription.updated', sub.id)).id);
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({ status: 'active', pastDueSince: null });
+
+    const secondFailure = daysAgo(1);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: secondFailure.toISOString() });
+    await notice(secondFailure);
+    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(secondFailure);
+    await notice(firstFailure);
+    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(secondFailure);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
+  });
+
+  it('starts grace at the new provider snapshot when an ancient callback is the first notice of a failure', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const now = Date.now();
+    const active = new Date(now - 30 * 86_400_000);
+    const failed = new Date(now - 86_400_000);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { updated_at: active.toISOString() });
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'past_due', updated_at: failed.toISOString() });
+    const [old] = await handle.db.insert(billingEvents).values({
+      provider: 'paddle', providerEnv: 'sandbox', eventId: paddleId('evt'), eventType: 'subscription.past_due',
+      occurredAt: new Date(now - 32 * 86_400_000), providerSubscriptionId: sub.id, detail: { kind: 'subscription' },
+    }).returning();
     await workBillingEvent(deps, old!.id);
-    expect((await handle.db.select().from(subscriptions))[0]!.pastDueSince).toEqual(active);
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({
+      status: 'past_due', pastDueSince: failed, providerUpdatedAt: failed,
+    });
     expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 

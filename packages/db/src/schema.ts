@@ -1431,6 +1431,8 @@ export const subscriptions = pgTable(
     stoppedAt: timestamp('stopped_at', { withTimezone: true, precision: 3 }),
     /** When a payment first failed in this spell of `past_due`: X keeps the plan for 7 days from it (8 Dec 2026). */
     pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
+    /** Last provider state before this payment failure. Reject notices from before the last recovery. */
+    pastDueAfter: timestamp('past_due_after', { withTimezone: true, precision: 3 }),
     /** The founding-member discount applies. */
     founding: boolean('founding').notNull().default(false),
     /** When the founding discount ends. Empty if none. */
