@@ -7,7 +7,7 @@ export const metadata: Metadata = { title: 'Approvals' };
 export default function ApprovalsPage() {
   return (
     <>
-      <TopBar title="Approvals" />
+      <TopBar title="Approvals" illustration="approvals" />
       <Approvals />
     </>
   );

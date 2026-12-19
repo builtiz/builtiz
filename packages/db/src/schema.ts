@@ -120,6 +120,27 @@ export const posts = pgTable(
 );
 
 /**
+ * Public counts reported by a network after publishing. At most one reading per post and UTC hour.
+ * Deleting the post or the account removes its observations.
+ */
+export const postEngagementObservations = pgTable(
+  'post_engagement_observations',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    postId: uuid('post_id').notNull().references(() => posts.id, { onDelete: 'cascade' }),
+    hour: timestamp('hour', { withTimezone: true, precision: 3 }).notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true, precision: 3 }).notNull(),
+    network: text('network').$type<'bluesky' | 'mastodon'>().notNull(),
+    counts: jsonb('counts').$type<Record<string, number | null>>().notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.postId, t.accountId, t.hour] }),
+    index('post_engagement_observations_account_idx').on(t.accountId),
+    check('post_engagement_observations_network_check', sql`${t.network} in ('bluesky', 'mastodon')`),
+  ],
+).enableRLS();
+
+/**
  * One row per try at sending a post, written before any network call.
  * preparing: claimed, nothing sent. sending: the request may have left.
  * done: the outcome is recorded. abandoned: the sweeper took the post back, so

@@ -1828,3 +1828,83 @@ describe('the sweep', () => {
     expect((await handle.db.select().from(assistantActions)).length).toBeGreaterThan(0);
   });
 });
+
+describe('grouped undo through MCP', () => {
+  async function twoDestinations() {
+    const person = await api.person();
+    const targets = [await socialAccount(person, 'first.test'), await socialAccount(person, 'second.test', 'x')];
+    const assistant = await connect(person, { socialAccountIds: targets });
+    const draft = await newDraft(assistant.token, targets);
+    const args = { ...draft.reviewed, publishAt: inHours(3) };
+    const scheduled = await tool(assistant.token, 'schedule_post', args);
+    expect(scheduled.isError, scheduled.text).toBe(false);
+    expect(scheduled.data.posts).toHaveLength(2);
+    const receipt = { submissionId: scheduled.data.submissionId };
+    const read = () => tool(assistant.token, 'get_delivery', receipt);
+    const undo = () => tool(assistant.token, 'undo_delivery', receipt);
+    expect((await read()).data.posts).toMatchObject([{ canUndo: true }, { canUndo: true }]);
+    const ids = scheduled.data.posts.map((post: { id: string }) => post.id) as [string, string];
+    return { person, assistant, draft, targets, args, receipt, read, undo, ids };
+  }
+
+  it('undoes two destinations once across concurrent calls and refuses a scheduling replay', async () => {
+    const { undo, read, ids, assistant, args, draft } = await twoDestinations();
+    const calls = await Promise.all([undo(), undo()]);
+    expect(calls.map((call) => call.data.undone.length).sort()).toEqual([0, 2]);
+    expect(calls.flatMap((call) => call.data.undone).sort()).toEqual([...ids].sort());
+    expect((await read()).data.posts).toMatchObject([{ state: 'unscheduled', canUndo: false }, { state: 'unscheduled', canUndo: false }]);
+    expect((await tool(assistant.token, 'schedule_post', args)).isError).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('keeps the receipt private from a second assistant on the same account', async () => {
+    const { person, targets, receipt, draft } = await twoDestinations();
+    const peer = await connect(person, { name: 'Other', socialAccountIds: targets });
+    for (const name of ['get_delivery', 'undo_delivery']) {
+      const denied = await tool(peer.token, name, receipt);
+      expect(denied.isError, denied.text).toBe(true);
+      expect(denied.data.posts).toBeUndefined();
+    }
+    expect(await livePosts(draft.id)).toHaveLength(2);
+  });
+
+  it('keeps a claimed delivery and reports the same outcome to both callers', async () => {
+    const { ids, undo, read, draft } = await twoDestinations();
+    let requests!: ReturnType<typeof undo>[];
+    await inTransaction(handle.db, async ({ db }) => {
+      await db.update(posts).set({ status: 'publishing', attempts: 1 }).where(eq(posts.id, ids[0]));
+      requests = [undo(), undo()];
+      await untilWaitingOnALock();
+    });
+    const calls = await Promise.all(requests);
+    expect(calls.flatMap((call) => call.data.undone)).toEqual([ids[1]]);
+    for (const result of [...calls, await read()]) {
+      expect(result.data.posts).toMatchObject([{ state: 'posting', canUndo: false }, { state: 'unscheduled', canUndo: false }]);
+    }
+    expect(await livePosts(draft.id)).toMatchObject([{ id: ids[0], status: 'publishing' }]);
+  });
+
+  it('respects narrower access and refuses a reordered retry after access returns', async () => {
+    const { person, assistant, targets, draft, args, undo, read } = await twoDestinations();
+    const change = (socialAccountIds: string[]) => person.agent.patch(`/api/assistants/${assistant.id}`).send({ socialAccountIds }).expect(200);
+    await change([targets[0]!]);
+    expect((await read()).data.posts.filter((post: { canUndo: boolean }) => post.canUndo)).toHaveLength(1);
+    expect((await undo()).data.undone).toHaveLength(1);
+    expect(await livePosts(draft.id)).toMatchObject([{ socialAccountId: targets[1], status: 'scheduled' }]);
+    await change(targets);
+    const retry = await tool(assistant.token, 'schedule_post', {
+      ...args, socialAccountIds: [...targets].reverse(), publishAt: args.publishAt.replace('Z', '+00:00'),
+    });
+    expect(retry.isError, retry.text).toBe(true);
+    expect(retry.text).toMatch(/check|draft|cancel|unschedul/i);
+    expect(await livePosts(draft.id)).toMatchObject([{ socialAccountId: targets[1], status: 'scheduled' }]);
+  });
+
+  it('disables undo on both accounts when the person switches to drafts only', async () => {
+    const { person, assistant, read, undo, draft } = await twoDestinations();
+    await person.agent.patch(`/api/assistants/${assistant.id}`).send({ canPost: false }).expect(200);
+    expect((await read()).data.posts).toMatchObject([{ canUndo: false }, { canUndo: false }]);
+    expect((await undo()).isError).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(2);
+  });
+});

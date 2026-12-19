@@ -288,6 +288,13 @@
       "when": 1797536089793,
       "tag": "0040_discord_guild_id",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797624212122,
+      "tag": "0041_rainy_starfox",
+      "breakpoints": true
     }
   ]
 }

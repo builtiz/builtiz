@@ -73,6 +73,7 @@ type StoredScheduleAnswer = ToolAnswer & {
   canonicalHash?: string;
   destinations?: Record<string, string | null>;
   holdProblems?: Record<string, string | null>;
+  undoVersions?: Record<string, string>;
   undoWithheld?: boolean;
 };
 
@@ -174,7 +175,14 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
  * schedule_post (`now: false`, at `publishAt`) and post_now (`now: true`): the draft at the revision the assistant
  * read, on just the social accounts it names, through the same `schedule()` as the Schedule button.
  */
-export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean): Promise<ToolAnswer> {
+/** Checks the signed-in person's reviewed proposal under the same locks used to schedule it. */
+export type VerifyReview = (tx: TxDatabase, assistant: LiveAssistant) => Promise<Refusal | undefined>;
+
+class ReviewTargetsChanged extends Error {}
+
+export async function scheduleForAssistant(
+  deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean, verifyReview?: VerifyReview,
+): Promise<ToolAnswer> {
   const { db, appUrl } = deps;
   const tool = now ? 'post_now' : 'schedule_post';
   const nothing = now ? 'Nothing was posted.' : 'Nothing was scheduled.';
@@ -252,7 +260,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
     if (!matches(before)) return checkPost();
     const saved = before.answer as StoredScheduleAnswer | { pending: true };
     if ('pending' in saved) return checkPost();
-    const { canonicalHash: _canonicalHash, destinations, holdProblems, undoWithheld, ...stored } = saved;
+    const { canonicalHash: _canonicalHash, destinations, holdProblems, undoWithheld, undoVersions: _undoVersions, ...stored } = saved;
     const confirmed = stored.data?.posts ?? [];
     const ids = confirmed.map((one) => one.id);
     if (ids.length === 0 && before.postId) ids.push(before.postId);
@@ -278,6 +286,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if (rows.every((row) => row.status === 'scheduled' || row.status === 'on_hold')) return undoWithheld ? checkPost() : stored;
       return refused(`You already asked for this, and Builtiz did it. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} Its post may be posting or posted now: read it with get_draft, or the person can see it in Builtiz: ${draftLink}`);
     }
+    if (verifyReview) return checkPost();
     const own = await reader
       .select({
         id: assistantActions.id,
@@ -364,10 +373,12 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
   let repeatAtWrite: ToolAnswer | undefined;
   // Kept only in the action record, outside the tool's public data, including when the plan changes the answer.
   let destinations: Record<string, string | null> = {};
+  let undoVersions: Record<string, string> = {};
   const receipt = (answer: ToolAnswer): StoredScheduleAnswer => ({
     ...answer,
     ...(canonicalHash === undefined ? {} : { canonicalHash }),
     destinations,
+    undoVersions,
     holdProblems: Object.fromEntries(writtenPosts.filter((post) => post.state === 'on_hold').map((post) => [post.id, post.problem])),
   });
   const by: ScheduledBy = {
@@ -417,9 +428,14 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       if ((await assistantPostsToday(tx, assistant.accountId)) >= ASSISTANT_POSTS_PER_DAY) {
         return { reason: `The person's AI assistants have scheduled ${ASSISTANT_POSTS_PER_DAY} posts today, the most Builtiz allows in one day.`, more: `The limit resets tomorrow. The person can schedule it in Builtiz: ${draftLink}` };
       }
+      // Schedule already holds the draft and destination rows. This also runs while the assistant and account are locked.
+      if (verifyReview) return verifyReview(tx, { ...assistant, canPost: live.canPost });
       return undefined;
     },
     async afterWrite(tx, written, leftOut) {
+      if (verifyReview && written.length !== targets.length) {
+        throw new ReviewTargetsChanged(leftOut[0]?.reason ?? 'The reviewed social accounts changed.');
+      }
       if (emails) {
         const token = randomBytes(32).toString('base64url');
         const last = Math.max(...written.map((post) => Date.parse(post.publishAt)));
@@ -440,6 +456,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
       writtenPosts = written;
       writtenLeftOut = leftOut;
       destinations = Object.fromEntries(written.map((post) => [post.id, post.socialAccount?.id ?? null]));
+      undoVersions = Object.fromEntries((await currentPosts(tx, written.map(({ id }) => id))).map(({ id, version }) => [id, version]));
       const [action] = await tx.insert(assistantActions).values({
         accountId: assistant.accountId,
         assistantId: assistant.id,
@@ -471,11 +488,14 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
         return read;
       }
     : readEarlier;
-  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, readFirst);
+  const result = await schedule(db, deps.queue, assistant.accountId, draft.id, { revision: args.revision, publishAt: at, socialAccountIds: targets }, deps.check, by, readFirst).catch((error: unknown) => {
+    if (error instanceof ReviewTargetsChanged) return { kind: 'refused' as const, reason: error.message };
+    throw error;
+  });
   if (repeatAtWrite) return repeatAtWrite;
   switch (result.kind) {
     case 'created': {
-      let stored = postedAnswer(writtenPosts, writtenLeftOut, now, emails, timeZone, appUrl);
+      let stored = postedAnswer(writtenPosts, writtenLeftOut, now, emails, timeZone, appUrl, storedAs!);
       let postChanged = false;
       let undoWithheld = false;
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
@@ -503,7 +523,7 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
           }
         } else if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
           writtenPosts = settled;
-          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, !ran);
+          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, storedAs!, !ran);
         }
       }
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
@@ -559,8 +579,8 @@ export async function scheduleForAssistant(deps: PostingDeps, assistant: LiveAss
 }
 
 /**
- * A YouTube post an assistant cannot schedule yet, said for the assistant: the video and made for kids are the
- * person's alone (YouTube's own rules, `details.ts`); the title and who can see it are the assistant's to send.
+ * Explain what a YouTube post still needs. Assistants can reuse a saved video and set its title and visibility.
+ * The person uploads new files and answers made for kids in Builtiz.
  * Read before the schedule only to say whose step it is: `schedule()` checks the same again inside its transaction,
  * after the draft's lock, and refuses with nothing written.
  */
@@ -571,7 +591,7 @@ async function refuseYoutube(db: Database, accountId: string, draft: Draft, targ
     .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, targets), eq(socialAccounts.network, 'youtube')))
     .limit(1);
   if (!toYoutube) return undefined;
-  if (!chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Only the person can add it, in Builtiz: ${draftLink}`;
+  if (!chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${draftLink}`;
   const problem = youtubeDetailsProblem(draft.networkDetails?.youtube);
   if (!problem) return undefined;
   const { reason } = youtubeDetailsSentence(problem);
@@ -590,7 +610,7 @@ async function refuseYoutube(db: Database, accountId: string, draft: Draft, targ
 }
 
 /** The answer for posts just written: when, where, and what waits on hold or was left out. */
-function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, planUnchecked = false): ToolAnswer {
+function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, submissionId: string, planUnchecked = false): ToolAnswer {
   const going = written.filter((post) => post.state === 'scheduled');
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
@@ -632,7 +652,8 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   return {
     sentence: parts.join(' '),
     data: {
-      posts: written.map((post) => ({ id: post.id, state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
+      submissionId,
+      posts: written.map((post) => ({ id: post.id, ...(post.state === 'scheduled' ? { undoUntil: post.publishAt } : {}), state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
       ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,

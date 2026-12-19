@@ -1,8 +1,8 @@
 import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
-import { ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
+import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -13,7 +13,7 @@ import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The MCP server's tools (docs/architecture.md, "AI assistants"), called the way an assistant's server calls them,
@@ -59,7 +59,7 @@ const server = () => request(api.app.getHttpServer());
  * A connected social account. `createdAt` is kept to the millisecond, and two inserts in a row can share one: the list
  * is then ordered by the account's random id. A test that reads the order sets `connectedAfter` to the account before.
  */
-async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'x' = 'bluesky', connectedAfter?: string): Promise<string> {
+async function socialAccount(person: TestPerson, handleName = 'ada.test', network: 'bluesky' | 'telegram' | 'x' = 'bluesky', connectedAfter?: string): Promise<string> {
   const before = connectedAfter ? (await handle.db.select({ at: socialAccounts.createdAt }).from(socialAccounts).where(eq(socialAccounts.id, connectedAfter)))[0]?.at : undefined;
   const createdAt = before ? new Date(before.getTime() + 1000) : undefined;
   const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network, networkAccountId: `id:${handleName}`, handle: handleName, ...(createdAt ? { createdAt } : {}) }).returning();
@@ -147,7 +147,7 @@ describe('the tool list', () => {
     const { message } = await rpc(undefined, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((one) => one.name).sort()).toEqual(
-      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
+      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'review_draft', 'list_draft_media', 'attach_draft_media', 'check_schedule_availability', 'get_delivery', 'get_post_performance', 'get_publishing_summary', 'undo_delivery', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
     );
     // The web app tells a lost call that nothing changed only for a tool that reads (packages/contracts): the two lists
     // together are every tool, and each sits in the list its annotations say.
@@ -158,6 +158,22 @@ describe('the tool list', () => {
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }
+  });
+});
+
+describe('draft media tools', () => {
+  it('asks for sign-in and lets a drafts-only assistant add a selected file', async () => {
+    const ada = await api.person();
+    const token = await connect(ada, { canPost: false, scope: 'offline_access drafts' });
+    const [source, target] = await handle.db.insert(drafts).values([{ accountId: ada.accountId }, { accountId: ada.accountId }]).returning();
+    const [file] = await handle.db.insert(media).values({ accountId: ada.accountId, uploadedAt: new Date(), width: 800, height: 600 }).returning();
+    await handle.db.insert(draftMedia).values({ draftId: source!.id, mediaId: file!.id, position: 0, description: 'Logo' });
+    const args = { draftId: target!.id, revision: target!.revision, sourceDraftId: source!.id, mediaIds: [file!.id] };
+    expect((await rpc(undefined, 'tools/call', { name: 'list_draft_media', arguments: { draftId: source!.id } })).status).toBe(401);
+    expect((await tool(token, 'list_draft_media', { draftId: source!.id })).data.media).toMatchObject([{ id: file!.id, alt: 'Logo' }]);
+    expect((await tool(token, 'attach_draft_media', args)).isError).toBe(false);
+    expect((await tool(token, 'list_draft_media', { draftId: target!.id })).data.media).toMatchObject([{ id: file!.id, alt: 'Logo' }]);
+    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, target!.id))).toEqual([]);
   });
 });
 
@@ -191,7 +207,7 @@ describe('the inputs that write drafts and posts', () => {
       const attachment = key === 'videoUrl' ? canary : [{ url: canary }];
       const result = await tool(token, name, { ...args[name], [key]: attachment });
       expect(result.isError, name).toBe(true);
-      expect(result.text).toContain('The person adds images and videos in Builtiz.');
+      expect(result.text).toContain('Use attach_draft_media for saved files. The person uploads new files in Builtiz.');
       expect(JSON.stringify(result)).not.toContain(canary);
     }
     expect(await handle.db.select({ id: drafts.id, revision: drafts.revision }).from(drafts)).toEqual([{ id, revision }]);
@@ -247,9 +263,9 @@ describe('without sign-in', () => {
   it('previews a post on every network, and says where X cuts one that is too long', async () => {
     const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
     expect(short.isError).toBe(false);
-    expect(short.text).toMatch(/^This post fits on every network\. Nothing was saved\./);
+    expect(short.text).toMatch(/^The text fits on all checked networks\. Files and account requirements weren’t checked\. Nothing was saved\./);
     const long = await tool(undefined, 'preview_post', { text: `${'word '.repeat(60)}end` });
-    expect(long.text).toMatch(/^This post fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Nothing was saved\./);
+    expect(long.text).toMatch(/^The text fits on LinkedIn, Mastodon, Threads, Telegram, Discord, YouTube and Instagram\. It is too long for Bluesky and X\. Files and account requirements weren’t checked\. Nothing was saved\./);
     const x = long.data.networks.find((one: { network: string }) => one.network === 'X');
     expect(x).toMatchObject({ fits: false, characters: 303, limit: 280 });
     expect(x.cutAfter).toMatch(/word $/);
@@ -265,7 +281,7 @@ describe('without sign-in', () => {
     const many = await tool(undefined, 'preview_post', { text: `Shipped ${tags}` });
     expect(many.text).toContain('It has 31 tags, and Instagram takes 30.');
     const instagram = many.data.networks.find((one: { network: string }) => one.network === 'Instagram');
-    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video, which only the person can add in Builtiz.' });
+    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video. Reuse saved files with attach_draft_media or ask the person to upload them in Builtiz.' });
     const names = await tool(undefined, 'preview_post', { text: Array.from({ length: 21 }, (_, n) => `@maker${n}`).join(' ') });
     expect(names.text).toContain('It has 21 @names, and Instagram takes 20.');
   });
@@ -549,6 +565,143 @@ describe('without sign-in', () => {
   });
 });
 
+describe('reviewing a draft', () => {
+  it('publishes the review presentation guidance at initialization and in the tool list', async () => {
+    const initialized = await rpc(undefined, 'initialize', {
+      protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
+    });
+    const { message } = await rpc(undefined, 'tools/list');
+    const review = (message.result.tools as Array<{ name: string; description: string; _meta?: unknown }>)
+      .find((one) => one.name === 'review_draft');
+    expect(review?._meta).toMatchObject({ ui: { resourceUri: 'ui://builtiz/draft-review.html' } });
+    for (const guidance of [initialized.message.result.instructions, review?.description]) {
+      expect(guidance).toContain('Briefly summarize the review status and any blockers in plain text.');
+      expect(guidance).toContain('If you cannot tell whether the card appeared, use the same summary.');
+      expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
+      expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
+      expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
+    }
+  });
+
+  it('checks each destination with its exact text, reports permission blockers and reads the saved time', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const x = await socialAccount(ada, 'ada', 'x');
+    const token = await connect(ada, { socialAccountIds: [bluesky] });
+    const at = inHours(26);
+    const made = await tool(token, 'create_draft', { text: 'Shared words', versions: { x: 'Words for X' }, socialAccountIds: [bluesky, x], publishAt: at });
+    const draftId = made.data.draft.id;
+    const checked = await tool(token, 'review_draft', { draftId, socialAccountIds: [x, bluesky] });
+    expect(checked.isError).toBe(false);
+    expect(checked.data).toMatchObject({
+      draftId,
+      ready: false,
+      publishAt: new Date(at).toISOString(),
+      destinations: [
+        { socialAccountId: x, text: 'Words for X', blockers: [expect.stringMatching(/permission/i)] },
+        { socialAccountId: bluesky, text: 'Shared words', blockers: [] },
+      ],
+    });
+    const fallback = JSON.parse(checked.text.split('\n\n')[1]!);
+    expect(fallback).toEqual(checked.data);
+    expect(new URL(checked.data.link).pathname).toBe(`/drafts/${draftId}/review`);
+    const ready = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
+    expect(ready.data).toMatchObject({ ready: true, snapshot: expect.any(String) });
+    expect(ready.data.snapshot).not.toBe(checked.data.snapshot);
+    const same = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
+    expect(same.data.snapshot).toBe(ready.data.snapshot);
+    const [row] = await handle.db.select().from(posts);
+    expect(row).toBeUndefined();
+  });
+
+  it('keeps the exact words in the text fallback and supplies Telegram emphasis only to the card', async () => {
+    const person = await api.person();
+    const telegram = await socialAccount(person, 'library', 'telegram');
+    const token = await connect(person, { socialAccountIds: [telegram] });
+    const words = '**Sunday hours** and *details*.';
+    const made = await tool(token, 'create_draft', { text: words, socialAccountIds: [telegram], publishAt: inHours(26) });
+    const { id: draftId, revision } = made.data.draft;
+    const args = { draftId, socialAccountIds: [telegram] };
+    const plain = await tool(token, 'review_draft', args);
+    expect(plain.isError).toBe(false);
+    expect(JSON.parse(plain.text.split('\n\n')[1]!)).toEqual(plain.data);
+    expect(plain.data.destinations[0]).toMatchObject({ text: words, formatted: false });
+    expect(plain.data.destinations[0]).not.toHaveProperty('previewParts');
+
+    await person.agent.patch(`/api/drafts/${draftId}`).send({ revision, formatted: true }).expect(200);
+    const formatted = await tool(token, 'review_draft', args);
+    expect(formatted.isError).toBe(false);
+    const fallback = JSON.parse(formatted.text.split('\n\n')[1]!);
+    const { destinations: [destination], ...review } = formatted.data;
+    const { previewParts, ...rawDestination } = destination;
+    expect(fallback).toEqual({ ...review, destinations: [rawDestination] });
+    expect(fallback.destinations[0]).toMatchObject({ text: words, formatted: true });
+    expect(previewParts).toEqual([
+      { text: 'Sunday hours', bold: true, italic: false },
+      { text: ' and ', bold: false, italic: false },
+      { text: 'details', bold: false, italic: true },
+      { text: '.', bold: false, italic: false },
+    ]);
+  });
+
+  it('explains the undo window only in Post now reviews', async () => {
+    const person = await api.person();
+    const bluesky = await socialAccount(person);
+    const token = await connect(person, { socialAccountIds: [bluesky] });
+    const made = await tool(token, 'create_draft', { text: 'Library news', publishAt: inHours(26) });
+    const args = { draftId: made.data.draft.id, socialAccountIds: [bluesky] };
+    const scheduled = await tool(token, 'review_draft', { ...args, mode: 'schedule' });
+    expect(scheduled.text).toContain('Nothing was scheduled or posted. Review in Builtiz:');
+    const now = await tool(token, 'review_draft', { ...args, mode: 'now' });
+    expect(now.text).toContain(`Nothing was scheduled or posted. Posting starts after a ${ASSISTANT_POST_NOW_MINUTES}-minute wait following confirmation. You can undo it during that time.`);
+    expect(await handle.db.select().from(posts)).toEqual([]);
+  });
+
+  it('shows the saved type of name-only destinations in both reviews', async () => {
+    const person = await api.person();
+    const [linkedin, telegram, publicTelegram] = await handle.db.insert(socialAccounts).values([
+      { accountId: person.accountId, network: 'linkedin', networkAccountId: 'linkedin-person', handle: '', name: 'Library founder' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: 'telegram-private', handle: '', name: 'Library staff' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: 'telegram-public', name: 'Library updates', handle: 'library_updates' },
+    ]).returning();
+    const socialAccountIds = [linkedin!.id, telegram!.id, publicTelegram!.id];
+    const token = await connect(person, { socialAccountIds });
+    const made = await tool(token, 'create_draft', { text: 'Library news', publishAt: inHours(26) });
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds });
+    expect(checked.isError).toBe(false);
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    expect(checked.data.destinations).toMatchObject([
+      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile' },
+      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private' },
+      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates' },
+    ]);
+    expect(checked.data.destinations[2]).not.toHaveProperty('savedAccountType');
+  });
+
+  it('reports foreign destinations without revealing anything about them', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const token = await connect(ada);
+    const made = await tool(token, 'create_draft', { text: 'My words' });
+    const [foreign] = await handle.db.insert(socialAccounts).values({
+      accountId: bea.accountId, network: 'telegram', networkAccountId: 'foreign-telegram', handle: '', name: 'Other library staff',
+    }).returning();
+    const foreignWithHandle = await socialAccount(bea, 'private-handle');
+    const socialAccountIds = [foreign!.id, foreignWithHandle];
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, mode: 'now', socialAccountIds });
+    expect(checked.data).toMatchObject({
+      ready: false,
+      destinations: socialAccountIds.map((socialAccountId) => ({
+        socialAccountId, network: null, handle: null, name: null, blockers: [expect.stringMatching(/unavailable/i)],
+      })),
+    });
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    for (const destination of checked.data.destinations) expect(destination).not.toHaveProperty('savedAccountType');
+    expect(checked.text).not.toContain('Other library staff');
+    expect(checked.text).not.toContain('private-handle');
+  });
+});
+
 describe('drafts from an assistant', () => {
   it('writes a draft with its accounts and proposed time; it waits in Approvals as written by the assistant', async () => {
     const ada = await api.person();
@@ -566,7 +719,7 @@ describe('drafts from an assistant', () => {
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
     const read = await tool(token, 'get_draft', { id: made.data.draft.id });
-    expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky] });
+    expect(read.data.draft).toMatchObject({ text: 'Shipped dark mode.', revision: 1, socialAccountIds: [bluesky], proposedPublishAt: new Date(at).toISOString() });
   });
 
   it('reads images by description only and keeps them through an edit and scheduling', async () => {
@@ -587,7 +740,7 @@ describe('drafts from an assistant', () => {
     const read = await tool(token, 'get_draft', { id: made.id });
     // What the assistant can use: how many, in order, and what each one shows. Never a file's address or id.
     expect(read.data.draft.images).toEqual([{ description: 'The new settings screen' }, { description: '' }]);
-    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
+    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
     expect(read.text).not.toContain(ids[0]);
     expect(JSON.stringify(read.data)).not.toContain(ids[0]);
 
@@ -838,6 +991,80 @@ describe('drafts from an assistant', () => {
     expect(list.text).toMatch(/^1 draft is not scheduled\. This page has 1\. Nothing was changed\./);
     const read = await ada.agent.get(`/api/drafts/${made.data.draft.id}`).expect(200);
     expect(read.body).toMatchObject({ text: 'Second', revision: 2 });
+  });
+
+  it('keeps the whole view total when one draft straddles two pages of search results', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const second = await socialAccount(ada, 'ada.second');
+    const token = await connect(ada);
+    const postedAt = new Date('2026-12-17T12:00:00Z');
+    const receipt = { accountId: ada.accountId, network: 'bluesky', status: 'posted', publishAt: postedAt, postedAt, socialAccountId: first } as const;
+    await seedPost(handle, { ...receipt, text: 'Other' });
+    await seedPost(handle, { ...receipt, text: 'Another' });
+    for (let i = 0; i < 49; i++) await seedPost(handle, { ...receipt, text: 'Launch' });
+    const earlier = { ...receipt, text: 'Launch day', postedAt: new Date('2026-12-16T12:00:00Z'), publishAt: new Date('2026-12-16T12:00:00Z') };
+    const shared = await seedPost(handle, earlier);
+    await handle.db.insert(posts).values({ ...earlier, draftId: shared.draftId, socialAccountId: second });
+
+    const args = { view: 'posted', search: 'Launch' };
+    const start = await tool(token, 'list_posts', args);
+    expect(start.data.next).toEqual(expect.any(String));
+    const end = await tool(token, 'list_posts', { ...args, after: start.data.next });
+    expect(start.data.total).toBe(52);
+    expect(end.data.total).toBe(52);
+    expect(start.data.posts).toHaveLength(50);
+    expect(end.data.posts).toHaveLength(1);
+    expect(start.data.posts[49].draftId).toBe(shared.draftId);
+    expect(end.data.posts[0].draftId).toBe(shared.draftId);
+    expect(end.data.posts[0].id).not.toBe(start.data.posts[49].id);
+    expect(end.data.next).toBeNull();
+    expect(end.text).toContain('52 posts in Posted before search. This page shows 1 result.');
+  });
+
+  it('explains which posts still appear in Scheduled while delivery is pending', async () => {
+    const ada = await api.person();
+    const socialAccountId = await socialAccount(ada);
+    const token = await connect(ada);
+    const publishAt = new Date('2026-12-17T12:00:00Z');
+    for (const status of ['scheduled', 'publishing', 'unconfirmed', 'on_hold', 'failed'] as const) {
+      await seedPost(handle, { accountId: ada.accountId, socialAccountId, network: 'bluesky', status, publishAt, text: 'Launch' });
+    }
+    const page = await tool(token, 'list_posts', { view: 'scheduled' });
+    expect(page.data.posts.map((post: { state: string }) => post.state).sort()).toEqual(['checking', 'on_hold', 'posting', 'scheduled']);
+    const { message } = await rpc(undefined, 'tools/list');
+    const list = message.result.tools.find((one: { name: string }) => one.name === 'list_posts');
+    expect(list.description).toContain('waiting to post, posting now, being checked or on hold');
+  });
+
+  it('counts each posted draft once and explains the separate results for its social accounts', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const second = await socialAccount(ada, 'ada.second');
+    const token = await connect(ada);
+    const postedAt = new Date('2026-12-17T12:00:00Z');
+    const receipt = { accountId: ada.accountId, network: 'bluesky', status: 'posted', publishAt: postedAt, postedAt } as const;
+    for (let i = 0; i < 7; i++) {
+      await seedPost(handle, { ...receipt, socialAccountId: first, text: 'One account' });
+    }
+    const shared = await seedPost(handle, { ...receipt, socialAccountId: first, text: 'Both accounts' });
+    await handle.db.insert(posts).values({ ...receipt, draftId: shared.draftId, socialAccountId: second, text: 'Both accounts' });
+
+    const listed = await tool(token, 'list_posts', { view: 'posted' });
+    expect(listed.data.total).toBe(8);
+    expect(listed.data.posts).toHaveLength(9);
+    expect(new Set(listed.data.posts.map((post: { id: string }) => post.id)).size).toBe(9);
+    expect(new Set(listed.data.posts.map((post: { draftId: string }) => post.draftId)).size).toBe(8);
+    expect(listed.data.next).toBeNull();
+    const found = await tool(token, 'list_posts', { view: 'posted', search: 'Both accounts' });
+    expect(found.data.total).toBe(8);
+    expect(found.data.posts).toHaveLength(2);
+    expect(found.data.posts).toEqual(expect.arrayContaining([
+      expect.objectContaining({ draftId: shared.draftId, handle: 'ada.test' }),
+      expect.objectContaining({ draftId: shared.draftId, handle: 'ada.second' }),
+    ]));
+    expect(listed.text).toContain('8 posts in Posted. This page shows 9 results. A post appears once for each social account.');
+    expect(found.text).toContain('8 posts in Posted before search. This page shows 2 results.');
   });
 
   it('reads social accounts, posts and the approve link; the person\'s own draft stays out of Approvals', async () => {
@@ -1303,23 +1530,23 @@ describe('YouTube from an assistant', () => {
     const id = made.data.draft.id as string;
     const bare = await tool(token, 'get_draft', { id });
     expect(bare.text.split('\n')[0]).toBe(
-      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.',
+      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.',
     );
     expect(bare.data.draft.youtube).toBeNull();
 
     await tool(token, 'update_draft', { id, revision: bare.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'public' } });
     const titled = await tool(token, 'get_draft', { id });
-    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.');
+    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
     expect(titled.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'public', madeForKids: null, madeWithAi: false });
 
     await personAddsVideo(ada, id);
     const filmed = await tool(token, 'get_draft', { id });
     expect(filmed.data.draft.mediaByNetwork).toEqual({ youtube: { mode: 'first', files: [{ position: 1, kind: 'video' }] } });
-    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
+    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
 
     await personAnswers(ada, id, { madeForKids: false });
     const ready = await tool(token, 'get_draft', { id });
-    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
+    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
 
     // A draft with no YouTube account and no YouTube details says nothing about YouTube; an empty `youtube` adds none.
     const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
@@ -1355,9 +1582,9 @@ describe('YouTube from an assistant', () => {
     };
 
     const noVideo = await tool(token, 'schedule_post', { draftId: id, revision: made.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
-    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Only the person can add it, in Builtiz: ${link}` });
+    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${link}` });
     const noVideoNow = await tool(token, 'post_now', { draftId: id, revision: made.data.draft.revision, socialAccountIds: [channel] });
-    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Only the person can add it, in Builtiz: ${link}` });
+    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${link}` });
     await nothingWritten();
 
     const revision = await personAddsVideo(ada, id);
@@ -1385,7 +1612,7 @@ describe('YouTube from an assistant', () => {
   it("previews YouTube's description: 5,000 characters, also 5,000 bytes, no < or >, and says the post also needs a video and a title", async () => {
     const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
     const youtube = short.data.networks.find((one: { network: string }) => one.network === 'YouTube');
-    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video, which only the person can add in Builtiz, and a title.' });
+    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video and a title. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz.' });
     // Each € is 1 character and 3 bytes: under 5,000 characters, over 5,000 bytes.
     const euros = await tool(undefined, 'preview_post', { text: '€'.repeat(2_000) });
     const heavy = euros.data.networks.find((one: { network: string }) => one.network === 'YouTube');
@@ -1397,7 +1624,7 @@ describe('YouTube from an assistant', () => {
     const refused = arrows.data.networks.find((one: { network: string }) => one.network === 'YouTube');
     expect(refused).toMatchObject({ fits: false, notTaken: ['<'] });
     expect(arrows.text).toContain("YouTube doesn't take < in a description. Remove it to post there.");
-    expect(arrows.text).not.toMatch(/^This post fits on every network/);
+    expect(arrows.text).not.toMatch(/^The text fits on all checked networks/);
   });
 });
 

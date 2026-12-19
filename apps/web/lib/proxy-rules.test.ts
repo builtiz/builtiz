@@ -641,6 +641,11 @@ describe('an AI assistant\'s server calls', () => {
   it('passes on Settings > AI assistants and the permission screen, as a signed-in browser\'s calls', () => {
     expect(planCall(call('GET', 'assistants'))).toEqual({ kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' });
     expect(planCall(call('GET', 'assistants/allow'))).toEqual({ kind: 'forward', path: '/api/assistants/allow', hasBody: false, search: 'assistant-request' });
+    for (const action of ['review', 'confirm-review']) {
+      expect(forwarded('POST', `assistants/${action}`)).toBe(`/api/assistants/${action}`);
+      expect(planCall(call('GET', `assistants/${action}`)).kind).not.toBe('forward');
+      expect(planCall(call('POST', `assistants/${action}/extra`)).kind).not.toBe('forward');
+    }
     expect(forwarded('POST', 'assistants/allow')).toBe('/api/assistants/allow');
     expect(forwarded('POST', 'assistants/deny')).toBe('/api/assistants/deny');
     expect(forwarded('PATCH', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);

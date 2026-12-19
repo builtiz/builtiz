@@ -47,6 +47,8 @@ const ROW = 'flex flex-wrap items-center gap-2 px-4 pt-3 pb-2 @min-compose-split
 const LINES = 'order-last flex w-full min-w-0 flex-col items-center text-center text-xs leading-4 @min-compose-split/compose:order-none @min-compose-split/compose:ml-2 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:items-start @min-compose-split/compose:text-left';
 const BUTTONS = 'flex w-full gap-2 @min-compose-split/compose:ml-auto @min-compose-split/compose:w-auto @min-compose-split/compose:flex-none';
 const BIG = 'h-11 @min-compose-split/compose:h-10';
+// A narrow phone may need a second line for the destination count.
+const MAIN_SIZE = 'h-auto min-h-11 min-w-0 flex-1 px-4 py-1 @min-compose-split/compose:min-h-10';
 
 
 /**
@@ -357,7 +359,7 @@ export function ScheduleBar({
             data-main-action
             data-refused={fields.refusal || refused || looksBlocked || updateIdle ? '' : undefined}
             variant={!fields.refusal && !refused && !looksBlocked && !updateIdle ? 'default' : 'secondary'}
-            className={`${BIG} min-w-0 flex-1 px-4 ${!fields.refusal && !refused && !looksBlocked && !updateIdle ? 'shadow-main' : ''} @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
+            className={`${MAIN_SIZE} ${!fields.refusal && !refused && !looksBlocked && !updateIdle ? 'shadow-main' : ''} @min-compose-split/compose:flex-none aria-disabled:opacity-40 aria-disabled:shadow-none`}
             aria-disabled={busy || waiting || looksBlocked || updateIdle}
             aria-busy={busy || undefined}
             aria-describedby={blocked ? whyId : undefined}
@@ -366,7 +368,7 @@ export function ScheduleBar({
             data-quiet-block={quietBlock ? '' : undefined}
             onClick={() => (updateIdle ? undefined : void press(false))}
           >
-            <span className="truncate">{label}</span>
+            <span className="min-w-0 text-balance whitespace-normal leading-tight [overflow-wrap:anywhere]">{label}</span>
           </Button>
         </div>
       </div>
@@ -490,9 +492,9 @@ export function SettledBar({
               if (typeof anotherRef === 'function') anotherRef(element);
               else if (anotherRef) (anotherRef as { current: HTMLButtonElement | null }).current = element;
             }}
-            // Blue only right after this pane's press; a post opened later was opened to look or change, not to leave.
+            // Orange only right after this pane's press; a post opened later was opened to look or change, not to leave.
             variant={fresh ? 'default' : 'outline'}
-            className={`${BIG} min-w-0 flex-1 px-4 ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
+            className={`${MAIN_SIZE} ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
             onClick={onWriteAnother}
           >
             Write another

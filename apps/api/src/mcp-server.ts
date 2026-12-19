@@ -9,6 +9,7 @@ import { createMcpHandler } from '@modelcontextprotocol/server';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request as HttpRequest, Response as HttpResponse } from 'express';
 import { ASK_FOR_MORE, buildMcpServer, FREE_TOOLS, POSTING_TOOLS, type ToolDeps } from './assistant-tools.js';
+import { registerDraftReviewCard } from './assistant-review-card.js';
 import { liveAssistant, markConnected, type LiveAssistant } from './assistants.js';
 import { addressKey, callLimitsOf, type Counted } from './call-limit.js';
 import { outageOver, reportError, reportOutage } from './error-reports.js';
@@ -139,7 +140,9 @@ export function createMcpRoutes(deps: {
     (context) => {
       const extra = context.authInfo?.extra as { assistant?: LiveAssistant; caller?: string } | undefined;
       const assistant = extra?.assistant;
-      return buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, posting: deps.posting, ...(assistant ? { scopes: context.authInfo?.scopes ?? [] } : {}), caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
+      const mcp = buildMcpServer({ db, appUrl: config.appUrl, http: deps.http, posting: deps.posting, ...(assistant ? { scopes: context.authInfo?.scopes ?? [] } : {}), caller: assistant ? `assistant:${assistant.id}` : (extra?.caller ?? ''), ...(assistant ? { assistant } : {}) });
+      registerDraftReviewCard(mcp, config.appUrl);
+      return mcp;
     },
     { legacy: 'stateless', maxRequestBodySize: BODY_LIMIT_BYTES },
   );

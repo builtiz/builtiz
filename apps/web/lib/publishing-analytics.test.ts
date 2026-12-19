@@ -1,4 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
+import { reportFor, type DeliveryFilters } from './delivery-report';
 import { listDeliveries, type PostSummary } from './posts-api';
 import { deliveryDay, groupDeliveries, loadDeliveries } from './publishing-analytics';
 
@@ -52,6 +53,27 @@ it('counts only confirmed deliveries on real networks and only counts each post 
   const answer = await loadDeliveries('owner', () => true, FROM, TO);
   expect(answer).toEqual([known, confirmed]);
   expect(answer[0]).toBe(known);
+});
+
+it('counts a gallery sent to two networks as one post with two deliveries', async () => {
+  const album = row('album', { network: 'telegram', url: null });
+  const gallery = row('gallery', { network: 'discord', url: 'https://discord.com/channels/11/22/33' });
+  const waiting = row('waiting', { state: 'checking', network: 'instagram' });
+  list.mockResolvedValueOnce({ posts: [album, gallery, { ...album }, waiting], next: null, total: 1 });
+
+  const deliveries = await loadDeliveries('owner', () => true, FROM, TO);
+  const today = '2026-12-12';
+  const filters: DeliveryFilters = { period: '7', start: '', end: '', network: '', account: '', search: '' };
+
+  expect(deliveries).toEqual([album, gallery]);
+  expect(reportFor(deliveries, 'UTC', today, filters)).toMatchObject({
+    groups: [[album, gallery]],
+    deliveries: [album, gallery],
+  });
+  expect(reportFor(deliveries, 'UTC', today, { ...filters, network: 'discord' })).toMatchObject({
+    groups: [[gallery]],
+    deliveries: [gallery],
+  });
 });
 
 it('rejects an incomplete window instead of displaying its partial history', async () => {

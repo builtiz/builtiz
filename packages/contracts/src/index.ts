@@ -1047,7 +1047,7 @@ export function mcpVersionOf(header: string | null, message: unknown): unknown {
  * changed only for a tool that reads; any other, a new one too, is told to check before sending it again. The API's
  * tests tie both lists to the tools it serves and their annotations.
  */
-export const ASSISTANT_TOOLS_THAT_CHANGE: readonly string[] = ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post'];
+export const ASSISTANT_TOOLS_THAT_CHANGE: readonly string[] = ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post', 'undo_delivery', 'attach_draft_media'];
 export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
   'find_mastodon_limit',
   'get_approve_link',
@@ -1057,6 +1057,12 @@ export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
   'list_posts',
   'list_social_accounts',
   'preview_post',
+  'review_draft',
+  'check_schedule_availability',
+  'get_delivery',
+  'get_post_performance',
+  'get_publishing_summary',
+  'list_draft_media',
 ];
 
 /** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */

@@ -10,7 +10,7 @@ export function Section({ className, ...props }: ComponentProps<'section'>) {
 export function SectionHeader({ title, titleId, children, className, ...props }: Omit<ComponentProps<'div'>, 'title'> & { title: ReactNode; titleId?: string }) {
   return (
     <div className={cn('flex min-h-pane-header items-center justify-between gap-3 border-b px-4 py-2 sm:px-[22px]', className)} {...props}>
-      <h2 id={titleId} className="text-lead font-bold">
+      <h2 data-section-heading id={titleId} className="text-lead font-bold">
         {title}
       </h2>
       {children}

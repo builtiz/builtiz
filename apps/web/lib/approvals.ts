@@ -171,14 +171,17 @@ export const NOTHING_READY_YET = 'Nothing is ready yet. Each draft below needs a
 
 /** The empty screen: connecting an AI assistant is offered only when none is connected (null: that could not be read; undefined: not read yet). */
 export function emptyWords(assistants: readonly string[] | null | undefined): { title: string; line: string | null; action: { label: string; href: string } | null } {
-  const title = 'Nothing waits for your approval';
+  const title = 'No drafts to review';
   // Not read yet: the title alone, so a person with an assistant connected is never first told to connect one.
   if (assistants === undefined) return { title, line: null, action: null };
-  if (!assistants || assistants.length === 0) {
-    return { title, line: 'When an AI assistant writes drafts for you, they appear here. You approve them all with one press.', action: { label: 'Connect an AI assistant', href: '/settings' } };
+  if (assistants === null) {
+    return { title, line: "We couldn't check which AI assistants are connected.", action: { label: 'Check connections', href: '/settings#ai-assistants' } };
+  }
+  if (assistants.length === 0) {
+    return { title, line: 'Connect an AI assistant to review its drafts here before scheduling them.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } };
   }
   const who = assistants.length === 1 ? assistants[0]! : 'one of your AI assistants';
-  return { title, line: `Ask ${who} to draft a post. It waits here until you approve it.`, action: { label: 'New post', href: '/' } };
+  return { title, line: `Ask ${who} to draft a post, then review it here.`, action: { label: 'New post', href: '/drafts/new' } };
 }
 
 /** What to do about a row's needs: Edit opens the post, where each is fixed, and where a TikTok post is scheduled. */

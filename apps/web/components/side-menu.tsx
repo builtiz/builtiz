@@ -37,7 +37,7 @@ function isCurrent(path: string, href: string): boolean {
  * icon over its label, so all five labels show whole at 375 px and every place stays where it is on every screen.
  */
 const link =
-  'group/link relative flex items-center rounded-lg whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:px-0.5 max-md:py-1.5 max-md:text-xs max-[390px]:text-[11px] md:h-9 md:gap-2.5 md:px-2.5';
+  'group/link relative flex items-center rounded-lg whitespace-nowrap text-ink-secondary hover:bg-accent hover:text-foreground max-md:flex-col max-md:justify-center max-md:gap-0.5 max-md:px-0.5 max-md:py-1.5 max-sm:pt-2.5 max-sm:pb-0.5 max-md:text-xs max-[390px]:text-[11px] md:h-10 md:gap-2.5 md:px-2.5';
 
 export function SideMenu() {
   const path = usePathname();
@@ -70,15 +70,15 @@ export function SideMenu() {
               href={hrefOf(item.href)}
               data-slot="menu-link"
               aria-current={isCurrent(path, item.href) ? 'page' : undefined}
-              className={`${link} transition-colors duration-150 aria-[current=page]:bg-card aria-[current=page]:font-semibold aria-[current=page]:text-foreground aria-[current=page]:shadow-card`}
+              className={`${link} transition-colors duration-150 aria-[current=page]:bg-foreground aria-[current=page]:font-semibold aria-[current=page]:text-card aria-[current=page]:shadow-card`}
             >
-              <item.Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover/link:text-foreground group-aria-[current=page]/link:text-foreground" />
+              <item.Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover/link:text-foreground group-aria-[current=page]/link:text-card" />
               {/* One line under the icon on a narrow window; on a wide one the count sits at the row's end. */}
               <span className="md:contents">
                 <span className={item.href === '/social-accounts' ? 'max-sm:sr-only' : undefined}>{item.label}</span>
                 {item.href === '/social-accounts' ? <span aria-hidden="true" className="sm:hidden">Accounts</span> : null}
                 {counts[item.href] ? (
-                  <span data-slot="menu-count" className="text-xs font-normal text-muted-foreground max-sm:absolute max-sm:right-0 max-sm:top-0 max-sm:rounded-md max-sm:bg-muted max-sm:px-0.5 max-sm:text-[10px] max-md:ml-1 md:ml-auto">
+                  <span data-slot="menu-count" className="rounded-md bg-muted px-1.5 text-xs font-medium text-ink-secondary tabular-nums group-aria-[current=page]/link:bg-card group-aria-[current=page]/link:text-foreground max-sm:absolute max-sm:right-0 max-sm:-top-1 max-sm:leading-3 max-sm:px-0.5 max-sm:text-[10px] sm:max-md:ml-1 md:ml-auto">
                     {counts[item.href]}
                   </span>
                 ) : null}

@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { PERSON } from './person.ts';
 import { expect, test } from './traffic.ts';
 
 const RELEASE_TITLE = 'Sample release notes';
@@ -43,6 +44,16 @@ async function servePosted(page: Page, answer: () => { status?: number; json: ob
   });
 }
 
+async function serveDeliveryDates(page: Page, deliveries: ReturnType<typeof samplePosts>) {
+  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
+    const url = new URL(route.request().url());
+    const from = Date.parse(url.searchParams.get('from') ?? '');
+    const to = Date.parse(url.searchParams.get('to') ?? '');
+    const posts = deliveries.filter((row) => Date.parse(row.postedAt) >= from && Date.parse(row.postedAt) < to);
+    await route.fulfill({ json: { posts, total: posts.length, next: null } });
+  });
+}
+
 async function screenshot(page: Page, name: string) {
   const directory = process.env.BUILTIZ_ANALYTICS_SCREENSHOTS;
   if (!directory) return;
@@ -60,12 +71,15 @@ test('keeps the same matching version in the totals, network chart and export', 
   await page.getByRole('searchbox', { name: 'Search titles and excerpts', exact: true }).fill('Bluesky release excerpt');
   const totals = page.locator('dl').filter({ hasText: 'Days active' });
   await expect(totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd')).toHaveText('1');
-  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by account' });
+  const studioButton = chart.getByRole('button', { name: /sample-studio\.test/i });
   await expect(chart.getByRole('button')).toHaveCount(1);
-  await chart.getByRole('button', { name: /Bluesky/ }).click();
+  await studioButton.click();
   await expect(summary(page, RELEASE_TITLE)).toBeVisible();
-  await chart.getByRole('button', { name: /Bluesky/ }).click();
-  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('');
+  const account = page.getByRole('combobox', { name: 'Account', exact: true });
+  await expect(account).toHaveValue(studio.id);
+  await studioButton.click();
+  await expect(account).toHaveValue('');
   const download = page.waitForEvent('download');
   await csv(page).click();
   const contents = await readFile(await (await download).path(), 'utf8');
@@ -133,8 +147,8 @@ test('keeps a compatible account selected across network controls and clears it 
   const account = page.getByRole('combobox', { name: 'Account', exact: true });
   const totals = page.locator('dl').filter({ hasText: 'Days active' });
   const deliveries = totals.locator('div').filter({ hasText: 'Deliveries' }).locator('dd');
-  const chart = page.locator('section').filter({ hasText: 'Deliveries by network' });
-  const blueskyBar = chart.getByRole('button', { name: /Bluesky/ });
+  const chart = page.locator('section').filter({ hasText: 'Deliveries by account' });
+  const studioButton = chart.getByRole('button', { name: /sample-studio\.test/i });
   const release = summary(page, RELEASE_TITLE);
   const guide = summary(page, FIELD_GUIDE_TITLE);
   const studioLink = page.locator(`a[href="${RELEASE_BLUESKY_URL}"]`);
@@ -154,10 +168,8 @@ test('keeps a compatible account selected across network controls and clears it 
     await expect(guide).toHaveCount(0);
   };
   await studioScope('');
-  await blueskyBar.click();
-  await studioScope('bluesky');
-  await blueskyBar.click();
-  await studioScope('');
+  await expect(studioButton).toHaveAttribute('aria-pressed', 'true');
+  await expect(chart.getByRole('button')).toHaveCount(1);
   await network.selectOption('bluesky');
   await studioScope('bluesky');
   await network.selectOption({ label: 'All networks' });
@@ -290,6 +302,7 @@ test('shows a retry on a failed read and the empty state once a read succeeds', 
   await expect(empty).toBeVisible();
   await expect(retry).toHaveCount(0);
   await screenshot(page, 'analytics-empty');
+  await expect(page.getByRole('link', { name: 'Write a post' })).toHaveAttribute('href', '/drafts/new');
 
   const posts = samplePosts();
   await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
@@ -437,15 +450,15 @@ test('shows only the requested Mastodon delivery counts and keeps the last read 
   expect(reads).toEqual(Array(5).fill('GET /api/posts/sample-release-mastodon/engagement'));
 });
 
-test('selects a custom day, rejects inverted ranges and restores the full report', async ({ page }) => {
+test('rejects inverted custom ranges and restores the full report', async ({ page }) => {
   await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
   await page.goto('/analytics');
   const period = page.getByRole('combobox', { name: 'Period' });
-  await page.getByRole('button', { name: /, [1-9]+ delivered/ }).first().click();
+  await period.selectOption('custom');
   await expect(period).toHaveValue('custom');
   const from = page.getByLabel('From', { exact: true });
   const through = page.getByLabel('Through', { exact: true });
-  await expect(from).toHaveValue(await through.inputValue());
+  await expect(from).toHaveValue(/\d{4}-\d{2}-\d{2}/);
   await through.fill('2000-01-01');
   await expect(page.getByText('Choose up to 90 days ending today or earlier.')).toBeVisible();
   await expect(csv(page)).toBeDisabled();
@@ -467,21 +480,177 @@ test('chooses a day with deliveries from the native picker while keeping the ful
   await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
   await page.goto('/analytics');
   const period = page.getByRole('combobox', { name: 'Period', exact: true });
-  const picker = page.getByRole('combobox', { name: 'Delivery day', exact: true });
+  const picker = page.getByRole('combobox', { name: 'Activity day', exact: true });
   await period.selectOption('90');
-  await expect(picker.locator('option')).toHaveText(['Choose a day', / · 2 delivered$/, / · 1 delivered$/]);
+  await page.getByRole('combobox', { name: 'Group by' }).selectOption('day');
+  await expect(picker.locator('option')).toHaveText(['All days', / · 2 delivered$/, / · 1 delivered$/]);
   await expect(picker).toHaveValue('');
   await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
   const earlier = (await picker.locator('option').last().getAttribute('value'))!;
   await picker.selectOption(earlier);
-  await expect(period).toHaveValue('custom');
-  await expect(page.getByLabel('From', { exact: true })).toHaveValue(earlier);
-  await expect(page.getByLabel('Through', { exact: true })).toHaveValue(earlier);
+  await expect(period).toHaveValue('90');
+  await expect(page.getByRole('button', { name: /, \d+ delivered$/ })).toHaveCount(90);
   await expect(picker).toHaveValue(earlier);
   await expect(summary(page, FIELD_GUIDE_TITLE)).toBeVisible();
   await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
 
-  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await page.getByRole('button', { name: 'Show all dates' }).click();
   await expect(picker).toHaveValue('');
+  await expect(period).toHaveValue('90');
   await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+});
+
+test('compares equal periods on request and switches between posts and deliveries', async ({ page, traffic }) => {
+  const current = samplePosts();
+  const earlier = current.slice(0, 2).map((post) => ({
+    ...post,
+    id: 'earlier-' + post.id,
+    draftId: 'earlier-' + post.draftId,
+    postedAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
+  }));
+  await serveDeliveryDates(page, [...current, ...earlier]);
+  await page.goto('/analytics');
+  const chart = page.getByRole('region', { name: 'Posting activity' });
+  const compare = chart.getByRole('button', { name: 'Compare previous period' });
+  await expect(compare).toBeVisible();
+  const reads = () => traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries');
+  expect(reads()).toHaveLength(1);
+  await compare.click();
+  const status = chart.getByRole('status');
+  await expect(status).toContainText(/3 delivered in this period · 2 delivered in .+ \(\+1\)/);
+  await chart.getByRole('combobox', { name: 'Count', exact: true }).selectOption('posts');
+  await expect(status).toContainText(/2 posts in this period · 1 post in .+ \(\+1\)/);
+  await chart.getByRole('combobox', { name: 'Group by' }).selectOption('week');
+  await expect(chart.getByRole('combobox', { name: 'Activity week' })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Network', exact: true }).selectOption('linkedin');
+  await expect(status).toContainText(/1 post in this period · 1 post in .+ \(0\)/);
+  expect(reads()).toHaveLength(2);
+  const [first, previous] = reads().map(({ url }) => new URL(url));
+  expect(previous!.searchParams.get('to')).toBe(first!.searchParams.get('from'));
+});
+
+test('explains when one post appears in multiple activity bars', async ({ page, traffic }) => {
+  const [first, second] = samplePosts();
+  await serveDeliveryDates(page, [first!, { ...second!, postedAt: new Date(Date.now() - 10 * 86_400_000).toISOString() }]);
+  await page.goto('/analytics');
+  const chart = page.getByRole('region', { name: 'Posting activity' });
+  const count = chart.getByRole('combobox', { name: 'Count', exact: true });
+  const note = chart.getByText(/The total counts it once/);
+  await count.selectOption('posts');
+  await expect(note).toContainText('once per day');
+  await chart.getByRole('combobox', { name: 'Group by' }).selectOption('week');
+  await expect(note).toContainText('once per week');
+  await count.selectOption('deliveries');
+  await expect(note).toHaveCount(0);
+  expect(traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries')).toHaveLength(1);
+});
+
+for (const filtered of [false, true]) {
+  test(filtered ? 'compares a filter with no current matches' : 'compares a period with no current deliveries', async ({ page, traffic }) => {
+    if (!filtered) await page.setViewportSize({ width: 375, height: 850 });
+    const current = filtered ? samplePosts() : [];
+    const [example] = samplePosts();
+    const prior = {
+      ...example!,
+      id: 'prior-only',
+      draftId: 'prior-only',
+      title: 'Previous release',
+      postedAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
+    };
+    await serveDeliveryDates(page, [...current, prior]);
+    await page.goto('/analytics');
+    const chart = page.getByRole('region', { name: 'Posting activity' });
+    const compare = chart.getByRole('button', { name: 'Compare previous period' });
+    const reads = () => traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries');
+    if (!filtered) await expect(page.getByRole('heading', { name: 'No posts in this period' })).toBeVisible();
+    await expect(compare).toBeVisible();
+    expect(reads()).toHaveLength(1);
+    await compare.click();
+
+    const status = chart.getByRole('status');
+    await expect(status).toContainText(filtered ? '3 delivered in this period' : '0 delivered in this period');
+    if (filtered) {
+      await page.getByRole('searchbox', { name: 'Search titles and excerpts' }).fill(prior.title);
+      await expect(page.getByRole('heading', { name: 'No posts match these filters' })).toBeVisible();
+    }
+    await expect(chart.getByRole('combobox', { name: 'Group by' })).toHaveCount(0);
+    await expect(chart.getByRole('combobox', { name: 'Activity day' })).toHaveCount(0);
+    await expect(status).toContainText(/0 delivered in this period · 1 delivered in .+ \(-1\)/);
+    await chart.getByRole('combobox', { name: 'Count', exact: true }).selectOption('posts');
+    await expect(status).toContainText(/0 posts in this period · 1 post in .+ \(-1\)/);
+    await screenshot(page, filtered ? 'empty-filter' : 'empty-month-phone');
+    expect(reads()).toHaveLength(2);
+  });
+}
+
+test('returns from sign-in to the exact assistant window and keeps search private on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const account = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const from = '2026-03-08T15:00:00.005Z';
+  const to = '2026-03-08T16:00:00.000Z';
+  const { accountId } = await (await page.request.get('/api/me')).json() as { accountId: string };
+  const link = '/analytics?' + new URLSearchParams({ workspace: accountId.slice(-12), from, to, network: 'bluesky', account, reapplySearch: '1' });
+  const rows = samplePosts().map((row) => ({
+    ...row, postedAt: from, socialAccount: row.socialAccount.id === studio.id ? { ...studio, id: account } : row.socialAccount,
+  }));
+  const requests: URL[] = [];
+  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
+    requests.push(new URL(route.request().url()));
+    await route.fulfill({ json: { posts: rows, total: 2, next: null } });
+  });
+  await page.context().clearCookies();
+  await page.goto(link);
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === link);
+  await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
+  await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText(/This link keeps your search private/)).toBeVisible();
+  await expect(csv(page)).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveValue(account);
+  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('bluesky');
+  await page.getByRole('searchbox').fill('release');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  await expect(summary(page, FIELD_GUIDE_TITLE)).toHaveCount(0);
+  await expect(csv(page)).toBeEnabled();
+  expect(page.url()).not.toContain('release');
+  expect(requests.map((url) => [url.searchParams.get('from'), url.searchParams.get('to')])).toEqual([[from, to]]);
+  const compare = page.getByRole('button', { name: 'Compare previous period' });
+  await expect(compare).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await screenshot(page, 'assistant-report-mobile');
+  await page.getByRole('button', { name: 'Show full days' }).click();
+  await expect(compare).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toHaveValue('30');
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveValue('');
+});
+
+test('a broken assistant link never silently opens the unfiltered report', async ({ page }) => {
+  let reads = 0;
+  await servePosted(page, () => { reads++; return { json: { posts: [], next: null, total: 0 } }; });
+  await page.goto('/analytics?from=broken&network=unknown');
+  await expect(page.getByText(/report link has dates or filters/)).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByRole('link', { name: 'Open the last 30 days' }).click();
+  await expect(page.getByRole('button', { name: 'Compare previous period' })).toBeVisible();
+  expect(reads).toBe(1);
+});
+
+test('switching accounts or failing to load never reports a false zero', async ({ page }) => {
+  let reads = 0;
+  await servePosted(page, () => { reads++; return { status: 500, json: {} }; });
+  const { accountId } = await (await page.request.get('/api/me')).json() as { accountId: string };
+  const query = new URLSearchParams({
+    from: '2026-03-08T15:00:00.000Z', to: '2026-03-08T16:00:00.000Z',
+    account: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', reapplySearch: '1', workspace: '000000000000',
+  });
+  await page.goto('/analytics?' + query);
+  await expect(page.getByText(/belongs to another Builtiz account/)).toBeVisible();
+  expect(reads).toBe(0);
+  await screenshot(page, 'assistant-account-mismatch');
+  query.set('workspace', accountId.slice(-12));
+  await page.goto('/analytics?' + query);
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(page.getByText('No deliveries for this account')).toHaveCount(0);
+  await expect(csv(page)).toBeDisabled();
 });

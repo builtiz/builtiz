@@ -39,6 +39,7 @@ const TABLES: Record<string, string | null> = {
   draft_network_details: 'select count(*) from draft_network_details x join drafts d on d.id = x.draft_id where d.account_id = $1',
   post_media: 'select count(*) from post_media x join posts p on p.id = x.post_id where p.account_id = $1',
   posts: 'select count(*) from posts where account_id = $1',
+  post_engagement_observations: 'select count(*) from post_engagement_observations where account_id = $1',
   publish_attempts: 'select count(*) from publish_attempts a join posts p on p.id = a.post_id where p.account_id = $1',
   social_accounts: 'select count(*) from social_accounts where account_id = $1',
   social_account_secrets: 'select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = $1',
@@ -176,6 +177,12 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await schedulePost(person, { text: 'Second post.', publishAt: new Date(Date.now() + 7_200_000) });
   const [post] = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, person.accountId)).limit(1);
   await handle.pool.query(`insert into publish_attempts (post_id, phase, outcome) values ($1, 'done', 'posted')`, [post!.id]);
+  await handle.pool.query(
+    `insert into post_engagement_observations (account_id, post_id, hour, observed_at, network, counts)
+     select account_id, id, date_trunc('hour', now()), now(), network, '{"likes": 3}'::jsonb
+     from posts where account_id = $1 and social_account_id = $2`,
+    [person.accountId, socialAccountId],
+  );
   // Two images: one stored and on the draft (chosen for Bluesky) and on a post, one whose upload never finished.
   const stored = await handle.pool.query(`insert into media (account_id, content_type, bytes, width, height, etag, storage_key, small_key, received_at, uploaded_at) values ($1, 'image/jpeg', 10, 1, 1, 'e', $2, $3, now(), now()) returning id`, [person.accountId, `images/${randomUUID()}.jpg`, `small/${randomUUID()}.jpg`]);
   await handle.pool.query(`insert into media (account_id) values ($1)`, [person.accountId]);

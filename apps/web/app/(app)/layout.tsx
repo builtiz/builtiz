@@ -1,4 +1,4 @@
-import { Schibsted_Grotesk } from 'next/font/google';
+import { Fredoka, Schibsted_Grotesk } from 'next/font/google';
 import { Suspense, type ReactNode } from 'react';
 import { ConnectDialogHost } from '@/components/connect-dialog-host';
 import { LeavingAnnouncer } from '@/components/leaving-announcer';
@@ -13,6 +13,9 @@ import { ErrorReports } from '@/components/error-reports';
 /** The app's font, preloaded on these screens (app/app-font.ts says why the root layout does not). */
 const appFont = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', variable: '--font-schibsted' });
 
+// The guides’ display face is only used for the destination and section names.
+const display = Fredoka({ subsets: ['latin'], weight: ['600'], display: 'swap', variable: '--font-fredoka', preload: false });
+
 /** The frame of every place in the app: the menu, and the place beside it. The sign-in screens have no menu. */
 export default function AppLayout({ children }: { children: ReactNode }) {
   return (
@@ -20,7 +23,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
       {/* Errors on these screens go to Sentry when the build has its address; the public pages never load it. */}
       <ErrorReports />
       <SessionGate>
-        <div className={`${appFont.variable} flex min-h-dvh flex-col md:flex-row`}>
+        <div data-workspace className={`${appFont.variable} ${display.variable} flex min-h-dvh flex-col md:flex-row`}>
           {/* The menu reads the address, which is known only in the browser. */}
           <Suspense>
             <SideMenu />

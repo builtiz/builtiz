@@ -347,6 +347,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const spends = rail.find((one) => one.uses && !one.problem?.leftOut)?.uses ?? null;
   const count = countLine(rail);
   const leftOut = leftOutOf(rail);
+  const reviewProblems = useMemo(() => {
+    if (panel || !pane.editable) return new Map<string, string>();
+    const problems = new Map(whatFits(pressed, words, posts).left.map(({ account, reason }) => [account.id, reason]));
+    for (const account of pressed) {
+      if (account.state === 'needs_reconnecting' && !problems.has(account.id) &&
+        !posts.some((post) => post.socialAccount?.id === account.id && isLive(post))) {
+        problems.set(account.id, waitsForReconnect(account.network));
+      }
+    }
+    return problems;
+  }, [panel, pane.editable, pressed, words, posts]);
   /** One network connected: there is nothing to choose between, so the rail is the preview, with its accounts on top. */
   const solo = ready && rail.length === 1;
   const [dock, setDock] = useState<Dock>(null);
@@ -1336,6 +1347,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     const goes = mine.filter((account) => !out.includes(account.id));
     return limitsOf(goes.length > 0 ? goes : mine, { media, mediaChoices })[network];
   };
+  const editPreviewWords = (network: SocialNetwork) => {
+    const next = typeof versions[network] === 'string' ? network : 'shared';
+    if (next !== activeTab) focusWords.current = true;
+    setTab(next);
+    if (sheet === 'preview') {
+      focusAfterFix.current = 'words';
+      setSheet(null);
+    } else {
+      requestAnimationFrame(returnToEditor);
+    }
+  };
   const previewPane = (
     <PostPreviews
       items={previews}
@@ -1345,6 +1367,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
       solo={solo}
+      review={panel ? undefined : {
+        problems: reviewProblems,
+        ...(pane.editable ? { tailored: new Set(networks.filter((network) => typeof versions[network] === 'string')), onEdit: editPreviewWords } : {}),
+      }}
       extra={(network) =>
         previewImages(network).length > 0 ? (
           <PreviewImages images={previewImages(network)} fit={RULES[network].images?.fit?.ratio} />

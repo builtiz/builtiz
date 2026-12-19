@@ -20,6 +20,8 @@ import { ADDRESS_UNNAMED_HEADER, CALLS_PER_MINUTE, RequestLimit, type RequestLim
 import { PADDLE_WEBHOOK_PATH, paddleWebhook, type WebhookDeps } from './billing/webhook.js';
 import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
+import { ASSISTANT_POSTING, AssistantReviewController } from './assistant-review.controller.js';
+import type { PostingDeps } from './assistant-posting.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
 import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
@@ -74,15 +76,27 @@ export interface AppDeps {
   videoPartBytes?: number;
 }
 
+function assistantPosting(deps: AppDeps): Omit<PostingDeps, 'db' | 'appUrl'> {
+  return {
+    queue: deps.queue,
+    mailer: deps.mailer,
+    check: placeChecker(deps.networks),
+    readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
+    changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
+    settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
+  };
+}
+
 @Module({})
 export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, AnalyticsController, AssistantsController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController, PostImagesController],
+      controllers: [HealthController, AnalyticsController, AssistantsController, AssistantReviewController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, ToolsController, UndoLinksController, MediaController, PostImagesController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },
+        { provide: ASSISTANT_POSTING, useValue: assistantPosting(deps) },
         { provide: SIGN_IN, useValue: deps.signIn },
         { provide: SIGN_IN_CONFIG, useValue: deps.signInConfig },
         { provide: MAILER, useValue: deps.mailer },
@@ -113,14 +127,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     signIn: deps.signIn,
     config: deps.signInConfig,
     http: deps.networks.base.http,
-    posting: {
-      queue: deps.queue,
-      mailer: deps.mailer,
-      check: placeChecker(deps.networks),
-      readFirst: readBeforeNewPost(deps.networks, READ_FIRST_MS, 'assistant', deps.queue),
-      changed: (accountId) => settleAfterChange({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId),
-      settled: async (accountId) => (await settleAfterChangeKnown({ db: deps.db, queue: deps.queue, billing: deps.networks.billing }, accountId)).settled,
-    },
+    posting: assistantPosting(deps),
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);

@@ -1,6 +1,7 @@
 'use client';
 
 import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import { ChevronDown } from 'lucide-react';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
@@ -47,6 +48,62 @@ function LinkPicture({ src }: { src: string }) {
 }
 
 type Frame = 'phone' | 'computer';
+type AccountReview = {
+  problems: ReadonlyMap<string, string>;
+  tailored?: ReadonlySet<SocialNetwork>;
+  onEdit?: (network: SocialNetwork) => void;
+};
+
+function PreviewAccounts({ items, review }: { items: PreviewItem[]; review: AccountReview }) {
+  const blocked = items.filter(({ key }) => review.problems.has(key)).length;
+  return (
+    <details className="group min-w-0 border-b px-3">
+      <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-2 text-xs font-semibold pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+        <span>Selected accounts</span>
+        <span className="text-ink-secondary">{items.length}</span>
+        {blocked > 0 && <span className="font-medium text-not-posted-foreground">{blocked} need{blocked === 1 ? 's' : ''} attention</span>}
+        <ChevronDown aria-hidden className="ml-auto size-4 shrink-0 group-open:rotate-180" />
+      </summary>
+      <ul aria-label="Account versions" className="divide-y divide-border">
+        {items.map((item) => {
+          const { account, network } = item;
+          const identity = account ? shownName(account) : RULES[network].name;
+          const tailored = network !== 'test' && review.tailored?.has(network);
+          const label = RULES[network].name;
+          const problem = review.problems.get(item.key);
+          return (
+            <li key={item.key} className="min-w-0 py-2 [overflow-wrap:anywhere]">
+              <div className="flex items-start gap-2">
+                <NetworkIcon network={network} className="mt-0.5 size-4" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-semibold">{identity}</p>
+                  <p className="text-xs text-ink-secondary">
+                    {label}{account?.handle && account.name && account.name !== account.handle ? ` · ${account.name}` : ''}
+                    {network === 'telegram' && account && !account.handle ? ' · Private' : ''}
+                    {network === 'linkedin' && account && !account.handle ? ' · Personal profile' : ''}
+                  </p>
+                  {account?.senderName && <p className="text-xs text-ink-secondary">As {account.senderName}</p>}
+                </div>
+              </div>
+              {review.tailored && <p className="mt-1 text-xs font-medium text-ink-secondary">{tailored ? 'Tailored words' : 'Shared words'}</p>}
+              <p className="mt-1 max-h-28 overflow-auto whitespace-pre-wrap text-sm" tabIndex={item.words.length > 200 ? 0 : undefined}>
+                {item.words || 'No words'}
+              </p>
+              {problem && <p className="mt-1 text-xs text-not-posted-foreground">{problem}</p>}
+              {network !== 'test' && review.onEdit && (
+                <Button type="button" variant="ghost" size="sm" className="-ml-2 mt-1 pointer-coarse:h-11"
+                  aria-label={`${tailored ? 'Edit tailored words' : 'Edit shared words'} for ${identity} on ${label}`}
+                  onClick={() => review.onEdit?.(network)}>
+                  {tailored ? 'Edit tailored words' : 'Edit shared words'}
+                </Button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
+  );
+}
 
 /**
  * The rail's Preview: one chosen network at a time, picked from a strip of their marks ("All" shows them side by
@@ -62,6 +119,7 @@ export function PostPreviews({
   problem,
   extra,
   solo,
+  review,
 }: {
   /** One per chosen account. */
   items: PreviewItem[];
@@ -76,6 +134,7 @@ export function PostPreviews({
   extra?: (network: PostNetwork) => ReactNode;
   /** One network connected: no strip, the network is named above. */
   solo?: boolean;
+  review?: AccountReview;
 }) {
   const [frame, setFrame] = useState<Frame>('computer');
   // The mark under the pointer and the one with the keyboard's focus, by network: their words beside the marks, so a
@@ -170,6 +229,7 @@ export function PostPreviews({
         )}
         {all ? null : <span className="ml-auto flex flex-none py-0.5 pl-2">{frameSwitch}</span>}
       </div>
+      {review && <PreviewAccounts items={items} review={review} />}
       <div>
         {all ? (
           <div className="flex flex-col gap-3 px-4 pt-3 pb-6">

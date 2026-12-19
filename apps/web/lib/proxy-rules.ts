@@ -261,6 +261,10 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   }
   if (area === 'assistants') {
     const [id, ...more] = rest;
+    if (id === 'review' || id === 'confirm-review') {
+      if (method !== 'POST' || more.length !== 0) return ASSISTANT_NOT_FOUND;
+      return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
+    }
     // A terminal's code (`builtiz login`): what it is, then Allow, or Not now.
     if (id === 'code') {
       if (more.length === 0 && method === 'GET') return { kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' };

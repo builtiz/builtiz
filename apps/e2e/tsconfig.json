@@ -5,7 +5,12 @@
     "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
-    "types": ["node"]
+    "types": ["node"],
+    // The assistant card tests import the API renderer before the workspace packages are built.
+    "paths": {
+      "@builtiz/connectors/rules": ["../../packages/connectors/src/rules.ts"],
+      "@builtiz/contracts": ["../../packages/contracts/src/index.ts"]
+    }
   },
   "include": ["playwright.config.ts", "tests/**/*.ts", "ports.d.mts"]
 }

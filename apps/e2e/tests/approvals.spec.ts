@@ -392,9 +392,46 @@ test.describe('Approvals', () => {
     const drafts = [...ids.values()].map((id) => `'${id}'`).join(', ');
     sql(`update drafts set deleted_at = now() where id in (${drafts})`);
     await page.goto('/approvals');
-    await expect(page.getByText('Nothing waits for your approval')).toBeVisible();
-    await expect(page.getByText('Ask Claude to draft a post. It waits here until you approve it.')).toBeVisible();
+    await expect(page.getByText('No drafts to review')).toBeVisible();
+    await expect(page.getByText('Ask Claude to draft a post, then review it here.')).toBeVisible();
     await expect(page.getByRole('link', { name: 'New post' })).toBeVisible();
     await expect(page.getByRole('link', { name: 'Connect an AI assistant' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'New post' }).click();
+    await expect(page).toHaveURL(/\/drafts\/new$/);
+    await expect(page.getByRole('textbox', { name: 'Text', exact: true })).toBeEditable();
+    await page.setViewportSize({ width: 320, height: 812 });
+    const action = page.locator('[data-main-action] span');
+    await expect(action).toBeVisible();
+    expect(await action.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
+  });
+
+  test('with no assistants connected, the primary action opens the AI assistants settings section', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route('**/api/assistants', (route) => route.fulfill({ json: [] }));
+
+    await page.goto('/approvals');
+    const connect = page.getByRole('link', { name: 'Connect an AI assistant', exact: true });
+    await expect(connect).toHaveCSS('background-color', 'rgb(255, 79, 0)');
+    await expect(page.getByRole('link', { name: 'New post', exact: true })).toHaveCount(0);
+    await connect.press('Enter');
+    await expect(page).toHaveURL(/\/settings#ai-assistants$/);
+    await expect(page.locator('#ai-assistants')).toBeInViewport();
+    await expect(page.getByRole('combobox', { name: 'Which assistant do you use?' })).toBeInViewport();
+  });
+
+  test('a failed assistant lookup offers a quiet route to check connections', async ({ page }) => {
+    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route('**/api/assistants', (route) => route.fulfill({ status: 503, json: {} }));
+
+    await page.goto('/approvals');
+    const connections = page.getByRole('link', { name: 'Check connections', exact: true });
+    await expect(connections).toBeVisible();
+    await expect(connections).not.toHaveCSS('background-color', 'rgb(255, 79, 0)');
+    await expect(page.getByRole('link', { name: 'Connect an AI assistant', exact: true })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'New post', exact: true })).toHaveCount(0);
+    await connections.press('Enter');
+    await expect(page).toHaveURL(/\/settings#ai-assistants$/);
+    await expect(page.locator('#ai-assistants')).toBeInViewport();
   });
 });
