@@ -45,7 +45,8 @@ const REVIEW_PRESENTATION =
   'Briefly summarize the review status and any blockers in plain text. Include the Builtiz review link. ' +
   'If you cannot tell whether the card appeared, use the same summary. Do not say that the card appeared or failed to appear. Do not create a second card. ' +
   'In a known text-only client, show the exact words from each destination’s text field. Include attachments, audience, accounts, time and blockers. ' +
-  'Also show those details if the person asks for the full review or needs them to confirm in chat.';
+  'Also show those details if the person asks for the full review. ' +
+  'Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.';
 
 /** What the server says about itself when an assistant connects. */
 const INSTRUCTIONS =

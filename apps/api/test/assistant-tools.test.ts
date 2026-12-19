@@ -579,6 +579,7 @@ describe('reviewing a draft', () => {
       expect(guidance).toContain('If you cannot tell whether the card appeared, use the same summary.');
       expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
       expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
+      expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
     }
   });
 

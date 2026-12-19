@@ -18,6 +18,8 @@ const ROUTES: Record<string, string> = {
   // The list of drafts is the Write screen itself.
   '/drafts': '/',
   '/drafts/[id]': '/drafts/[id]',
+  // Without assistant parameters this route shows its safe recovery state.
+  '/drafts/[id]/review': '/drafts/[id]/review',
   '/drafts/new': '/drafts/new',
   '/settings': '/settings',
   '/social-accounts': '/social-accounts',
