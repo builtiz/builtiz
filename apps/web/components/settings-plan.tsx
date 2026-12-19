@@ -44,7 +44,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
   const [status, setStatus] = useState<CheckoutPlanStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkout, setCheckout] = useState<CheckoutState>('idle');
-  const [completionSeen, setCompletionSeen] = useState(false);
+  const [completedTransaction, setCompletedTransaction] = useState<string | null>(null);
   const [needsCheck, setNeedsCheck] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [account] = useState(currentAccount);
@@ -57,7 +57,8 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
   const opening = useRef(false);
 
   const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
-    if (!account || !token) {
+    // An existing payer can still get invoices when new checkouts are disabled.
+    if (!account || (!token && !portalHref)) {
       setLoading(false);
       return;
     }
@@ -75,9 +76,16 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
         setChoice({ plan, billingInterval });
       }
       firstRead.current = false;
-      if (latest.subscription || !latest.checkout) completionMarker(account, null);
-      if (latest.checkout?.state === 'open' && completionMarker(account) === latest.checkout.transactionId) {
-        setCompletionSeen(true);
+      // Only a verified resolution or a different open transaction releases a completion in this tab.
+      // A provider lagging behind the callback can still report that same transaction as open.
+      if (latest.subscription || (latest.checkoutAvailable && !latest.checkout)) {
+        completionMarker(account, null);
+        setCompletedTransaction(null);
+      } else if (latest.checkout?.state === 'open') {
+        const openId = latest.checkout.transactionId;
+        const saved = completionMarker(account);
+        if (saved && saved !== openId) completionMarker(account, null);
+        setCompletedTransaction((seen) => (seen ?? saved) === openId ? openId : null);
       }
     } catch (failure) {
       if (active.current) {
@@ -88,7 +96,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
       reading.current = false;
       if (active.current) setLoading(false);
     }
-  }, [account, token]);
+  }, [account, token, portalHref]);
 
   useEffect(() => {
     active.current = true;
@@ -102,7 +110,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
   const reservation = status?.checkout;
   const subscription = status?.subscription;
   const uncertain = reservation?.state === 'uncertain';
-  const pending = !subscription && !uncertain && (completionSeen || reservation?.state === 'processing');
+  const pending = !subscription && !uncertain && (completedTransaction !== null || reservation?.state === 'processing');
 
   useEffect(() => {
     if (!pending) return;
@@ -149,7 +157,8 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
         if (event.name === 'checkout.completed') {
           stopListening();
           completionMarker(account, transactionId);
-          setCompletionSeen(true);
+          setCompletedTransaction(transactionId);
+          opening.current = false;
           setCheckout('idle');
           void readPlan();
         } else if (event.name === 'checkout.closed' || event.name === 'checkout.error') {
@@ -208,7 +217,7 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
                 <div><dt className="font-semibold">{subscription.cancelAt ? 'Access ends' : 'Next renewal'}</dt><dd>{subscriptionDateLabel}</dd></div>
               ) : null}
             </dl>
-            {!portalHref ? <p className="text-ink-secondary">See your Paddle receipt for payment and invoice details.</p> : null}
+            {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
           </>
         ) : null}
         {pending || uncertain ? (
@@ -281,12 +290,14 @@ export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
           <section aria-labelledby="billing-history" className="space-y-2 border-t pt-4">
             <h2 id="billing-history" className="font-semibold">Payments and invoices</h2>
             <p className="text-ink-secondary">
-              See past payments, download invoices, update your payment method or cancel renewal.
-              Paddle asks you to confirm the email you used at checkout.
+              {subscription
+                ? 'See past payments, download invoices, update your payment method or cancel renewal.'
+                : 'If you paid for a plan before, you can still see past payments and download invoices.'}
             </p>
-            <a className="inline-flex min-h-11 items-center text-link underline underline-offset-4" href={portalHref} referrerPolicy="no-referrer">
-              Manage sandbox billing in Paddle
-            </a>
+            <p className="text-ink-secondary">Sign in to Paddle with the email you used at checkout.</p>
+            <Button asChild variant={subscription ? 'default' : 'outline'} className="h-auto min-h-11 w-full whitespace-normal py-2 text-center sm:w-auto">
+              <a href={portalHref} referrerPolicy="no-referrer">Manage sandbox billing in Paddle</a>
+            </Button>
           </section>
         ) : null}
         {refundHref && (canChoose || subscription || pending) ? (

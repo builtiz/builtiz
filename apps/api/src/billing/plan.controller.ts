@@ -1,13 +1,13 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, HttpCode, Inject, NotFoundException, Post, Req, ServiceUnavailableException } from '@nestjs/common';
-import type { CheckoutPlanStatus, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
+import type { CheckoutPlanStatus, PlanName, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
 import { inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
-import { and, eq, ne } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
 import { TRANSACTION_ID } from './paddle.js';
 import { lockPlan } from './plans.js';
-import { CheckoutPriceError, CheckoutTermsError, ProviderError, type SandboxCheckoutProvider } from './provider.js';
+import { CheckoutPriceError, CheckoutTermsError, ProviderError, type CompletedSandboxCheckout, type SandboxCheckoutProvider } from './provider.js';
 
 const notAvailable = () => new NotFoundException('Sandbox checkout is unavailable for this account.');
 const existingCheckout = () => new ConflictException('There is an open sandbox checkout for a different plan or billing interval. Reopen that checkout or confirm that you want to replace it.');
@@ -46,6 +46,33 @@ async function currentSubscription(db: Database | TxDatabase, accountId: string)
   return subscription && subscription.status !== 'canceled' ? { ...subscription, status: subscription.status } : undefined;
 }
 
+function subscribedPlan(plan: PlanName, subscription: NonNullable<Awaited<ReturnType<typeof currentSubscription>>>): CheckoutPlanStatus {
+  return {
+    plan: subscription.status === 'paused' ? plan : subscription.plan,
+    checkoutAvailable: false,
+    ...(subscription.status === 'active' ? { activeInterval: subscription.billingInterval } : {}),
+    subscription: {
+      status: subscription.status,
+      billingInterval: subscription.billingInterval,
+      periodEndsAt: subscription.periodEndsAt?.toISOString() ?? null,
+      cancelAt: subscription.cancelAt?.toISOString() ?? null,
+    },
+  };
+}
+
+async function completedCheckoutEnded(db: TxDatabase, accountId: string, completed: CompletedSandboxCheckout): Promise<boolean> {
+  const [ended] = await db.select({ id: subscriptions.id }).from(subscriptions).where(and(
+    eq(subscriptions.accountId, accountId),
+    eq(subscriptions.provider, 'paddle'),
+    eq(subscriptions.providerEnv, 'sandbox'),
+    eq(subscriptions.providerSubscriptionId, completed.subscriptionId),
+    eq(subscriptions.providerCustomerId, completed.customerId),
+    eq(subscriptions.status, 'canceled'),
+    sql`${subscriptions.stoppedAt} <= now()`,
+  )).limit(1);
+  return ended !== undefined;
+}
+
 @Controller('plan')
 export class PlanController {
   constructor(
@@ -64,17 +91,7 @@ export class PlanController {
     if (!plan) return unavailable;
     // A sandbox allowlist can assign a plan without a payment. Only a stored subscription confirms it.
     const subscription = await currentSubscription(this.db, accountId);
-    if (subscription) return {
-      plan: subscription.status === 'paused' ? plan.name : subscription.plan,
-      checkoutAvailable: false,
-      ...(subscription.status === 'active' ? { activeInterval: subscription.billingInterval } : {}),
-      subscription: {
-        status: subscription.status,
-        billingInterval: subscription.billingInterval,
-        periodEndsAt: subscription.periodEndsAt?.toISOString() ?? null,
-        cancelAt: subscription.cancelAt?.toISOString() ?? null,
-      },
-    };
+    if (subscription) return subscribedPlan(plan.name, subscription);
     const checkout = this.checkout;
     if (checkout?.env !== 'sandbox' || plan.name !== 'free') return { plan: plan.name, checkoutAvailable: false };
     const [pending] = await this.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, accountId));
@@ -84,11 +101,29 @@ export class PlanController {
     const state = transactionId
       ? await checkout.sandboxCheckoutStatus(transactionId, accountId, pending.plan, pending.billingInterval).catch(() => 'uncertain' as const)
       : 'uncertain';
-    if (state === 'canceled') return { plan: plan.name, checkoutAvailable: true };
-    if (state === 'open' && transactionId) {
-      return { plan: plan.name, checkoutAvailable: true, checkout: { ...selected, state, transactionId } };
-    }
-    return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, state: state === 'processing' ? state : 'uncertain' } };
+    // A start or webhook may have changed local state while Paddle was answering. Reads never retire checkouts.
+    return inTransaction(this.db, async ({ db: tx }): Promise<CheckoutPlanStatus> => {
+      await lockPlan(tx, accountId);
+      const current = await currentSubscription(tx, accountId);
+      if (current) return subscribedPlan(plan.name, current);
+      const [latest] = await tx.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, accountId));
+      if (!latest) return { plan: plan.name, checkoutAvailable: true };
+      if (latest.providerTransactionId !== transactionId || latest.plan !== selected.plan || latest.billingInterval !== selected.billingInterval) {
+        return {
+          plan: plan.name,
+          checkoutAvailable: false,
+          checkout: { plan: latest.plan, billingInterval: latest.billingInterval, state: 'uncertain' },
+        };
+      }
+      const completed = typeof state === 'object';
+      if (state === 'canceled' || (completed && await completedCheckoutEnded(tx, accountId, state))) {
+        return { plan: plan.name, checkoutAvailable: true };
+      }
+      if (state === 'open' && transactionId) {
+        return { plan: plan.name, checkoutAvailable: true, checkout: { ...selected, state, transactionId } };
+      }
+      return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
+    });
   }
 
   @Post('checkout')
@@ -143,10 +178,11 @@ export class PlanController {
         return { transactionId };
       }
       if (status === 'processing') throw waitingForPayment();
-      if (status !== 'canceled') throw uncertain();
-      // Swap the exact canceled checkout into a fresh reservation. Two tabs can only reserve once.
+      if (status !== 'canceled' && typeof status !== 'object') throw uncertain();
+      // Swap the exact resolved checkout into a fresh reservation. Two tabs can only reserve once.
       await inTransaction(this.db, async ({ db: tx }) => {
         await mayStart(tx);
+        if (typeof status === 'object' && !await completedCheckoutEnded(tx, accountId, status)) throw waitingForPayment();
         const replaced = await tx.update(sandboxCheckouts).set({
           ...input, providerTransactionId: null, createdAt: new Date(),
         }).where(and(eq(sandboxCheckouts.accountId, accountId), eq(sandboxCheckouts.providerTransactionId, transactionId)))

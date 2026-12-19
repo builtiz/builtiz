@@ -4,6 +4,14 @@ import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 
 const PADDLE_SCRIPT = 'https://cdn.paddle.com/paddle/v2/paddle.js';
+const PORTAL_URL = 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26);
+const PORTAL_LABEL = 'Manage sandbox billing in Paddle';
+
+function billingSql(query: string): string {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error('This test seeds only the dedicated browser test database.');
+  return execFileSync('psql', ['-X', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', query]).toString().trim();
+}
 
 // The browser talks to Builtiz's real API, which calls the local stand-in for Paddle's server API.
 // Replace Paddle.js at the browser boundary so it cannot contact Paddle directly.
@@ -162,13 +170,10 @@ test('checking payment after a reload keeps the prior plan until confirmation', 
   }
 });
 
-test('an active subscriber sees the current plan and renewal without another checkout offer', async ({ page }) => {
-  const database = process.env.E2E_DATABASE_URL ?? '';
-  if (!database.endsWith(`/${E2E.database}`)) throw new Error('This test seeds only the dedicated browser test database.');
-  const sql = (query: string) => execFileSync('psql', ['-X', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', query]);
+test('an active subscriber keeps access to past invoices after returning to Free', async ({ page }) => {
   const subscription = 'sub_eeeeeeeeeeeeeeeeeeeeeeeeee';
   // Recreate the state left by a verified billing event without simulating a payment or calling the provider.
-  sql(`insert into subscriptions (
+  billingSql(`insert into subscriptions (
     account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval,
     status, current_period_starts_at, current_period_ends_at, provider_updated_at
   ) values (
@@ -179,13 +184,55 @@ test('an active subscriber sees the current plan and renewal without another che
     await page.goto('/settings');
     await page.getByRole('link', { name: 'Plan & billing' }).click();
     await expect(page.getByText('Current plan · Pro')).toBeVisible();
-    const portal = page.getByRole('link', { name: 'Manage sandbox billing in Paddle' });
-    await expect(portal).toHaveAttribute('href', 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26));
+    const portal = page.getByRole('link', { name: PORTAL_LABEL });
+    await expect(portal).toHaveAttribute('href', PORTAL_URL);
     await expect(portal).toHaveAttribute('referrerpolicy', 'no-referrer');
     await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+
+    // Simulate the final cancellation after the paid time has ended.
+    billingSql(`update subscriptions set status = 'canceled', current_period_ends_at = null, stopped_at = now()
+      where provider_env = 'sandbox' and provider_subscription_id = '${subscription}'`);
+    await page.reload();
+    await expect(page.getByText('Current plan · Free')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Payments and invoices' })).toBeVisible();
+    await expect(portal).toHaveAttribute('href', PORTAL_URL);
+    await expect(portal).toHaveAttribute('referrerpolicy', 'no-referrer');
+
+    await page.route(PORTAL_URL, (route) =>
+      route.fulfill({ contentType: 'text/html', body: '<h1>Sandbox billing portal stand-in</h1>' }),
+    );
+    const navigation = page.waitForRequest(PORTAL_URL);
+    await portal.click();
+    expect(await (await navigation).headerValue('referer')).toBeNull();
+    await expect(page.getByRole('heading', { name: 'Sandbox billing portal stand-in' })).toBeVisible();
   } finally {
-    sql(`delete from subscriptions where provider_env = 'sandbox' and provider_subscription_id = '${subscription}'`);
+    billingSql(`delete from subscriptions where provider_env = 'sandbox' and provider_subscription_id = '${subscription}'`);
+  }
+});
+
+test('billing history is hidden for an account outside the sandbox allowlist', async ({ page }) => {
+  const allowed = billingSql('select id from accounts order by created_at limit 1');
+  if (!/^[a-f0-9-]{36}$/.test(allowed)) throw new Error('Missing the browser fixture account.');
+  const other = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  // Keep the signed-in fixture person and point its membership at a real unlisted account.
+  billingSql(`begin;
+    insert into accounts (id) values ('${other}');
+    update memberships set account_id = '${other}' where account_id = '${allowed}';
+    commit;`);
+  try {
+    const plan = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/plan' &&
+      response.request().method() === 'GET');
+    await page.goto('/settings/plan');
+    expect(await (await plan).json()).toEqual({ plan: null, checkoutAvailable: false });
+    await expect(page.getByText('Sandbox checkout is unavailable for this account.')).toBeVisible();
+    await expect(page.getByRole('link', { name: PORTAL_LABEL })).toHaveCount(0);
+    await expect(page.locator(`a[href="${PORTAL_URL}"]`)).toHaveCount(0);
+  } finally {
+    billingSql(`begin;
+      update memberships set account_id = '${allowed}' where account_id = '${other}';
+      delete from accounts where id = '${other}';
+      commit;`);
   }
 });
 
@@ -248,5 +295,29 @@ test('a completion callback blocks another checkout across a reload while the pr
     await expect(page.getByText('Your sandbox plan is active.')).toHaveCount(0);
   } finally {
     await reportFixtureStatus(transactionId, 'cancel');
+  }
+});
+
+test('a verified cancellation releases a completed checkout in the same tab', async ({ page }) => {
+  const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
+  let transactionToClean = transactionId;
+  try {
+    await dialog.getByRole('button', { name: 'Return from test checkout' }).click();
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+    await reportFixtureStatus(transactionId, 'cancel');
+    // Allow the automatic status check to clear the pending state without a reload.
+    const start = page.getByRole('button', { name: 'Continue to sandbox checkout' });
+    await expect(start).toBeVisible({ timeout: 8500 });
+    const second = checkoutResponse(page);
+    await start.click();
+    const response = await second;
+    expect(response.status()).toBe(200);
+    transactionToClean = (await response.json()).transactionId;
+    expect(transactionToClean).not.toBe(transactionId);
+    await expect(dialog).toHaveAttribute('data-transaction', transactionToClean);
+    await dialog.getByRole('button', { name: 'Close test checkout' }).click();
+  } finally {
+    await reportFixtureStatus(transactionToClean, 'cancel');
   }
 });

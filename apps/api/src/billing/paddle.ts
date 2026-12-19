@@ -1,6 +1,6 @@
 import { PLAN_PRICES_USD } from '@builtiz/contracts';
 import { onThisMachine } from '../networks/networks.js';
-import type { AdjustmentFacts, BillingInterval, BillingProvider, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SandboxCheckoutProvider, SubscriptionStatus } from './provider.js';
+import type { AdjustmentFacts, BillingInterval, BillingProvider, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SandboxCheckoutProvider, SandboxCheckoutStatus, SubscriptionStatus } from './provider.js';
 import { CheckoutPriceError, CheckoutTermsError, ProviderError } from './provider.js';
 
 /**
@@ -309,14 +309,24 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
   const transactionPath = (id: string) => `/transactions/${checkedId(id, TRANSACTION_ID)}`;
   async function sandboxCheckoutStatus(
     id: string, accountId: string, plan: PaidPlan, interval: BillingInterval,
-  ): Promise<'open' | 'canceled' | 'processing'> {
+  ): Promise<SandboxCheckoutStatus> {
     if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
     const transaction = record(await call('GET', transactionPath(id)));
-    if (transaction.id !== id || record(transaction.custom_data).account_id !== accountId) {
+    if (transaction.id !== id) throw new ProviderError('refused', 'Paddle returned a different checkout');
+    // A completed transaction is bound by its provider-issued subscription and customer ids. The caller must
+    // match both to a verified, ended subscription for its own account before allowing another checkout.
+    if (transaction.status === 'completed') {
+      const subscriptionId = text(transaction.subscription_id);
+      const customerId = text(transaction.customer_id);
+      return subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) && customerId && /^ctm_[a-z0-9]{26}$/.test(customerId)
+        ? { state: 'completed', subscriptionId, customerId }
+        : 'processing';
+    }
+    if (record(transaction.custom_data).account_id !== accountId) {
       throw new ProviderError('refused', 'Paddle returned a different checkout');
     }
     if (transaction.status === 'canceled') return 'canceled';
-    if (transaction.status === 'paid' || transaction.status === 'completed') return 'processing';
+    if (transaction.status === 'paid') return 'processing';
     if (!checkoutIsOpen(transaction) || transaction.customer_id !== null || transaction.subscription_id !== null ||
         !checkoutMatchesSelection(transaction, checkoutPriceId(plan, interval), plan, interval)) {
       throw new CheckoutTermsError();
@@ -347,6 +357,7 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
     sandboxCheckoutStatus,
     async cancelSandboxCheckout(transactionId, accountId, plan, interval) {
       const state = await sandboxCheckoutStatus(transactionId, accountId, plan, interval);
+      if (typeof state === 'object') return 'processing';
       if (state !== 'open') return state;
       // Paddle has no conditional cancellation. Re-read ownership, terms and links directly before the PATCH.
       // A payment that completed concurrently makes it ineligible for this update.

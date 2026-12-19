@@ -6,7 +6,7 @@ import { SettingsPrivacy } from '@/components/settings-privacy';
 import { SettingsSecurity } from '@/components/settings-security';
 import { SettingsTimeZone } from '@/components/settings-time-zone';
 import { Button } from '@/components/ui/button';
-import { sandboxClientToken } from '@/lib/plan-checkout';
+import { sandboxClientToken, sandboxPortalUrl } from '@/lib/plan-checkout';
 import { TopBar } from '@/components/top-bar';
 import { pickerChoices } from '@/lib/site-assistants';
 
@@ -17,10 +17,11 @@ export default async function SettingsPage() {
   // in UTC. Only those reach the browser; the list itself stays on the server.
   await connection();
   const choices = pickerChoices(new Date());
+  const showBilling = sandboxClientToken(process.env.PADDLE_SANDBOX_CLIENT_TOKEN) || sandboxPortalUrl(process.env.PADDLE_SANDBOX_PORTAL_URL);
   return (
     <>
       <TopBar title="Settings" illustration="settings">
-        {sandboxClientToken(process.env.PADDLE_SANDBOX_CLIENT_TOKEN) ? (
+        {showBilling ? (
           <Button asChild variant="secondary"><Link href="/settings/plan">Plan & billing</Link></Button>
         ) : null}
       </TopBar>

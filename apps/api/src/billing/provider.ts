@@ -110,12 +110,20 @@ export class CheckoutPriceError extends Error {}
 /** A previously opened sandbox transaction no longer matches the checkout Builtiz can safely present. */
 export class CheckoutTermsError extends Error {}
 
+export interface CompletedSandboxCheckout {
+  state: 'completed';
+  subscriptionId: string;
+  customerId: string;
+}
+
+export type SandboxCheckoutStatus = 'open' | 'canceled' | 'processing' | CompletedSandboxCheckout;
+
 export interface SandboxCheckoutProvider {
   readonly env: ProviderEnv;
   verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
   startSandboxCheckout(accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
   cancelSandboxCheckout(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'canceled' | 'processing'>;
-  sandboxCheckoutStatus(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'open' | 'canceled' | 'processing'>;
+  sandboxCheckoutStatus(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<SandboxCheckoutStatus>;
 }
 
 export interface BillingProvider {

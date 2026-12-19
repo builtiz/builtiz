@@ -321,6 +321,112 @@ describe('sandbox checkout', () => {
     expect(fixtureFetch).toHaveBeenCalledTimes(9);
   });
 
+  describe('rejoining after an ended subscription', () => {
+    const subscriptionId = 'sub_' + 's'.repeat(26);
+    const customerId = 'ctm_' + 'c'.repeat(26);
+    const completed = (values: Record<string, unknown> = {}) => json({
+      id: TRANSACTION_ID, status: 'completed', subscription_id: subscriptionId, customer_id: customerId,
+      custom_data: null, ...values,
+    });
+
+    async function oldCheckout(values: Partial<typeof subscriptions.$inferInsert> = {}) {
+      await handle.db.insert(sandboxCheckouts).values({
+        accountId: person.accountId, plan: 'builder', billingInterval: 'month',
+        providerTransactionId: TRANSACTION_ID,
+      });
+      await handle.db.insert(subscriptions).values({
+        accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox',
+        providerSubscriptionId: subscriptionId, providerCustomerId: customerId,
+        plan: 'builder', billingInterval: 'month', status: 'canceled',
+        stoppedAt: new Date('2026-01-01T00:00:00.000Z'), providerUpdatedAt: new Date(),
+        ...values,
+      });
+    }
+
+    it('rejoins using exact provider transaction, subscription and customer ids without custom data', async () => {
+      await oldCheckout();
+      fixtureFetch.mockResolvedValueOnce(completed()).mockResolvedValueOnce(completed())
+        .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+        .mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, plan: 'pro' }));
+      await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
+      await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(200, { transactionId: OTHER_TRANSACTION_ID });
+      expect(fixtureFetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'GET', 'POST']);
+    });
+
+    it('does not rejoin if the provider transaction, customer, subscription or payment state differs', async () => {
+      await oldCheckout();
+      for (const changed of [
+        { id: OTHER_TRANSACTION_ID },
+        { customer_id: 'ctm_' + 'd'.repeat(26) },
+        { subscription_id: 'sub_' + 'z'.repeat(26) },
+        { subscription_id: null },
+        { status: 'paid', custom_data: { account_id: person.accountId } },
+        { status: 'past_due', custom_data: { account_id: person.accountId } },
+      ]) {
+        fixtureFetch.mockResolvedValueOnce(completed(changed)).mockResolvedValueOnce(completed(changed));
+        const status = await person.agent.get('/api/plan').expect(200);
+        expect(status.body.checkoutAvailable).toBe(false);
+        const reply = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO);
+        expect([409, 503]).toContain(reply.status);
+      }
+      expect(fixtureFetch.mock.calls.map(([, init]) => init?.method)).toEqual(Array(12).fill('GET'));
+    });
+
+    it.each(['live', 'foreign', 'future', 'missing'] as const)('refuses a %s subscription relationship', async (kind) => {
+      const changed: Partial<typeof subscriptions.$inferInsert> = {};
+      if (kind === 'live') changed.providerEnv = 'live';
+      if (kind === 'foreign') changed.accountId = (await api.person()).accountId;
+      if (kind === 'future') changed.stoppedAt = new Date(Date.now() + 86_400_000);
+      if (kind === 'missing') changed.stoppedAt = null;
+      await oldCheckout(changed);
+      fixtureFetch.mockResolvedValueOnce(completed()).mockResolvedValueOnce(completed());
+      await person.agent.get('/api/plan').expect(200, {
+        plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'processing' },
+      });
+      await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(409);
+      expect(fixtureFetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET']);
+    });
+
+    it('does not surface the ended checkout as available after another tab reserves a new one', async () => {
+      await oldCheckout();
+      let readStarted!: () => void;
+      let allowRead!: () => void;
+      let priceStarted!: () => void;
+      let allowPrice!: () => void;
+      const readBegan = new Promise<void>((resolve) => { readStarted = resolve; });
+      const read = new Promise<void>((resolve) => { allowRead = resolve; });
+      const priceBegan = new Promise<void>((resolve) => { priceStarted = resolve; });
+      const catalog = new Promise<void>((resolve) => { allowPrice = resolve; });
+      fixtureFetch.mockImplementationOnce(async () => {
+        readStarted();
+        await read;
+        return completed();
+      }).mockResolvedValueOnce(completed()).mockImplementationOnce(async () => {
+        priceStarted();
+        await catalog;
+        return json(price(PRO_PRICE, '49000', 'year'));
+      }).mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, plan: 'pro' }));
+
+      const refresh = person.agent.get('/api/plan').then((reply) => reply);
+      let start: Promise<{ status: number }> | undefined;
+      try {
+        await readBegan;
+        start = person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).then((reply) => reply);
+        await priceBegan;
+        allowRead();
+        expect((await refresh).body).toEqual({
+          plan: 'free', checkoutAvailable: false, checkout: { ...YEARLY_PRO, state: 'uncertain' },
+        });
+        await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+      } finally {
+        allowRead();
+        allowPrice();
+      }
+      expect((await start)?.status).toBe(200);
+      expect(fixtureFetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'GET', 'GET', 'POST']);
+    });
+  });
+
   it('refuses an existing subscription even when the sandbox plan currently reads Free', async () => {
     await handle.db.insert(subscriptions).values({
       accountId: person.accountId,
