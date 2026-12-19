@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { paddleProvider } from '../src/billing/paddle.js';
 import { standInSubscription } from './paddle-stand-in.js';
-import { deleteAccount, deleteAgain, deleteAnalytics, storageForDeletion } from '../src/delete-account.js';
+import { deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion } from '../src/delete-account.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -332,6 +332,9 @@ describe('delete-account', () => {
       } }));
     const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
     expect(report.kind).toBe(status === 'canceled' ? 'deleted' : 'plan_not_ended');
+    if (status === 'missing' && report.kind === 'plan_not_ended') {
+      expect(planNotEnded(report)).toContain('ask Paddle to verify the subscription');
+    }
     expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
       [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}/cancel`, 'POST'],
       [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],

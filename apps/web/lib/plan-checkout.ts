@@ -36,6 +36,9 @@ async function planRequest(account: string, choice?: StartCheckoutRequest): Prom
     if (response.status === 503 && asRecord(value)?.code === 'checkout_unconfirmed') {
       throw new CheckoutUnconfirmed(reference);
     }
+    if (choice && response.status === 503 && asRecord(value)?.code === 'checkout_not_opened') {
+      throw new ApiRefusal(503, 'No checkout was opened. Try again later or contact support.' + suffix, 'checkout_not_opened');
+    }
     const message = asRecord(value)?.message;
     throw new ApiRefusal(response.status, response.status < 500 && typeof message === 'string' ? message : suffix ? `Builtiz could not complete this request.${suffix}` : null);
   }

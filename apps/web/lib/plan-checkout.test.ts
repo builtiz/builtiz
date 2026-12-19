@@ -184,6 +184,18 @@ describe('checkout recovery', () => {
   });
 });
 
+it('offers a safe next step for a rejected start without copying the provider response', async () => {
+  readAccountWith(() => 'a');
+  const reference = '123e4567-e89b-42d3-a456-426614174000';
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json({
+    code: 'checkout_not_opened', message: 'provider details',
+  }, { status: 503, headers: { 'x-builtiz-reference': reference } })));
+  await expect(startPlanCheckout('a', 'sandbox', { plan: 'builder', billingInterval: 'month' })).rejects.toMatchObject({
+    status: 503, code: 'checkout_not_opened',
+    sentence: `No checkout was opened. Try again later or contact support. Reference: ${reference}`,
+  });
+});
+
 it('shows only a validated support reference for a server error', async () => {
   readAccountWith(() => 'a');
   vi.stubGlobal('fetch', vi.fn().mockResolvedValueOnce(Response.json({}, { status: 503, headers: { 'x-builtiz-reference': '123e4567-e89b-42d3-a456-426614174000' } })).mockResolvedValueOnce(Response.json({}, { status: 503, headers: { 'x-builtiz-reference': 'secret-value' } })));

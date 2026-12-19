@@ -250,6 +250,25 @@ test('in-app support sends only after a person chooses send', async ({ page }) =
   expect(sends).toBe(1);
 });
 
+test('support lets a person retry the same message when the server confirms nothing was sent', async ({ page }) => {
+  const payloads: unknown[] = [];
+  await page.route('**/api/support', route => {
+    payloads.push(route.request().postDataJSON());
+    return payloads.length === 1
+      ? route.fulfill({ status: 503, json: { code: 'support_retryable' } })
+      : route.fulfill({ status: 202, json: { accepted: true } });
+  });
+  await page.goto('/settings/support');
+  await page.getByLabel('Your message').fill('Help please');
+  const send = page.getByRole('button', { name: 'Send to Builtiz' });
+  await send.click();
+  await expect(page.getByRole('alert')).toContainText('Nothing was sent.');
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(page.getByText('Your message was sent to Builtiz.')).toBeVisible();
+  expect(payloads).toEqual([{ topic: 'Help', message: 'Help please' }, { topic: 'Help', message: 'Help please' }]);
+});
+
 test('an uncertain send carries the server reference into the email follow-up', async ({ page }) => {
   const serverReference = 'sup_0123456789abcdef0123456789abcdef';
   await page.route('**/api/support', route => route.fulfill({

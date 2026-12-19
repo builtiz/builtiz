@@ -220,7 +220,7 @@ export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_e
     ? `[delete-account] Account ${report.accountId} has a checkout on Paddle's ${report.world} that could not be closed safely. Nothing was deleted. Check the transaction in Paddle first. Cancel an abandoned checkout, or let Builtiz record the completed subscription before retrying. Run the command where ${BILLING_SETTINGS(report.world)} are set.`
     : report.reason === 'billing_off'
     ? `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and billing is not set up here, so the plan could not be ended first. Nothing was deleted. Run it on the API's host, or set ${BILLING_SETTINGS(report.world)} here as they are there.`
-    : `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and Paddle did not end it (it could not be reached, refused, or did not answer canceled). Nothing was deleted. Run it again in a few minutes, or cancel the subscription in Paddle's dashboard first, then run it again.`;
+    : `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and Paddle did not end it (it could not be reached, refused, or did not answer canceled). Nothing was deleted. Check the Paddle account and environment, then retry in a few minutes. If the subscription is active, cancel it in Paddle first. If it is missing, ask Paddle to verify the subscription and resolve the missing record before retrying. Do not assume it ended.`;
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {

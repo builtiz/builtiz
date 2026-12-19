@@ -2,7 +2,7 @@ import type { DbHandle } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { callLimits } from '../src/call-limit.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, type Email } from '../src/sign-in/mailer.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, SupportMailCounterUnavailable, type Email } from '../src/sign-in/mailer.js';
 import { freshDb } from './helpers.js';
 
 let handle: DbHandle;
@@ -79,7 +79,7 @@ describe('Support uses only part of the general mail budget', () => {
       if (key === failing) throw new Error('count unavailable');
       return limits.take(key, cap, seconds);
     } }, DEFAULT_EMAIL_CAPS, () => undefined);
-    await expect(guarded.send(support)).rejects.toThrow('count unavailable');
+    await expect(guarded.send(support)).rejects.toBeInstanceOf(SupportMailCounterUnavailable);
     expect(inner.sent).toEqual([]);
   });
 });

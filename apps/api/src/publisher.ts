@@ -5,7 +5,7 @@ import { publishLane } from './lane.js';
 import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import { reportError } from './error-reports.js';
+import { errorLabel, reportError } from './error-reports.js';
 import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
@@ -365,7 +365,7 @@ async function recordWithRetry<T>(claimed: Claimed, write: () => Promise<T>): Pr
       return await write();
     } catch (error) {
       if (Date.now() + wait > deadline) throw error;
-      console.error(`[publish] ${claimed.post.id} attempt=${claimed.attemptId} could not record an outcome, retrying in ${wait / 1000} s`);
+      console.error(`[publish] ${claimed.post.id} attempt=${claimed.attemptId} could not record an outcome (${errorLabel(error)}), retrying in ${wait / 1000} s`);
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }

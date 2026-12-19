@@ -115,6 +115,14 @@ export class EmailCapReached extends Error {
   }
 }
 
+/** A support mail budget could not be checked. The transport was never called. */
+export class SupportMailCounterUnavailable extends Error {
+  constructor() {
+    super('Support mail budget could not be checked.');
+    this.name = 'SupportMailCounterUnavailable';
+  }
+}
+
 /** Thrown for an email that was not sent because its address already got its few this hour. Never reported: a stranger can cause it at will. */
 export class EmailRecipientCapReached extends Error {
   readonly code = 'EMAIL_CAP_RECIPIENT';
@@ -218,7 +226,10 @@ export function cappedMailer(
       if (support) {
         for (const { window, key, cap, seconds } of budgets.support) {
           const told = limits.refused(key) !== undefined;
-          if ((await limits.take(key, cap, seconds)).allowed) continue;
+          const count = await limits.take(key, cap, seconds).catch(() => {
+            throw new SupportMailCounterUnavailable();
+          });
+          if (count.allowed) continue;
           const reached = new EmailCapReached(window, cap, 'support');
           if (!told) alarm(reached);
           log(`[mail] NOT SENT, support reached its cap of ${cap} per ${window}`);
@@ -233,7 +244,7 @@ export function cappedMailer(
         try {
           allowed = (await limits.take(key, cap, seconds)).allowed;
         } catch (error) {
-          if (support) throw error;
+          if (support) throw new SupportMailCounterUnavailable();
           uncounted(error);
         }
         if (allowed) continue;

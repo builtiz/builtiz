@@ -15,14 +15,15 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
   const [message, setMessage] = useState('');
   const [reference, setReference] = useState(initialReference ?? '');
   const [copied, setCopied] = useState('');
-  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'uncertain' | 'unavailable' | 'limited' | 'verify' | 'refused' | 'invalid'>('idle');
+  const [state, setState] = useState<'idle' | 'sending' | 'sent' | 'uncertain' | 'retry' | 'unavailable' | 'limited' | 'verify' | 'refused' | 'invalid'>('idle');
   const [sendReference, setSendReference] = useState<string | null>(null);
   const followUp = sendReference ? `${message.trim()}\n\nSupport reference: ${sendReference}` : message;
   const draft = supportMessage(topic, followUp, reference);
   const sending = useRef(false);
   const [account] = useState(currentAccount);
+  const canSend = Boolean(message.trim()) && (state === 'idle' || state === 'retry');
   async function send() {
-    if (!account || currentAccount() !== account || !message.trim() || state !== 'idle' || sending.current) return;
+    if (!account || currentAccount() !== account || !canSend || sending.current) return;
     sending.current = true;
     setState('sending');
     try {
@@ -53,6 +54,7 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       }
       if (response.status === 400) return setState('invalid');
       if (response.status === 429) return setState('limited');
+      if (response.status === 503 && code === 'support_retryable') return setState('retry');
       if (response.status === 503 && code === 'support_unavailable') return setState('unavailable');
       if (response.status === 409 && code === 'support_unconfirmed' && result && typeof result === 'object' &&
           'reference' in result && typeof result.reference === 'string' && /^sup_[0-9a-f]{32}$/.test(result.reference)) {
@@ -92,10 +94,11 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
       {topic === 'Billing' && !billing && !initialReference ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan" target="_blank" rel="noreferrer">Open Plan and billing<span className="sr-only"> (opens in a new tab)</span></a></p> : null}
       <p className="text-ink-secondary">{inApp ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
-      {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!message.trim() || state !== 'idle'} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
+      {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!canSend} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
       {state === 'sending' ? <p role="status">Sending…</p> : null}
       {state === 'sent' ? <p role="status" className="[overflow-wrap:anywhere]">Your message was sent to Builtiz.{sendReference ? <> For follow-up, use reference <strong>{sendReference}</strong>.</> : null}</p> : null}
       {state === 'uncertain' ? <p role="alert" className="[overflow-wrap:anywhere]">We could not confirm delivery. Please do not send the same message again immediately. You can use email to follow up.{sendReference ? <> We included support reference <strong>{sendReference}</strong> in the email draft.</> : null}</p> : null}
+      {state === 'retry' ? <p role="alert">Nothing was sent. Try again in a moment or use email.</p> : null}
       {state === 'limited' ? <p role="alert">Too many requests. Please try later or use email.</p> : null}
       {state === 'refused' ? <p role="alert">Nothing was sent. Check which account is signed in before trying again.</p> : null}
       {state === 'invalid' ? <p role="alert">Nothing was sent. Check your message and keep the reference on one line.</p> : null}

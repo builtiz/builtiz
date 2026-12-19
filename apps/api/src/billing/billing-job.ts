@@ -155,7 +155,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       if (verified) {
         const done = await applyState(deps, verified.state, from, 0, () => {
           logCheckoutApplied(verified.reference, 'webhook');
-        }, verified.accountId);
+        }, verified.binding);
         return finish(done.outcome, done.accountId);
       }
     }
@@ -214,10 +214,21 @@ async function checkoutSubscription(deps: BillingDeps, transactionId: string, ex
     throw new ProviderError('refused', 'the checkout and subscription identify different customers or subscriptions');
   }
   const sold = provider.priceOf(completed.priceId);
+  let existingId: string | undefined;
   if (!sold || sold.plan !== checkout.plan || sold.billingInterval !== checkout.billingInterval || state.priceId !== completed.priceId) {
-    throw new ProviderError('refused', 'the checkout and subscription do not match the plan selected');
+    // The original terms prove first ownership. Once bound, a later plan change or a retired price can make
+    // the current subscription differ from the purchase. Only the same persisted binding can follow that change.
+    const [known] = await db.select({ id: subscriptions.id }).from(subscriptions).where(and(
+      eq(subscriptions.provider, provider.provider),
+      eq(subscriptions.providerEnv, provider.env),
+      eq(subscriptions.providerSubscriptionId, state.id),
+      eq(subscriptions.providerCustomerId, state.customerId),
+      eq(subscriptions.accountId, checkout.accountId),
+    )).limit(1);
+    if (!known) throw new ProviderError('refused', 'the checkout and subscription do not match the plan selected');
+    existingId = known.id;
   }
-  return { state, accountId: checkout.accountId, reference: checkout.reference };
+  return { state, binding: { accountId: checkout.accountId, existingId }, reference: checkout.reference };
 }
 
 function logCheckoutApplied(reference: string | null, source: 'webhook' | 'reconciliation'): void {
@@ -294,6 +305,7 @@ interface EventSource {
 const UNIQUE_VIOLATION = '23505';
 
 type Written = { outcome: Exclude<Outcome, 'ignored'>; accountId: string | null };
+type CheckoutBinding = { accountId: string; existingId?: string };
 
 /**
  * Writes the provider's current state of a subscription, if newer, then settles the account's waiting posts. A second live
@@ -309,7 +321,7 @@ async function applyState(
   depth = 0,
   /** Told once this call's own write of `state` has committed, before the settle: never for a state already stored. */
   onWrite?: () => void,
-  checkoutAccountId?: string,
+  checkoutBinding?: CheckoutBinding,
 ): Promise<Written> {
   const { db, provider } = deps;
   const alarm = deps.alarm ?? reportBillingAlarm;
@@ -326,12 +338,15 @@ async function applyState(
       .for('update');
     // First ownership comes from a checkout verified against both the ledger and fresh provider state.
     // An existing subscription retains its account even if the provider's custom data changes.
-    if (existing && checkoutAccountId && checkoutAccountId !== existing.accountId) {
+    if (checkoutBinding && (
+      (existing && (checkoutBinding.accountId !== existing.accountId || state.customerId !== existing.providerCustomerId)) ||
+      (checkoutBinding.existingId && checkoutBinding.existingId !== existing?.id)
+    )) {
       alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId: null };
     }
     if (existing && state.accountId && state.accountId !== existing.accountId) console.log(`[billing] subscription ${state.id} names another account now: kept on its own`);
-    const accountId = existing?.accountId ?? checkoutAccountId ??
+    const accountId = existing?.accountId ?? checkoutBinding?.accountId ??
       (provider.env === 'sandbox' && deps.allowFixtureSandboxAccount ? state.accountId : null);
     const [account] = accountId ? await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('share') : [];
     if (!accountId || !account) {
@@ -449,14 +464,14 @@ async function applyState(
     if (!otherState || otherState.status === 'canceled') {
       if (otherState) await applyState(deps, otherState, null, depth + 1);
       else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
-      return applyState(deps, state, from, depth + 1, onWrite, checkoutAccountId);
+      return applyState(deps, state, from, depth + 1, onWrite, checkoutBinding);
     }
     // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
     // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
     console.error(`[billing] a second subscription ${state.id} for one account: canceled at the provider; refund it by hand`);
     alarm('BILLING_SECOND_SUBSCRIPTION');
     const ended = state.status === 'canceled' ? state : await canceled(provider, state.id);
-    await applyState(deps, ended, null, depth + 1, undefined, checkoutAccountId);
+    await applyState(deps, ended, null, depth + 1, undefined, checkoutBinding);
     return { outcome: 'refused', accountId: written.accountId };
   }
   if (written.accountId && (written.outcome === 'applied' || written.outcome === 'older')) {
@@ -614,7 +629,7 @@ async function reconcilePendingCheckouts(
           logCheckoutApplied(verified.reference, 'reconciliation');
           if (deps.alarm) deps.alarm('BILLING_EVENT_MISSED');
           else reportBillingAlarm('BILLING_EVENT_MISSED', 'worker', verified.reference ?? undefined);
-        }, verified.accountId));
+        }, verified.binding));
         if (applied.outcome !== 'applied' && applied.outcome !== 'older') continue;
       }
       const retired = await db.delete(sandboxCheckouts).where(and(

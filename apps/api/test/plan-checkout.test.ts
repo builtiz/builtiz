@@ -14,7 +14,7 @@ const BUILDER_PRICE = 'pri_' + 'a'.repeat(26);
 const PRO_PRICE = 'pri_' + 'b'.repeat(26);
 const RESTART_CUSTOMER = 'ctm_' + 'c'.repeat(26);
 const CHECKOUT_REFERENCE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
-const MONTHLY_BUILDER = { plan: 'builder', billingInterval: 'month' };
+const MONTHLY_BUILDER = { plan: 'builder', billingInterval: 'month' } as const;
 const YEARLY_PRO = { plan: 'pro', billingInterval: 'year' };
 const BILLING_TEST_PATH = '/api/plan/checkout';
 const PADDLE_CONFIG: PaddleConfig = {
@@ -157,6 +157,20 @@ describe('sandbox checkout', () => {
     expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, person.accountId))).toEqual([]);
   });
 
+  it('bounds repeated payment checks without caching provider state or blocking local activation', async () => {
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, ...MONTHLY_BUILDER, providerTransactionId: TRANSACTION_ID,
+    });
+    fixtureFetch.mockImplementation(async () => transaction(person.accountId));
+    for (let count = 0; count < 12; count += 1) await person.agent.get('/api/plan').expect(200);
+    const limited = await person.agent.get('/api/plan').expect(429);
+    expect(limited.body.message).toContain('wait a minute');
+    expect(fixtureFetch).toHaveBeenCalledTimes(12);
+    allowlist.set(person.accountId, 'builder');
+    await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false });
+    expect(fixtureFetch).toHaveBeenCalledTimes(12);
+  });
+
   it('refuses a stale catalog price before creating any transaction and permits retry after correction', async () => {
     fixtureFetch.mockResolvedValueOnce(json(price(PRO_PRICE, '59000', 'year')));
     const rejected = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
@@ -185,6 +199,32 @@ describe('sandbox checkout', () => {
       expect.objectContaining({ reference: replacement, providerTransactionId: null }),
     ]);
     expect(await handle.db.select().from(checkoutTransactions)).toEqual([]);
+  });
+
+  it.each([400, 401, 403, 422, 429])('can start again after Paddle rejects transaction creation with %i', async (status) => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(json({}, status));
+    const response = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(response.body.code).toBe('checkout_not_opened');
+    expect(response.headers['x-builtiz-reference']).toMatch(CHECKOUT_REFERENCE);
+    expect(await handle.db.select().from(sandboxCheckouts)).toEqual([]);
+    expect(await handle.db.select().from(checkoutTransactions)).toEqual([]);
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
+
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId));
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200, { transactionId: TRANSACTION_ID });
+    expect(fixtureFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'POST', 'GET', 'POST']);
+  });
+
+  it.each([408, 409, 500, 503])('keeps the reservation when transaction creation is ambiguous with %i', async (status) => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(json({}, status));
+    const first = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+    expect(first.body.code).toBe('checkout_unconfirmed');
+    const retry = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+    expect(retry.headers['x-builtiz-reference']).toBe(first.headers['x-builtiz-reference']);
+    expect(fixtureFetch).toHaveBeenCalledTimes(2);
   });
 
   it('rejects a second start while Paddle is answering and after an ambiguous failure', async () => {

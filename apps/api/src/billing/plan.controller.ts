@@ -1,9 +1,10 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, Inject, NotFoundException, Post, Req, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Post, Req, ServiceUnavailableException } from '@nestjs/common';
 import type { CheckoutPlanStatus, PlanName, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
 import { checkoutTransactions, inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { attachCheckoutReference } from '../error-filter.js';
+import { callLimitsOf } from '../call-limit.js';
 import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
@@ -105,6 +106,14 @@ export class PlanController {
     if (!pending) return { plan: plan.name, checkoutAvailable: true };
     const selected = { plan: pending.plan, billingInterval: pending.billingInterval };
     const transactionId = pending.providerTransactionId;
+    // Two tabs can each load the plan and run four automatic checks. Limit only the provider read.
+    // Local activation, cancellation and every checkout mutation must still use fresh state.
+    if (transactionId) {
+      const budget = await callLimitsOf(this.db).take(`checkout-status:${env}:${accountId}`, 12, 60);
+      if (!budget.allowed) {
+        throw new HttpException({ message: 'Please wait a minute before checking your plan again.' }, HttpStatus.TOO_MANY_REQUESTS);
+      }
+    }
     const state = transactionId
       ? await checkout.sandboxCheckoutStatus(transactionId, accountId, pending.plan, pending.billingInterval).catch(() => 'uncertain' as const)
       : 'uncertain';
@@ -211,12 +220,18 @@ export class PlanController {
     try {
       transactionId = await checkout.startSandboxCheckout(accountId, input.plan, input.billingInterval);
     } catch (error) {
-      // A failed catalog read or an explicit Paddle validation rejection happened before any usable checkout.
-      // All other failures leave the reservation in place until the transaction is reconciled in Paddle.
-      if (!(error instanceof CheckoutPriceError) && !(error instanceof ProviderError && error.kind === 'refused' && error.status === 400)) throw uncertain();
+      // Validation, authentication, permission and rate-limit rejections never created a transaction.
+      // A timeout, conflict, unreadable success or server error still requires reconciliation.
+      const rejected = error instanceof ProviderError && error.status !== undefined &&
+        [400, 401, 403, 422, 429].includes(error.status);
+      if (!(error instanceof CheckoutPriceError) && !rejected) throw uncertain();
       await this.db.delete(sandboxCheckouts).where(reserved);
-      if (error instanceof CheckoutPriceError) throw new ServiceUnavailableException('Builtiz could not confirm the price. No checkout was opened.');
-      throw new ServiceUnavailableException('Paddle could not open checkout. Contact support if this continues.');
+      throw new ServiceUnavailableException({
+        code: 'checkout_not_opened',
+        message: error instanceof CheckoutPriceError
+          ? 'Builtiz could not confirm the price. No checkout was opened.'
+          : 'No checkout was opened. Try again later or contact support.',
+      });
     }
     await inTransaction(this.db, async ({ db: tx }) => {
       await lockPlan(tx, accountId);

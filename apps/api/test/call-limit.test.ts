@@ -278,8 +278,19 @@ describe('Calls a minute to the API', () => {
     const first = await request(api.app.getHttpServer()).get('/api/status');
     await handle.db.execute(sql`alter table posts rename to posts_away`);
     try {
-      const strict = await request(api.app.getHttpServer()).get('/api/status/publishing');
-      expect(strict.body.postingService).toEqual(first.body.postingService);
+      // The ordinary deployment check never reads confirmation counts. A cold strict read must fail closed.
+      const cold = await request(api.app.getHttpServer()).get('/api/status/publishing').expect(503);
+      expect(cold.body.problems).toEqual(['The database did not answer.']);
+      expect((await request(api.app.getHttpServer()).get('/api/status')).body).toEqual(first.body);
+    } finally {
+      await handle.db.execute(sql`alter table posts_away rename to posts`);
+    }
+    // The failed read was not cached. A successful read now fills the separate confirmation cache.
+    const strict = await request(api.app.getHttpServer()).get('/api/status/publishing');
+    expect(strict.body.postingService).toEqual(first.body.postingService);
+    await handle.db.execute(sql`alter table posts rename to posts_away`);
+    try {
+      expect((await request(api.app.getHttpServer()).get('/api/status/publishing')).body).toEqual(strict.body);
       expect((await request(api.app.getHttpServer()).get('/api/status')).body).toEqual(first.body);
     } finally {
       await handle.db.execute(sql`alter table posts_away rename to posts`);

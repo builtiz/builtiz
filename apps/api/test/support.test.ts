@@ -225,6 +225,34 @@ describe('sending support from a signed-in account', () => {
     expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
   });
 
+  it.each(['email-support-hour', 'email-hour'])('releases the claim if the %s counter fails before SMTP', async (failedKey) => {
+    const person = await api.person();
+    const limits = createCallLimits(handle.db);
+    let failOnce = true;
+    const provider = vi.fn(async () => undefined);
+    const capped = cappedMailer({ send: provider }, {
+      ...limits,
+      async take(key, cap, seconds, calls) {
+        if (key === failedKey && failOnce) {
+          failOnce = false;
+          throw new Error('private counter details');
+        }
+        return limits.take(key, cap, seconds, calls);
+      },
+    }, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
+    const mail = vi.spyOn(api.mailer, 'send').mockImplementation(capped.send);
+    const failure = await person.agent.post(PATH).send(MESSAGE).expect(503);
+    expect(failure.body).toMatchObject({ code: 'support_retryable' });
+    expect(JSON.stringify(failure.body)).not.toContain('private counter details');
+    expect(provider).not.toHaveBeenCalled();
+    expect((await handle.db.select({ key: callLimits.key }).from(callLimits)).some(({ key }) => key.startsWith('support-message:'))).toBe(false);
+
+    await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    expect(provider).toHaveBeenCalledTimes(1);
+    expect(mail).toHaveBeenCalledTimes(2);
+  });
+
   it('handles a real mailer cap without attempting provider delivery', async () => {
     const person = await api.person();
     const limits = createCallLimits(handle.db);

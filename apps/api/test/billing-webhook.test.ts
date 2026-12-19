@@ -1301,6 +1301,55 @@ describe('the webhook and its job', () => {
     else expect(pending).toMatchObject([{ accountId: owner.accountId, providerTransactionId: payment.id }]);
   });
 
+  it.each(['checkout-linked', 'subscription-updated'] as const)('retires a bound checkout after a price change applied by %s and cancellation', async (path) => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId, { updated_at: '2026-01-01T00:00:00.000Z' });
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    await pendingCheckout(owner, payment.id);
+    expect(await workBillingEvent(strict, (await received('transaction.completed', { id: payment.id })).id)).toBe('applied');
+
+    const changed = {
+      ...sub,
+      items: [{ recurring: true, price: { id: PRICES.proMonth } }],
+      updated_at: '2026-01-02T00:00:00.000Z',
+    };
+    stand.subscriptions.set(sub.id, changed);
+    const event = path === 'checkout-linked'
+      ? await received('subscription.created', { ...sub, transaction_id: payment.id })
+      : await received('subscription.updated', changed);
+    expect(await workBillingEvent(strict, event.id)).toBe('applied');
+    expect(await handle.db.select().from(subscriptions)).toMatchObject([
+      { accountId: owner.accountId, providerCustomerId: sub.customer_id, plan: 'pro', status: 'active' },
+    ]);
+
+    const stopped = {
+      ...changed, status: 'canceled' as const, current_billing_period: null,
+      updated_at: '2026-01-03T00:00:00.000Z', canceled_at: '2026-01-03T00:00:00.000Z',
+    };
+    stand.subscriptions.set(sub.id, stopped);
+    expect(await workBillingEvent(strict, (await received('subscription.canceled', stopped)).id)).toBe('applied');
+    expect(await handle.db.select().from(subscriptions)).toMatchObject([
+      { accountId: owner.accountId, providerCustomerId: sub.customer_id, plan: 'pro', status: 'canceled' },
+    ]);
+    expect(await handle.db.select().from(sandboxCheckouts)).toHaveLength(1);
+    expect(await reconcilePlans(strict, fresh())).toMatchObject({ read: 1, failed: 0 });
+    expect(await handle.db.select().from(sandboxCheckouts)).toEqual([]);
+    expect(await reconcilePlans(strict, fresh())).toMatchObject({ read: 0, failed: 0 });
+    expect(alarms).not.toContain('BILLING_SET_ASIDE');
+
+    // Consistent provider replies for the wrong customer are still insufficient to use the old binding.
+    const differentCustomer = paddleId('ctm');
+    stand.transactions.set(payment.id, { ...payment, customer_id: differentCustomer });
+    stand.subscriptions.set(sub.id, { ...changed, customer_id: differentCustomer, updated_at: '2026-01-04T00:00:00.000Z' });
+    expect(await workBillingEvent(strict, (await received('transaction.completed', { id: payment.id })).id)).toBe('refused');
+    expect(await handle.db.select().from(subscriptions)).toMatchObject([
+      { accountId: owner.accountId, providerCustomerId: sub.customer_id, plan: 'pro', status: 'canceled' },
+    ]);
+  });
+
   it('retries an older outstanding checkout after a provider failure without activating a paid-but-incomplete transaction', async () => {
     const owner = await api.person();
     listed(owner);
