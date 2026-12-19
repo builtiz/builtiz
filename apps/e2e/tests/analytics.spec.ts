@@ -43,6 +43,16 @@ async function servePosted(page: Page, answer: () => { status?: number; json: ob
   });
 }
 
+async function serveDeliveryDates(page: Page, deliveries: ReturnType<typeof samplePosts>) {
+  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
+    const url = new URL(route.request().url());
+    const from = Date.parse(url.searchParams.get('from') ?? '');
+    const to = Date.parse(url.searchParams.get('to') ?? '');
+    const posts = deliveries.filter((row) => Date.parse(row.postedAt) >= from && Date.parse(row.postedAt) < to);
+    await route.fulfill({ json: { posts, total: posts.length, next: null } });
+  });
+}
+
 async function screenshot(page: Page, name: string) {
   const directory = process.env.BUILTIZ_ANALYTICS_SCREENSHOTS;
   if (!directory) return;
@@ -497,13 +507,7 @@ test('compares equal periods on request and switches between posts and deliverie
     draftId: 'earlier-' + post.draftId,
     postedAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
   }));
-  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
-    const url = new URL(route.request().url());
-    const from = Date.parse(url.searchParams.get('from') ?? '');
-    const to = Date.parse(url.searchParams.get('to') ?? '');
-    const posts = [...current, ...earlier].filter((row) => Date.parse(row.postedAt) >= from && Date.parse(row.postedAt) < to);
-    await route.fulfill({ json: { posts, total: posts.length, next: null } });
-  });
+  await serveDeliveryDates(page, [...current, ...earlier]);
   await page.goto('/analytics');
   const chart = page.getByRole('region', { name: 'Posting activity' });
   const compare = chart.getByRole('button', { name: 'Compare previous period' });
@@ -523,3 +527,57 @@ test('compares equal periods on request and switches between posts and deliverie
   const [first, previous] = reads().map(({ url }) => new URL(url));
   expect(previous!.searchParams.get('to')).toBe(first!.searchParams.get('from'));
 });
+
+test('explains when one post appears in multiple activity bars', async ({ page, traffic }) => {
+  const [first, second] = samplePosts();
+  await serveDeliveryDates(page, [first!, { ...second!, postedAt: new Date(Date.now() - 10 * 86_400_000).toISOString() }]);
+  await page.goto('/analytics');
+  const chart = page.getByRole('region', { name: 'Posting activity' });
+  const count = chart.getByRole('combobox', { name: 'Count', exact: true });
+  const note = chart.getByText(/The total counts it once/);
+  await count.selectOption('posts');
+  await expect(note).toContainText('once per day');
+  await chart.getByRole('combobox', { name: 'Group by' }).selectOption('week');
+  await expect(note).toContainText('once per week');
+  await count.selectOption('deliveries');
+  await expect(note).toHaveCount(0);
+  expect(traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries')).toHaveLength(1);
+});
+
+for (const filtered of [false, true]) {
+  test(filtered ? 'compares a filter with no current matches' : 'compares a period with no current deliveries', async ({ page, traffic }) => {
+    if (!filtered) await page.setViewportSize({ width: 375, height: 850 });
+    const current = filtered ? samplePosts() : [];
+    const [example] = samplePosts();
+    const prior = {
+      ...example!,
+      id: 'prior-only',
+      draftId: 'prior-only',
+      title: 'Previous release',
+      postedAt: new Date(Date.now() - 35 * 86_400_000).toISOString(),
+    };
+    await serveDeliveryDates(page, [...current, prior]);
+    await page.goto('/analytics');
+    const chart = page.getByRole('region', { name: 'Posting activity' });
+    const compare = chart.getByRole('button', { name: 'Compare previous period' });
+    const reads = () => traffic.sent.filter(({ url }) => new URL(url).pathname === '/api/posts/deliveries');
+    if (!filtered) await expect(page.getByRole('heading', { name: 'No posts in this period' })).toBeVisible();
+    await expect(compare).toBeVisible();
+    expect(reads()).toHaveLength(1);
+    await compare.click();
+
+    const status = chart.getByRole('status');
+    await expect(status).toContainText(filtered ? '3 delivered in this period' : '0 delivered in this period');
+    if (filtered) {
+      await page.getByRole('searchbox', { name: 'Search titles and excerpts' }).fill(prior.title);
+      await expect(page.getByRole('heading', { name: 'No posts match these filters' })).toBeVisible();
+    }
+    await expect(chart.getByRole('combobox', { name: 'Group by' })).toHaveCount(0);
+    await expect(chart.getByRole('combobox', { name: 'Activity day' })).toHaveCount(0);
+    await expect(status).toContainText(/0 delivered in this period · 1 delivered in .+ \(-1\)/);
+    await chart.getByRole('combobox', { name: 'Count', exact: true }).selectOption('posts');
+    await expect(status).toContainText(/0 posts in this period · 1 post in .+ \(-1\)/);
+    await screenshot(page, filtered ? 'empty-filter' : 'empty-month-phone');
+    expect(reads()).toHaveLength(2);
+  });
+}

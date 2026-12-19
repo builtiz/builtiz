@@ -266,6 +266,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
     setView((previous) => ({ ...previous, generation: previous.generation + 1 }));
   };
   const report = useMemo(() => reportFor(rows, zone, today, filters), [rows, zone, today, filters]);
+  const hasPosts = (report?.groups.length ?? 0) > 0;
   const networks = [...new Set(rows.map((post) => post.network))].sort();
   const accounts = new Map<string, { label: string; network: PostSummary['network'] }>();
   for (const post of rows) {
@@ -332,27 +333,28 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           <Button variant="outline" className="mt-3" onClick={refresh}>Try again</Button>
         </div> :
         result.status === 'too-many' ? <p role="alert" className={card}>Choose a shorter period to see up to 2,000 deliveries at a time.</p> :
-        !rows.length ? <div className={`${card} flex flex-col items-center gap-3 py-16 text-center`}>
-          <BarChart3 className="size-8 text-ink-secondary" aria-hidden />
-          <h2 className="text-lg font-semibold">No posts in this period</h2>
-          <p className={hint}>Choose other dates or write a post to get started.</p>
-          <Button asChild><Link href="/drafts/new">Write a post</Link></Button>
-        </div> :
-        !report.groups.length ? <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
-          <p className={hint}>Try a different date range or clear your search.</p></div> :
         <>
-          <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`} aria-live="polite">
+          {hasPosts && <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`} aria-live="polite">
             {Object.entries({ 'Posts': report.groups.length, Deliveries: report.deliveries.length, Networks: report.networks.length, 'Days active': report.activeDays })
               .map(([label, count]) => <div key={label}><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{count}</dd></div>)}
-          </dl>
-          <div className="grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]">
+          </dl>}
+          <div className={hasPosts ? 'grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : undefined}>
             {bounds && <ActivityWithComparison key={request} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
               today={today} selection={selection} select={selectRange} measure={measure} interval={interval}
               setMeasure={setMeasure} setInterval={setInterval} />}
-            <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />
+            {hasPosts && <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />}
           </div>
+          {!rows.length && <div className={`${card} flex flex-col items-center gap-3 py-16 text-center`}>
+            <BarChart3 className="size-8 text-ink-secondary" aria-hidden />
+            <h2 className="text-lg font-semibold">No posts in this period</h2>
+            <p className={hint}>Choose other dates or write a post to get started.</p>
+            <Button asChild><Link href="/drafts/new">Write a post</Link></Button>
+          </div>}
+          {rows.length > 0 && !hasPosts && <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
+            <p className={hint}>Try a different date range or clear your search.</p>
+          </div>}
           <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries} network={chosenNetwork} />
-          <section className={card}>
+          {hasPosts && <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="workspace-title text-lg">Posts</h2>
               {selection && <Button variant="ghost" size="sm" onClick={() => selectRange(null)}>Show all dates</Button>}
@@ -362,7 +364,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
             </p>
             {groups.slice(0, limit).map((group) => <PostGroup key={group[0]!.draftId} posts={group} zone={zone} owner={owner} />)}
             {limit < groups.length && <Button variant="outline" onClick={() => setLimit(limit + 10)}>Show more posts</Button>}
-          </section>
+          </section>}
         </>}
     </>
   );
