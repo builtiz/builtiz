@@ -1,6 +1,6 @@
 import { createAnalytics, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { PLANS } from '@builtiz/contracts';
-import { accounts, authUsers, billingEvents, checkoutTransactions, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, sandboxCheckouts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, authUsers, billingEvents, checkoutTransactions, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, sandboxCheckouts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import request from 'supertest';
@@ -91,7 +91,13 @@ describe('the webhook and its job', () => {
     alarms.length = 0;
     stand.calls.length = 0;
     stand.next.length = 0;
-    await handle.db.execute(sql`truncate table ${billingEvents}, ${checkoutTransactions}, ${sandboxCheckouts}, ${subscriptions}, ${posts}, ${socialAccounts} cascade`);
+    // TRUNCATE needs exclusive table locks that can deadlock with concurrent reads.
+    // Clear assistant actions explicitly because deleting posts only nulls their post IDs.
+    await handle.db.transaction(async (tx) => {
+      for (const table of [assistantActions, billingEvents, checkoutTransactions, sandboxCheckouts, subscriptions, posts, socialAccounts]) {
+        await tx.execute(sql`delete from ${table}`);
+      }
+    });
     await handle.db.execute(sql`delete from pgboss.job where name = 'billing-event'`);
   });
   afterAll(async () => {
