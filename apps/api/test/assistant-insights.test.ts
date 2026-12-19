@@ -86,6 +86,28 @@ it('counts confirmed deliveries per owner and network with distinct drafts', asy
   expect(upstream).not.toHaveBeenCalled();
 });
 
+it('links to the signed-in report for the exact dates and optional filters without the search text', async () => {
+  const socialAccountId = await place(owner);
+  const dates = { from: '2026-12-10T03:15:00-08:00', to: '2026-12-10T05:30:00.701-08:00' };
+  const expectedDates = { workspace: owner.accountId.slice(-12), from: '2026-12-10T11:15:00.000Z', to: '2026-12-10T13:30:00.701Z' };
+  const summary = await tool(owner, 'get_publishing_summary', { ...dates, search: '   ' });
+  const summaryLink = new URL(summary.structuredContent.analyticsLink);
+  expect(summaryLink.origin + summaryLink.pathname).toBe(`${api.config.appUrl}/analytics`);
+  expect(Object.fromEntries(summaryLink.searchParams)).toEqual(expectedDates);
+  expect(summary.content[0].text).toContain('sign in if needed');
+  expect(summary.content[0].text).not.toContain('Enter the same search');
+
+  const search = 'Private title & account=other';
+  const args = { ...dates, network: 'bluesky', socialAccountId: socialAccountId.toUpperCase(), search };
+  const filtered = await tool(owner, 'get_publishing_summary', args);
+  const filteredLink = new URL(filtered.structuredContent.analyticsLink);
+  expect(Object.fromEntries(filteredLink.searchParams)).toEqual({
+    ...expectedDates, network: 'bluesky', account: socialAccountId, reapplySearch: '1',
+  });
+  expect(filtered.content[0].text).toContain('Enter the same search to see these results.');
+  expect(upstream).not.toHaveBeenCalled();
+});
+
 it('searches titles and displayed excerpts before counting, including saved names for disconnected destinations', async () => {
   const [place] = await handle.db.insert(socialAccounts).values({
     accountId: owner.accountId, network: 'linkedin', networkAccountId: randomUUID(), handle: '', name: 'Workshop', status: 'disconnected',

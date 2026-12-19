@@ -1,6 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { PERSON } from './person.ts';
 import { expect, test } from './traffic.ts';
 
 const RELEASE_TITLE = 'Sample release notes';
@@ -581,3 +582,75 @@ for (const filtered of [false, true]) {
     expect(reads()).toHaveLength(2);
   });
 }
+
+test('returns from sign-in to the exact assistant window and keeps search private on a phone', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const account = 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa';
+  const from = '2026-03-08T15:00:00.005Z';
+  const to = '2026-03-08T16:00:00.000Z';
+  const { accountId } = await (await page.request.get('/api/me')).json() as { accountId: string };
+  const link = '/analytics?' + new URLSearchParams({ workspace: accountId.slice(-12), from, to, network: 'bluesky', account, reapplySearch: '1' });
+  const rows = samplePosts().map((row) => ({
+    ...row, postedAt: from, socialAccount: row.socialAccount.id === studio.id ? { ...studio, id: account } : row.socialAccount,
+  }));
+  const requests: URL[] = [];
+  await page.route((url) => url.pathname === '/api/posts/deliveries', async (route) => {
+    requests.push(new URL(route.request().url()));
+    await route.fulfill({ json: { posts: rows, total: 2, next: null } });
+  });
+  await page.context().clearCookies();
+  await page.goto(link);
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === link);
+  await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
+  await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await expect(page.getByText(/This link keeps your search private/)).toBeVisible();
+  await expect(csv(page)).toBeDisabled();
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveValue(account);
+  await expect(page.getByRole('combobox', { name: 'Network', exact: true })).toHaveValue('bluesky');
+  await page.getByRole('searchbox').fill('release');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  await expect(summary(page, FIELD_GUIDE_TITLE)).toHaveCount(0);
+  await expect(csv(page)).toBeEnabled();
+  expect(page.url()).not.toContain('release');
+  expect(requests.map((url) => [url.searchParams.get('from'), url.searchParams.get('to')])).toEqual([[from, to]]);
+  const compare = page.getByRole('button', { name: 'Compare previous period' });
+  await expect(compare).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await screenshot(page, 'assistant-report-mobile');
+  await page.getByRole('button', { name: 'Show full days' }).click();
+  await expect(compare).toBeVisible();
+  await page.getByRole('button', { name: 'Reset filters' }).click();
+  await expect(page.getByRole('combobox', { name: 'Period', exact: true })).toHaveValue('30');
+  await expect(page.getByRole('combobox', { name: 'Account', exact: true })).toHaveValue('');
+});
+
+test('a broken assistant link never silently opens the unfiltered report', async ({ page }) => {
+  let reads = 0;
+  await servePosted(page, () => { reads++; return { json: { posts: [], next: null, total: 0 } }; });
+  await page.goto('/analytics?from=broken&network=unknown');
+  await expect(page.getByText(/report link has dates or filters/)).toBeVisible();
+  expect(reads).toBe(0);
+  await page.getByRole('link', { name: 'Open the last 30 days' }).click();
+  await expect(page.getByRole('button', { name: 'Compare previous period' })).toBeVisible();
+  expect(reads).toBe(1);
+});
+
+test('switching accounts or failing to load never reports a false zero', async ({ page }) => {
+  let reads = 0;
+  await servePosted(page, () => { reads++; return { status: 500, json: {} }; });
+  const { accountId } = await (await page.request.get('/api/me')).json() as { accountId: string };
+  const query = new URLSearchParams({
+    from: '2026-03-08T15:00:00.000Z', to: '2026-03-08T16:00:00.000Z',
+    account: 'aaaaaaaa-aaaa-4aaa-aaaa-aaaaaaaaaaaa', reapplySearch: '1', workspace: '000000000000',
+  });
+  await page.goto('/analytics?' + query);
+  await expect(page.getByText(/belongs to another Builtiz account/)).toBeVisible();
+  expect(reads).toBe(0);
+  await screenshot(page, 'assistant-account-mismatch');
+  query.set('workspace', accountId.slice(-12));
+  await page.goto('/analytics?' + query);
+  await expect(page.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await expect(page.getByText('No deliveries for this account')).toHaveCount(0);
+  await expect(csv(page)).toBeDisabled();
+});

@@ -97,8 +97,19 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
         publicCountsSupported: source === 'bluesky' || source === 'mastodon',
       }] : [];
     });
-    return answer('These are confirmed deliveries in this period. Nothing was changed.', {
-      from: from.toISOString(), to: to.toISOString(), network: network ?? null, socialAccountId: socialAccountId ?? null,
+    const fromIso = from.toISOString();
+    const toIso = to.toISOString();
+    // A hint for accidental account switches. The signed-in session still owns every read.
+    const reportParams = new URLSearchParams({ from: fromIso, to: toIso, workspace: accountId.slice(-12) });
+    if (network) reportParams.set('network', network);
+    if (socialAccountId) reportParams.set('account', socialAccountId);
+    // The search can contain private post text. Ask for it again instead of putting it in the URL.
+    if (search) reportParams.set('reapplySearch', '1');
+    const next = search
+      ? 'Open the report in Builtiz and sign in if needed. Enter the same search to see these results.'
+      : 'Open the report in Builtiz and sign in if needed.';
+    return answer(`These are confirmed deliveries in this period. Nothing was changed. ${next}`, {
+      from: fromIso, to: toIso, network: network ?? null, socialAccountId: socialAccountId ?? null,
       search: search || null, timeZone, source: 'builtiz_confirmed_deliveries',
       posts: new Set(rows.map((post) => post.draftId)).size, deliveries: rows.length, byNetwork,
       recentDeliveries: rows.slice(0, 50).map((post) => ({
@@ -108,7 +119,7 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
         postedAt: post.postedAt, link: `${appUrl}/drafts/${post.draftId}?view=posted`,
       })),
       recentDeliveriesComplete: rows.length <= 50,
-      analyticsLink: `${appUrl}/analytics`,
+      analyticsLink: `${appUrl}/analytics?${reportParams}`,
     });
   }));
 

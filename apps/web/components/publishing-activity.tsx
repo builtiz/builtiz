@@ -11,6 +11,7 @@ export const activityRange = ({ start, end }: ActivityRange) =>
   start === end ? activityDate(start) : `${activityDate(start)} – ${activityDate(end)}`;
 
 export type PreviousActivity =
+  | { state: 'partial' }
   | { state: 'idle'; load: () => void }
   | { state: 'loading' }
   | { state: 'failed'; load: () => void }

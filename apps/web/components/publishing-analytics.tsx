@@ -4,6 +4,8 @@ import type { PostEngagement, PostSummary } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { BarChart3, ChevronDown, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { analyticsLink } from '../lib/analytics-link';
 import { useEffect, useMemo, useState } from 'react';
 import { countValues, metrics } from '../lib/compare-posts';
 import { rangeOf } from '../lib/calendar-dates';
@@ -26,7 +28,6 @@ import { NativeSelect } from './ui/native-select';
 const card = 'min-w-0 rounded-2xl bg-card p-4 shadow-card md:p-5';
 const hint = 'text-sm text-ink-secondary';
 const field = 'flex min-w-0 flex-col gap-1.5 text-sm font-medium';
-const dateLabel = (day: string) => new Date(day).toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 type Report = NonNullable<ReturnType<typeof reportFor>>;
 
 function exportReport(report: Report, zone: string) {
@@ -80,8 +81,8 @@ function DeliveryBreakdown({ report, network, account, changeNetwork, changeAcco
   );
 }
 
-function ActivityWithComparison({ report, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval }: {
-  report: Report; bounds: NonNullable<ReturnType<typeof reportDates>>; filters: DeliveryFilters;
+function ActivityWithComparison({ report, partial, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval }: {
+  report: Report; partial: boolean; bounds: NonNullable<ReturnType<typeof reportDates>>; filters: DeliveryFilters;
   owner: string; zone: string; today: string; selection: ActivityRange | null;
   select: (range: ActivityRange | null) => void;
   measure: ActivityMeasure;
@@ -105,7 +106,8 @@ function ActivityWithComparison({ report, bounds, filters, owner, zone, today, s
   }
   const prior = previous.state === 'ready' && reportFor(previous.rows, zone, today, { ...filters, ...range, period: 'custom' });
   let comparison: PreviousActivity;
-  if (prior) comparison = { state: 'ready', range, posts: prior.groups.length, deliveries: prior.deliveries.length };
+  if (partial) comparison = { state: 'partial' };
+  else if (prior) comparison = { state: 'ready', range, posts: prior.groups.length, deliveries: prior.deliveries.length };
   else if (previous.state === 'loading') comparison = { state: 'loading' };
   else comparison = { state: previous.state === 'failed' ? 'failed' : 'idle', load };
   return <PublishingActivity range={bounds} rows={report.deliveries} zone={zone} selection={selection} select={select}
@@ -219,11 +221,23 @@ type HistoryResult = { request: string } & (
   | { status: 'failed' | 'too-many' }
 );
 
-function History({ owner, zone }: { owner: string; zone: string }) {
+type LinkedReport = Exclude<ReturnType<typeof analyticsLink>, string>;
+
+function windowLabel(at: number, timeZone: string) {
+  return new Date(at).toLocaleString('en-US', {
+    timeZone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+    ...(at % 60000 ? { second: '2-digit' } : {}),
+    ...(at % 1000 ? { fractionalSecondDigits: 3 } : {}),
+  });
+}
+
+function History({ owner, zone, linked }: { owner: string; zone: string; linked: LinkedReport }) {
   const [today, setToday] = useState(() => deliveryDay(new Date().toISOString(), zone));
   const [data, setData] = useState<HistoryResult | null>(null);
   const defaults: DeliveryFilters = { period: '30', start: addDays(today, -29), end: today, network: '', account: '', search: '' };
-  const [{ filters, generation }, setView] = useState({ filters: defaults, generation: 0 });
+  const [{ filters, generation }, setView] = useState({ filters: linked?.filters ?? defaults, generation: 0 });
+  const [partial, setPartial] = useState(linked?.partial ?? null);
+  const [needsSearch, setNeedsSearch] = useState(linked?.reapplySearch ?? false);
   const [selectedAccount, setSelectedAccount] = useState<{ label: string; network: PostSummary['network'] }>();
   const [limit, setLimit] = useState(10);
   const [selection, setSelection] = useState<ActivityRange | null>(null);
@@ -231,6 +245,8 @@ function History({ owner, zone }: { owner: string; zone: string }) {
   const [chosenInterval, setInterval] = useState<ActivityInterval>();
   const selectRange = (range: ActivityRange | null) => { setSelection(range); setLimit(10); };
   const update = (values: Partial<DeliveryFilters>) => {
+    if (values.start !== undefined || values.end !== undefined || values.period) setPartial(null);
+    if (values.search?.trim()) setNeedsSearch(false);
     setView(({ filters: previous, generation }) => {
       const next = { ...previous, ...values };
       const changedRange = next.period !== previous.period
@@ -241,11 +257,11 @@ function History({ owner, zone }: { owner: string; zone: string }) {
     selectRange(null);
   };
   const changeNetwork = (network: string) => {
-    update({ network, ...(network && selectedAccount?.network !== network ? { account: '' } : {}) });
+    update({ network, ...(network && currentAccount?.network !== network ? { account: '' } : {}) });
   };
   const bounds = reportDates(today, filters);
   const interval = chosenInterval ?? (bounds && bounds.days > 30 ? 'week' : 'day');
-  const { from, to } = bounds ? rangeOf([bounds.start, bounds.end], zone) : { from: null, to: null };
+  const { from, to } = bounds ? partial ?? rangeOf([bounds.start, bounds.end], zone) : { from: null, to: null };
   const request = `${from}/${to}/${generation}`;
   useEffect(() => {
     if (from === null || to === null) return;
@@ -273,12 +289,13 @@ function History({ owner, zone }: { owner: string; zone: string }) {
     const account = post.socialAccount;
     if (account && (!filters.network || filters.network === post.network)) accounts.set(account.id, { label: `${RULES[post.network].name} · ${shownName(account)}`, network: post.network });
   }
+  const currentAccount = accounts.get(filters.account) ?? selectedAccount;
   const changeAccount = (id: string) => {
     setSelectedAccount(accounts.get(id) ?? (id === filters.account ? selectedAccount : undefined));
     update({ account: id });
   };
   const groups = selection ? reportFor(rows, zone, today, { ...filters, ...selection, period: 'custom' })?.groups ?? [] : report?.groups ?? [];
-  const chosenNetwork = filters.network || (filters.account && selectedAccount?.network) || '';
+  const chosenNetwork = filters.network || (filters.account && currentAccount?.network) || '';
   const shownNetwork = chosenNetwork || (report?.networks.length === 1 ? report.networks[0]![0] : '');
   return (
     <>
@@ -303,7 +320,7 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           <label className={`${field} min-[360px]:max-sm:col-span-2`}>Account
             <NativeSelect value={filters.account} onChange={(event) => changeAccount(event.target.value)}>
               <option value="">All accounts</option>
-              {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount?.label}</option>}
+              {filters.account && !accounts.has(filters.account) && <option value={filters.account}>{selectedAccount?.label ?? (result?.status === 'ready' ? 'No deliveries for this account' : 'Selected account')}</option>}
               {[...accounts].map(([id, { label }]) => <option key={id} value={id}>{label}</option>)}
             </NativeSelect>
           </label>
@@ -318,12 +335,16 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           </>}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className={hint}>{report && `${dateLabel(report.start)} – ${dateLabel(report.end)} · `}{zone.replaceAll('_', ' ')}</span>
+          <span className={hint}>{report && `${activityRange(report)} · `}{zone.replaceAll('_', ' ')}</span>
           <div className="flex flex-wrap gap-1">
-            <Button variant="ghost" onClick={() => update(defaults)}>Reset filters</Button>
-            <Button variant="outline" disabled={!report?.deliveries.length} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>
+            <Button variant="ghost" onClick={() => { setNeedsSearch(false); setSelectedAccount(undefined); update(defaults); }}>Reset filters</Button>
+            <Button variant="outline" disabled={needsSearch || !report?.deliveries.length} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>
           </div>
         </div>
+        {partial && <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
+          <span>From {windowLabel(partial.from, zone)} until {windowLabel(partial.to, zone)} (end time excluded).</span>
+          <Button variant="outline" size="sm" onClick={() => { setPartial(null); selectRange(null); }}>Show full days</Button>
+        </div>}
         <p className={hint}>Dates show when Builtiz confirmed delivery. Your post may have appeared earlier.</p>
       </section>
       {!report ? <p role="alert" className={card}>Choose up to 90 days ending today or earlier.</p> :
@@ -333,13 +354,17 @@ function History({ owner, zone }: { owner: string; zone: string }) {
           <Button variant="outline" className="mt-3" onClick={refresh}>Try again</Button>
         </div> :
         result.status === 'too-many' ? <p role="alert" className={card}>Choose a shorter period to see up to 2,000 deliveries at a time.</p> :
+        needsSearch ? <div className={card}>
+          <p role="status">This link keeps your search private. Enter the same words above to see matching posts.</p>
+          <Button className="mt-3" variant="outline" onClick={() => setNeedsSearch(false)}>Continue without search</Button>
+        </div> :
         <>
           {hasPosts && <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`} aria-live="polite">
             {Object.entries({ 'Posts': report.groups.length, Deliveries: report.deliveries.length, Networks: report.networks.length, 'Days active': report.activeDays })
               .map(([label, count]) => <div key={label}><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{count}</dd></div>)}
           </dl>}
           <div className={hasPosts ? 'grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : undefined}>
-            {bounds && <ActivityWithComparison key={request} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
+            {bounds && <ActivityWithComparison key={request} partial={!!partial} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
               today={today} selection={selection} select={selectRange} measure={measure} interval={interval}
               setMeasure={setMeasure} setInterval={setInterval} />}
             {hasPosts && <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />}
@@ -372,5 +397,17 @@ function History({ owner, zone }: { owner: string; zone: string }) {
 
 export function PublishingAnalytics() {
   const { account, shown } = useTimeZone();
-  return account ? <History key={account + ':' + shown} owner={account} zone={shown} /> : null;
+  const query = useSearchParams().toString();
+  if (!account) return null;
+  const linked = analyticsLink(query, deliveryDay(new Date().toISOString(), shown), shown, account);
+  if (typeof linked === 'string') return <>
+    <TopBar title="Analytics" illustration="analytics" />
+    <section className={card}>
+      <p role="alert">{linked === 'other-account'
+        ? 'This report belongs to another Builtiz account. Sign in to that account and open the link again.'
+        : 'This report link has dates or filters we can’t use.'}</p>
+      <Link href="/analytics" className="mt-3 inline-block text-link underline">{linked === 'other-account' ? 'Open my Analytics' : 'Open the last 30 days'}</Link>
+    </section>
+  </>;
+  return <History key={account + ':' + shown + ':' + query} owner={account} zone={shown} linked={linked} />;
 }
