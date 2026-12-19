@@ -254,7 +254,7 @@ function checkoutMatchesSelection(transaction: Record<string, unknown>, priceId:
 const CALL_MS = 15_000;
 
 export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = fetch): BillingProvider & SandboxCheckoutProvider {
-  async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+  async function call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<unknown> {
     let answer: Response;
     try {
       answer = await fetchImpl(`${config.apiUrl}${path}`, {
@@ -298,14 +298,38 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
     return id;
   };
 
+  async function verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string> {
+    if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
+    const price = checkoutPriceId(plan, billingInterval);
+    const catalogPrice = await call('GET', `/prices/${price}`).catch(() => { throw new CheckoutPriceError(); });
+    if (!matchesCheckoutPrice(catalogPrice, price, plan, billingInterval)) throw new CheckoutPriceError();
+    return price;
+  }
+
+  const transactionPath = (id: string) => `/transactions/${checkedId(id, TRANSACTION_ID)}`;
+  async function sandboxCheckoutStatus(
+    id: string, accountId: string, plan: PaidPlan, interval: BillingInterval,
+  ): Promise<'open' | 'canceled' | 'processing'> {
+    if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
+    const transaction = record(await call('GET', transactionPath(id)));
+    if (transaction.id !== id || record(transaction.custom_data).account_id !== accountId) {
+      throw new ProviderError('refused', 'Paddle returned a different checkout');
+    }
+    if (transaction.status === 'canceled') return 'canceled';
+    if (transaction.status === 'paid' || transaction.status === 'completed') return 'processing';
+    if (!checkoutIsOpen(transaction) || transaction.customer_id !== null || transaction.subscription_id !== null ||
+        !checkoutMatchesSelection(transaction, checkoutPriceId(plan, interval), plan, interval)) {
+      throw new CheckoutTermsError();
+    }
+    return 'open';
+  }
+
   return {
     provider: 'paddle',
     env: config.env,
+    verifySandboxCheckoutPrice,
     async startSandboxCheckout(accountId, plan, billingInterval) {
-      if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
-      const price = checkoutPriceId(plan, billingInterval);
-      const catalogPrice = await call('GET', `/prices/${price}`).catch(() => { throw new CheckoutPriceError(); });
-      if (!matchesCheckoutPrice(catalogPrice, price, plan, billingInterval)) throw new CheckoutPriceError();
+      const price = await verifySandboxCheckoutPrice(plan, billingInterval);
       const transaction = record(await call('POST', '/transactions', {
         collection_mode: 'automatic',
         items: [{ price_id: price, quantity: 1 }],
@@ -313,26 +337,25 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
       }));
       const id = text(transaction.id);
       if (!id || !TRANSACTION_ID.test(id) || record(transaction.custom_data).account_id !== accountId ||
-          transaction.customer_id !== null || !checkoutIsOpen(transaction) ||
+          transaction.customer_id !== null || transaction.subscription_id !== null || !checkoutIsOpen(transaction) ||
           !checkoutMatchesSelection(transaction, price, plan, billingInterval)) {
         // Paddle may already have saved the transaction. Keep the reservation for reconciliation.
         throw new ProviderError('retry', 'Paddle created an unreadable checkout');
       }
       return id;
     },
-    async sandboxCheckoutStatus(transactionId, accountId, plan, billingInterval) {
-      if (config.env !== 'sandbox') throw new ProviderError('refused', 'checkout is for the sandbox');
-      const transaction = record(await call('GET', `/transactions/${checkedId(transactionId, TRANSACTION_ID)}`));
-      if (transaction.id !== transactionId || record(transaction.custom_data).account_id !== accountId) {
-        throw new ProviderError('refused', 'Paddle returned a different checkout');
+    sandboxCheckoutStatus,
+    async cancelSandboxCheckout(transactionId, accountId, plan, interval) {
+      const state = await sandboxCheckoutStatus(transactionId, accountId, plan, interval);
+      if (state !== 'open') return state;
+      // Paddle has no conditional cancellation. Re-read ownership, terms and links directly before the PATCH.
+      // A payment that completed concurrently makes it ineligible for this update.
+      const canceled = record(await call('PATCH', transactionPath(transactionId), { status: 'canceled' }));
+      if (canceled.id !== transactionId || record(canceled.custom_data).account_id !== accountId ||
+          canceled.status !== 'canceled' || canceled.customer_id !== null || canceled.subscription_id !== null) {
+        throw new ProviderError('retry', 'Paddle did not confirm cancellation of the abandoned checkout');
       }
-      if (transaction.status === 'canceled') return 'canceled';
-      if (!checkoutIsOpen(transaction)) return 'processing';
-      const price = checkoutPriceId(plan, billingInterval);
-      if (transaction.customer_id !== null || !checkoutMatchesSelection(transaction, price, plan, billingInterval)) {
-        throw new CheckoutTermsError();
-      }
-      return 'open';
+      return 'canceled';
     },
     readEnvelope: (rawBody) => readPaddleEnvelope(rawBody, config.env),
     subscription,

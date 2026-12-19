@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local sandbox checkout.** Customers can return to an open order, explicitly change the plan or period, and check a pending payment again. Settings shows a plan link when configured. A subscription supplies renewal or access-end dates. An optional link sends payers to Paddle’s sandbox portal for invoices and payment changes. Public sales and signups remain closed.
+
 - Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
 
 - **In this branch, video conversion** — The worker writes fast-start MP4s without edit lists for Instagram and YouTube. Local checks cover trimmed frames, delayed audio and video, variable frame rates, phone rotation, poster selection and inconsistent durations. The image job checks a silent recording with a long final frame using the production converter.
@@ -147,6 +149,8 @@ As of 18 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
+
+- Verify the sandbox payment page and a full checkout with Paddle. Test payer access to invoices, payment methods and period-end cancellation. Confirm the original transaction’s subscription before letting a canceled customer buy again.
 
 - Recheck the shorter assistant response in chat and the complete text review in terminal clients. Verify the hosted handoff and each delivery result separately.
 

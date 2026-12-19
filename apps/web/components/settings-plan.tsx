@@ -1,7 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
+import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type CheckoutSelection, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
 import { Notice } from '@/components/notice';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Button } from '@/components/ui/button';
@@ -9,40 +9,83 @@ import { currentAccount } from '@/lib/current-account';
 import { listenToPaddleCheckout, loadSandboxPaddle } from '@/lib/paddle-checkout';
 import { fetchCheckoutPlan, startSandboxCheckout } from '@/lib/plan-checkout';
 import { sentenceOf } from '@/lib/posts-api';
+import { dateWords, dayOf } from '@/lib/calendar-dates';
+import { useSession } from '@/lib/session-store';
+import { useTimeZone } from '@/lib/time-zone';
 
 const PLAN_LABELS: Record<PlanName, string> = { free: 'Free', builder: 'Builder', pro: 'Pro' };
 const CYCLES = [{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }] as const;
-type CheckoutState = 'idle' | 'opening' | 'open' | 'closed' | 'pending' | 'confirmed';
+type CheckoutState = 'idle' | 'opening' | 'open' | 'closed';
+const RECHECK_DELAYS = [2_000, 4_000, 8_000, 16_000];
 
-export function SettingsPlan({ initialChoice, token }: { initialChoice: StartCheckoutRequest; token: string | null }) {
+function sameSelection(left: CheckoutSelection, right: CheckoutSelection) {
+  return left.plan === right.plan && left.billingInterval === right.billingInterval;
+}
+
+/** A completion seen in this tab can block reopening, but only the server can report an active plan. */
+function completionMarker(account: string, update?: string | null): string | null {
+  try {
+    const key = `builtiz:sandbox-checkout-completed:${account}`;
+    if (update === null) window.sessionStorage.removeItem(key);
+    else if (update !== undefined) window.sessionStorage.setItem(key, update);
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export function SettingsPlan({ initialChoice, token, refundHref, portalHref }: {
+  initialChoice: CheckoutSelection;
+  token: string | null;
+  refundHref: string | null;
+  portalHref: string | null;
+}) {
   const [choice, setChoice] = useState(initialChoice);
   const [status, setStatus] = useState<CheckoutPlanStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkout, setCheckout] = useState<CheckoutState>('idle');
+  const [completionSeen, setCompletionSeen] = useState(false);
+  const [needsCheck, setNeedsCheck] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [account] = useState(currentAccount);
+  const { me } = useSession();
+  const { shown: zone } = useTimeZone();
   const active = useRef(false);
+  const firstRead = useRef(true);
+  const reading = useRef(false);
   const stopCheckout = useRef<(() => void) | null>(null);
   const opening = useRef(false);
 
-  const readPlan = useCallback(async (expected?: StartCheckoutRequest) => {
+  const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
     if (!account || !token) {
       setLoading(false);
       return;
     }
-    setLoading(true);
-    setProblem(null);
+    if (reading.current) return;
+    reading.current = true;
+    if (!quiet) setLoading(true);
+    if (clearProblem) setProblem(null);
     try {
       const latest = await fetchCheckoutPlan(account);
       if (!active.current) return;
       setStatus(latest);
-      if (expected && latest.plan === expected.plan && latest.activeInterval === expected.billingInterval) setCheckout('confirmed');
+      setNeedsCheck(false);
+      if (firstRead.current && latest.checkout) {
+        const { plan, billingInterval } = latest.checkout;
+        setChoice({ plan, billingInterval });
+      }
+      firstRead.current = false;
+      if (latest.subscription || !latest.checkout) completionMarker(account, null);
+      if (latest.checkout?.state === 'open' && completionMarker(account) === latest.checkout.transactionId) {
+        setCompletionSeen(true);
+      }
     } catch (failure) {
       if (active.current) {
-        setStatus(null);
+        setNeedsCheck(true);
         setProblem(sentenceOf(failure, 'Builtiz could not load your plan. Try again.'));
       }
     } finally {
+      reading.current = false;
       if (active.current) setLoading(false);
     }
   }, [account, token]);
@@ -56,14 +99,48 @@ export function SettingsPlan({ initialChoice, token }: { initialChoice: StartChe
     };
   }, [readPlan]);
 
+  const reservation = status?.checkout;
+  const subscription = status?.subscription;
+  const uncertain = reservation?.state === 'uncertain';
+  const pending = !subscription && !uncertain && (completionSeen || reservation?.state === 'processing');
+
+  useEffect(() => {
+    if (!pending) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const recheck = (index: number) => {
+      const delay = RECHECK_DELAYS[index];
+      if (stopped || delay === undefined) return;
+      timer = setTimeout(async () => {
+        await readPlan({ quiet: true });
+        recheck(index + 1);
+      }, delay);
+    };
+    recheck(0);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [pending, readPlan]);
+
+  const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
+  const choosing = checkout === 'idle' || checkout === 'closed';
+  const canChoose = Boolean(token && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
+
   const begin = async () => {
-    if (!token || !account || !status?.checkoutAvailable || opening.current) return;
+    if (!token || !account || !canChoose || !choosing || opening.current) return;
     opening.current = true;
     setCheckout('opening');
     setProblem(null);
+    const request: StartCheckoutRequest = replacement
+      ? { ...choice, replaceTransactionId: replacement.transactionId }
+      : choice;
     try {
-      const { transactionId } = await startSandboxCheckout(account, choice);
+      const { transactionId } = await startSandboxCheckout(account, request);
       if (!active.current || currentAccount() !== account) return;
+      setStatus((previous) => previous?.plan
+        ? { ...previous, checkout: { ...choice, state: 'open', transactionId } }
+        : previous);
       const paddle = await loadSandboxPaddle(token);
       if (!active.current || currentAccount() !== account) return;
       const stopListening = listenToPaddleCheckout((event) => {
@@ -71,18 +148,16 @@ export function SettingsPlan({ initialChoice, token }: { initialChoice: StartChe
         if (event.data?.transaction_id && event.data.transaction_id !== transactionId) return;
         if (event.name === 'checkout.completed') {
           stopListening();
-          setCheckout('pending');
-          void readPlan(choice);
+          completionMarker(account, transactionId);
+          setCompletionSeen(true);
+          setCheckout('idle');
+          void readPlan();
         } else if (event.name === 'checkout.closed' || event.name === 'checkout.error') {
           stopListening();
           stopCheckout.current = null;
           opening.current = false;
-          if (event.name === 'checkout.closed') {
-            setCheckout('closed');
-          } else {
-            setCheckout('idle');
-            setProblem('The sandbox payment form could not open. Try again.');
-          }
+          setCheckout(event.name === 'checkout.closed' ? 'closed' : 'idle');
+          if (event.name === 'checkout.error') setProblem('The sandbox payment form could not open. Try again.');
         }
       });
       stopCheckout.current = () => {
@@ -97,13 +172,18 @@ export function SettingsPlan({ initialChoice, token }: { initialChoice: StartChe
         stopCheckout.current = null;
         opening.current = false;
         setCheckout('idle');
+        setNeedsCheck(true);
         setProblem(sentenceOf(failure, 'Builtiz could not open sandbox checkout. Try again.'));
+        void readPlan({ clearProblem: false });
       }
     }
   };
 
-  const choosing = checkout === 'idle' || checkout === 'closed';
-  const canChoose = token && status?.checkoutAvailable && checkout !== 'pending' && checkout !== 'confirmed';
+  const subscriptionDate = subscription?.status === 'active' ? subscription.cancelAt ?? subscription.periodEndsAt : null;
+  const subscriptionMoment = subscriptionDate ? Date.parse(subscriptionDate) : NaN;
+  const subscriptionDateLabel = Number.isFinite(subscriptionMoment)
+    ? dateWords(dayOf(subscriptionMoment, zone), dayOf(Date.now(), zone))
+    : null;
   const prices = PLAN_PRICES_USD[choice.plan];
   const price = prices[choice.billingInterval];
 
@@ -113,28 +193,49 @@ export function SettingsPlan({ initialChoice, token }: { initialChoice: StartChe
         {status?.plan ? <span className="text-ink-secondary">Current plan · {PLAN_LABELS[status.plan]}</span> : null}
       </SectionHeader>
       <SectionBody>
-        {checkout === 'closed' ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
-        {checkout === 'confirmed' ? (
-          <Notice tone="posted" role="status">Your sandbox plan is active.</Notice>
+        {status?.plan && me?.accountId === account ? (
+          <p className="text-ink-secondary">Billing account · <span className="break-all">{me.user.email}</span></p>
         ) : null}
-        {checkout === 'pending' ? (
-          <Notice tone="note" role="status" actions={
-            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan(choice)}>
+        {checkout === 'closed' && !reservation && !pending && !subscription ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
+        {subscription ? (
+          <>
+            {subscription.status === 'active' ? <Notice tone="posted" role="status">Your sandbox plan is active.</Notice> : null}
+            {subscription.status === 'past_due' ? <Notice>Payment is past due.</Notice> : null}
+            {subscription.status === 'paused' ? <Notice>Your sandbox plan is paused.</Notice> : null}
+            <dl className="space-y-2">
+              <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
+              {subscriptionDateLabel ? (
+                <div><dt className="font-semibold">{subscription.cancelAt ? 'Access ends' : 'Next renewal'}</dt><dd>{subscriptionDateLabel}</dd></div>
+              ) : null}
+            </dl>
+            {!portalHref ? <p className="text-ink-secondary">See your Paddle receipt for payment and invoice details.</p> : null}
+          </>
+        ) : null}
+        {pending || uncertain ? (
+          <Notice tone={uncertain ? 'needs-you' : 'note'} role="status" actions={
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>
               Check plan status
             </Button>
-          }>Waiting for payment confirmation.</Notice>
+          }>{uncertain ? 'Builtiz could not confirm whether checkout started. Check the transaction before trying again.' : 'Waiting for payment confirmation.'}</Notice>
+        ) : null}
+        {pending ? (
+          <div className="space-y-1">
+            {reservation ? <p className="font-semibold">{PLAN_LABELS[reservation.plan]} · {reservation.billingInterval === 'year' ? 'Yearly' : 'Monthly'}</p> : null}
+            <p>You don’t need to pay again. You can leave this page and check back later.</p>
+          </div>
         ) : null}
         {loading ? <p className="text-ink-secondary" role="status">Checking your plan…</p> : null}
         {problem ? (
-          <Notice tone="not-posted" actions={!status && checkout !== 'pending' ? (
-            <Button type="button" variant="outline" size="sm" onClick={() => void readPlan()}>Try again</Button>
+          <Notice tone="not-posted" actions={needsCheck && !pending && !uncertain ? (
+            <Button type="button" variant="outline" size="sm" disabled={loading} onClick={() => void readPlan()}>Try again</Button>
           ) : null}>{problem}</Notice>
         ) : null}
-        {!loading && !problem && !canChoose && checkout === 'idle' ? (
+        {!loading && !problem && !canChoose && !pending && !uncertain && !subscription && checkout === 'idle' ? (
           <p className="text-ink-secondary">Sandbox checkout is unavailable for this account.</p>
         ) : null}
         {canChoose ? (
           <>
+            {reservation?.state === 'open' && !replacement ? <Notice tone="note" role="status">{checkout === 'closed' ? 'Checkout closed.' : 'You have a sandbox checkout in progress.'}</Notice> : null}
             <fieldset disabled={!choosing}>
               <legend className="mb-2 font-semibold">Billing period</legend>
               <div className="flex flex-wrap items-center gap-x-6">
@@ -166,14 +267,30 @@ export function SettingsPlan({ initialChoice, token }: { initialChoice: StartChe
             <p>Both plans include unlimited posts outside X.</p>
             <div className="border-t pt-4">
               <p className="text-lead font-bold" aria-live="polite">{PLAN_LABELS[choice.plan]} · ${price} USD per {choice.billingInterval}</p>
-              <p className="mt-1 text-ink-secondary">Paddle shows the total with tax before you confirm. Use test payment details only.</p>
+              <p className="mt-1 text-ink-secondary">Renews each {choice.billingInterval} until canceled. Paddle shows the total with tax before you confirm. Use test payment details only.</p>
             </div>
+            {replacement && choosing ? <Notice>This will close your {PLAN_LABELS[replacement.plan]} {replacement.billingInterval === 'month' ? 'monthly' : 'yearly'} checkout and open a new one.</Notice> : null}
             <div>
               <Button type="button" className="min-h-11 w-full sm:w-auto" disabled={!choosing} onClick={() => void begin()}>
-                {checkout === 'opening' ? 'Opening checkout…' : 'Continue to sandbox checkout'}
+                {checkout === 'opening' ? 'Opening checkout…' : replacement ? 'Replace sandbox checkout' : reservation?.state === 'open' ? 'Resume sandbox checkout' : 'Continue to sandbox checkout'}
               </Button>
             </div>
           </>
+        ) : null}
+        {portalHref && status?.plan && !loading ? (
+          <section aria-labelledby="billing-history" className="space-y-2 border-t pt-4">
+            <h2 id="billing-history" className="font-semibold">Payments and invoices</h2>
+            <p className="text-ink-secondary">
+              See past payments, download invoices, update your payment method or cancel renewal.
+              Paddle asks you to confirm the email you used at checkout.
+            </p>
+            <a className="inline-flex min-h-11 items-center text-link underline underline-offset-4" href={portalHref} referrerPolicy="no-referrer">
+              Manage sandbox billing in Paddle
+            </a>
+          </section>
+        ) : null}
+        {refundHref && (canChoose || subscription || pending) ? (
+          <a className="w-fit text-link underline underline-offset-4" href={refundHref}>Refund policy</a>
         ) : null}
       </SectionBody>
     </Section>

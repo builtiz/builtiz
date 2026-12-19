@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Notice } from '@/components/notice';
 import { Button } from '@/components/ui/button';
@@ -63,7 +64,12 @@ export function PaymentLink({ token, transactionId }: { token: string; transacti
       <p className="text-ink-secondary">Paddle opens the test payment form for this link.</p>
       {state === 'closed' ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
       {state === 'error' ? <Notice tone="not-posted">The sandbox payment form could not open. Try again.</Notice> : null}
-      {state === 'returned' ? <Notice tone="note" role="status">Check your plan in Builtiz for the payment status.</Notice> : (
+      {state === 'returned' ? (
+        <>
+          <Notice tone="note" role="status">Check your plan in Builtiz for the payment status.</Notice>
+          <div><Button asChild><Link href="/settings/plan">View plan in Builtiz</Link></Button></div>
+        </>
+      ) : (
         <div>
           <Button type="button" disabled={state === 'opening' || state === 'open'} onClick={() => void open()}>
             {state === 'opening' ? 'Opening checkout…' : 'Continue to sandbox checkout'}

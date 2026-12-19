@@ -43,7 +43,7 @@ function transaction(
   const priceId = plan === 'builder' ? BUILDER_PRICE : PRO_PRICE;
   const amount = plan === 'builder' ? '2900' : '49000';
   return json({
-    id, status, custom_data: { account_id: accountId }, customer_id: customerId, discount_id: null,
+    id, status, custom_data: { account_id: accountId }, customer_id: customerId, subscription_id: null, discount_id: null,
     currency_code: 'USD', collection_mode: 'automatic',
     items: [{ quantity: 1, price: price(priceId, amount, plan === 'builder' ? 'month' : 'year') }],
     details: { line_items: [{
@@ -105,13 +105,23 @@ describe('sandbox checkout', () => {
     await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false });
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(404);
     expect(fixtureFetch).not.toHaveBeenCalled();
+    const periodEndsAt = new Date('2030-01-01T12:00:00.000Z');
+    const cancelAt = new Date('2030-01-01T12:00:00.000Z');
     await handle.db.insert(subscriptions).values({
       accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox',
       providerSubscriptionId: randomUUID(), providerCustomerId: 'test-customer',
       plan: 'builder', billingInterval: 'year', status: 'active', providerUpdatedAt: new Date(),
-      currentPeriodStartsAt: new Date(), currentPeriodEndsAt: new Date(Date.now() + 86_400_000),
+      currentPeriodStartsAt: new Date(), currentPeriodEndsAt: periodEndsAt, endsAt: cancelAt,
     });
-    await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false, activeInterval: 'year' });
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, plan: 'builder', billingInterval: 'month', providerTransactionId: TRANSACTION_ID,
+    });
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'builder', checkoutAvailable: false, activeInterval: 'year',
+      subscription: { status: 'active', billingInterval: 'year', periodEndsAt: periodEndsAt.toISOString(), cancelAt: cancelAt.toISOString() },
+    });
+    await person.agent.post(BILLING_TEST_PATH).send({ ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID }).expect(409);
+    expect(fixtureFetch).not.toHaveBeenCalled();
   });
 
   it('uses only the verified price, the session account and a repeatable transaction', async () => {
@@ -168,6 +178,9 @@ describe('sandbox checkout', () => {
       rejectProvider(new Error('lost response'));
     }
     expect((await first).status).toBe(503);
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state: 'uncertain' },
+    });
     await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
     expect(fixtureFetch).toHaveBeenCalledTimes(2);
   });
@@ -202,6 +215,112 @@ describe('sandbox checkout', () => {
     expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   });
 
+  it('restores open, processing, uncertain and canceled checkout states on refresh', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'completed' }))
+      .mockRejectedValueOnce(new Error('provider unavailable'))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'canceled' }));
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: true,
+      checkout: { ...MONTHLY_BUILDER, state: 'open', transactionId: TRANSACTION_ID },
+    });
+    for (const state of ['processing', 'uncertain']) {
+      await person.agent.get('/api/plan').expect(200, {
+        plan: 'free', checkoutAvailable: false, checkout: { ...MONTHLY_BUILDER, state },
+      });
+    }
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
+  });
+
+  it('verifies exact ownership and changes to the old transaction before replacing it', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId));
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    await person.agent.post(BILLING_TEST_PATH).send({ ...YEARLY_PRO, replaceTransactionId: OTHER_TRANSACTION_ID }).expect(409);
+    const sameSelection = await person.agent.post(BILLING_TEST_PATH).send({ ...MONTHLY_BUILDER, replaceTransactionId: TRANSACTION_ID }).expect(409);
+    expect(sameSelection.body.message).toContain('Reopen it to continue');
+    expect(fixtureFetch).toHaveBeenCalledTimes(2);
+
+    fixtureFetch.mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { customerId: 'ctm_' + 'c'.repeat(26) }))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'paid' }))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(randomUUID()))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'ready' }));
+    const replace = { ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID };
+    await person.agent.post(BILLING_TEST_PATH).send(replace).expect(409);
+    await person.agent.post(BILLING_TEST_PATH).send(replace).expect(409);
+    await person.agent.post(BILLING_TEST_PATH).send(replace).expect(503);
+    await person.agent.post(BILLING_TEST_PATH).send(replace).expect(503);
+    expect(fixtureFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(1);
+    expect(fixtureFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('keeps the old checkout resumable when the replacement price changes or cannot be checked', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '59000', 'year')))
+      .mockRejectedValueOnce(new Error('catalog unavailable'))
+      .mockResolvedValueOnce(transaction(person.accountId));
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    const replace = { ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID };
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const result = await person.agent.post(BILLING_TEST_PATH).send(replace).expect(409);
+      expect(result.body.message).toContain('Your existing checkout is unchanged');
+    }
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200, { transactionId: TRANSACTION_ID });
+    expect(fixtureFetch.mock.calls.map(([url, init]) => [String(url), init?.method])).toEqual([
+      [`https://paddle.invalid/prices/${BUILDER_PRICE}`, 'GET'],
+      ['https://paddle.invalid/transactions', 'POST'],
+      [`https://paddle.invalid/prices/${PRO_PRICE}`, 'GET'],
+      [`https://paddle.invalid/prices/${PRO_PRICE}`, 'GET'],
+      [`https://paddle.invalid/transactions/${TRANSACTION_ID}`, 'GET'],
+    ]);
+  });
+
+  it('allows only one new transaction when two tabs replace the same old checkout', async () => {
+    const replace = { ...YEARLY_PRO, replaceTransactionId: TRANSACTION_ID };
+    let sawPatch!: () => void;
+    let allowPatch!: () => void;
+    const patchBegan = new Promise<void>((resolve) => { sawPatch = resolve; });
+    const releasePatch = new Promise<void>((resolve) => { allowPatch = resolve; });
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockImplementationOnce(async () => {
+        sawPatch();
+        await releasePatch;
+        return transaction(person.accountId, { status: 'canceled' });
+      })
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'canceled' }))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, plan: 'pro' }));
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    const first = person.agent.post(BILLING_TEST_PATH).send(replace).expect(409).then(() => undefined);
+    try {
+      await patchBegan;
+      await person.agent.post(BILLING_TEST_PATH).send(replace).expect(200, { transactionId: OTHER_TRANSACTION_ID });
+    } finally {
+      allowPatch();
+    }
+    await first;
+    const patches = fixtureFetch.mock.calls.filter(([, init]) => init?.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0]?.[0]).toBe(`https://paddle.invalid/transactions/${TRANSACTION_ID}`);
+    expect(JSON.parse(String(patches[0]?.[1]?.body))).toEqual({ status: 'canceled' });
+    expect(fixtureFetch.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2);
+    await person.agent.post(BILLING_TEST_PATH).send(replace).expect(409);
+    expect(fixtureFetch).toHaveBeenCalledTimes(9);
+  });
+
   it('refuses an existing subscription even when the sandbox plan currently reads Free', async () => {
     await handle.db.insert(subscriptions).values({
       accountId: person.accountId,
@@ -215,7 +334,10 @@ describe('sandbox checkout', () => {
       stoppedAt: new Date(),
       providerUpdatedAt: new Date(),
     });
-    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: false });
+    await person.agent.get('/api/plan').expect(200, {
+      plan: 'free', checkoutAvailable: false,
+      subscription: { status: 'paused', billingInterval: 'month', periodEndsAt: null, cancelAt: null },
+    });
     await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
     expect(fixtureFetch).not.toHaveBeenCalled();
   });

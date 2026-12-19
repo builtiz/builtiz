@@ -14,6 +14,11 @@ export function sandboxClientToken(value: string | undefined): string | null {
   return value && /^test_[a-zA-Z0-9_]+$/.test(value) ? value : null;
 }
 
+/** Only the public sandbox homepage. Paddle verifies the payer separately by email. */
+export function sandboxPortalUrl(value: string | undefined): string | null {
+  return value && /^https:\/\/sandbox-customer-portal\.paddle\.com\/cpl_[a-z0-9]{26}\/?$/.test(value) ? value : null;
+}
+
 async function planRequest(account: string, choice?: StartCheckoutRequest): Promise<unknown> {
   if (currentAccount() !== account) throw new ApiRefusal(401, null);
   const response = await fetch(choice ? '/api/plan/checkout' : '/api/plan', {
@@ -41,6 +46,38 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
+function billingDate(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== 'string' || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString() !== value) {
+    throw new ApiRefusal(502, null);
+  }
+  return value;
+}
+
+function readSubscription(raw: unknown): NonNullable<CheckoutPlanStatus['subscription']> {
+  const record = asRecord(raw);
+  const status = record?.status;
+  const billingInterval = record?.billingInterval;
+  if (!record || (status !== 'active' && status !== 'past_due' && status !== 'paused') ||
+      (billingInterval !== 'month' && billingInterval !== 'year')) throw new ApiRefusal(502, null);
+  return { status, billingInterval, periodEndsAt: billingDate(record.periodEndsAt), cancelAt: billingDate(record.cancelAt) };
+}
+
+function readCheckout(raw: unknown): NonNullable<CheckoutPlanStatus['checkout']> {
+  const record = asRecord(raw);
+  const plan = record?.plan;
+  const billingInterval = record?.billingInterval;
+  if (!record || (plan !== 'builder' && plan !== 'pro') || (billingInterval !== 'month' && billingInterval !== 'year')) {
+    throw new ApiRefusal(502, null);
+  }
+  const { state, transactionId } = record;
+  if (state === 'open' && typeof transactionId === 'string' && /^txn_[a-z0-9]{26}$/.test(transactionId)) {
+    return { plan, billingInterval, state, transactionId };
+  }
+  if (state === 'processing' || state === 'uncertain') return { plan, billingInterval, state };
+  throw new ApiRefusal(502, null);
+}
+
 export async function fetchCheckoutPlan(account: string): Promise<CheckoutPlanStatus> {
   const value = asRecord(await planRequest(account));
   if (value?.plan === null && value.checkoutAvailable === false) return { plan: null, checkoutAvailable: false };
@@ -48,12 +85,24 @@ export async function fetchCheckoutPlan(account: string): Promise<CheckoutPlanSt
   if (!plan || typeof value?.checkoutAvailable !== 'boolean') throw new ApiRefusal(502, null);
   const interval = value.activeInterval;
   if (interval !== undefined && (plan === 'free' || value.checkoutAvailable || (interval !== 'month' && interval !== 'year'))) throw new ApiRefusal(502, null);
-  return { plan, checkoutAvailable: value.checkoutAvailable, ...(interval ? { activeInterval: interval } : {}) };
+  const subscription = value.subscription === undefined ? undefined : readSubscription(value.subscription);
+  const checkout = value.checkout === undefined ? undefined : readCheckout(value.checkout);
+  if ((value.checkoutAvailable && (plan !== 'free' || subscription || (checkout && checkout.state !== 'open'))) ||
+      (checkout && (subscription || plan !== 'free')) ||
+      (subscription && interval && (subscription.status !== 'active' || subscription.billingInterval !== interval))) {
+    throw new ApiRefusal(502, null);
+  }
+  return {
+    plan, checkoutAvailable: value.checkoutAvailable,
+    ...(interval ? { activeInterval: interval } : {}),
+    ...(subscription ? { subscription } : {}),
+    ...(checkout ? { checkout } : {}),
+  };
 }
 
 export async function startSandboxCheckout(account: string, choice: StartCheckoutRequest): Promise<StartCheckoutResponse> {
   const value = asRecord(await planRequest(account, choice));
   const transactionId = value?.transactionId;
-  if (typeof transactionId !== 'string' || !/^txn_[a-z0-9]+$/.test(transactionId)) throw new ApiRefusal(502, null);
+  if (typeof transactionId !== 'string' || !/^txn_[a-z0-9]{26}$/.test(transactionId)) throw new ApiRefusal(502, null);
   return { transactionId };
 }

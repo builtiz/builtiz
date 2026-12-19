@@ -1,9 +1,12 @@
 import type { Metadata } from 'next';
+import Link from 'next/link';
 import { connection } from 'next/server';
 import { SettingsAssistants } from '@/components/settings-assistants';
 import { SettingsPrivacy } from '@/components/settings-privacy';
 import { SettingsSecurity } from '@/components/settings-security';
 import { SettingsTimeZone } from '@/components/settings-time-zone';
+import { Button } from '@/components/ui/button';
+import { sandboxClientToken } from '@/lib/plan-checkout';
 import { TopBar } from '@/components/top-bar';
 import { pickerChoices } from '@/lib/site-assistants';
 
@@ -16,7 +19,11 @@ export default async function SettingsPage() {
   const choices = pickerChoices(new Date());
   return (
     <>
-      <TopBar title="Settings" illustration="settings" />
+      <TopBar title="Settings" illustration="settings">
+        {sandboxClientToken(process.env.PADDLE_SANDBOX_CLIENT_TOKEN) ? (
+          <Button asChild variant="secondary"><Link href="/settings/plan">Plan & billing</Link></Button>
+        ) : null}
+      </TopBar>
       <SettingsTimeZone />
       <SettingsAssistants choices={choices} />
       <SettingsSecurity />

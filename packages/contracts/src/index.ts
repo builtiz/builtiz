@@ -1470,12 +1470,31 @@ export type PlanName = (typeof PLAN_NAMES)[number];
 
 /** Accounts outside the sandbox have no plan to disclose and cannot start checkout. */
 export type CheckoutPlanStatus =
-  | { plan: null; checkoutAvailable: false; activeInterval?: never }
-  | { plan: PlanName; checkoutAvailable: boolean; activeInterval?: 'month' | 'year' };
+  | { plan: null; checkoutAvailable: false; activeInterval?: never; checkout?: never; subscription?: never }
+  | {
+      plan: PlanName;
+      checkoutAvailable: boolean;
+      activeInterval?: 'month' | 'year';
+      checkout?: CheckoutSelection & (
+        | { state: 'open'; transactionId: string }
+        | { state: 'processing' | 'uncertain' }
+      );
+      subscription?: {
+        status: 'active' | 'past_due' | 'paused';
+        billingInterval: 'month' | 'year';
+        periodEndsAt: string | null;
+        cancelAt: string | null;
+      };
+    };
 
-export interface StartCheckoutRequest {
+export interface CheckoutSelection {
   plan: Exclude<PlanName, 'free'>;
   billingInterval: 'month' | 'year';
+}
+
+export interface StartCheckoutRequest extends CheckoutSelection {
+  /** The open transaction the customer explicitly chose to replace. Never taken from a URL. */
+  replaceTransactionId?: string;
 }
 
 export interface StartCheckoutResponse {

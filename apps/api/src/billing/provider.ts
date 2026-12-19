@@ -112,7 +112,9 @@ export class CheckoutTermsError extends Error {}
 
 export interface SandboxCheckoutProvider {
   readonly env: ProviderEnv;
+  verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
   startSandboxCheckout(accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
+  cancelSandboxCheckout(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'canceled' | 'processing'>;
   sandboxCheckoutStatus(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'open' | 'canceled' | 'processing'>;
 }
 

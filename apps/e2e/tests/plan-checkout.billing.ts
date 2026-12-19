@@ -1,5 +1,7 @@
+import { execFileSync } from 'node:child_process';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test, type Page } from '@playwright/test';
+import { E2E } from '../ports.mjs';
 
 const PADDLE_SCRIPT = 'https://cdn.paddle.com/paddle/v2/paddle.js';
 
@@ -75,49 +77,115 @@ async function startCheckout(page: Page, plan: 'builder' | 'pro', interval: 'mon
   return { dialog, transactionId };
 }
 
-async function cancelFixtureTransaction(transactionId: string) {
+function transactionOnFixture(transactionId: string): string {
   const fixture = process.env.E2E_PADDLE_FIXTURE;
   if (!fixture || !/^http:\/\/127\.0\.0\.1:\d+$/.test(fixture) || !/^txn_[0-9]{26}$/.test(transactionId)) {
-    throw new Error('A checkout transaction can be canceled here only on the local provider stand-in.');
+    throw new Error('Expected a transaction on the local Paddle stand-in.');
   }
-  const response = await fetch(`${fixture}/fixtures/transactions/${transactionId}/cancel`, { method: 'POST' });
+  return fixture;
+}
+
+async function reportFixtureStatus(transactionId: string, action: 'process' | 'cancel') {
+  const fixture = transactionOnFixture(transactionId);
+  const response = await fetch(`${fixture}/fixtures/transactions/${transactionId}/${action}`, { method: 'POST' });
   expect(response.status).toBe(200);
 }
 
-test('monthly Builder checkout can be closed and started again', async ({ page }) => {
+test('closing checkout preserves the transaction until the person switches plans', async ({ page }) => {
   const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
+  let transactionToClean = transactionId;
   try {
     await dialog.getByRole('button', { name: 'Close test checkout' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.getByText('Checkout closed.', { exact: true })).toBeVisible();
-    const restart = page.getByRole('button', { name: 'Continue to sandbox checkout' });
+
+    // Reopen from a new page load, even when the link names another selection.
+    await page.goto('/settings/plan?plan=pro&interval=year');
+    await expect(page.getByText('You have a sandbox checkout in progress.')).toBeVisible();
+    await expect(page.getByRole('radio', { name: /^Builder/ })).toBeChecked();
+    await expect(page.getByRole('radio', { name: 'Monthly' })).toBeChecked();
     const reopened = checkoutResponse(page);
-    await restart.click();
+    await page.getByRole('button', { name: 'Resume sandbox checkout' }).click();
     const response = await reopened;
     expect(response.status()).toBe(200);
     expect(await response.json()).toEqual({ transactionId });
     await expect(dialog).toHaveAttribute('data-transaction', transactionId);
+    await dialog.getByRole('button', { name: 'Close test checkout' }).click();
+
+    await page.getByRole('radio', { name: /^Pro/ }).check();
+    await page.getByRole('radio', { name: 'Yearly' }).check();
+    await expect(page.getByText('This will close your Builder monthly checkout and open a new one.')).toBeVisible();
+    const provider = transactionOnFixture(transactionId);
+    const previousStatus = async () => {
+      const response = await fetch(`${provider}/transactions/${transactionId}`);
+      expect(response.status).toBe(200);
+      return (await response.json()).data.status;
+    };
+    expect(await previousStatus()).toBe('draft');
+
+    const switched = checkoutResponse(page);
+    await page.getByRole('button', { name: 'Replace sandbox checkout' }).click();
+    const replacement = await switched;
+    expect(replacement.request().postDataJSON()).toEqual({ plan: 'pro', billingInterval: 'year', replaceTransactionId: transactionId });
+    expect(replacement.status()).toBe(200);
+    const { transactionId: newId } = await replacement.json();
+    transactionToClean = newId;
+    expect(newId).not.toBe(transactionId);
+    expect(await previousStatus()).toBe('canceled');
+    await expect(dialog).toHaveAttribute('data-transaction', newId);
   } finally {
-    // Removing the browser overlay leaves the reservation open. Run the next test only
-    // after the provider stand-in can report its own cancellation to Builtiz.
-    await cancelFixtureTransaction(transactionId);
+    await reportFixtureStatus(transactionToClean, 'cancel');
   }
 });
 
-test('yearly Pro returns to a pending state until the server confirms payment', async ({ page }) => {
+test('checking payment after a reload keeps the prior plan until confirmation', async ({ page }) => {
   const { dialog, transactionId } = await startCheckout(page, 'pro', 'year');
   try {
+    await reportFixtureStatus(transactionId, 'process');
     await dialog.getByRole('button', { name: 'Return from test checkout' }).click();
     await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await page.reload();
     await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
     const refresh = page.getByRole('button', { name: 'Check plan status' });
     await expect(refresh).toBeEnabled();
     const status = page.waitForResponse((response) => new URL(response.url()).pathname === '/api/plan' && response.request().method() === 'GET');
     await refresh.click();
-    expect(await (await status).json()).toMatchObject({ plan: 'free' });
-    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    expect(await (await status).json()).toMatchObject({
+      plan: 'free',
+      checkout: { plan: 'pro', billingInterval: 'year', state: 'processing' },
+    });
+    await expect(page.getByText('Current plan · Free')).toBeVisible();
+    await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
   } finally {
-    await cancelFixtureTransaction(transactionId);
+    await reportFixtureStatus(transactionId, 'cancel');
+  }
+});
+
+test('an active subscriber sees the current plan and renewal without another checkout offer', async ({ page }) => {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  if (!database.endsWith(`/${E2E.database}`)) throw new Error('This test seeds only the dedicated browser test database.');
+  const sql = (query: string) => execFileSync('psql', ['-X', database, '-At', '-v', 'ON_ERROR_STOP=1', '-c', query]);
+  const subscription = 'sub_eeeeeeeeeeeeeeeeeeeeeeeeee';
+  // Recreate the state left by a verified billing event without simulating a payment or calling the provider.
+  sql(`insert into subscriptions (
+    account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval,
+    status, current_period_starts_at, current_period_ends_at, provider_updated_at
+  ) values (
+    (select id from accounts order by created_at limit 1), 'paddle', 'sandbox', '${subscription}',
+    'ctm_eeeeeeeeeeeeeeeeeeeeeeeeee', 'pro', 'year', 'active', now(), now() + interval '1 year', now()
+  )`);
+  try {
+    await page.goto('/settings');
+    await page.getByRole('link', { name: 'Plan & billing' }).click();
+    await expect(page.getByText('Current plan · Pro')).toBeVisible();
+    const portal = page.getByRole('link', { name: 'Manage sandbox billing in Paddle' });
+    await expect(portal).toHaveAttribute('href', 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26));
+    await expect(portal).toHaveAttribute('referrerpolicy', 'no-referrer');
+    await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  } finally {
+    sql(`delete from subscriptions where provider_env = 'sandbox' and provider_subscription_id = '${subscription}'`);
   }
 });
 
@@ -148,4 +216,37 @@ test('a declined checkout never loads the payment form supplied in a URL', async
   await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
   await expect(page.getByText('Checkout refused.')).toBeVisible();
   expect(loads).toBe(0);
+});
+
+test('an uncertain payment cannot be reopened and a status check can recover it', async ({ page }) => {
+  let confirmed = false;
+  await page.route('**/api/plan', (route) => route.fulfill({ json: confirmed ? {
+    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: '2028-06-01T12:00:00.000Z' },
+  } : {
+    plan: 'free', checkoutAvailable: false,
+    checkout: { plan: 'builder', billingInterval: 'month', state: 'uncertain' },
+  } }));
+  await page.goto('/settings/plan');
+  await expect(page.getByText(/could not confirm whether checkout started/)).toBeVisible();
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  confirmed = true;
+  await page.getByRole('button', { name: 'Check plan status' }).click();
+  await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+  await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+});
+
+test('a completion callback blocks another checkout across a reload while the provider still reports open', async ({ page }) => {
+  const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
+  try {
+    await dialog.getByRole('button', { name: 'Return from test checkout' }).click();
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+    await expect(page.getByText('Your sandbox plan is active.')).toHaveCount(0);
+  } finally {
+    await reportFixtureStatus(transactionId, 'cancel');
+  }
 });

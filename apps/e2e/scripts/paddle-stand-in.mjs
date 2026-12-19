@@ -26,6 +26,12 @@ function json(response, status, result) {
   response.end(JSON.stringify(result));
 }
 
+async function readJson(request) {
+  let raw = '';
+  for await (const chunk of request) raw += chunk;
+  return JSON.parse(raw);
+}
+
 async function handle(request, response) {
   const price = request.url?.match(/^\/prices\/(pri_[a-z0-9]{26})$/);
   if (request.method === 'GET' && price && prices.has(price[1])) {
@@ -33,9 +39,7 @@ async function handle(request, response) {
   }
 
   if (request.method === 'POST' && request.url === '/transactions') {
-    let raw = '';
-    for await (const chunk of request) raw += chunk;
-    const selection = JSON.parse(raw);
+    const selection = await readJson(request);
     const item = selection.items?.[0];
     const accountId = process.env.PADDLE_FIXTURE_ACCOUNT_ID;
     const selected = prices.get(item?.price_id);
@@ -52,6 +56,7 @@ async function handle(request, response) {
       status: 'draft',
       custom_data: { account_id: accountId },
       customer_id: null,
+      subscription_id: null,
       discount_id: null,
       currency_code: 'USD',
       collection_mode: 'automatic',
@@ -67,15 +72,25 @@ async function handle(request, response) {
     return json(response, 201, { data });
   }
 
-  const transaction = request.url?.match(/^\/transactions\/(txn_[a-z0-9]{26})$/);
-  if (request.method === 'GET' && transaction && transactions.has(transaction[1])) {
-    return json(response, 200, { data: transactions.get(transaction[1]) });
+  const match = request.url?.match(/^\/transactions\/(txn_[a-z0-9]{26})$/);
+  const transaction = match && transactions.get(match[1]);
+  if (transaction && request.method === 'GET') {
+    return json(response, 200, { data: transaction });
+  }
+  if (transaction && request.method === 'PATCH') {
+    const change = await readJson(request);
+    if (change.status !== 'canceled' || Object.keys(change).length !== 1 ||
+        transaction.status !== 'draft' || transaction.customer_id !== null || transaction.subscription_id !== null) {
+      return json(response, 400, { error: { code: 'unexpected_fixture_request' } });
+    }
+    transaction.status = 'canceled';
+    return json(response, 200, { data: transaction });
   }
 
-  // Test-only control for a cancellation confirmed by the provider, distinct from closing the checkout overlay.
-  const cancel = request.url?.match(/^\/fixtures\/transactions\/(txn_[a-z0-9]{26})\/cancel$/);
-  if (request.method === 'POST' && cancel && transactions.has(cancel[1])) {
-    transactions.get(cancel[1]).status = 'canceled';
+  // Test-only controls simulate provider processing and free the fixture between tests.
+  const action = request.url?.match(/^\/fixtures\/transactions\/(txn_[a-z0-9]{26})\/(process|cancel)$/);
+  if (request.method === 'POST' && action && transactions.has(action[1])) {
+    transactions.get(action[1]).status = action[2] === 'process' ? 'paid' : 'canceled';
     return json(response, 200, {});
   }
   return json(response, 404, { error: { code: 'not_found' } });
