@@ -1,6 +1,6 @@
 import type { AttachedMedia, MediaChoices, PostNetwork } from '@builtiz/contracts';
 import { imageProblems, imagesByChoice, RULES, type ImageProblem } from '@builtiz/connectors/rules';
-import { draftMedia, draftMediaChoices, draftMediaNetworks, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
+import { draftMedia, draftMediaChoices, draftMediaNetworks, isPooled, media, postMedia, type Database, type TxDatabase } from '@builtiz/db';
 import { and, asc, eq, inArray, isNotNull, isNull, or } from 'drizzle-orm';
 import type { Refusal } from '../networks/schedule-checks.js';
 import { readDraftMedia, readMediaChoices, withSmall } from './draft-media.js';
@@ -137,17 +137,19 @@ export async function mediaOfPosts(db: Reader, posts: ReadonlyArray<{ id: string
   const answer = new Map<string, { media: AttachedMedia[]; changed: boolean }>();
   if (posts.length === 0) return answer;
   const draftIds = [...new Set(posts.map((post) => post.draftId))];
-  const [onPosts, onDrafts, choiceRows, ticks] = await Promise.all([
-    readPostMedia(db, posts.map((post) => post.id)),
-    db
-      .select({ draftId: draftMedia.draftId, id: media.id, description: draftMedia.description, contentType: media.contentType })
-      .from(draftMedia)
-      .innerJoin(media, eq(media.id, draftMedia.mediaId))
-      .where(and(inArray(draftMedia.draftId, draftIds), isNull(media.deletedAt)))
-      .orderBy(asc(draftMedia.position), asc(draftMedia.id)),
-    db.select().from(draftMediaChoices).where(inArray(draftMediaChoices.draftId, draftIds)),
-    db.select().from(draftMediaNetworks).where(inArray(draftMediaNetworks.draftId, draftIds)),
-  ]);
+  const postImages = () => readPostMedia(db, posts.map((post) => post.id));
+  const draftImages = () => db
+    .select({ draftId: draftMedia.draftId, id: media.id, description: draftMedia.description, contentType: media.contentType })
+    .from(draftMedia)
+    .innerJoin(media, eq(media.id, draftMedia.mediaId))
+    .where(and(inArray(draftMedia.draftId, draftIds), isNull(media.deletedAt)))
+    .orderBy(asc(draftMedia.position), asc(draftMedia.id));
+  const draftChoices = () => db.select().from(draftMediaChoices).where(inArray(draftMediaChoices.draftId, draftIds));
+  const selections = () => db.select().from(draftMediaNetworks).where(inArray(draftMediaNetworks.draftId, draftIds));
+  // List pages can use the pool. A review snapshot must reuse one connection in order.
+  const [onPosts, onDrafts, choiceRows, ticks] = isPooled(db)
+    ? await Promise.all([postImages(), draftImages(), draftChoices(), selections()])
+    : [await postImages(), await draftImages(), await draftChoices(), await selections()];
   for (const post of posts) {
     const mine = onPosts.get(post.id) ?? [];
     const all = onDrafts.filter((row) => row.draftId === post.draftId).map((row) => ({ id: row.id, description: row.description, contentType: row.contentType ?? '' }));

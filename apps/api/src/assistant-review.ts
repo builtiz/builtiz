@@ -57,9 +57,11 @@ export async function reviewAssistantDraftIn(
       .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
       .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')))
     : [];
-  const [timeZone, proposedPublishAt, images, details] = await Promise.all([
-    zoneOf(db, accountId), draftProposedTime(db, accountId, draftId), imagesOfDraft(db, draftId), detailsOfDraft(db, draftId),
-  ]);
+  // These reads share the review transaction's single PostgreSQL connection.
+  const timeZone = await zoneOf(db, accountId);
+  const proposedPublishAt = await draftProposedTime(db, accountId, draftId);
+  const images = await imagesOfDraft(db, draftId);
+  const details = await detailsOfDraft(db, draftId);
   const time = mode === 'schedule' ? args.publishAt ?? proposedPublishAt : null;
   const at = time && ISO_TIME.test(time) ? new Date(time) : null;
   const publishAt = at && Number.isFinite(at.getTime()) ? at.toISOString() : null;

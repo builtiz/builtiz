@@ -14,6 +14,11 @@ export type Database = NodePgDatabase<typeof schema> & { $client: pg.Pool };
 /** A Drizzle handle bound to one open transaction. */
 export type TxDatabase = NodePgDatabase<typeof schema>;
 
+/** Only a pool can dispatch concurrent queries to separate connections. */
+export function isPooled(db: TxDatabase): db is Database {
+  return '$client' in db && db.$client instanceof pg.Pool;
+}
+
 /** Runs raw SQL on a connection. Lets another library write inside our transaction. */
 export interface SqlExecutor {
   executeSql(text: string, values?: unknown[]): Promise<{ rows: unknown[] }>;
