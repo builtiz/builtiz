@@ -6,12 +6,13 @@ import { shownAssistants } from '@/lib/site-assistants';
 import { ChoiceOfTwo, Either } from '@/components/site/choice-of-two';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { buttonVariants } from '@/components/ui/button';
 import { PlanTable } from '@/components/site/plan-table';
 import { H2, H2_REFERENCE, LEAD } from '@/components/site/site-pieces';
-import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { closedLine, emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { freeNetworks, periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
+import { type BillingPeriod, freeNetworks, periodAnnouncement, periodNote, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, xLimitLines, yearlyLabel } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, pricingStructuredData } from '@/lib/site-structured-data';
 import { TextLink } from '@/components/site/text-link';
@@ -21,19 +22,42 @@ import { TextLink } from '@/components/site/text-link';
  * the price promise, and the questions. Every number comes from lib/site-pricing.ts, which reads what the API
  * enforces. Monthly or Yearly is chosen with no code: both prices are in the HTML and CSS shows one.
  *
- * While plans cannot be paid for (`pricingStatus() === 'before'`) the page has no button on a plan and says so under
- * the lead; before launch it ends with the same "Email me at launch" form as the home page.
+ * The page says separately whether people can register and whether paid plans are available. Before launch
+ * it ends with the same email form as the home page.
  */
 export const metadata: Metadata = pageMetadata('/pricing');
 
-const siteHost = readSiteSettings(process.env).siteHost;
+const { siteHost, appUrl } = readSiteSettings(process.env);
 
 const SMALL = 'text-body text-ink-secondary';
 
 export default function PricingPage() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const emailList = prelaunch && emailListOpen();
-  const notice = pricingStatus() === 'before' ? pricingNotice({ prelaunch, emailList }) : null;
+  const checkoutOpen = pricingStatus() === 'open';
+  const notice = checkoutOpen ? null : pricingNotice({ prelaunch, emailList });
+  const registration = closedLine({ prelaunch, emailList });
+  const columns = planColumns();
+  const actions = columns.map(({ name, label }) => {
+    if (name === 'free') {
+      return prelaunch ? null : (
+        <a data-main className={buttonVariants({ className: 'min-h-11 w-full px-1 text-center whitespace-normal' })} href={`${appUrl ?? ''}/create-account`}>
+          Start free
+        </a>
+      );
+    }
+    if (!checkoutOpen) return null;
+    const link = (interval: BillingPeriod) => (
+      <a
+        aria-label={`Choose ${label}, ${interval === 'month' ? 'monthly' : 'yearly'} billing`}
+        className={buttonVariants({ variant: 'outline', className: 'min-h-11 w-full px-1 text-center whitespace-normal' })}
+        href={`${appUrl ?? ''}/settings/plan?plan=${name}&interval=${interval}`}
+      >
+        Choose {label}
+      </a>
+    );
+    return <Either first={link('month')} second={link('year')} />;
+  });
   const words = PRICING_WORDS;
 
   return (
@@ -48,6 +72,11 @@ export default function PricingPage() {
               <strong className="font-semibold text-foreground">{notice.strong}</strong> {notice.rest}
               {notice.email ? <> <TextLink href={`#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.</> : null}
             </p>
+          ) : registration ? (
+            <p className="mt-3 text-title leading-7 text-ink-secondary">
+              {registration.words}
+              {registration.email ? <> <TextLink href={`#${EARLY_ACCESS_ID}`}>Leave your email</TextLink>.</> : null}
+            </p>
           ) : null}
         </GuideIntro>
 
@@ -59,7 +88,8 @@ export default function PricingPage() {
           <div className="mt-4">
             <PlanTable
               caption="What each plan costs and includes"
-              columns={planColumns()}
+              columns={columns}
+              actions={actions}
               rows={planRows()}
               corner={
                 <>

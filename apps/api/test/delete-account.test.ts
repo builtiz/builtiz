@@ -53,6 +53,7 @@ const TABLES: Record<string, string | null> = {
   undo_links: 'select count(*) from undo_links where account_id = $1',
   // What the account paid for: ended at the provider first, then deleted with the account.
   subscriptions: 'select count(*) from subscriptions where account_id = $1',
+  sandbox_checkouts: 'select count(*) from sandbox_checkouts where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
@@ -198,6 +199,10 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
     [person.accountId, `sub_${randomUUID()}`],
   );
   await handle.pool.query(`insert into billing_events (provider, provider_env, event_id, event_type, occurred_at, account_id, outcome) values ('paddle', 'sandbox', $1, 'subscription.created', now(), $2, 'applied')`, [`evt_${randomUUID()}`, person.accountId]);
+  await handle.pool.query(
+    "insert into sandbox_checkouts (account_id, plan, billing_interval) values ($1, 'builder', 'month')",
+    [person.accountId],
+  );
   // An AI assistant allowed on the account, with its tokens, as the library keeps them.
   const clientId = `https://assistant-${randomUUID()}.test/client.json`;
   await handle.pool.query(`insert into auth_oauth_clients (client_id, redirect_addresses) values ($1, '{https://assistant.test/cb}')`, [clientId]);

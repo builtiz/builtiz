@@ -1453,6 +1453,25 @@ export const subscriptions = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * The single outstanding sandbox checkout for an account. Commit the row before asking Paddle so a timeout or a
+ * restart cannot create a second transaction. A missing provider id means its outcome still needs checking.
+ */
+export const sandboxCheckouts = pgTable(
+  'sandbox_checkouts',
+  {
+    accountId: uuid('account_id').primaryKey().references(() => accounts.id, { onDelete: 'cascade' }),
+    plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
+    billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
+    providerTransactionId: text('provider_transaction_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('sandbox_checkouts_plan_check', sql`${t.plan} in (${oneOf(SUBSCRIPTION_PLANS)})`),
+    check('sandbox_checkouts_interval_check', sql`${t.billingInterval} in (${oneOf(BILLING_INTERVALS)})`),
+  ],
+).enableRLS();
+
 /** What the billing job made of a webhook: still to do, applied, older than what was applied, or set aside. */
 export const BILLING_EVENT_OUTCOMES = ['received', 'applied', 'older', 'unmatched', 'refused', 'ignored'] as const;
 

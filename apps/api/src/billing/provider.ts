@@ -104,6 +104,18 @@ export class ProviderError extends Error {
   }
 }
 
+/** No transaction call was made: the sandbox catalog could not be confirmed. */
+export class CheckoutPriceError extends Error {}
+
+/** A previously opened sandbox transaction no longer matches the checkout Builtiz can safely present. */
+export class CheckoutTermsError extends Error {}
+
+export interface SandboxCheckoutProvider {
+  readonly env: ProviderEnv;
+  startSandboxCheckout(accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<string>;
+  sandboxCheckoutStatus(transactionId: string, accountId: string, plan: PaidPlan, billingInterval: BillingInterval): Promise<'open' | 'canceled' | 'processing'>;
+}
+
 export interface BillingProvider {
   readonly provider: Provider;
   readonly env: ProviderEnv;

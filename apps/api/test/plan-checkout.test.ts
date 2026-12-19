@@ -1,0 +1,222 @@
+import { randomUUID } from 'node:crypto';
+import { sandboxCheckouts, subscriptions, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq } from 'drizzle-orm';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { paddleProvider, type PaddleConfig } from '../src/billing/paddle.js';
+import { billingFor } from '../src/billing/plans.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+
+const TRANSACTION_ID = 'txn_' + 'a'.repeat(26);
+const OTHER_TRANSACTION_ID = 'txn_' + 'b'.repeat(26);
+const BUILDER_PRICE = 'pri_' + 'a'.repeat(26);
+const PRO_PRICE = 'pri_' + 'b'.repeat(26);
+const MONTHLY_BUILDER = { plan: 'builder', billingInterval: 'month' };
+const YEARLY_PRO = { plan: 'pro', billingInterval: 'year' };
+const BILLING_TEST_PATH = '/api/plan/checkout';
+const PADDLE_CONFIG: PaddleConfig = {
+  env: 'sandbox',
+  apiKey: 'test-provider-fixture',
+  apiUrl: 'https://paddle.invalid',
+  webhookSecrets: [],
+  prices: {
+    [BUILDER_PRICE]: { plan: 'builder', billingInterval: 'month' },
+    [PRO_PRICE]: { plan: 'pro', billingInterval: 'year' },
+  },
+  foundingDiscounts: [],
+};
+
+function price(id: string, amount: string, interval: 'month' | 'year') {
+  return {
+    id, status: 'active', unit_price: { amount, currency_code: 'USD' },
+    billing_cycle: { interval, frequency: 1 }, trial_period: null,
+  };
+}
+
+const json = (data: object, status = 200) => Response.json({ data }, { status });
+function transaction(
+  accountId: string,
+  { id = TRANSACTION_ID, status = 'draft', plan = 'builder', changed = false, customerId = null }:
+  { id?: string; status?: string; plan?: 'builder' | 'pro'; changed?: boolean; customerId?: string | null } = {},
+) {
+  const priceId = plan === 'builder' ? BUILDER_PRICE : PRO_PRICE;
+  const amount = plan === 'builder' ? '2900' : '49000';
+  return json({
+    id, status, custom_data: { account_id: accountId }, customer_id: customerId, discount_id: null,
+    currency_code: 'USD', collection_mode: 'automatic',
+    items: [{ quantity: 1, price: price(priceId, amount, plan === 'builder' ? 'month' : 'year') }],
+    details: { line_items: [{
+      price_id: priceId, quantity: 1, proration: null,
+      unit_totals: { subtotal: changed ? '59000' : amount },
+    }] },
+  });
+}
+
+describe('sandbox checkout', () => {
+  let handle: DbHandle;
+  let api: TestApp;
+  let queue: Queue;
+  let listed: string[];
+  let allowlist: Map<string, 'free' | 'builder'>;
+  let person: TestPerson;
+  let fixtureFetch: ReturnType<typeof vi.fn<typeof fetch>>;
+
+  beforeAll(async () => {
+    handle = await freshDb();
+    queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+  });
+  beforeEach(async () => {
+    await forgetEveryone(handle);
+    allowlist = new Map();
+    const billing = billingFor('sandbox', allowlist);
+    if (!billing.accounts) throw new Error('The sandbox needs an allowlist.');
+    listed = billing.accounts as string[];
+    fixtureFetch = vi.fn<typeof fetch>();
+    api = await testApp(handle, queue, {
+      networks: { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }), billing },
+      sandboxCheckout: paddleProvider(PADDLE_CONFIG, fixtureFetch),
+    });
+    person = await api.person();
+    listed.push(person.accountId);
+    allowlist.set(person.accountId, 'free');
+  });
+  afterEach(async () => { await api?.close(); });
+  afterAll(async () => {
+    await queue?.stop();
+    await handle?.pool.end();
+  });
+
+  it('serves only the signed-in allowlisted account and guards stale browser tabs', async () => {
+    await api.browser().get('/api/plan').expect(401);
+    await api.browser().post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(401);
+    const other = await api.person();
+    await other.agent.get('/api/plan').expect(200, { plan: null, checkoutAvailable: false });
+    await other.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(404);
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: true });
+    await person.agent.post(BILLING_TEST_PATH).set('x-builtiz-account', other.accountId).send(MONTHLY_BUILDER).expect(403);
+    await person.agent.post(BILLING_TEST_PATH).send({ plan: 'free', billingInterval: 'month' }).expect(400);
+    await person.agent.post(BILLING_TEST_PATH).send({ plan: 'pro', billingInterval: 'week' }).expect(400);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+  });
+
+  it('distinguishes a test plan from an active subscription for the selected billing period', async () => {
+    allowlist.set(person.accountId, 'builder');
+    await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(404);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+    await handle.db.insert(subscriptions).values({
+      accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox',
+      providerSubscriptionId: randomUUID(), providerCustomerId: 'test-customer',
+      plan: 'builder', billingInterval: 'year', status: 'active', providerUpdatedAt: new Date(),
+      currentPeriodStartsAt: new Date(), currentPeriodEndsAt: new Date(Date.now() + 86_400_000),
+    });
+    await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false, activeInterval: 'year' });
+  });
+
+  it('uses only the verified price, the session account and a repeatable transaction', async () => {
+    const other = await api.person();
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId));
+    await person.agent.post(BILLING_TEST_PATH).send({
+      ...MONTHLY_BUILDER, accountId: other.accountId, priceId: PRO_PRICE,
+    }).expect(200, { transactionId: TRANSACTION_ID });
+    const [url, init] = fixtureFetch.mock.calls[1]!;
+    expect(url).toBe('https://paddle.invalid/transactions');
+    expect(JSON.parse(String(init?.body))).toEqual({
+      collection_mode: 'automatic',
+      items: [{ price_id: BUILDER_PRICE, quantity: 1 }],
+      custom_data: { account_id: person.accountId },
+    });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200, { transactionId: TRANSACTION_ID });
+    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(409);
+    expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+    expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, person.accountId))).toEqual([]);
+  });
+
+  it('refuses a stale catalog price before creating any transaction and permits retry after correction', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(PRO_PRICE, '59000', 'year')));
+    const rejected = await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+    expect(rejected.body.message).toContain('could not confirm the sandbox price');
+    expect(fixtureFetch.mock.calls[0]?.[0]).toBe(`https://paddle.invalid/prices/${PRO_PRICE}`);
+    expect(fixtureFetch).toHaveBeenCalledTimes(1);
+    expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, person.accountId))).toEqual([]);
+
+    fixtureFetch.mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { plan: 'pro' }));
+    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(200, { transactionId: TRANSACTION_ID });
+  });
+
+  it('rejects a second start while Paddle is answering and after an ambiguous failure', async () => {
+    let attempted!: () => void;
+    let rejectProvider!: (error: Error) => void;
+    const called = new Promise<void>((resolve) => { attempted = resolve; });
+    const provider = new Promise<Response>((_resolve, reject) => { rejectProvider = reject; });
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockImplementationOnce(() => {
+        attempted();
+        return provider;
+      });
+    const first = person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).then((response) => response);
+    await called;
+    try {
+      await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(503);
+      expect(fixtureFetch).toHaveBeenCalledTimes(2);
+    } finally {
+      rejectProvider(new Error('lost response'));
+    }
+    expect((await first).status).toBe(503);
+    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(503);
+    expect(fixtureFetch).toHaveBeenCalledTimes(2);
+  });
+
+  it('never opens a second transaction while payment is processing and can replace a canceled one', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'paid' }))
+      .mockResolvedValueOnce(transaction(person.accountId, { status: 'canceled' }))
+      .mockResolvedValueOnce(json(price(PRO_PRICE, '49000', 'year')))
+      .mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, plan: 'pro' }));
+
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(409);
+    await person.agent.post(BILLING_TEST_PATH).send(YEARLY_PRO).expect(200, { transactionId: OTHER_TRANSACTION_ID });
+    expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(2);
+  });
+
+  it('refuses to reopen a transaction after its amount changes or Paddle attaches a customer', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockResolvedValueOnce(transaction(person.accountId))
+      .mockResolvedValueOnce(transaction(person.accountId, { changed: true }))
+      .mockResolvedValueOnce(transaction(person.accountId, { customerId: 'ctm_' + 'c'.repeat(26) }));
+
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(200);
+    const changed = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
+    const customerAttached = await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
+    for (const response of [changed, customerAttached]) {
+      expect(response.body.message).toContain('Check the transaction in Paddle');
+      expect(response.body.transactionId).toBeUndefined();
+    }
+    expect(fixtureFetch.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('refuses an existing subscription even when the sandbox plan currently reads Free', async () => {
+    await handle.db.insert(subscriptions).values({
+      accountId: person.accountId,
+      provider: 'paddle',
+      providerEnv: 'sandbox',
+      providerSubscriptionId: randomUUID(),
+      providerCustomerId: 'customer-fixture',
+      plan: 'builder',
+      billingInterval: 'month',
+      status: 'paused',
+      stoppedAt: new Date(),
+      providerUpdatedAt: new Date(),
+    });
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: false });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+  });
+});

@@ -352,6 +352,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from assistant_actions where account_id = ${accountId}) as assistant_actions,
         (select count(*) from undo_links where account_id = ${accountId}) as undo_links,
         (select count(*) from subscriptions where account_id = ${accountId}) as subscriptions,
+        (select count(*) from sandbox_checkouts where account_id = ${accountId}) as sandbox_checkouts,
         (select count(*) from memberships where account_id = ${accountId}) as memberships`);
     // A payment provider's event keeps its record, its account emptied by the cascade (`billing_events.account_id`).
     for (const [table, n] of Object.entries(counts.rows[0] ?? {})) if (Number(n) > 0) removed[table] = Number(n);

@@ -54,7 +54,11 @@ async function main(): Promise<void> {
   // The media address's host (media/media-host.ts): set only where a network fetches files from this API.
   const mediaHost = mediaHostFromEnv(process.env.MEDIA_HOST);
   const billingWebhook = paddle ? { db, queue, provider: paddle.provider, secrets: paddle.webhookSecrets } : undefined;
-  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
+  // The sandbox already serves some test accounts. Checkout is a separate opt-in.
+  const sandboxCheckout = process.env.BILLING_SANDBOX_CHECKOUT?.trim() === 'on' && paddle?.provider.env === 'sandbox'
+    ? paddle.provider
+    : undefined;
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(sandboxCheckout ? { sandboxCheckout } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

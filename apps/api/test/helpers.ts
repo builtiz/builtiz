@@ -1,4 +1,5 @@
 import type { SwitchDeps } from '../src/analytics-switch.js';
+import type { SandboxCheckoutProvider } from '../src/billing/provider.js';
 import type { WebhookDeps } from '../src/billing/webhook.js';
 import type { Storage } from '../src/media/storage.js';
 import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, storageDeletions, type Database, type DbHandle, type NewPost, type Post } from '@builtiz/db';
@@ -140,7 +141,7 @@ export async function forgetEveryone(handle: DbHandle): Promise<void> {
 export async function testApp(
   handle: DbHandle,
   queue: Queue,
-  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number; refusedTokensPerAddressPerMinute?: number; goneAssistantPerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps; storage?: Storage; videoPartBytes?: number; mediaHost?: string } = {},
+  options: { signIn?: Partial<SignInConfig>; proxySecrets?: string[]; networks?: Networks; mcpLimits?: { assistantPerMinute?: number; freePerMinute?: number; refusedTokensPerAddressPerMinute?: number; goneAssistantPerMinute?: number }; /** Calls a minute to the API's routes. Left out: not counted. `'default'`: the numbers the real API has. */ requestLimits?: { account: number; address: number } | 'default'; /** Keeps the counts of calls already in the database, as a restart does. */ keepCounts?: boolean; /** Keeps the status check's answer this long, as the real API does for 10 seconds. */ statusKeptMs?: number; analytics?: SwitchDeps; billingWebhook?: WebhookDeps; sandboxCheckout?: SandboxCheckoutProvider; storage?: Storage; videoPartBytes?: number; mediaHost?: string } = {},
 ): Promise<TestApp> {
   const config: SignInConfig = {
     appUrl: TEST_APP_URL,
@@ -159,7 +160,7 @@ export async function testApp(
   const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
   const testNetworks = options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
   await startedWith(handle.db, testNetworks.keys);
-  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: testNetworks, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.videoPartBytes ? { videoPartBytes: options.videoPartBytes } : {}), ...(options.mediaHost ? { mediaHost: options.mediaHost } : {}) });
+  const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: testNetworks, ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.sandboxCheckout ? { sandboxCheckout: options.sandboxCheckout } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.videoPartBytes ? { videoPartBytes: options.videoPartBytes } : {}), ...(options.mediaHost ? { mediaHost: options.mediaHost } : {}) });
   await app.init();
   let people = 0;
 

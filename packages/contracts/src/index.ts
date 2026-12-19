@@ -1468,6 +1468,20 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
 
+/** Accounts outside the sandbox have no plan to disclose and cannot start checkout. */
+export type CheckoutPlanStatus =
+  | { plan: null; checkoutAvailable: false; activeInterval?: never }
+  | { plan: PlanName; checkoutAvailable: boolean; activeInterval?: 'month' | 'year' };
+
+export interface StartCheckoutRequest {
+  plan: Exclude<PlanName, 'free'>;
+  billingInterval: 'month' | 'year';
+}
+
+export interface StartCheckoutResponse {
+  transactionId: string;
+}
+
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's
  * own time in the person's own month: Free's from the sign-up, a paid plan's by its billing period (Register 11 Dec

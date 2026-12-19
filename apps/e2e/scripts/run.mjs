@@ -198,6 +198,7 @@ await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready
 
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {
+  PADDLE_SANDBOX_CLIENT_TOKEN: 'test_builtiz_checkout',
   SITE_HOST: E2E.siteHost,
   APP_URL: E2E.appUrl,
   API_URL: E2E.apiUrl,
@@ -242,20 +243,32 @@ if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The tests with plans on n
 const stopped = new Promise((resolve) => firstApi.once('exit', resolve));
 firstApi.kill('SIGTERM');
 await stopped;
-// The payment provider's settings are made up for this run, in the shapes the API checks at start-up. Nothing here
-// calls the provider: no webhook arrives, and the worker, which runs billing's jobs, is not started.
+// Start a loopback payment provider stand-in with fictional settings. The worker retains its original plans-off
+// settings, and the browser project intercepts the Paddle.js script, so there are no calls to Paddle.
 const madeUp = (length) => randomBytes(length).toString('hex').slice(0, length);
-await startApi({
-  ...apiEnv,
-  BILLING: 'sandbox',
-  BILLING_ACCOUNTS: `${account}=free`,
-  X_POST_CAPS: 'on',
-  PADDLE_API_KEY: `pdl_sdbx_apikey_${madeUp(40)}`,
-  PADDLE_WEBHOOK_SECRETS: madeUp(40),
+const prices = {
   PADDLE_PRICE_BUILDER_MONTH: `pri_${madeUp(26)}`,
   PADDLE_PRICE_BUILDER_YEAR: `pri_${madeUp(26)}`,
   PADDLE_PRICE_PRO_MONTH: `pri_${madeUp(26)}`,
   PADDLE_PRICE_PRO_YEAR: `pri_${madeUp(26)}`,
+};
+const [, paddleFixture] = await start('paddle', 'node', [join(here, 'paddle-stand-in.mjs')], {
+  cwd: here,
+  env: { ...prices, PADDLE_FIXTURE_ACCOUNT_ID: account },
+  ready: /listening on (http:\/\/127\.0\.0\.1:\d+)$/,
+});
+await startApi({
+  ...apiEnv,
+  // The production configuration rejects local provider overrides.
+  NODE_ENV: 'test',
+  BILLING: 'sandbox',
+  BILLING_SANDBOX_CHECKOUT: 'on',
+  BILLING_ACCOUNTS: `${account}=free`,
+  X_POST_CAPS: 'on',
+  PADDLE_DEV_URL: paddleFixture,
+  PADDLE_API_KEY: `pdl_sdbx_apikey_${madeUp(40)}`,
+  PADDLE_WEBHOOK_SECRETS: madeUp(40),
+  ...prices,
 });
 await waitFor(`${E2E.appUrl}/sign-in`);
-process.exit(await tests(['--project=billing'], { E2E_BILLING: '1' }));
+process.exit(await tests(['--project=billing'], { E2E_BILLING: '1', E2E_PADDLE_FIXTURE: paddleFixture }));

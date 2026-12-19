@@ -109,8 +109,15 @@ describe('hostPlan on the site host', () => {
     }
   });
 
+  it('keeps Paddle transaction links on the app host', () => {
+    const query = '?_ptxn=txn_00000000000000000000000001';
+    expect(plan('app.builtiz.com', '/pay', query)).toEqual({ kind: 'next', noindex: true });
+    expect(plan('builtiz.com', '/pay', query)).toEqual({ kind: 'not-found' });
+    expect(plan('www.builtiz.com', '/pay', query)).toEqual({ kind: 'not-found' });
+  });
+
   it('sends every known app route to the app, path and query kept', () => {
-    for (const route of APP_ROUTES.filter((name) => !Object.hasOwn(SHARED_ROUTES, name))) {
+    for (const route of APP_ROUTES.filter((name) => name !== 'pay' && !Object.hasOwn(SHARED_ROUTES, name))) {
       expect(plan('builtiz.com', `/${route}`, '?x=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com/${route}?x=1` });
     }
     expect(plan('builtiz.com', '/drafts/1d2e')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/drafts/1d2e' });

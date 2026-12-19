@@ -22,6 +22,7 @@ const ROUTES: Record<string, string> = {
   '/drafts/[id]/review': '/drafts/[id]/review',
   '/drafts/new': '/drafts/new',
   '/settings': '/settings',
+  '/settings/plan': '/settings/plan',
   '/social-accounts': '/social-accounts',
   // "This week" became the Calendar.
   '/week': '/calendar',

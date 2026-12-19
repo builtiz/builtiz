@@ -21,6 +21,17 @@ const forwarded = (method: string, path: string, more: Partial<Call> = {}) => {
 };
 
 describe('what the proxy passes on', () => {
+  it('only reads the current plan and starts a same-origin checkout through the app', () => {
+    expect(planCall(call('GET', 'plan'))).toEqual({ kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' });
+    expect(planCall(call('POST', 'plan/checkout'))).toEqual({ kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' });
+    expect(forwarded('POST', 'plan')).toBe('refused 404');
+    expect(forwarded('GET', 'plan/checkout')).toBe('refused 404');
+    expect(forwarded('POST', 'plan/checkout/other')).toBe('refused 404');
+    expect(forwarded('POST', 'plan/checkout', { origin: 'https://other.test' })).toBe('refused 403');
+    expect(forwarded('POST', 'plan/checkout', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'plan/checkout', { contentType: 'text/plain' })).toBe('refused 415');
+  });
+
   it('passes on the drafts calls, and nothing else under drafts', () => {
     expect(forwarded('GET', 'drafts')).toBe('/api/drafts');
     expect(forwarded('POST', 'drafts')).toBe('/api/drafts');

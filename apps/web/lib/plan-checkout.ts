@@ -1,0 +1,59 @@
+import { PLAN_NAMES, type CheckoutPlanStatus, type StartCheckoutRequest, type StartCheckoutResponse } from '@builtiz/contracts';
+import { currentAccount } from './current-account';
+import { ACCOUNT_HEADER } from './drafts-api';
+import { ApiRefusal } from './posts-api';
+import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
+import { refusedForNotSignedIn } from './refused';
+
+export function checkoutChoice(plan: unknown, interval: unknown): StartCheckoutRequest {
+  return { plan: plan === 'pro' ? 'pro' : 'builder', billingInterval: interval === 'year' ? 'year' : 'month' };
+}
+
+export function sandboxClientToken(value: string | undefined): string | null {
+  // Paddle calls this a public token. Keep every live or malformed value out of the page.
+  return value && /^test_[a-zA-Z0-9_]+$/.test(value) ? value : null;
+}
+
+async function planRequest(account: string, choice?: StartCheckoutRequest): Promise<unknown> {
+  if (currentAccount() !== account) throw new ApiRefusal(401, null);
+  const response = await fetch(choice ? '/api/plan/checkout' : '/api/plan', {
+    headers: {
+      [ACCOUNT_HEADER]: account,
+      ...(choice ? { 'content-type': 'application/json', [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}),
+    },
+    ...(choice ? { method: 'POST', body: JSON.stringify(choice) } : {}),
+    cache: 'no-store',
+  });
+  if (currentAccount() !== account) throw new ApiRefusal(401, null);
+  if (response.status === 401) refusedForNotSignedIn();
+  const value: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    if (response.status === 503 && asRecord(value)?.code === 'checkout_unconfirmed') {
+      throw new ApiRefusal(503, 'Builtiz could not confirm whether checkout started. Check the transaction in Paddle before trying again.');
+    }
+    const message = asRecord(value)?.message;
+    throw new ApiRefusal(response.status, response.status < 500 && typeof message === 'string' ? message : null);
+  }
+  return value;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null;
+}
+
+export async function fetchCheckoutPlan(account: string): Promise<CheckoutPlanStatus> {
+  const value = asRecord(await planRequest(account));
+  if (value?.plan === null && value.checkoutAvailable === false) return { plan: null, checkoutAvailable: false };
+  const plan = PLAN_NAMES.find((name) => name === value?.plan);
+  if (!plan || typeof value?.checkoutAvailable !== 'boolean') throw new ApiRefusal(502, null);
+  const interval = value.activeInterval;
+  if (interval !== undefined && (plan === 'free' || value.checkoutAvailable || (interval !== 'month' && interval !== 'year'))) throw new ApiRefusal(502, null);
+  return { plan, checkoutAvailable: value.checkoutAvailable, ...(interval ? { activeInterval: interval } : {}) };
+}
+
+export async function startSandboxCheckout(account: string, choice: StartCheckoutRequest): Promise<StartCheckoutResponse> {
+  const value = asRecord(await planRequest(account, choice));
+  const transactionId = value?.transactionId;
+  if (typeof transactionId !== 'string' || !/^txn_[a-z0-9]+$/.test(transactionId)) throw new ApiRefusal(502, null);
+  return { transactionId };
+}
