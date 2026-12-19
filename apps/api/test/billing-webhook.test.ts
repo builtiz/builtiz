@@ -9,12 +9,14 @@ import { fillPlanMonths, reconcilePlans, planSettleSweep, settlePlanPosts, stuck
 import { loadBillingProvider, paddleProvider, readPaddle, readPaddleEnvelope, readSubscription } from '../src/billing/paddle.js';
 import { accountsWithPlanHoldAhead, billingFor, graceEndedWithPostsWaiting, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { ProviderError, type BillingProvider } from '../src/billing/provider.js';
+import { closeErrorReports, startErrorReports } from '../src/error-reports.js';
 import { deleteAccount, planNotEnded } from '../src/delete-account.js';
 import { claimPost } from '../src/publisher.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 import { signPaddle } from '../src/billing/paddle-signature.js';
+import { startSentryStandIn } from './sentry-stand-in.js';
 import { paddleId, standInAdjustment, standInSubscription, standInTransaction, startPaddleStandIn, webhook, type PaddleStandIn } from './paddle-stand-in.js';
 
 /**
@@ -1241,6 +1243,40 @@ describe('the webhook and its job', () => {
     expect(log.mock.calls).toEqual([[
       JSON.stringify({ event: 'checkout_applied', reference, source: 'reconciliation' }),
     ]]);
+  });
+
+  it('joins the missed-checkout alarm to the support reference only in the local log', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    const reference = '8a6f6b39-28d8-4452-8385-de5fcf359d40';
+    await handle.db.update(checkoutTransactions).set({ reference })
+      .where(eq(checkoutTransactions.providerTransactionId, payment.id));
+    await pendingCheckout(owner, payment.id);
+    const reportingDeps = { ...deps, alarm: undefined, allowFixtureSandboxAccount: false };
+
+    const sentry = await startSentryStandIn();
+    using errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'worker');
+      const seen = fresh();
+      expect(await reconcilePlans(reportingDeps, seen)).toMatchObject({ applied: 1, failed: 0 });
+      expect(await reconcilePlans(reportingDeps, seen)).toMatchObject({ applied: 0, failed: 0 });
+      const envelopes = await sentry.waitFor(1);
+      expect(envelopes).toHaveLength(1);
+      expect(envelopes[0]!.raw).not.toContain(reference);
+      expect(envelopes[0]!.items.map((item) => item.type)).toEqual(['event']);
+      const event = envelopes[0]!.items[0]!.payload as { event_id: string };
+      expect(event).toMatchObject({ event_id: expect.stringMatching(/^[0-9a-f]{32}$/), tags: { where: 'worker', route: 'billing-missed' } });
+      expect(errors.mock.calls).toContainEqual([
+        `[errors] worker billing-missed: BillingAlarm (code BILLING_EVENT_MISSED) sent to Sentry as ${event.event_id} reference=${reference}`,
+      ]);
+    } finally {
+      await closeErrorReports();
+      await sentry.close();
+    }
   });
 
   it.each(['missing', 'future', 'other-customer', 'effective'] as const)('keeps the checkout rejoin guard until cancellation is effective (%s)', async (condition) => {

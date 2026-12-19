@@ -246,8 +246,11 @@ describe('Calls a minute to the API', () => {
 
   it('the status check is never counted or refused, so nobody can turn the uptime monitor\'s answer into 429', async () => {
     api = await testApp(handle, queue, { requestLimits: { account: 100, address: 2 } });
-    const direct = () => request(api!.app.getHttpServer()).get('/api/status');
-    for (let call = 0; call < 6; call += 1) expect((await direct()).status).not.toBe(429);
+    for (const path of ['/api/status', '/api/status/publishing']) {
+      for (let call = 0; call < 6; call += 1) {
+        expect([200, 503]).toContain((await request(api.app.getHttpServer()).get(path)).status);
+      }
+    }
     expect(await rows()).toEqual([]);
     await api.close();
     api = undefined;
@@ -275,6 +278,8 @@ describe('Calls a minute to the API', () => {
     const first = await request(api.app.getHttpServer()).get('/api/status');
     await handle.db.execute(sql`alter table posts rename to posts_away`);
     try {
+      const strict = await request(api.app.getHttpServer()).get('/api/status/publishing');
+      expect(strict.body.postingService).toEqual(first.body.postingService);
       expect((await request(api.app.getHttpServer()).get('/api/status')).body).toEqual(first.body);
     } finally {
       await handle.db.execute(sql`alter table posts_away rename to posts`);

@@ -4,7 +4,7 @@ import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { recordRun, startHeartbeat, startRun } from '../src/job-runs.js';
+import { recordRun, recordWorkerHeartbeat, startHeartbeat, startRun } from '../src/job-runs.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
@@ -118,6 +118,87 @@ describe('GET /api/status', () => {
     await handle.db.execute(sql`delete from ${jobRuns}`);
     await ran('worker', 5, 11 * 60);
     await status().expect(503);
+  });
+});
+
+describe('GET /api/status/publishing', () => {
+  const publishing = () => request(app.getHttpServer()).get('/api/status/publishing');
+
+  beforeEach(async () => { await ran('sweep', 100); });
+
+  it.each([
+    { paused: false, mode: 'active', httpStatus: 200 },
+    { paused: true, mode: 'paused', httpStatus: 503 },
+  ])('reports a fresh $mode heartbeat and returns $httpStatus for publishing', async ({ paused, mode, httpStatus }) => {
+    await recordWorkerHeartbeat(handle.db, paused);
+
+    const heartbeat = await handle.pool.query(
+      `select mode.last_run_at = worker.last_run_at as same_time
+       from job_runs mode join job_runs worker on worker.name = 'worker'
+       where mode.name = $1`,
+      [`worker:${mode}`],
+    );
+    expect(heartbeat.rows).toEqual([{ same_time: true }]);
+    const steadyState = await status().expect(200);
+    expect(steadyState.body).toMatchObject({ status: 'ok', problems: [], postingService: { mode } });
+    await publishing().expect(httpStatus);
+  });
+
+  it('preserves normal status for a legacy heartbeat but does not report publishing readiness', async () => {
+    await ran('worker', 10);
+    const response = await status().expect(200);
+    expect(response.body).toMatchObject({ status: 'ok', problems: [], postingService: { mode: 'unknown' } });
+    await publishing().expect(503);
+  });
+
+  it('keeps conflicting fresh reports visible during a worker rollout', async () => {
+    await recordWorkerHeartbeat(handle.db, true);
+    await recordWorkerHeartbeat(handle.db, false);
+    const response = await status().expect(200);
+    expect(response.body).toMatchObject({ status: 'ok', problems: [], postingService: { mode: 'mixed' } });
+    await publishing().expect(503);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '121 seconds' where name = 'worker:paused'`);
+    expect((await status().expect(200)).body.postingService.mode).toBe('active');
+    await publishing().expect(200);
+  });
+
+  it('uses unknown when a fresh mode no longer matches the shared heartbeat', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await handle.pool.query(`update job_runs set last_run_at = last_run_at + interval '1 millisecond' where name = 'worker'`);
+    expect((await status().expect(200)).body.postingService.mode).toBe('unknown');
+    await publishing().expect(503);
+  });
+
+  it('uses unknown for an expired mode and fails publishing when the worker goes silent', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await handle.pool.query(
+      `update job_runs set last_run_at = now() - interval '121 seconds' where name in ('worker', 'worker:active')`,
+    );
+    const response = await status().expect(503);
+    expect(response.body.postingService.mode).toBe('unknown');
+    expect(response.body.problems.join(' ')).toMatch(/Posts are not being posted/);
+    await publishing().expect(503);
+  });
+
+  it.each([false, true])('keeps real backlog failures in the publishing verdict when paused=%s', async (paused) => {
+    await recordWorkerHeartbeat(handle.db, paused);
+    await post(11 * 60);
+    const health = await status().expect(503);
+    const readiness = await publishing().expect(503);
+    for (const response of [health, readiness]) expect(response.body.problems.join(' ')).toMatch(/oldest post waiting.*late/);
+  });
+
+  it('leaves job and post rows unchanged when reading status', async () => {
+    await recordWorkerHeartbeat(handle.db, true);
+    await post(5);
+    const snapshot = async () => ({
+      jobs: (await handle.pool.query(`select * from job_runs order by name`)).rows,
+      posts: (await handle.pool.query(`select * from posts order by id`)).rows,
+    });
+    const before = await snapshot();
+    await status().expect(200);
+    await publishing().expect(503);
+    expect(await snapshot()).toEqual(before);
   });
 });
 

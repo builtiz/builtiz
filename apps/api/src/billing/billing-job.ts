@@ -88,9 +88,13 @@ export class BillingAlarm extends Error {
  * sweep's once-per-plan alarms are said again the next sweep. An alarm of an event's job that is dropped is not said
  * again (its line and the count of the dropped are in the log).
  */
-export const reportBillingAlarm = (code: keyof typeof BILLING_ALARMS, where: 'worker' | 'api' = 'worker'): 'dropped' | undefined => {
+export const reportBillingAlarm = (
+  code: BillingAlarmCode,
+  where: 'worker' | 'api' = 'worker',
+  localReference?: string,
+): 'dropped' | undefined => {
   console.error(`[billing] ${BILLING_ALARMS[code]} (${code})`);
-  return reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true });
+  return reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true }, localReference);
 };
 
 const dropped = (answer: unknown): boolean => answer === 'dropped';
@@ -608,7 +612,8 @@ async function reconcilePendingCheckouts(
         const applied = await overAMoment(deps, () => applyState(deps, verified.state, null, 0, () => {
           tally.applied += 1;
           logCheckoutApplied(verified.reference, 'reconciliation');
-          alarm('BILLING_EVENT_MISSED');
+          if (deps.alarm) deps.alarm('BILLING_EVENT_MISSED');
+          else reportBillingAlarm('BILLING_EVENT_MISSED', 'worker', verified.reference ?? undefined);
         }, verified.accountId));
         if (applied.outcome !== 'applied' && applied.outcome !== 'older') continue;
       }

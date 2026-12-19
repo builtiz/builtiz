@@ -24,7 +24,10 @@ const VIDEO_RETIRED_SECONDS = 86_400;
  */
 const UNREAD_FRESH_SECONDS = 660;
 
+type PublishingMode = 'active' | 'paused' | 'mixed' | 'unknown';
+
 export interface Snapshot {
+  publishingMode?: PublishingMode;
   workerAge: number | null;
   workerFirstAge: number | null;
   sweepAge: number | null;
@@ -53,7 +56,7 @@ export interface Status {
   status: 'ok' | 'failing';
   /** Plain sentences, for a person reading an uptime alert. Empty when all is well. */
   problems: string[];
-  postingService: { lastReportedSecondsAgo: number | null };
+  postingService: { lastReportedSecondsAgo: number | null; mode: PublishingMode };
   cleanUp: { lastRanSecondsAgo: number | null; everyStepLastFinishedSecondsAgo: number | null };
   /** The video worker, where one runs. Null: none has ever reported here. */
   videoService: { lastReportedSecondsAgo: number | null };
@@ -67,6 +70,13 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
   const result = await db.execute(sql`
     select
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'worker') as worker_age,
+      (select case
+         when count(*) = 2 then 'mixed'
+         when max(last_run_at) = (select last_run_at from job_runs where name = 'worker')
+           then case max(name) when 'worker:active' then 'active' else 'paused' end
+         else 'unknown' end
+       from job_runs where name in ('worker:active', 'worker:paused')
+         and last_run_at between now() - make_interval(secs => ${WORKER_SILENT_SECONDS}) and now()) as publishing_mode,
       (select extract(epoch from now() - first_run_at)::float8 from job_runs where name = 'worker') as worker_first_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'sweep') as sweep_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${SWEEP_STEPS_JOB}) as steps_age,
@@ -85,8 +95,11 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select coalesce(json_agg(json_build_object('network', h.network, 'waiting',
          (select count(*)::int from posts p where p.network = h.network and p.status = 'scheduled' and p.problem = 'held_by_builtiz'))
          order by h.network), '[]'::json) from held_networks h) as held`);
-  const row = result.rows[0] as Record<string, number | null> & { held: Snapshot['held'] | string; billing_modes: string[] | string | null };
+  const row = result.rows[0] as Record<string, number | null> & { publishing_mode: PublishingMode; held: Snapshot['held'] | string; billing_modes: string[] | string | null };
   return {
+    // Compare timestamps in Postgres at full precision. A newer heartbeat from an old
+    // worker must not inherit the last reported mode during rollback.
+    publishingMode: row.publishing_mode ?? 'unknown',
     workerAge: row.worker_age ?? null,
     workerFirstAge: row.worker_first_age ?? null,
     sweepAge: row.sweep_age ?? null,
@@ -153,7 +166,7 @@ export function judge(s: Snapshot): Status {
   return {
     status: problems.length ? 'failing' : 'ok',
     problems,
-    postingService: { lastReportedSecondsAgo: whole(s.workerAge) },
+    postingService: { lastReportedSecondsAgo: whole(s.workerAge), mode: s.publishingMode ?? 'unknown' },
     cleanUp: { lastRanSecondsAgo: whole(s.sweepAge), everyStepLastFinishedSecondsAgo: whole(stepsAge) },
     videoService: { lastReportedSecondsAgo: whole(videoAge) },
     posts: { oldestWaitingSecondsLate: whole(s.oldestDueLate) ?? 0, waitingForALaterTry: s.waitingLate ?? 0, postingNow: s.publishing, checking: s.unconfirmed },

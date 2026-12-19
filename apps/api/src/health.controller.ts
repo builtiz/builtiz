@@ -66,6 +66,16 @@ export class HealthController {
    */
   @Get('status')
   async status(): Promise<Status> {
+    return this.checkStatus(false);
+  }
+
+  /** Monitor publishing separately. Planned pauses must still allow recovery and deployment checks. */
+  @Get('status/publishing')
+  async publishing(): Promise<Status> {
+    return this.checkStatus(true);
+  }
+
+  private async checkStatus(requirePublishing: boolean): Promise<Status> {
     let result: Status;
     try {
       result = await this.snapshot();
@@ -75,6 +85,14 @@ export class HealthController {
       // polls it every minute).
       reportOutage('status', error, { where: 'api', route: 'GET /api/status' });
       throw new ServiceUnavailableException({ status: 'failing', problems: ['The database did not answer.'] });
+    }
+    const mode = result.postingService.mode;
+    if (requirePublishing && mode !== 'active') {
+      const reason = mode === 'paused' ? 'Posting is paused. Check whether maintenance is still in progress.'
+        : mode === 'mixed' ? 'The posting service reported both active and paused. Check whether an older version is still running.'
+        : 'Builtiz cannot confirm whether posting is active. Check the posting service and its version.';
+      // Both checks share the same cached snapshot. Never mutate the deployment check's result.
+      throw new ServiceUnavailableException({ ...result, status: 'failing', problems: [...result.problems, reason] });
     }
     if (result.status !== 'ok') throw new ServiceUnavailableException(result);
     return result;

@@ -38,6 +38,18 @@ export async function recordRun(db: Database, name: string, periodSeconds: numbe
     .onConflictDoUpdate({ target: jobRuns.name, set: { lastRunAt: sql`now()`, periodSeconds } });
 }
 
+// One statement gives the shared liveness row and mode the same database timestamp.
+// Retain the other mode until it expires so rolling deploys cannot hide a paused worker.
+export async function recordWorkerHeartbeat(db: Database, paused: boolean): Promise<void> {
+  await db.insert(jobRuns).values([
+    { name: 'worker', periodSeconds: HEARTBEAT_SECONDS },
+    { name: paused ? 'worker:paused' : 'worker:active', periodSeconds: HEARTBEAT_SECONDS },
+  ]).onConflictDoUpdate({
+    target: jobRuns.name,
+    set: { lastRunAt: sql`now()`, periodSeconds: HEARTBEAT_SECONDS },
+  });
+}
+
 /**
  * The worker's heartbeat: one beat at once, then one every interval. A beat that
  * fails is logged and the next one tries again; it never stops the worker.
