@@ -75,3 +75,43 @@ describe('Paddle.js initialization', () => {
     expect(sdk.Initialize).not.toHaveBeenCalled();
   });
 });
+
+describe('checkout event ownership', () => {
+  it('retires a closed overlay and accepts one identified completion until superseded', async () => {
+    const { script, sdk } = mockBrowser();
+    const { loadPaddleCheckout, listenToPaddleCheckout } = await import('./paddle-checkout');
+    const loading = loadPaddleCheckout(sandbox);
+    script.onload?.();
+    const paddle = await loading;
+    const close = vi.fn();
+    paddle.Checkout.close = close;
+    const callback = sdk.Initialize.mock.calls[0]![0].eventCallback;
+    const first = vi.fn();
+    const second = vi.fn();
+    const stopFirst = listenToPaddleCheckout(paddle, 'first', first);
+    callback({ name: 'checkout.closed' });
+    callback({ name: 'checkout.completed' });
+    callback({ name: 'checkout.completed', data: { transaction_id: 'other' } });
+    expect(first).toHaveBeenCalledTimes(1);
+    const stopSecond = listenToPaddleCheckout(paddle, 'second', second);
+    stopFirst();
+    callback({ name: 'checkout.completed', data: { transaction_id: 'first' } });
+    callback({ name: 'checkout.completed' });
+    expect(second).not.toHaveBeenCalled();
+    expect(first).toHaveBeenCalledTimes(1);
+    callback({ name: 'checkout.error' });
+    const completion = { name: 'checkout.completed', data: { transaction_id: 'second' } };
+    callback(completion);
+    callback(completion);
+    expect(second).toHaveBeenCalledTimes(2);
+    expect(second).toHaveBeenLastCalledWith(completion);
+    stopSecond();
+    expect(close).not.toHaveBeenCalled();
+    const stopActive = listenToPaddleCheckout(paddle, 'third', second);
+    stopActive();
+    stopActive();
+    expect(close).toHaveBeenCalledTimes(1);
+    callback({ name: 'checkout.completed', data: { transaction_id: 'third' } });
+    expect(second).toHaveBeenCalledTimes(2);
+  });
+});

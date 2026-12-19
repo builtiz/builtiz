@@ -16,7 +16,7 @@ export default async function PayPage({ searchParams }: {
 
   return (
     <SignInCard title={sandbox ? 'Sandbox checkout' : 'Checkout'}>
-      {billing?.checkout && transactionId ? <PaymentLink checkout={billing.checkout} transactionId={transactionId} /> : (
+      {billing?.checkout && transactionId ? <PaymentLink key={transactionId} checkout={billing.checkout} transactionId={transactionId} /> : (
         <>
           <p className="text-ink-secondary">{sandbox ? 'This sandbox payment link is unavailable.' : 'This payment link is unavailable.'}</p>
           <p>Check your plan before trying another payment. Sign in with the account you used for checkout.</p>

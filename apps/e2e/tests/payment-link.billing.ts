@@ -54,6 +54,39 @@ test('signed-out payment link opens exactly once on request and strips the provi
   await expect(page.getByText('Check your plan in Builtiz for the payment status.')).toBeVisible();
 });
 
+for (const terminalEvent of ['checkout.closed', 'checkout.error']) {
+  test(`payment link accepts a matching completion after ${terminalEvent}`, async ({ page }) => {
+    await page.route('https://*.paddle.com/**', (route) => route.abort());
+    await page.route(sdkUrl, (route) => route.fulfill({ contentType: 'application/javascript', body: `
+      window.Paddle = {
+        Environment: { set() {} },
+        Initialize({ eventCallback }) {
+          window.addEventListener('paddle-test-event', event => eventCallback(event.detail));
+        },
+        Checkout: { open() { document.documentElement.dataset.fixtureCheckout = 'open'; } },
+      };
+    ` }));
+    const emit = (name: string, id?: string) => page.evaluate(({ name, id }) => {
+      window.dispatchEvent(new CustomEvent('paddle-test-event', { detail: { name, data: { transaction_id: id } } }));
+    }, { name, id });
+
+    await page.goto(`/pay?_ptxn=${transactionId}`);
+    const start = page.getByRole('button', { name: 'Continue to sandbox checkout' });
+    await start.click();
+    await expect(start).toBeDisabled();
+    // The SDK fixture registers its callback only after the script finishes loading.
+    await expect(page.locator('html')).toHaveAttribute('data-fixture-checkout', 'open');
+    await emit(terminalEvent, transactionId);
+    await expect(start).toBeEnabled();
+    await emit('checkout.completed', 'txn_99999999999999999999999999');
+    await emit('checkout.completed');
+    await expect(start).toBeEnabled();
+    await emit('checkout.completed', transactionId);
+    await expect(start).toHaveCount(0);
+    await expect(page.getByRole('link', { name: 'View plan in Builtiz' })).toHaveAttribute('href', '/settings/plan');
+  });
+}
+
 test('missing, malformed and repeated links keep checkout unavailable', async ({ page }) => {
   let loads = 0;
   await page.route(sdkUrl, (route) => {

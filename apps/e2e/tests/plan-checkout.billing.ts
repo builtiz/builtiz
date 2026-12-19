@@ -28,6 +28,7 @@ async function standInForCheckout(page: Page) {
           Environment: { set(value) { environment = value; } },
           Initialize(options) {
             onEvent = options.eventCallback;
+            window.addEventListener('paddle-test-event', event => onEvent(event.detail));
             const auto = new URLSearchParams(location.search).get('_ptxn');
             if (auto) this.Checkout.open({ transactionId: auto });
           },
@@ -39,6 +40,7 @@ async function standInForCheckout(page: Page) {
               dialog.dataset.transaction = transactionId;
               for (const [label, name] of [
                 ['Close test checkout', 'checkout.closed'],
+                ['Fail test checkout', 'checkout.error'],
                 ['Return from test checkout', 'checkout.completed'],
               ]) {
                 const button = document.createElement('button');
@@ -58,6 +60,12 @@ async function standInForCheckout(page: Page) {
     }),
   );
 
+}
+
+function emitCheckoutEvent(page: Page, name: string, id?: string) {
+  return page.evaluate(({ name, id }) => {
+    window.dispatchEvent(new CustomEvent('paddle-test-event', { detail: { name, data: { transaction_id: id } } }));
+  }, { name, id });
 }
 
 function checkoutResponse(page: Page) {
@@ -159,6 +167,11 @@ test('closing checkout preserves the transaction until the person switches plans
     expect(newId).not.toBe(transactionId);
     expect(await previousStatus()).toBe('canceled');
     await expect(dialog).toHaveAttribute('data-transaction', newId);
+    await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+    await emitCheckoutEvent(page, 'checkout.completed');
+    await expect(dialog).toHaveAttribute('data-transaction', newId);
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toHaveCount(0);
+
     await dialog.getByRole('button', { name: 'Close test checkout' }).click();
 
     // Settings has no explicit selection. Restore the open checkout rather than the default.
@@ -169,6 +182,58 @@ test('closing checkout preserves the transaction until the person switches plans
     expect(attempts).toEqual(['POST', 'POST']);
   } finally {
     await reportFixtureStatus(transactionToClean, 'cancel');
+  }
+});
+
+for (const closeButton of ['Close test checkout', 'Fail test checkout']) {
+  test(`plan waits for verification after late completion following ${closeButton}`, async ({ page }) => {
+    const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
+    try {
+      await dialog.getByRole('button', { name: closeButton }).click();
+      const resume = page.getByRole('button', { name: 'Resume sandbox checkout' });
+      await expect(resume).toBeEnabled();
+      await emitCheckoutEvent(page, 'checkout.completed', 'txn_99999999999999999999999999');
+      await emitCheckoutEvent(page, 'checkout.completed');
+      await expect(resume).toBeEnabled();
+
+      // Paddle's transaction read can still be open when the completion callback comes in.
+      await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+      await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+      await expect(resume).toHaveCount(0);
+      await expect(page.getByText('Current plan · Free')).toBeVisible();
+    } finally {
+      await reportFixtureStatus(transactionId, 'cancel');
+    }
+  });
+}
+
+test('a late completion prevents a racing replacement response from opening checkout', async ({ page }) => {
+  const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
+  const newId = 'txn_99999999999999999999999999';
+  let releaseReplacement!: () => void;
+  const replacementResponse = new Promise<void>(resolve => { releaseReplacement = resolve; });
+  try {
+    await dialog.getByRole('button', { name: 'Close test checkout' }).click();
+    await page.getByRole('radio', { name: /^Pro/ }).check();
+    await page.route('**/api/plan/checkout', async route => {
+      await replacementResponse;
+      await route.fulfill({ json: { transactionId: newId } });
+    });
+    const requested = page.waitForRequest(r => new URL(r.url()).pathname === '/api/plan/checkout' && r.method() === 'POST');
+    await page.getByRole('button', { name: 'Replace sandbox checkout' }).click();
+    const request = await requested;
+    expect(request.postDataJSON().replaceTransactionId).toBe(transactionId);
+
+    await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+    const response = checkoutResponse(page);
+    releaseReplacement();
+    await response;
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Current plan · Free')).toBeVisible();
+  } finally {
+    releaseReplacement();
+    await reportFixtureStatus(transactionId, 'cancel');
   }
 });
 

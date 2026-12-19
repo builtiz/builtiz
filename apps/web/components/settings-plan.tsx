@@ -74,6 +74,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const reading = useRef(false);
   const stopCheckout = useRef<(() => void) | null>(null);
   const opening = useRef(false);
+  const checkoutCompletions = useRef(0);
   const checkoutButton = useRef<HTMLButtonElement>(null);
 
   const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
@@ -179,6 +180,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     if (!mode || !checkoutConfig || !account || !canChoose || !choosing || opening.current) return;
     if (confirmedRestart !== restart?.transactionId) return;
     opening.current = true;
+    const completionsAtStart = checkoutCompletions.current;
+    const canFinishOpening = () => active.current && currentAccount() === account &&
+      checkoutCompletions.current === completionsAtStart;
+    let cleanUpNewOverlay: (() => void) | undefined;
     const recordStage = recordCheckoutStage(mode, account);
     recordStage('attempted');
     setChecksFinished(false);
@@ -190,42 +195,39 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       : replacement ? { ...choice, replaceTransactionId: replacement.transactionId } : choice;
     try {
       const { transactionId } = await startPlanCheckout(account, mode, request);
-      if (!active.current || currentAccount() !== account) return;
+      if (!canFinishOpening()) return;
       setStatus((previous) => previous?.plan
         ? { ...previous, checkout: { ...choice, state: 'open', transactionId } }
         : previous);
       const paddle = await loadPaddleCheckout(checkoutConfig);
-      if (!active.current || currentAccount() !== account) return;
-      const stopListening = listenToPaddleCheckout((event) => {
+      if (!canFinishOpening()) return;
+      stopCheckout.current?.();
+      cleanUpNewOverlay = listenToPaddleCheckout(paddle, transactionId, (event) => {
         if (!active.current || currentAccount() !== account) return;
-        if (event.data?.transaction_id && event.data.transaction_id !== transactionId) return;
         const stage = stageForPaddleEvent(event.name);
         if (stage) recordStage(stage);
         if (event.name === 'checkout.completed') {
-          stopListening();
+          checkoutCompletions.current += 1;
           completionMarker(mode, account, transactionId);
           setCompletedTransaction(transactionId);
           opening.current = false;
           setCheckout('idle');
           void readPlan();
         } else if (event.name === 'checkout.closed' || event.name === 'checkout.error') {
-          stopListening();
-          stopCheckout.current = null;
           opening.current = false;
           setCheckout(event.name === 'checkout.closed' ? 'closed' : 'idle');
           if (event.name === 'checkout.error') setProblem('The payment form could not open. Try again.');
         }
       });
-      stopCheckout.current = () => {
-        stopListening();
-        paddle.Checkout.close?.();
-      };
+      stopCheckout.current = cleanUpNewOverlay;
       setCheckout('open');
       paddle.Checkout.open({ transactionId });
     } catch (failure) {
-      if (active.current && currentAccount() === account) {
-        stopCheckout.current?.();
-        stopCheckout.current = null;
+      if (canFinishOpening()) {
+        if (cleanUpNewOverlay) {
+          cleanUpNewOverlay();
+          stopCheckout.current = null;
+        }
         opening.current = false;
         setCheckout('idle');
         if (failure instanceof CheckoutUnconfirmed) {

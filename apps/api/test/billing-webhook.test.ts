@@ -3107,6 +3107,73 @@ describe('the webhook and its job', () => {
       expect(started[0]).toMatchObject({ properties: expect.objectContaining({ plan: 'builder', billing_interval: 'month' }) });
     });
 
+    it.each(['same', 'different'] as const)('counts one start when two live events race an initial write for a %s customer', async (customer) => {
+      const maya = await api.person();
+      const firstAt = '2026-01-04T10:00:01.000Z';
+      const secondAt = '2026-01-04T10:00:02.000Z';
+      const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { updated_at: firstAt });
+      live.subscriptions.set(sub.id, sub);
+      const payment = await storedCheckout(live, maya.accountId, sub, 'live');
+      const firstEvent = await recorded('transaction.completed', sub.id, 'live', { kind: 'checkout', transactionId: payment.id });
+      const secondEvent = await recorded('subscription.created', sub.id, 'live', { kind: 'subscription', transactionId: payment.id });
+
+      // Stop each INSERT after the job has read the missing subscription. Release the older revision
+      // first so the second INSERT hits the conflict with a newer revision and a stale before-state.
+      const gate = await handle.pool.connect();
+      let first: Promise<unknown> | undefined;
+      let second: Promise<unknown> | undefined;
+      try {
+        await gate.query(`
+          create function wait_first_subscription_write() returns trigger language plpgsql as $$
+          begin
+            if new.provider_updated_at = '2026-01-04T10:00:01Z'::timestamptz then
+              perform pg_advisory_xact_lock(892101);
+            elsif new.provider_updated_at = '2026-01-04T10:00:02Z'::timestamptz then
+              perform pg_advisory_xact_lock(892102);
+            end if;
+            return new;
+          end $$;
+          create trigger wait_first_subscription_write before insert on subscriptions
+            for each row execute function wait_first_subscription_write();
+          select pg_advisory_lock(892101), pg_advisory_lock(892102);
+        `);
+        const wait = (id: number) => vi.waitFor(async () => {
+          const { rows } = await handle.pool.query(
+            "select 1 from pg_locks where locktype = 'advisory' and objid = $1 and not granted", [id],
+          );
+          expect(rows).toHaveLength(1);
+        }, { timeout: 2_000, interval: 20 });
+
+        first = workBillingEvent(liveDeps, firstEvent.id).catch((error: unknown) => error);
+        await wait(892101);
+        const nextCustomer = customer === 'same' ? sub.customer_id : paddleId('ctm');
+        live.transactions.set(payment.id, { ...payment, customer_id: nextCustomer });
+        live.subscriptions.set(sub.id, { ...sub, customer_id: nextCustomer, updated_at: secondAt });
+        second = workBillingEvent(liveDeps, secondEvent.id).catch((error: unknown) => error);
+        await wait(892102);
+        await gate.query('select pg_advisory_unlock(892101)');
+        expect(await first).toBe('applied');
+        await gate.query('select pg_advisory_unlock(892102)');
+        expect(await second).toBe(customer === 'same' ? 'applied' : 'refused');
+      } finally {
+        await gate.query('select pg_advisory_unlock_all()');
+        await Promise.allSettled([first, second]);
+        await gate.query('drop trigger if exists wait_first_subscription_write on subscriptions; drop function if exists wait_first_subscription_write()');
+        gate.release();
+      }
+      expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, maya.accountId))).toMatchObject([
+        {
+          providerSubscriptionId: sub.id,
+          providerCustomerId: sub.customer_id,
+          status: 'active',
+          providerUpdatedAt: new Date(customer === 'same' ? secondAt : firstAt),
+        },
+      ]);
+      await analytics.shutdown(5_000);
+      expect(transport.events.filter((event) => event.event === 'subscription_started')).toHaveLength(1);
+      expect(transport.events.filter((event) => event.event === 'subscription_changed')).toHaveLength(0);
+    }, 20_000);
+
     it('a plan changed, then ended by a chargeback, on live: one subscription_changed, one subscription_canceled and one payment_refunded', async () => {
       const maya = await api.person();
       const sub = standInSubscription(PRICES.builderMonth, maya.accountId);

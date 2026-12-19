@@ -328,9 +328,11 @@ async function applyState(
   if (depth > 3) throw new ProviderError('retry', 'subscriptions kept changing while being written');
   let change: RevenueChange | undefined;
   let other: string | undefined;
+  let rereadAfterFirstWrite = false;
   const written = await inTransaction(db, async ({ db: tx }): Promise<Written> => {
     change = undefined;
     other = undefined;
+    rereadAfterFirstWrite = false;
     const [existing] = await tx
       .select()
       .from(subscriptions)
@@ -423,20 +425,29 @@ async function applyState(
       .onConflictDoUpdate({
         target: [subscriptions.provider, subscriptions.providerEnv, subscriptions.providerSubscriptionId],
         set: values,
-        setWhere: and(eq(subscriptions.accountId, accountId), sql`${subscriptions.providerUpdatedAt} < excluded.provider_updated_at`),
+        // A missing-row read cannot lock a concurrent first insert. Re-read the committed
+        // row before updating it so the next change uses the real prior plan and ownership.
+        setWhere: existing
+          ? and(eq(subscriptions.accountId, accountId), sql`${subscriptions.providerUpdatedAt} < excluded.provider_updated_at`)
+          : sql`false`,
       })
       .returning({ id: subscriptions.id });
-    // Another job wrote a state as new or newer between the read and the write: this one changed nothing.
+    // Another job won the first insert or already wrote a state as new or newer.
     if (rows.length === 0) {
-      const [owner] = await tx.select({ accountId: subscriptions.accountId }).from(subscriptions).where(and(
+      const [owner] = await tx.select({
+        accountId: subscriptions.accountId,
+        customerId: subscriptions.providerCustomerId,
+        providerUpdatedAt: subscriptions.providerUpdatedAt,
+      }).from(subscriptions).where(and(
         eq(subscriptions.provider, provider.provider),
         eq(subscriptions.providerEnv, provider.env),
         eq(subscriptions.providerSubscriptionId, state.id),
       ));
-      if (owner?.accountId !== accountId) {
+      if (owner?.accountId !== accountId || (checkoutBinding && owner.customerId !== state.customerId)) {
         alarm('BILLING_SET_ASIDE');
         return { outcome: 'refused', accountId: null };
       }
+      rereadAfterFirstWrite = !existing && owner.providerUpdatedAt.getTime() < state.updatedAt.getTime();
       return { outcome: 'older', accountId };
     }
     // Once per state written, so a repeat of the same state is quiet: the person may be paying for another plan.
@@ -454,6 +465,7 @@ async function applyState(
     if (codeOf(error) === UNIQUE_VIOLATION) throw new ProviderError('retry', 'two subscriptions for one account at once');
     throw error;
   });
+  if (rereadAfterFirstWrite) return applyState(deps, state, from, depth + 1, onWrite, checkoutBinding);
   if (other) {
     // The other one as the provider holds it now: ended there already, it is written first, and this one goes in.
     const otherState = await provider.subscription(other).catch((error: unknown) => {

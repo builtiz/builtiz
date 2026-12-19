@@ -63,9 +63,25 @@ export function loadPaddleCheckout(config: PaddleCheckoutConfig): Promise<Paddle
   return loading;
 }
 
-export function listenToPaddleCheckout(onEvent: CheckoutListener): () => void {
-  listener = onEvent;
+// The SDK can report completion separately from dismissing the overlay. Accept
+// only a completion that explicitly identifies this order. A new listener supersedes it.
+export function listenToPaddleCheckout(paddle: PaddleCheckoutSdk, transactionId: string, onEvent: CheckoutListener): () => void {
+  let open = true;
+  const receive: CheckoutListener = (event) => {
+    const id = event.data?.transaction_id;
+    if (event.name === 'checkout.completed') {
+      if (id !== transactionId) return;
+      listener = undefined;
+    } else {
+      if (!open || (id && id !== transactionId)) return;
+      if (event.name === 'checkout.closed' || event.name === 'checkout.error') open = false;
+    }
+    onEvent(event);
+  };
+  listener = receive;
   return () => {
-    if (listener === onEvent) listener = undefined;
+    if (listener !== receive) return;
+    listener = undefined;
+    if (open) paddle.Checkout.close?.();
   };
 }

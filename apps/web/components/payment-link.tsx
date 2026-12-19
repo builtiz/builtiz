@@ -14,6 +14,7 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
   const [state, setState] = useState<PaymentLinkState>('ready');
   const opening = useRef(false);
   const active = useRef(false);
+  const completed = useRef(false);
   const stopCheckout = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -25,7 +26,7 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
   }, []);
 
   const open = async () => {
-    if (opening.current) return;
+    if (opening.current || completed.current) return;
     opening.current = true;
     setState('opening');
     try {
@@ -33,27 +34,22 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
       // only the validated transaction, once. Keep the ID in page memory for a retry if the provider cannot open.
       window.history.replaceState(null, '', window.location.pathname);
       const paddle = await loadPaddleCheckout(checkout);
-      if (!active.current) return;
-      const stopListening = listenToPaddleCheckout(({ name, data }) => {
-        if (data?.transaction_id && data.transaction_id !== transactionId) return;
+      if (!active.current || completed.current) return;
+      stopCheckout.current?.();
+      stopCheckout.current = listenToPaddleCheckout(paddle, transactionId, ({ name }) => {
+        if (!active.current) return;
         if (name === 'checkout.completed') {
-          stopListening();
+          completed.current = true;
           setState('returned');
         } else if (name === 'checkout.closed' || name === 'checkout.error') {
-          stopListening();
-          stopCheckout.current = null;
           opening.current = false;
           setState(name === 'checkout.closed' ? 'closed' : 'error');
         }
       });
-      stopCheckout.current = () => {
-        stopListening();
-        paddle.Checkout.close?.();
-      };
       setState('open');
       paddle.Checkout.open({ transactionId });
     } catch {
-      if (!active.current) return;
+      if (!active.current || completed.current) return;
       stopCheckout.current?.();
       stopCheckout.current = null;
       opening.current = false;
