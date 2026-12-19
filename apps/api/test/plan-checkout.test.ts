@@ -169,6 +169,15 @@ describe('sandbox checkout', () => {
     allowlist.set(person.accountId, 'builder');
     await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false });
     expect(fixtureFetch).toHaveBeenCalledTimes(12);
+
+    // An earlier order must not consume the automatic confirmation checks for a replacement.
+    allowlist.set(person.accountId, 'free');
+    await handle.db.update(sandboxCheckouts).set({ reference: randomUUID(), providerTransactionId: OTHER_TRANSACTION_ID })
+      .where(eq(sandboxCheckouts.accountId, person.accountId));
+    fixtureFetch.mockResolvedValueOnce(transaction(person.accountId, { id: OTHER_TRANSACTION_ID, status: 'paid' }));
+    const replacement = await person.agent.get('/api/plan').expect(200);
+    expect(replacement.body.checkout.state).toBe('processing');
+    expect(fixtureFetch).toHaveBeenCalledTimes(13);
   });
 
   it('refuses a stale catalog price before creating any transaction and permits retry after correction', async () => {

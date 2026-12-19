@@ -109,7 +109,9 @@ export class PlanController {
     // Two tabs can each load the plan and run four automatic checks. Limit only the provider read.
     // Local activation, cancellation and every checkout mutation must still use fresh state.
     if (transactionId) {
-      const budget = await callLimitsOf(this.db).take(`checkout-status:${env}:${accountId}`, 12, 60);
+      // A replacement receives a new server-generated reference. Older reservations share a legacy bucket.
+      const key = `checkout-status:${env}:${accountId}:${pending.reference ?? 'legacy'}`;
+      const budget = await callLimitsOf(this.db).take(key, 12, 60);
       if (!budget.allowed) {
         throw new HttpException({ message: 'Please wait a minute before checking your plan again.' }, HttpStatus.TOO_MANY_REQUESTS);
       }
