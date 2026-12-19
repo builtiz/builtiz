@@ -13,3 +13,5 @@ export const ANALYTICS_SWITCH = Symbol('ANALYTICS_SWITCH');
 export const STORAGE = Symbol('STORAGE');
 /** Tests only: the size of a video upload's parts, in place of 16 MiB. */
 export const VIDEO_PART_BYTES_TOKEN = Symbol('VIDEO_PART_BYTES');
+
+export const SANDBOX_CHECKOUT = Symbol('SANDBOX_CHECKOUT');

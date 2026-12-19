@@ -1,6 +1,6 @@
 import { createAnalytics, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { PLANS } from '@builtiz/contracts';
-import { accounts, authUsers, billingEvents, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, authUsers, billingEvents, checkoutTransactions, drafts, draftTexts, inTransaction, memberships, posts, publishAttempts, sandboxCheckouts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, inArray, ne, sql, type SQL } from 'drizzle-orm';
 import request from 'supertest';
@@ -79,7 +79,7 @@ describe('the webhook and its job', () => {
     stand = await startPaddleStandIn();
     networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BILLING: 'sandbox', X_POST_CAPS: 'on' });
     provider = paddleProvider(readPaddle(paddleEnv(stand), 'sandbox'));
-    deps = { db: handle.db, queue, billing: networks.billing!, provider, alarm: (code) => alarms.push(code) };
+    deps = { db: handle.db, queue, billing: networks.billing!, provider, allowFixtureSandboxAccount: true, alarm: (code) => alarms.push(code) };
     api = await testApp(handle, queue, { networks, billingWebhook: { db: handle.db, queue, provider, secrets: [stand.secret], alarm: (code) => alarms.push(code) }, proxySecrets: ['a-proxy-secret-for-tests-only-0123456789'] });
   });
   beforeEach(async () => {
@@ -91,7 +91,13 @@ describe('the webhook and its job', () => {
     alarms.length = 0;
     stand.calls.length = 0;
     stand.next.length = 0;
-    await handle.db.execute(sql`truncate table ${billingEvents}, ${subscriptions}, ${posts}, ${socialAccounts} cascade`);
+    // TRUNCATE needs exclusive table locks that can deadlock with concurrent reads.
+    // Clear assistant actions explicitly because deleting posts only nulls their post IDs.
+    await handle.db.transaction(async (tx) => {
+      for (const table of [assistantActions, billingEvents, checkoutTransactions, sandboxCheckouts, subscriptions, posts, socialAccounts]) {
+        await tx.execute(sql`delete from ${table}`);
+      }
+    });
     await handle.db.execute(sql`delete from pgboss.job where name = 'billing-event'`);
   });
   afterAll(async () => {
@@ -1057,10 +1063,11 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(1);
   });
 
-  it('deleting an account ends its plan at Paddle first; a failure there stops the deletion; one Paddle no longer has is done', async () => {
+  it('deleting an account ends its plan at Paddle first; a failure or a missing subscription stops the deletion', async () => {
     const maya = await api.person();
     listed(maya);
-    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    // The stand-in advances updated_at by a second on cancel. Keep that effective time behind the database clock.
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { updated_at: new Date(Date.now() - 60_000).toISOString() });
     stand.subscriptions.set(sub.id, sub);
     await workBillingEvent(deps, (await received('subscription.created', sub)).id);
     // A dry run changes nothing anywhere.
@@ -1084,10 +1091,13 @@ describe('the webhook and its job', () => {
     expect(deleted.kind).toBe('deleted');
     expect(stand.subscriptions.get(sub.id)!.status).toBe('canceled');
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, maya.accountId))).toHaveLength(0);
-    // Another account whose subscription Paddle no longer has: deleted.
+    // A 404 is ambiguous even when Paddle also refuses to show the subscription.
     const sam = await api.person();
     await handle.db.insert(subscriptions).values({ accountId: sam.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'month', status: 'active', providerUpdatedAt: new Date() });
-    expect((await deleteAccount(handle.db, networks, sam.email, { confirm: true, billing: provider })).kind).toBe('deleted');
+    expect(await deleteAccount(handle.db, networks, sam.email, { confirm: true, billing: provider })).toEqual({
+      kind: 'plan_not_ended', accountId: sam.accountId, reason: 'failed', world: 'sandbox',
+    });
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, sam.accountId))).toHaveLength(1);
   });
   // ---- After the independent review (8 Dec) ---------------------------------------------------------------------
 
@@ -1096,6 +1106,198 @@ describe('the webhook and its job', () => {
     const [row] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: world, eventId: paddleId('evt'), eventType, occurredAt: new Date(), providerSubscriptionId: subscriptionId, detail }).returning();
     return row!;
   }
+
+  async function storedCheckout(provider: PaddleStandIn, accountId: string, sub: ReturnType<typeof standInSubscription>, world: 'sandbox' | 'live' = 'sandbox') {
+    const payment = {
+      ...standInTransaction(sub.id, '2900', new Date('2030-01-01T00:00:00.000Z')),
+      customer_id: sub.customer_id,
+      collection_mode: 'automatic' as const,
+      items: [{ quantity: 1, price: { id: PRICES.builderMonth } }],
+    };
+    provider.transactions.set(payment.id, payment);
+    await handle.db.insert(checkoutTransactions).values({
+      accountId, provider: 'paddle', providerEnv: world, providerTransactionId: payment.id, plan: 'builder', billingInterval: 'month',
+    });
+    return payment;
+  }
+
+  it('binds the server-recorded sandbox account from signed checkout events, independent of provider custom data', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    listed(owner, other);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, other.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    // A subscription event without checkout proof arrives before the completed transaction.
+    expect(await workBillingEvent(strict, (await received('subscription.activated', sub)).id)).toBe('unmatched');
+    expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+
+    const completed = await received('transaction.completed', { id: payment.id, subscription_id: paddleId('sub') });
+    expect(completed.detail).toMatchObject({ kind: 'checkout', transactionId: payment.id });
+    const created = await received('subscription.created', { ...sub, transaction_id: payment.id });
+    expect(created.detail).toMatchObject({ kind: 'subscription', transactionId: payment.id });
+    expect(await workBillingEvent(strict, completed.id)).toBe('applied');
+    expect(await workBillingEvent(strict, created.id)).toBe('applied');
+    expect(await handle.db.select().from(subscriptions)).toMatchObject([
+      { accountId: owner.accountId, providerSubscriptionId: sub.id },
+    ]);
+  });
+
+  it('retains an in-flight checkout and refuses wrong customer, price, or environment bindings', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    stand.transactions.set(payment.id, { ...payment, status: 'paid' });
+    const queued = await received('transaction.completed', { id: payment.id });
+    await expect(workBillingEvent(strict, queued.id)).rejects.toMatchObject({ kind: 'retry' });
+    expect((await handle.db.select().from(billingEvents).where(eq(billingEvents.id, queued.id)))[0]?.outcome).toBe('received');
+
+    for (const changed of [{ customer_id: paddleId('ctm') }, { items: [{ quantity: 1, price: { id: PRICES.proMonth } }] }]) {
+      stand.transactions.set(payment.id, { ...payment, ...changed });
+      expect(await workBillingEvent(strict, (await received('transaction.completed', { id: payment.id })).id)).toBe('refused');
+    }
+    stand.transactions.set(payment.id, payment);
+    expect(await workBillingEvent(strict, (await received('subscription.created', { ...sub, id: paddleId('sub'), transaction_id: payment.id })).id)).toBe('refused');
+    // A server transaction id recorded only in the other world cannot grant sandbox entitlement.
+    const otherWorld = await storedCheckout(stand, owner.accountId, sub, 'live');
+    expect(await workBillingEvent(strict, (await received('transaction.completed', { id: otherWorld.id })).id)).toBe('ignored');
+    expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
+    expect(await workBillingEvent(strict, queued.id)).toBe('applied');
+  });
+
+  async function pendingCheckout(person: TestPerson, transactionId: string, world: 'live' | 'sandbox' = 'sandbox') {
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, providerEnv: world, plan: 'builder', billingInterval: 'month', providerTransactionId: transactionId,
+    });
+  }
+
+  it('reports a lost transaction ID after five minutes without dropping the reservation or contacting Paddle', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    listed(owner);
+    const seen = fresh();
+    const selection = { plan: 'builder', billingInterval: 'month' } as const;
+    const stale = new Date(Date.now() - 360_000);
+    await handle.db.insert(sandboxCheckouts).values([
+      { ...selection, accountId: other.accountId, providerEnv: 'sandbox', createdAt: stale },
+      { ...selection, accountId: owner.accountId, providerEnv: 'live', createdAt: stale },
+      { ...selection, accountId: owner.accountId, providerEnv: 'sandbox' },
+    ]);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual([]);
+    await handle.db.update(sandboxCheckouts).set({ createdAt: stale });
+    await reconcilePlans({ ...deps, alarm: () => 'dropped' }, seen);
+    await reconcilePlans(deps, seen);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual(['BILLING_CHECKOUT_UNBOUND']);
+    listed(owner, other);
+    await reconcilePlans(deps, seen);
+    await reconcilePlans(deps, seen);
+    expect(alarms).toEqual(['BILLING_CHECKOUT_UNBOUND', 'BILLING_CHECKOUT_UNBOUND']);
+    expect(stand.calls).toEqual([]);
+    expect(await handle.db.select().from(sandboxCheckouts)).toHaveLength(3);
+    expect(await handle.db.select().from(subscriptions)).toEqual([]);
+  });
+
+  it('recovers a completed checkout with no initial webhook and never grants the provider-named account', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    listed(owner, other);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, other.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    await pendingCheckout(owner, payment.id);
+
+    expect(await handle.db.select().from(billingEvents)).toEqual([]);
+    expect(await reconcilePlans(strict, fresh())).toMatchObject({ read: 1, applied: 1, failed: 0 });
+    expect(await handle.db.select().from(subscriptions)).toMatchObject([
+      { accountId: owner.accountId, providerSubscriptionId: sub.id, providerEnv: 'sandbox' },
+    ]);
+    expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, owner.accountId)))
+      .toMatchObject([{ providerTransactionId: payment.id }]);
+    await reconcilePlans(strict, fresh());
+    expect(stand.calls.filter((call) => call === `GET /transactions/${payment.id}`)).toHaveLength(1);
+    const late = await received('transaction.completed', { id: payment.id });
+    expect(await workBillingEvent(strict, late.id)).toBe('applied');
+    expect(await handle.db.select().from(subscriptions)).toHaveLength(1);
+    expect(alarms.filter((code) => code === 'BILLING_EVENT_MISSED')).toHaveLength(1);
+  });
+
+  it.each(['missing', 'future', 'other-customer', 'effective'] as const)('keeps the checkout rejoin guard until cancellation is effective (%s)', async (condition) => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    stand.subscriptions.set(sub.id, { ...sub, status: 'canceled', current_billing_period: null, canceled_at: sub.updated_at });
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    await pendingCheckout(owner, payment.id);
+    await handle.db.insert(subscriptions).values({
+      accountId: owner.accountId, provider: 'paddle', providerEnv: 'sandbox',
+      providerSubscriptionId: sub.id, providerCustomerId: condition === 'other-customer' ? paddleId('ctm') : sub.customer_id,
+      plan: 'builder', billingInterval: 'month', status: 'canceled',
+      providerUpdatedAt: new Date(Date.parse(sub.updated_at) + 10_000),
+      stoppedAt: condition === 'missing' ? null : new Date(Date.now() + (condition === 'future' ? 86_400_000 : -86_400_000)),
+    });
+    await reconcilePlans(strict, fresh());
+    expect(stand.calls).toContain(`GET /transactions/${payment.id}`);
+    const pending = await handle.db.select().from(sandboxCheckouts);
+    if (condition === 'effective') expect(pending).toEqual([]);
+    else expect(pending).toMatchObject([{ accountId: owner.accountId, providerTransactionId: payment.id }]);
+  });
+
+  it('retries an older outstanding checkout after a provider failure without activating a paid-but-incomplete transaction', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    const payment = await storedCheckout(stand, owner.accountId, sub);
+    await pendingCheckout(owner, payment.id);
+    await handle.db.update(checkoutTransactions).set({ createdAt: sql`now() - interval '8 days'` })
+      .where(eq(checkoutTransactions.providerTransactionId, payment.id));
+    const seen = fresh();
+    stand.transactions.set(payment.id, { ...payment, status: 'paid' });
+    stand.next.push(503);
+    expect(await reconcilePlans(strict, seen)).toMatchObject({ read: 1, applied: 0, failed: 1 });
+    expect(await reconcilePlans(strict, seen)).toMatchObject({ read: 0 });
+    expect(await handle.db.select().from(subscriptions)).toEqual([]);
+    seen.checkouts?.readAfter.set(payment.id, 0);
+    expect(await reconcilePlans(strict, seen)).toMatchObject({ read: 1, applied: 0, failed: 0 });
+    expect(await handle.db.select().from(subscriptions)).toEqual([]);
+    seen.checkouts?.readAfter.set(payment.id, 0);
+    stand.transactions.set(payment.id, payment);
+    expect(await reconcilePlans(strict, seen)).toMatchObject({ read: 1, applied: 1, failed: 0 });
+  });
+
+  it('excludes other environments and replaced transactions and retires a confirmed cancellation', async () => {
+    const owner = await api.person();
+    listed(owner);
+    const strict = { ...deps, allowFixtureSandboxAccount: false };
+    const sub = standInSubscription(PRICES.builderMonth, owner.accountId);
+    const replaced = await storedCheckout(stand, owner.accountId, sub);
+    const canceledPayment = await storedCheckout(stand, owner.accountId, sub);
+    const live = await storedCheckout(stand, owner.accountId, sub, 'live');
+    await pendingCheckout(owner, canceledPayment.id);
+    await pendingCheckout(owner, live.id, 'live');
+    const complete = vi.fn(async (id: string) => id === canceledPayment.id ? 'canceled' as const : strict.provider.completedCheckout(id));
+    const isolated = { ...strict, provider: { ...strict.provider, completedCheckout: complete } };
+    expect(await reconcilePlans(isolated, fresh())).toMatchObject({ read: 1, applied: 0, failed: 0 });
+    expect(complete.mock.calls.map(([id]) => id)).toEqual([canceledPayment.id]);
+    expect(await reconcilePlans(isolated, fresh())).toMatchObject({ read: 0 });
+    expect(complete.mock.calls.map(([id]) => id)).toEqual([canceledPayment.id]);
+    expect(await handle.db.select().from(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, owner.accountId))).toMatchObject([
+      { providerEnv: 'live', providerTransactionId: live.id },
+    ]);
+    expect(await handle.db.select().from(checkoutTransactions)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ providerTransactionId: replaced.id }),
+      expect.objectContaining({ providerTransactionId: canceledPayment.id }),
+    ]));
+  });
 
   it('two jobs for one new subscription at once write it once; both end done', async () => {
     const maya = await api.person();
@@ -1667,7 +1869,7 @@ describe('the webhook and its job', () => {
     }
     expect(await graceEndedWithPostsWaiting(handle.db, deps.billing)).toEqual([maya.accountId]);
     expect(await graceEndedWithPostsWaiting(handle.db, readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on' })!)).toEqual([]);
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN: 'https://key@errors.example/1' })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN: 'https://key@errors.example/1' })).toThrow('BILLING=live needs checkout enabled in this release. Use off or sandbox.');
   });
 
   it('on live, a subscription named only by its unsigned custom data is bound to no account, and reported; the sandbox binds it', async () => {
@@ -1680,8 +1882,8 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(subscriptions)).toHaveLength(0);
     expect(alarms).toEqual(['BILLING_UNMATCHED']);
     // A checkout Builtiz's server recorded (pull request 4) binds it.
-    const bound: BillingDeps = { ...liveDeps, checkoutAccountOf: async (id) => (id === sub.id ? maya.accountId : null) };
-    expect(await workBillingEvent(bound, (await recorded('subscription.updated', sub.id, 'live')).id)).toBe('applied');
+    const payment = await storedCheckout(live, maya.accountId, sub, 'live');
+    expect(await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live', { kind: 'subscription', transactionId: payment.id })).id)).toBe('applied');
     expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({ accountId: maya.accountId, providerEnv: 'live' });
     await live.close();
   });
@@ -2758,7 +2960,6 @@ describe('the webhook and its job', () => {
   describe('revenue events, live only', () => {
     let live: PaddleStandIn;
     let liveDeps: BillingDeps;
-    const checkouts = new Map<string, string>();
     let transport: FakeTransport;
     let analytics: Analytics;
     let before: Analytics;
@@ -2771,7 +2972,6 @@ describe('the webhook and its job', () => {
         billing: billingFor('live'),
         provider: paddleProvider(readPaddle(paddleEnv(live), 'live')),
         alarm: (code) => alarms.push(code),
-        checkoutAccountOf: async (id) => checkouts.get(id) ?? null,
       };
     });
     beforeEach(() => {
@@ -2788,9 +2988,11 @@ describe('the webhook and its job', () => {
       const maya = await api.person();
       const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
       live.subscriptions.set(sub.id, sub);
-      checkouts.set(sub.id, maya.accountId);
+      const payment = await storedCheckout(live, maya.accountId, sub, 'live');
       const ids: string[] = [];
-      for (const type of ['subscription.created', 'subscription.activated', 'subscription.updated']) ids.push((await recorded(type, sub.id, 'live')).id);
+      for (const type of ['subscription.created', 'subscription.activated', 'subscription.updated']) {
+        ids.push((await recorded(type, sub.id, 'live', type === 'subscription.created' ? { kind: 'subscription', transactionId: payment.id } : { kind: 'subscription' })).id);
+      }
       for (const id of ids) await workBillingEvent(liveDeps, id);
       await workBillingEvent(liveDeps, ids[0]!);
       // The same on the sandbox: nothing.
@@ -2809,8 +3011,8 @@ describe('the webhook and its job', () => {
       const maya = await api.person();
       const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
       live.subscriptions.set(sub.id, sub);
-      checkouts.set(sub.id, maya.accountId);
-      await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live')).id);
+      const payment = await storedCheckout(live, maya.accountId, sub, 'live');
+      await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live', { kind: 'subscription', transactionId: payment.id })).id);
       live.subscriptions.set(sub.id, { ...sub, items: [{ recurring: true, price: { id: PRICES.proMonth } }], updated_at: new Date(Date.now() + 5000).toISOString() });
       await workBillingEvent(liveDeps, (await recorded('subscription.updated', sub.id, 'live')).id);
       const chargeback = { kind: 'adjustment', action: 'chargeback', status: 'approved', type: null, transactionId: null };
@@ -2827,8 +3029,8 @@ describe('the webhook and its job', () => {
       const maya = await api.person();
       const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
       live.subscriptions.set(sub.id, sub);
-      checkouts.set(sub.id, maya.accountId);
-      await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live')).id);
+      const payment = await storedCheckout(live, maya.accountId, sub, 'live');
+      await workBillingEvent(liveDeps, (await recorded('subscription.created', sub.id, 'live', { kind: 'subscription', transactionId: payment.id })).id);
       live.adjustments.push(standInAdjustment(sub.id, 'chargeback'));
       alarms.length = 0;
       expect(await reconcilePlans(liveDeps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });

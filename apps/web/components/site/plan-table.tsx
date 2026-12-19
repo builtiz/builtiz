@@ -14,9 +14,16 @@ const RULE = 'border-input-edge/30';
  * lose a table's meaning in some browsers, so every part also names its role.
  *
  * The prices depend on a `ChoiceOfTwo` in the same `group/choice` (`Either`): both periods are in the HTML.
+ * `actions` aligns each link with its plan and stays below the features, outside the sticky header.
  * `corner` is what the top-left cell says from 768 px; narrower it is not drawn, and the page says it under the table.
  */
-export function PlanTable({ caption, columns, rows, corner }: { caption: string; columns: PlanColumn[]; rows: PlanRow[]; corner: ReactNode }) {
+export function PlanTable({ caption, columns, rows, corner, actions }: {
+  caption: string;
+  columns: PlanColumn[];
+  rows: PlanRow[];
+  corner: ReactNode;
+  actions: ReactNode[];
+}) {
   return (
     <div className="rounded-3xl bg-card shadow-card">
       <table role="table" className="block w-full border-separate border-spacing-0 text-left md:table md:table-fixed">
@@ -77,6 +84,20 @@ export function PlanTable({ caption, columns, rows, corner }: { caption: string;
             </tr>
           ))}
         </tbody>
+        {actions.some(Boolean) ? (
+          <tfoot role="rowgroup" className="block md:table-footer-group">
+            <tr role="row" className="grid grid-cols-3 md:table-row">
+              <td role="cell" className={`max-md:sr-only md:border-t ${RULE}`}>
+                <span className="sr-only">Choose a plan</span>
+              </td>
+              {columns.map(({ name }, index) => (
+                <td key={name} role="cell" className={`min-w-0 border-t p-2.5 md:border-l md:px-5 md:py-4 lg:px-7 ${RULE}`}>
+                  {actions[index]}
+                </td>
+              ))}
+            </tr>
+          </tfoot>
+        ) : null}
       </table>
     </div>
   );

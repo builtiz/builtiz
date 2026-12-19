@@ -5,12 +5,13 @@
  * cannot say a limit or a price the product does not hold; the yearly saving and the months free are worked out,
  * never typed. Prices are in US dollars: each country's price comes from the payment provider, with checkout.
  *
- * The page went up before plans can be paid for (Register 8 Dec 2026, 8): while `FEATURES.billing` is false it sells
- * nothing, has no button on a plan, and separates registration from billing. No founding-member line is drawn; one
+ * The page went up before plans can be paid for (Register 8 Dec 2026, 8). Paid plan actions require open
+ * registration and configured live checkout. No founding-member line is drawn; one
  * may join only while `FEATURES.foundingOpen`.
  */
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
-import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence } from './site-claims';
+import { readWebBilling } from './billing-config';
+import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
 export const PRICING_HREF = '/pricing';
@@ -152,15 +153,17 @@ export function periodAnnouncement(period: BillingPeriod): string {
 }
 
 /** `before`: plans are shown and cannot be paid for yet. `open`: they can. */
-export function pricingStatus(): 'before' | 'open' {
-  return FEATURES.billing ? 'open' : 'before';
+export function pricingStatus(env: Record<string, string | undefined> = process.env): 'before' | 'open' {
+  if (phaseFrom(env.SIGNUPS) !== 'open') return 'before';
+  const billing = readWebBilling(env);
+  return billing?.mode === 'live' && billing.checkout && billing.portalHref ? 'open' : 'before';
 }
 
 /** The note under the lead while plans cannot be paid for. `email`: whether "Leave your email" follows, to the form. */
-export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string; email: boolean } {
+export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string | null; email: boolean } {
   return {
     strong: 'Paid plans aren’t available yet.',
-    rest: prelaunch ? CLOSED_WORDS : 'Nothing is charged.',
+    rest: prelaunch ? CLOSED_WORDS : null,
     email: prelaunch && emailList,
   };
 }
@@ -216,7 +219,7 @@ export function freeNetworks(): string {
   return networksSentence(liveNetworks().filter(({ network }) => network !== 'x').map(({ name }) => name));
 }
 
-export function pricingQuestions(): { q: string; a: string }[] {
+export function pricingQuestions(status = pricingStatus()): { q: string; a: string }[] {
   return [
     { q: 'Is Free a trial?', a: 'No. You can stay on Free as long as you like. No card required.' },
     { q: 'What counts as one post?', a: 'Each account you send to counts separately. One update to 3 accounts counts as 3 posts.' },
@@ -231,7 +234,7 @@ export function pricingQuestions(): { q: string; a: string }[] {
     },
     {
       q: 'Who takes the payment?',
-      a: FEATURES.billing
+      a: status === 'open'
         ? `Paddle sells Builtiz plans and handles payments and tax. You pay inside Builtiz after signing in. ${RENEWS}`
         : `When plans start, Paddle sells them and handles payments and tax. You pay inside Builtiz after signing in. ${RENEWS}`,
     },

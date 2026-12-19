@@ -22,6 +22,8 @@ const ROUTES: Record<string, string> = {
   '/drafts/[id]/review': '/drafts/[id]/review',
   '/drafts/new': '/drafts/new',
   '/settings': '/settings',
+  '/settings/plan': '/settings/plan',
+  '/settings/support': '/settings/support',
   '/social-accounts': '/social-accounts',
   // "This week" became the Calendar.
   '/week': '/calendar',
@@ -200,4 +202,88 @@ test('a visit from another site says which site, as its host only, and keeps not
   expect(body).not.toContain('item?id');
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
   expect(await page.context().cookies(E2E.siteUrl)).toEqual([]);
+});
+
+test('a campaign link keeps its source on a pageview without disclosing visitor-specific parameters', async ({ page, traffic }) => {
+  await page.goto(`${E2E.siteUrl}/?utm_source=threads&utm_medium=social&utm_campaign=build-in-public&utm_content=private-visitor`);
+  const pageViews = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview'));
+  await expect.poll(() => pageViews().length, { timeout: 20_000 }).toBeGreaterThan(0);
+  const body = pageViews()[0]!.body;
+  expect(body).toContain('"utm_source":"threads"');
+  expect(body).toContain('"utm_campaign":"build-in-public"');
+  expect(body).not.toContain('private-visitor');
+  expect(await page.context().cookies(E2E.siteUrl)).toEqual([]);
+});
+
+test('help prepares an email without sending it', async ({ page }) => {
+  await page.goto('/settings/support');
+  await page.getByLabel('Topic').selectOption('Billing');
+  await page.getByLabel('Your message').fill('Question about my invoice');
+  await page.getByLabel('Reference or other context (optional)').fill('ref 123');
+  const email = new URL((await page.getByRole('link', { name: 'Open email draft' }).getAttribute('href'))!);
+  expect(email.protocol).toBe('mailto:');
+  expect(email.pathname).toBe('hello@builtiz.com');
+  expect(email.searchParams.get('subject')).toBe('Builtiz Billing');
+  expect(email.searchParams.get('body')).toContain('ref 123');
+  await page.getByText('Show text to copy').click();
+  await expect(page.getByText('To: hello@builtiz.com', { exact: false })).toBeVisible();
+});
+
+test('in-app support sends only after a person chooses send', async ({ page }) => {
+  let sends = 0;
+  await page.route('**/api/support', async route => {
+    sends++;
+    expect(route.request().postDataJSON()).toEqual({ topic: 'Billing', message: 'Invoice question', reference: 'ref 123' });
+    await route.fulfill({ status: 202, contentType: 'application/json', body: '{"accepted":true}' });
+  });
+  await page.goto('/settings/support');
+  await page.getByLabel('Topic').selectOption('Billing');
+  await page.getByLabel('Your message').fill('Invoice question');
+  await page.getByLabel('Reference or other context (optional)').fill('ref 123');
+  expect(sends).toBe(0);
+  await page.getByRole('button', { name: 'Send to Builtiz' }).click();
+  await expect(page.getByText('Your message was sent to Builtiz.')).toBeVisible();
+  expect(sends).toBe(1);
+});
+
+for (const status of [409, 502, 503, 504]) {
+  test(`an uncertain support handoff blocks another send after ${status}, even after edits`, async ({ page }) => {
+    await page.route('**/api/support', route => route.fulfill({ status, json: {} }));
+    await page.goto('/settings/support');
+    const message = page.getByLabel('Your message');
+    await message.fill('Help please');
+    const send = page.getByRole('button', { name: 'Send to Builtiz' });
+    await send.click();
+    await expect(page.getByRole('alert').filter({ hasText: 'could not confirm delivery' })).toBeVisible();
+    await message.fill('Help please!');
+    await expect(send).toBeDisabled();
+  });
+}
+
+for (const [status, code, text] of [
+  [503, 'support_unavailable', 'Support is unavailable'],
+  [403, 'support_email_unverified', 'Confirm your email'],
+  [403, undefined, 'Check which account is signed in'],
+] as const) {
+  test(`support explains a known refusal for ${code ?? 'a stale account'}`, async ({ page }) => {
+    await page.route('**/api/support', route => route.fulfill({ status, json: { code } }));
+    await page.goto('/settings/support');
+    await page.getByLabel('Your message').fill('Help please');
+    await page.getByRole('button', { name: 'Send to Builtiz' }).click();
+    await expect(page.getByRole('alert').filter({ hasText: text })).toBeVisible();
+    await expect(page.getByText(/could not confirm delivery/)).toHaveCount(0);
+  });
+}
+
+test('an expired session opens sign-in without resending a support request', async ({ page }) => {
+  let attempts = 0;
+  await page.route('**/api/support', route => {
+    attempts++;
+    return route.fulfill({ status: 401, json: {} });
+  });
+  await page.goto('/settings/support');
+  await page.getByLabel('Your message').fill('Help please');
+  await page.getByRole('button', { name: 'Send to Builtiz' }).click();
+  await expect(page.getByRole('dialog', { name: 'Sign in again' })).toBeVisible();
+  expect(attempts).toBe(1);
 });

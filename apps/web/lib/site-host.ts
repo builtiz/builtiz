@@ -28,6 +28,7 @@ export const APP_ROUTES = [
   'drafts',
   'forgot-password',
   'new-password',
+  'pay',
   'set-up',
   'settings',
   'sign-in',
@@ -129,6 +130,11 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
   const parts = pathParts(pathname);
   const first = parts[1] ?? '';
   const isSiteHost = siteHost !== null && sameHost(host, siteHost);
+
+  // Paddle transaction links are issued for the app host. Keep their query off marketing redirects.
+  if (first === 'pay' && siteHost !== null && (isSiteHost || sameHost(host, `www.${siteHost}`))) {
+    return { kind: 'not-found' };
+  }
 
   // `www.` before the site host is the site too: send it to the site itself, so it never serves the app.
   if (siteHost !== null && appUrl && sameHost(host, `www.${siteHost}`)) {

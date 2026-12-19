@@ -108,7 +108,11 @@ export function paddleWebhook(deps: WebhookDeps | undefined): (request: Request,
       const shaped: EventDetail =
         event.kind === 'adjustment'
           ? { kind: 'adjustment', action: event.action, status: event.status, type: event.type, transactionId: event.transactionId }
-          : { kind: event.kind };
+          : event.kind === 'checkout'
+            ? { kind: 'checkout', transactionId: event.transactionId }
+            : event.kind === 'subscription'
+              ? { kind: 'subscription', ...(event.transactionId ? { transactionId: event.transactionId } : {}) }
+              : { kind: 'ignored' };
       // A simulated event is marked, so its job never changes a subscription (billing-job.ts).
       const detail: EventDetail = envelope.simulated ? { ...shaped, simulated: true } : shaped;
       const subscriptionId = event.kind === 'subscription' || event.kind === 'adjustment' ? event.subscriptionId : null;

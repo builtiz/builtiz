@@ -1,6 +1,7 @@
+import { PAID_CHECKOUT_READY, PLAN_PRICES_USD } from '@builtiz/contracts';
 import { onThisMachine } from '../networks/networks.js';
-import type { AdjustmentFacts, BillingInterval, BillingProvider, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SubscriptionStatus } from './provider.js';
-import { ProviderError } from './provider.js';
+import type { AdjustmentFacts, BillingInterval, BillingProvider, CompletedCheckout, PaidPlan, ProviderAdjustment, ProviderEnv, ProviderEvent, ProviderSubscription, ProviderTransaction, ReadEnvelope, SandboxCheckoutProvider, SandboxCheckoutStatus, SubscriptionStatus } from './provider.js';
+import { CheckoutPriceError, CheckoutTermsError, ProviderError } from './provider.js';
 
 /**
  * Paddle Billing (`docs/research/2026-12-08-billing/study.md`, section 1; field names read from Paddle's API
@@ -216,18 +217,59 @@ export function readPaddleEnvelope(rawBody: Buffer, env: ProviderEnv): ReadEnvel
   let event: ProviderEvent = { kind: 'ignored' };
   if (eventType.startsWith('subscription.')) {
     const id = text(data.id);
-    event = id && SUBSCRIPTION_ID.test(id) ? { kind: 'subscription', subscriptionId: id } : { kind: 'ignored' };
+    const transactionId = eventType === 'subscription.created' ? text(data.transaction_id) : null;
+    if (id && SUBSCRIPTION_ID.test(id)) {
+      event = { kind: 'subscription', subscriptionId: id, ...(transactionId && TRANSACTION_ID.test(transactionId) ? { transactionId } : {}) };
+    }
+  } else if (eventType === 'transaction.completed') {
+    const transactionId = text(data.id);
+    if (transactionId && TRANSACTION_ID.test(transactionId)) event = { kind: 'checkout', transactionId };
   } else if (eventType === 'adjustment.created' || eventType === 'adjustment.updated') {
     event = { kind: 'adjustment', ...readAdjustment(data) };
   }
   return { ok: true, envelope: { eventId, eventType, occurredAt, event, simulated } };
 }
 
+function matchesCheckoutPrice(value: unknown, priceId: string, plan: PaidPlan, interval: BillingInterval): boolean {
+  const price = record(value);
+  const base = record(price.unit_price);
+  const cycle = record(price.billing_cycle);
+  return price.id === priceId && price.status === 'active' && base.currency_code === 'USD' &&
+    base.amount === String(PLAN_PRICES_USD[plan][interval] * 100) &&
+    cycle.interval === interval && cycle.frequency === 1 && price.trial_period === null;
+}
+
+function completedLink(transaction: Record<string, unknown>): CompletedCheckout | null {
+  if (transaction.status !== 'completed') return null;
+  const subscriptionId = text(transaction.subscription_id);
+  const customerId = text(transaction.customer_id);
+  return subscriptionId && SUBSCRIPTION_ID.test(subscriptionId) && customerId && /^ctm_[a-z0-9]{26}$/.test(customerId)
+    ? { subscriptionId, customerId }
+    : null;
+}
+
+function checkoutIsOpen(transaction: Record<string, unknown>): boolean {
+  return transaction.status === 'draft' || transaction.status === 'ready';
+}
+
+function checkoutMatchesSelection(transaction: Record<string, unknown>, priceId: string, plan: PaidPlan, interval: BillingInterval): boolean {
+  const items = transaction.items;
+  const lines = record(transaction.details).line_items;
+  if (transaction.currency_code !== 'USD' || transaction.collection_mode !== 'automatic' ||
+      transaction.discount_id !== null || !Array.isArray(items) || items.length !== 1 ||
+      !Array.isArray(lines) || lines.length !== 1) return false;
+  const item = record(items[0]);
+  const line = record(lines[0]);
+  return item.quantity === 1 && matchesCheckoutPrice(item.price, priceId, plan, interval) &&
+    line.price_id === priceId && line.quantity === 1 && line.proration === null &&
+    record(line.unit_totals).subtotal === String(PLAN_PRICES_USD[plan][interval] * 100);
+}
+
 /** How long one call to Paddle may take: the job is tried again after. */
 const CALL_MS = 15_000;
 
-export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = fetch): BillingProvider {
-  async function call(method: 'GET' | 'POST', path: string, body?: unknown): Promise<unknown> {
+export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = fetch): BillingProvider & SandboxCheckoutProvider {
+  async function call(method: 'GET' | 'POST' | 'PATCH', path: string, body?: unknown): Promise<unknown> {
     let answer: Response;
     try {
       answer = await fetchImpl(`${config.apiUrl}${path}`, {
@@ -265,9 +307,113 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
   };
   const subscription = async (id: string) => readSubscription(await call('GET', `/subscriptions/${checkedId(id)}`), config.prices);
 
+  const checkoutPriceId = (plan: PaidPlan, interval: BillingInterval): string => {
+    const id = Object.entries(config.prices).find(([, sold]) => sold.plan === plan && sold.billingInterval === interval)?.[0];
+    if (!id || !PRICE.test(id)) throw new CheckoutPriceError();
+    return id;
+  };
+
+  async function verifySandboxCheckoutPrice(plan: PaidPlan, billingInterval: BillingInterval): Promise<string> {
+    if (config.env !== 'sandbox' && !(config.env === 'live' && PAID_CHECKOUT_READY)) throw new ProviderError('refused', 'checkout unavailable');
+    const price = checkoutPriceId(plan, billingInterval);
+    const catalogPrice = await call('GET', `/prices/${price}`).catch(() => { throw new CheckoutPriceError(); });
+    if (!matchesCheckoutPrice(catalogPrice, price, plan, billingInterval)) throw new CheckoutPriceError();
+    return price;
+  }
+
+  const transactionPath = (id: string) => `/transactions/${checkedId(id, TRANSACTION_ID)}`;
+  async function readCheckout(id: string): Promise<Record<string, unknown>> {
+    const transaction = record(await call('GET', transactionPath(id)));
+    if (transaction.id !== id) throw new ProviderError('refused', 'Paddle returned a different checkout');
+    return transaction;
+  }
+  async function inspectCheckout(
+    id: string, accountId: string, plan: PaidPlan, interval: BillingInterval,
+  ): Promise<Exclude<SandboxCheckoutStatus, 'restart'> | { restartCustomer: string }> {
+    if (config.env !== 'sandbox' && !(config.env === 'live' && PAID_CHECKOUT_READY)) throw new ProviderError('refused', 'checkout unavailable');
+    const transaction = await readCheckout(id);
+    // A completed transaction is bound by its provider-issued subscription and customer ids. The caller must
+    // match both to a verified, ended subscription for its own account before allowing another checkout.
+    if (transaction.status === 'completed') {
+      const link = completedLink(transaction);
+      return link ? { state: 'completed', ...link } : 'processing';
+    }
+    if (record(transaction.custom_data).account_id !== accountId) {
+      throw new ProviderError('refused', 'Paddle returned a different checkout');
+    }
+    if (transaction.status === 'canceled') return 'canceled';
+    if (transaction.status === 'paid') return 'processing';
+    if (!checkoutIsOpen(transaction) || transaction.subscription_id !== null ||
+        !checkoutMatchesSelection(transaction, checkoutPriceId(plan, interval), plan, interval)) {
+      throw new CheckoutTermsError();
+    }
+    if (transaction.customer_id === null) return 'open';
+    // Never reopen a checkout with saved payer details. Only an unpaid ready
+    // transaction may be discarded, after explicit confirmation and a fresh read.
+    const customer = text(transaction.customer_id);
+    if (transaction.status !== 'ready' || !customer || !/^ctm_[a-z0-9]{26}$/.test(customer) ||
+        !Array.isArray(transaction.payments) || !transaction.payments.every((entry) => {
+          const attempt = record(entry);
+          // A decline is final for that attempt. Never cancel an authorization, a
+          // bank check, an unknown result, or a payment awaiting authentication.
+          return attempt.status === 'error' && attempt.captured_at === null &&
+            (attempt.error_code === 'declined' || attempt.error_code === 'not_enough_balance');
+        })) throw new CheckoutTermsError();
+    return { restartCustomer: customer };
+  }
+
   return {
     provider: 'paddle',
     env: config.env,
+    verifySandboxCheckoutPrice,
+    async startSandboxCheckout(accountId, plan, billingInterval) {
+      const price = await verifySandboxCheckoutPrice(plan, billingInterval);
+      const transaction = record(await call('POST', '/transactions', {
+        collection_mode: 'automatic',
+        items: [{ price_id: price, quantity: 1 }],
+        custom_data: { account_id: accountId },
+      }));
+      const id = text(transaction.id);
+      if (!id || !TRANSACTION_ID.test(id) || record(transaction.custom_data).account_id !== accountId ||
+          transaction.customer_id !== null || transaction.subscription_id !== null || !checkoutIsOpen(transaction) ||
+          !checkoutMatchesSelection(transaction, price, plan, billingInterval)) {
+        // Paddle may already have saved the transaction. Keep the reservation for reconciliation.
+        throw new ProviderError('retry', 'Paddle created an unreadable checkout');
+      }
+      return id;
+    },
+    async completedCheckout(id) {
+      const transaction = await readCheckout(id);
+      if (transaction.status === 'canceled') return 'canceled';
+      const link = completedLink(transaction);
+      if (!link) return null;
+      const items = transaction.items;
+      const item = Array.isArray(items) && items.length === 1 ? record(items[0]) : {};
+      const priceId = text(record(item.price).id);
+      if (transaction.collection_mode !== 'automatic' || item.quantity !== 1 || !priceId || !PRICE.test(priceId)) {
+        throw new ProviderError('refused', 'Paddle returned checkout terms Builtiz cannot bind');
+      }
+      return { ...link, priceId };
+    },
+    async sandboxCheckoutStatus(transactionId, accountId, plan, interval) {
+      const state = await inspectCheckout(transactionId, accountId, plan, interval);
+      return typeof state === 'object' && 'restartCustomer' in state ? 'restart' : state;
+    },
+    async cancelSandboxCheckout(transactionId, accountId, plan, interval, expected) {
+      const state = await inspectCheckout(transactionId, accountId, plan, interval);
+      if (state === 'processing' || state === 'canceled') return state;
+      if (typeof state === 'object' && 'state' in state) return 'processing';
+      const customer = state === 'open' ? null : state.restartCustomer;
+      if (expected && expected !== (customer ? 'restart' : 'open')) throw new CheckoutTermsError();
+      // Paddle has no conditional cancellation. Re-read ownership, terms and links directly before the PATCH.
+      // A payment that completed concurrently makes it ineligible for this update.
+      const canceled = record(await call('PATCH', transactionPath(transactionId), { status: 'canceled' }));
+      if (canceled.id !== transactionId || record(canceled.custom_data).account_id !== accountId ||
+          canceled.status !== 'canceled' || canceled.customer_id !== customer || canceled.subscription_id !== null) {
+        throw new ProviderError('retry', 'Paddle did not confirm cancellation of the abandoned checkout');
+      }
+      return 'canceled';
+    },
     readEnvelope: (rawBody) => readPaddleEnvelope(rawBody, config.env),
     subscription,
     async cancelNow(id) {
@@ -305,7 +451,7 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
  * (and the process does not start) when a key is missing or of the other world: billing on with no way to read the
  * provider would leave plans stale without a sign.
  */
-export function loadBillingProvider(env: Record<string, string | undefined>, mode: ProviderEnv | undefined): { provider: BillingProvider; webhookSecrets: string[] } | undefined {
+export function loadBillingProvider(env: Record<string, string | undefined>, mode: ProviderEnv | undefined): { provider: BillingProvider & SandboxCheckoutProvider; webhookSecrets: string[] } | undefined {
   if (!mode) return undefined;
   const config = readPaddle(env, mode);
   return { provider: paddleProvider(config), webhookSecrets: config.webhookSecrets };

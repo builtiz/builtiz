@@ -295,6 +295,27 @@
       "when": 1797624212122,
       "tag": "0041_rainy_starfox",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797651578999,
+      "tag": "0042_whole_darkhawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797658265521,
+      "tag": "0043_checkout_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797658409331,
+      "tag": "0044_pending_checkout_environment",
+      "breakpoints": true
     }
   ]
 }

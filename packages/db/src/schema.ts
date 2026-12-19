@@ -1453,6 +1453,53 @@ export const subscriptions = pgTable(
   ],
 ).enableRLS();
 
+/**
+ * A transaction Builtiz created for a signed-in account. Retained across plan changes so a provider event can
+ * prove ownership with the exact transaction id. The provider and environment are part of that identity.
+ */
+export const checkoutTransactions = pgTable(
+  'checkout_transactions',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    provider: text('provider').$type<(typeof PROVIDERS)[number]>().notNull(),
+    providerEnv: text('provider_env').$type<(typeof PROVIDER_ENVS)[number]>().notNull(),
+    providerTransactionId: text('provider_transaction_id').notNull(),
+    plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
+    billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.provider, t.providerEnv, t.providerTransactionId] }),
+    index('checkout_transactions_account_idx').on(t.accountId),
+    check('checkout_transactions_provider_check', sql`${t.provider} in (${oneOf(PROVIDERS)})`),
+    check('checkout_transactions_env_check', sql`${t.providerEnv} in (${oneOf(PROVIDER_ENVS)})`),
+    check('checkout_transactions_plan_check', sql`${t.plan} in (${oneOf(SUBSCRIPTION_PLANS)})`),
+    check('checkout_transactions_interval_check', sql`${t.billingInterval} in (${oneOf(BILLING_INTERVALS)})`),
+  ],
+).enableRLS();
+
+/**
+ * The single outstanding sandbox checkout for an account. Commit the row before asking Paddle so a timeout or a
+ * restart cannot create a second transaction. A missing provider id means its outcome still needs checking.
+ */
+export const sandboxCheckouts = pgTable(
+  'sandbox_checkouts',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    providerEnv: text('provider_env').$type<(typeof PROVIDER_ENVS)[number]>().notNull().default('sandbox'),
+    plan: text('plan').$type<(typeof SUBSCRIPTION_PLANS)[number]>().notNull(),
+    billingInterval: text('billing_interval').$type<(typeof BILLING_INTERVALS)[number]>().notNull(),
+    providerTransactionId: text('provider_transaction_id'),
+    createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.providerEnv] }),
+    check('sandbox_checkouts_env_check', sql`${t.providerEnv} in (${oneOf(PROVIDER_ENVS)})`),
+    check('sandbox_checkouts_plan_check', sql`${t.plan} in (${oneOf(SUBSCRIPTION_PLANS)})`),
+    check('sandbox_checkouts_interval_check', sql`${t.billingInterval} in (${oneOf(BILLING_INTERVALS)})`),
+  ],
+).enableRLS();
+
 /** What the billing job made of a webhook: still to do, applied, older than what was applied, or set aside. */
 export const BILLING_EVENT_OUTCOMES = ['received', 'applied', 'older', 'unmatched', 'refused', 'ignored'] as const;
 

@@ -1464,9 +1464,47 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
+/** Release gate for live paid acquisitions and public billing claims. */
+export const PAID_CHECKOUT_READY = false;
+
 /** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
+
+/** Accounts outside the sandbox have no plan to disclose and cannot start checkout. */
+export type CheckoutPlanStatus =
+  | { plan: null; checkoutAvailable: false; activeInterval?: never; checkout?: never; subscription?: never }
+  | {
+      plan: PlanName;
+      checkoutAvailable: boolean;
+      activeInterval?: 'month' | 'year';
+      checkout?: CheckoutSelection & (
+        | { state: 'open' | 'restart'; transactionId: string }
+        | { state: 'processing' | 'uncertain' }
+      );
+      subscription?: {
+        status: 'active' | 'past_due' | 'paused';
+        billingInterval: 'month' | 'year';
+        periodEndsAt: string | null;
+        cancelAt: string | null;
+      };
+    };
+
+export interface CheckoutSelection {
+  plan: Exclude<PlanName, 'free'>;
+  billingInterval: 'month' | 'year';
+}
+
+export interface StartCheckoutRequest extends CheckoutSelection {
+  /** The open transaction the customer explicitly chose to replace. Never taken from a URL. */
+  replaceTransactionId?: string;
+  /** Explicitly confirms canceling the payer-attached checkout before starting a new one. */
+  restart?: true;
+}
+
+export interface StartCheckoutResponse {
+  transactionId: string;
+}
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's

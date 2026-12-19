@@ -1,7 +1,7 @@
 import { posts, publishAttempts, type DbHandle } from '@builtiz/db';
 import { CHECK_QUEUE, createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { checkPost, claimPost, publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
@@ -39,6 +39,19 @@ async function attempts(id: string) {
 }
 
 describe('the claim', () => {
+  it('records the post and attempt without logging the external ID', async () => {
+    const id = await newPost();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await publishPost(deps(new FakeNetwork()), id)).toBe('posted');
+      const [attempt] = await attempts(id);
+      expect(log).toHaveBeenCalledWith(`[publish] ${id} attempt=${attempt!.id} posted`);
+      expect(JSON.stringify(log.mock.calls)).not.toContain(`fake-${id}`);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it('lets one of ten racing deliveries post, once', async () => {
     const id = await newPost();
     const network = new FakeNetwork();

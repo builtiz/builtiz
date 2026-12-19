@@ -7,6 +7,8 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { paddleProvider } from '../src/billing/paddle.js';
+import { standInSubscription } from './paddle-stand-in.js';
 import { deleteAccount, deleteAgain, deleteAnalytics, storageForDeletion } from '../src/delete-account.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
@@ -53,6 +55,8 @@ const TABLES: Record<string, string | null> = {
   undo_links: 'select count(*) from undo_links where account_id = $1',
   // What the account paid for: ended at the provider first, then deleted with the account.
   subscriptions: 'select count(*) from subscriptions where account_id = $1',
+  sandbox_checkouts: 'select count(*) from sandbox_checkouts where account_id = $1',
+  checkout_transactions: 'select count(*) from checkout_transactions where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
   auth_oauth_consents: 'select count(*) from auth_oauth_consents where user_id::text = any($2)',
@@ -198,6 +202,10 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
     [person.accountId, `sub_${randomUUID()}`],
   );
   await handle.pool.query(`insert into billing_events (provider, provider_env, event_id, event_type, occurred_at, account_id, outcome) values ('paddle', 'sandbox', $1, 'subscription.created', now(), $2, 'applied')`, [`evt_${randomUUID()}`, person.accountId]);
+  await handle.pool.query(
+    "insert into checkout_transactions (account_id, provider, provider_env, provider_transaction_id, plan, billing_interval) values ($1, 'paddle', 'sandbox', $2, 'builder', 'month')",
+    [person.accountId, `txn_${randomUUID()}`],
+  );
   // An AI assistant allowed on the account, with its tokens, as the library keeps them.
   const clientId = `https://assistant-${randomUUID()}.test/client.json`;
   await handle.pool.query(`insert into auth_oauth_clients (client_id, redirect_addresses) values ($1, '{https://assistant.test/cb}')`, [clientId]);
@@ -218,7 +226,189 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   return person;
 }
 
+const CHECKOUT_PRICE = 'pri_' + 'a'.repeat(26);
+const SUBSCRIPTION_ID = 'sub_' + 'a'.repeat(26);
+const CUSTOMER_ID = 'ctm_' + 'a'.repeat(26);
+
+function deletionBilling(fetch: typeof globalThis.fetch) {
+  return paddleProvider({
+    env: 'sandbox', apiKey: 'unused-fixture-key', apiUrl: 'https://paddle.invalid', webhookSecrets: [],
+    prices: { [CHECKOUT_PRICE]: { plan: 'builder', billingInterval: 'month' } }, foundingDiscounts: [],
+  }, fetch);
+}
+
+async function seedPendingCheckout(person: TestPerson, transactionId: string | null) {
+  await handle.pool.query(
+    "insert into sandbox_checkouts (account_id, plan, billing_interval, provider_transaction_id) values ($1, 'builder', 'month', $2)",
+    [person.accountId, transactionId],
+  );
+  if (transactionId) await handle.pool.query(
+    "insert into checkout_transactions (account_id, provider, provider_env, provider_transaction_id, plan, billing_interval) values ($1, 'paddle', 'sandbox', $2, 'builder', 'month')",
+    [person.accountId, transactionId],
+  );
+}
+
+function paidCheckout(transactionId: string): Response {
+  return Response.json({ data: {
+    id: transactionId, status: 'completed', subscription_id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID,
+    collection_mode: 'automatic', items: [{ quantity: 1, price: { id: CHECKOUT_PRICE } }],
+  } });
+}
+
+function draftCheckout(person: TestPerson, transactionId: string): Response {
+  return Response.json({ data: {
+    id: transactionId, status: 'draft', custom_data: { account_id: person.accountId },
+    customer_id: null, subscription_id: null, discount_id: null, currency_code: 'USD', collection_mode: 'automatic',
+    items: [{ quantity: 1, price: {
+      id: CHECKOUT_PRICE, status: 'active', unit_price: { amount: '2900', currency_code: 'USD' },
+      billing_cycle: { interval: 'month', frequency: 1 }, trial_period: null,
+    } }],
+    details: { line_items: [{ price_id: CHECKOUT_PRICE, quantity: 1, proration: null, unit_totals: { subtotal: '2900' } }] },
+  } });
+}
+
 describe('delete-account', () => {
+  it('preserves a paid checkout whose subscription has not been recorded yet', async () => {
+    const person = await api.person();
+    const transactionId = 'txn_' + 'a'.repeat(26);
+    await seedPendingCheckout(person, transactionId);
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(paidCheckout(transactionId));
+    const billing = deletionBilling(providerFetch);
+    const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing });
+    expect(report.kind).toBe('plan_not_ended');
+    expect((await rowsOf(ownerOf(person))).checkout_transactions).toBe(1);
+    expect(providerFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET']);
+  });
+
+  it('cancels an open checkout only with confirmation and verifies the same transaction before deletion', async () => {
+    const person = await api.person();
+    const id = 'txn_' + 'b'.repeat(26);
+    await seedPendingCheckout(person, id);
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(draftCheckout(person, id))
+      .mockResolvedValueOnce(draftCheckout(person, id))
+      .mockResolvedValueOnce(Response.json({ data: {
+        id, status: 'canceled', custom_data: { account_id: person.accountId }, customer_id: null, subscription_id: null,
+      } }));
+    const billing = deletionBilling(providerFetch);
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: false, billing })).kind).toBe('would_delete');
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true, billing })).kind).toBe('deleted');
+    expect(providerFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET', 'GET', 'PATCH']);
+    expect(JSON.parse(String(providerFetch.mock.calls[2]?.[1]?.body))).toEqual({ status: 'canceled' });
+  });
+
+  it('ends a checkout’s paid, bound subscription before deleting', async () => {
+    const person = await api.person();
+    const id = 'txn_' + 'c'.repeat(26);
+    await seedPendingCheckout(person, id);
+    await handle.pool.query(
+      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
+      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
+    );
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(paidCheckout(id)).mockResolvedValueOnce(Response.json({ data: {
+      ...standInSubscription(CHECKOUT_PRICE, person.accountId), id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID, status: 'canceled',
+    } }));
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) })).kind).toBe('deleted');
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [`https://paddle.invalid/transactions/${id}`, 'GET'],
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}/cancel`, 'POST'],
+    ]);
+  });
+
+  it.each(['active', 'canceled', 'missing'] as const)('verifies a 404 cancellation against a %s subscription read', async (status) => {
+    const person = await api.person();
+    await handle.pool.query(
+      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
+      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
+    );
+    const missing = () => Response.json({ error: { code: 'not_found' } }, { status: 404 });
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(missing()).mockResolvedValueOnce(status === 'missing'
+      ? missing()
+      : Response.json({ data: {
+        ...standInSubscription(CHECKOUT_PRICE, person.accountId),
+        id: SUBSCRIPTION_ID, customer_id: CUSTOMER_ID, status,
+        canceled_at: status === 'canceled' ? '2026-01-01T00:00:00.000Z' : null,
+      } }));
+    const report = await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
+    expect(report.kind).toBe(status === 'canceled' ? 'deleted' : 'plan_not_ended');
+    expect(providerFetch.mock.calls.map(([url, options]) => [String(url), options?.method])).toEqual([
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}/cancel`, 'POST'],
+      [`https://paddle.invalid/subscriptions/${SUBSCRIPTION_ID}`, 'GET'],
+    ]);
+    expect((await rowsOf(ownerOf(person))).subscriptions).toBe(status === 'canceled' ? 0 : 1);
+  });
+
+  it.each(['different subscription', 'different customer', 'missing stop', 'future stop'] as const)('keeps the account when cancellation proves %s', async (defect) => {
+    const person = await api.person();
+    await handle.pool.query(
+      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'active', now())",
+      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID],
+    );
+    const billing = {
+      ...deletionBilling(vi.fn<typeof fetch>()),
+      cancelNow: async () => ({
+        id: defect === 'different subscription' ? 'sub_' + 'z'.repeat(26) : SUBSCRIPTION_ID,
+        customerId: defect === 'different customer' ? 'ctm_' + 'z'.repeat(26) : CUSTOMER_ID,
+        accountId: person.accountId, status: 'canceled' as const, priceId: CHECKOUT_PRICE,
+        currentPeriodStartsAt: null, currentPeriodEndsAt: null, endsAt: null,
+        discountId: null, discountEndsAt: null, updatedAt: new Date(),
+        stoppedAt: defect === 'missing stop' ? null : new Date(defect === 'future stop' ? '2099-01-01' : '2026-01-01'),
+      }),
+    };
+    expect(await deleteAccount(handle.db, networks, person.email, { confirm: true, billing }))
+      .toEqual({ kind: 'plan_not_ended', accountId: person.accountId, reason: 'failed', world: 'sandbox' });
+    expect((await rowsOf(ownerOf(person))).subscriptions).toBe(1);
+  });
+
+  it.each([null, '2099-01-01T00:00:00.000Z'])('preserves a completed checkout when its locally canceled subscription end is %s', async (stoppedAt) => {
+    const person = await api.person();
+    const id = 'txn_' + 'd'.repeat(26);
+    await seedPendingCheckout(person, id);
+    await handle.pool.query(
+      "insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, stopped_at, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, $3, 'builder', 'month', 'canceled', $4, now())",
+      [person.accountId, SUBSCRIPTION_ID, CUSTOMER_ID, stoppedAt],
+    );
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(paidCheckout(id));
+    expect(await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) }))
+      .toMatchObject({ kind: 'plan_not_ended', reason: 'checkout_pending' });
+    expect(providerFetch.mock.calls.map(([, options]) => options?.method)).toEqual(['GET']);
+  });
+
+  it('refuses a new reservation made while the prior checkout is being checked', async () => {
+    const person = await api.person();
+    const id = 'txn_' + 'e'.repeat(26);
+    await seedPendingCheckout(person, id);
+    let reached!: () => void;
+    let finish!: () => void;
+    const checked = new Promise<void>((resolve) => { reached = resolve; });
+    const receipt = new Promise<void>((resolve) => { finish = resolve; });
+    const providerFetch = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+      reached();
+      await receipt;
+      return Response.json({ data: { id, status: 'canceled' } });
+    });
+    const deletion = deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) });
+    try {
+      await checked;
+      await handle.pool.query("update sandbox_checkouts set provider_transaction_id = null, created_at = clock_timestamp() where account_id = $1", [person.accountId]);
+    } finally {
+      finish();
+    }
+    expect(await deletion).toMatchObject({ kind: 'plan_not_ended', reason: 'checkout_pending' });
+    expect((await rowsOf(ownerOf(person))).sandbox_checkouts).toBe(1);
+  });
+
+  it('will not delete a restored account again while checkout creation is unconfirmed', async () => {
+    const person = await api.person();
+    await seedPendingCheckout(person, null);
+    await handle.db.insert(deletedAccounts).values({ accountId: person.accountId, deletedAt: new Date() });
+    const providerFetch = vi.fn<typeof fetch>();
+    const billing = deletionBilling(providerFetch);
+    expect(await deleteAgain(handle.db, networks, { confirm: true, billing })).toMatchObject({ found: 1, deleted: 0, planNotEnded: 1 });
+    expect((await rowsOf(ownerOf(person))).sandbox_checkouts).toBe(1);
+    expect(providerFetch).not.toHaveBeenCalled();
+  });
+
   it('knows how every table holds a person, so a new table cannot be forgotten', async () => {
     const result = await handle.pool.query(`select table_name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE'`);
     const inDatabase = result.rows.map((row: { table_name: string }) => row.table_name).sort();
@@ -228,6 +418,10 @@ describe('delete-account', () => {
   it("deletes every row of one account and never one of another's", async () => {
     const ada = await busyPerson('ada.test', 'adaa-pass-word-aone');
     const bo = await busyPerson('bo.test', 'boob-pass-word-btwo');
+    const adaCheckout = 'txn_' + 'x'.repeat(26);
+    await seedPendingCheckout(ada, adaCheckout);
+    await seedPendingCheckout(bo, 'txn_' + 'y'.repeat(26));
+    const providerFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ data: { id: adaCheckout, status: 'canceled' } }));
     const adaBefore = await rowsOf(ownerOf(ada));
     const boBefore = await rowsOf(ownerOf(bo));
     // Every table that can hold Ada's rows holds some, so the test proves something for each one.
@@ -241,7 +435,7 @@ describe('delete-account', () => {
     await deleteAccount(handle.db, networks, ada.email, { confirm: false });
     expect((await handle.pool.query('select count(*) from storage_deletions')).rows[0].count).toBe('0');
 
-    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
+    const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true, billing: deletionBilling(providerFetch) });
 
     expect(report.kind).toBe('deleted');
     if (report.kind !== 'deleted') return;

@@ -203,3 +203,61 @@ describe('giving missed posts new times through the web app', () => {
     expect(await answer.json()).toEqual(conflict);
   });
 });
+
+describe('server error references', () => {
+  it.each([
+    ['123e4567-e89b-42d3-a456-426614174000', '123e4567-e89b-42d3-a456-426614174000'],
+    ['secret-canary', null],
+  ])('passes only valid upstream reference %s', async (reference, expected) => {
+    await standIn((request, response) => {
+      expect(request.headers['x-builtiz-reference']).toBeUndefined();
+      response.writeHead(503, { 'content-type': 'application/json', 'x-builtiz-reference': reference }).end('{}');
+    });
+    const request = new NextRequest('https://app.builtiz.test/api/plan', { headers: { 'x-builtiz-reference': 'spoofed-secret', ...SCRIPT_CALL } });
+    const response = await GET(request, { params: Promise.resolve({ path: ['plan'] }) });
+    expect(response.headers.get('x-builtiz-reference')).toBe(expected);
+  });
+});
+
+describe('support handoff', () => {
+  it('forwards only an explicit same-origin support POST', async () => {
+    await standIn((request, response) => {
+      expect(request.method).toBe('POST');
+      expect(request.url).toBe('/api/support');
+      response.writeHead(202, { 'content-type': 'application/json' }).end('{"accepted":true}');
+    });
+    const request = new NextRequest('https://app.builtiz.test/api/support', { method: 'POST', headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', origin: 'https://app.builtiz.test' }, body: JSON.stringify({ topic: 'Help', message: 'A question' }) });
+    const response = await POST(request, { params: Promise.resolve({ path: ['support'] }) });
+    expect(response.status).toBe(202);
+  });
+});
+
+describe('billing mode on the plan routes', () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it.each([['live', 'live'], ['sandbox', 'sandbox'], ['off', 'off'], ['unknown', 'off'], [undefined, 'sandbox']])(
+    'passes the server-controlled mode for %s and strips the browser header elsewhere',
+    async (setting, expected) => {
+      vi.stubEnv('BILLING', setting);
+      vi.stubEnv('PADDLE_SANDBOX_CLIENT_TOKEN', 'test_builtiz_checkout');
+      const upstream: Array<string | string[] | undefined> = [];
+      await standIn((request, response) => {
+        upstream.push(request.headers['x-builtiz-billing-mode']);
+        response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+      });
+      const origin = 'https://app.builtiz.test';
+      const headers = { ...SCRIPT_CALL, 'x-builtiz-billing-mode': 'forged' };
+      const plan = await GET(new NextRequest(origin + '/api/plan', { headers }), { params: Promise.resolve({ path: ['plan'] }) });
+      expect(plan.status).toBe(200);
+      const checkout = await POST(new NextRequest(origin + '/api/plan/checkout', {
+        method: 'POST',
+        headers: { ...headers, origin, 'content-type': 'application/json', 'x-builtiz-client': 'web' },
+        body: JSON.stringify({ plan: 'builder', billingInterval: 'month' }),
+      }), { params: Promise.resolve({ path: ['plan', 'checkout'] }) });
+      expect(checkout.status).toBe(200);
+      const me = await GET(new NextRequest(origin + '/api/me', { headers }), { params: Promise.resolve({ path: ['me'] }) });
+      expect(me.status).toBe(200);
+      expect(upstream).toEqual([expected, expected, undefined]);
+    },
+  );
+});
