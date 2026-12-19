@@ -236,6 +236,7 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
   const [data, setData] = useState<HistoryResult | null>(null);
   const defaults: DeliveryFilters = { period: '30', start: addDays(today, -29), end: today, network: '', account: '', search: '' };
   const [{ filters, generation }, setView] = useState({ filters: linked?.filters ?? defaults, generation: 0 });
+  const [throughToday, setThroughToday] = useState(linked?.throughToday ?? false);
   const [partial, setPartial] = useState(linked?.partial ?? null);
   const [needsSearch, setNeedsSearch] = useState(linked?.reapplySearch ?? false);
   const [selectedAccount, setSelectedAccount] = useState<{ label: string; network: PostSummary['network'] }>();
@@ -245,7 +246,10 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
   const [chosenInterval, setInterval] = useState<ActivityInterval>();
   const selectRange = (range: ActivityRange | null) => { setSelection(range); setLimit(10); };
   const update = (values: Partial<DeliveryFilters>) => {
-    if (values.start !== undefined || values.end !== undefined || values.period) setPartial(null);
+    if (values.start !== undefined || values.end !== undefined || values.period) {
+      setPartial(null);
+      setThroughToday(false);
+    }
     if (values.search?.trim()) setNeedsSearch(false);
     setView(({ filters: previous, generation }) => {
       const next = { ...previous, ...values };
@@ -345,6 +349,7 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           <span>From {windowLabel(partial.from, zone)} until {windowLabel(partial.to, zone)} (end time excluded).</span>
           <Button variant="outline" size="sm" onClick={() => { setPartial(null); selectRange(null); }}>Show full days</Button>
         </div>}
+        {throughToday && <p className={hint}>This report shows the requested dates through today.</p>}
         <p className={hint}>Dates show when Builtiz confirmed delivery. Your post may have appeared earlier.</p>
       </section>
       {!report ? <p role="alert" className={card}>Choose up to 90 days ending today or earlier.</p> :
@@ -378,6 +383,8 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           {rows.length > 0 && !hasPosts && <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
             <p className={hint}>Try a different date range or clear your search.</p>
           </div>}
+          {hasPosts && report.deliveries.some(({ network }) => network === 'bluesky' || network === 'mastodon') &&
+            <p className={hint}>When you check public stats, Builtiz saves one set of counts per post per hour at most.</p>}
           <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries} network={chosenNetwork} />
           {hasPosts && <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -396,18 +403,21 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
 }
 
 export function PublishingAnalytics() {
-  const { account, shown } = useTimeZone();
+  const { account, saved, shown } = useTimeZone();
   const query = useSearchParams().toString();
   if (!account) return null;
-  const linked = analyticsLink(query, deliveryDay(new Date().toISOString(), shown), shown, account);
+  const linked = analyticsLink(query, new Date(), saved, account);
   if (typeof linked === 'string') return <>
     <TopBar title="Analytics" illustration="analytics" />
     <section className={card}>
       <p role="alert">{linked === 'other-account'
         ? 'This report belongs to another Builtiz account. Sign in to that account and open the link again.'
-        : 'This report link has dates or filters we can’t use.'}</p>
+        : linked === 'future'
+          ? 'This report starts on a future date. Open it again when that date arrives.'
+          : 'This report link has dates or filters we can’t use.'}</p>
       <Link href="/analytics" className="mt-3 inline-block text-link underline">{linked === 'other-account' ? 'Open my Analytics' : 'Open the last 30 days'}</Link>
     </section>
   </>;
-  return <History key={account + ':' + shown + ':' + query} owner={account} zone={shown} linked={linked} />;
+  const zone = linked?.zone ?? shown;
+  return <History key={account + ':' + zone + ':' + query} owner={account} zone={zone} linked={linked} />;
 }

@@ -89,7 +89,7 @@ it('counts confirmed deliveries per owner and network with distinct drafts', asy
 it('links to the signed-in report for the exact dates and optional filters without the search text', async () => {
   const socialAccountId = await place(owner);
   const dates = { from: '2026-12-10T03:15:00-08:00', to: '2026-12-10T05:30:00.701-08:00' };
-  const expectedDates = { workspace: owner.accountId.slice(-12), from: '2026-12-10T11:15:00.000Z', to: '2026-12-10T13:30:00.701Z' };
+  const expectedDates = { timeZone: 'UTC', workspace: owner.accountId.slice(-12), from: '2026-12-10T11:15:00.000Z', to: '2026-12-10T13:30:00.701Z' };
   const summary = await tool(owner, 'get_publishing_summary', { ...dates, search: '   ' });
   const summaryLink = new URL(summary.structuredContent.analyticsLink);
   expect(summaryLink.origin + summaryLink.pathname).toBe(`${api.config.appUrl}/analytics`);
@@ -148,6 +148,7 @@ it.each([
   expect(allowed.structuredContent).toMatchObject({
     from: new Date(from).toISOString(), to: postedAt.toISOString(), timeZone, deliveries: 0,
   });
+  expect(new URL(allowed.structuredContent.analyticsLink).searchParams.get('timeZone')).toBe(timeZone ?? 'UTC');
   const tooLong = await tool(owner, 'get_publishing_summary', {
     from, to: new Date(postedAt.getTime() + 1).toISOString(),
   });

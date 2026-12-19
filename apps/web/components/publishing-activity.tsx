@@ -75,7 +75,7 @@ export function PublishingActivity({
               return (
                 <button key={bucket.start} type="button" aria-label={label} aria-pressed={active} title={label}
                   disabled={!bucket.count} onClick={() => select(active ? null : bucket)}
-                  className="group relative flex h-full min-w-0 flex-1 items-end justify-center enabled:cursor-pointer focus-visible:z-10 focus-visible:outline-2 focus-visible:outline-link">
+                  className="group relative flex h-full min-w-0 flex-1 items-end justify-center enabled:cursor-pointer focus-visible:z-10">
                   <span style={{ height: bucket.count ? `${100 * bucket.count / top}%` : 2 }}
                     className={`block w-4/5 max-w-9 rounded-t-sm ${active ? 'bg-link' : bucket.count ? 'bg-foreground group-hover:bg-link' : 'bg-border'}`} />
                 </button>

@@ -3,7 +3,7 @@ import { rangeOf } from './calendar-dates';
 import { reportDates, type DeliveryFilters } from './delivery-report';
 import { deliveryDay } from './publishing-analytics';
 
-const fields = ['workspace', 'from', 'to', 'network', 'account', 'reapplySearch'];
+const fields = ['workspace', 'from', 'to', 'network', 'account', 'reapplySearch', 'timeZone'];
 const accountId = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 
 function instant(value: string | null) {
@@ -12,8 +12,18 @@ function instant(value: string | null) {
   return Number.isFinite(at) && new Date(at).toISOString() === value ? at : null;
 }
 
+function validZone(zone: string) {
+  if (!zone || zone.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The assistant sends an exclusive upper bound. Never widen a partial day or drop a broken filter. */
-export function analyticsLink(query: string, today: string, zone: string, owner: string) {
+export function analyticsLink(query: string, now: Date, savedZone: string | null, owner: string) {
   const params = new URLSearchParams(query);
   if (!fields.some((key) => params.has(key))) return null;
   const workspace = params.get('workspace');
@@ -22,8 +32,10 @@ export function analyticsLink(query: string, today: string, zone: string, owner:
   const network = params.get('network');
   const account = params.get('account');
   const search = params.get('reapplySearch');
+  const zone = params.get('timeZone') ?? savedZone ?? 'UTC';
   if (fields.some((key) => params.getAll(key).length > 1)
     || !workspace || !/^[a-f0-9]{12}$/.test(workspace)
+    || !validZone(zone)
     || from === null || to === null || from >= to
     || (network !== null && !SOCIAL_NETWORKS.some((name) => name === network))
     || (account !== null && !accountId.test(account))
@@ -32,10 +44,17 @@ export function analyticsLink(query: string, today: string, zone: string, owner:
   // Never substitute the current account’s totals for another workspace's report.
   if (workspace !== owner.slice(-12)) return 'other-account';
   const start = deliveryDay(new Date(from).toISOString(), zone);
-  const end = deliveryDay(new Date(to - 1).toISOString(), zone);
-  const filters: DeliveryFilters = { period: 'custom', start, end, network: network ?? '', account: account?.toLowerCase() ?? '', search: '' };
-  if (!reportDates(today, filters)) return 'invalid';
-  const days = rangeOf([start, end], zone);
-  const partial = days.from === from && days.to === to ? null : { from, to };
-  return { filters, partial, reapplySearch: search === '1' };
+  const requestedEnd = deliveryDay(new Date(to - 1).toISOString(), zone);
+  const filters: DeliveryFilters = { period: 'custom', start, end: requestedEnd, network: network ?? '', account: account?.toLowerCase() ?? '', search: '' };
+  if (!reportDates(requestedEnd, filters)) return 'invalid';
+
+  // A request can cover the rest of this week or month. Show confirmed activity
+  // through today and leave future days out of the chart and export.
+  const today = deliveryDay(now.toISOString(), zone);
+  if (start > today) return 'future';
+  filters.end = requestedEnd > today ? today : requestedEnd;
+  const days = rangeOf([start, filters.end], zone);
+  const through = Math.min(to, days.to);
+  const partial = days.from === from && days.to === through ? null : { from, to: through };
+  return { filters, partial, zone, throughToday: requestedEnd > today, reapplySearch: search === '1' };
 }

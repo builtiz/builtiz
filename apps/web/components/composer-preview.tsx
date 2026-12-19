@@ -58,7 +58,7 @@ function PreviewAccounts({ items, review }: { items: PreviewItem[]; review: Acco
   const blocked = items.filter(({ key }) => review.problems.has(key)).length;
   return (
     <details className="group min-w-0 border-b px-3">
-      <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-2 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-link pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-10 cursor-pointer list-none flex-wrap items-center gap-x-2 gap-y-1 rounded-md py-2 text-xs font-semibold pointer-coarse:min-h-11 [&::-webkit-details-marker]:hidden">
         <span>Selected accounts</span>
         <span className="text-ink-secondary">{items.length}</span>
         {blocked > 0 && <span className="font-medium text-not-posted-foreground">{blocked} need{blocked === 1 ? 's' : ''} attention</span>}

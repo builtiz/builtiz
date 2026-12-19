@@ -313,7 +313,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
   );
 
   // Reject extra fields before a write. Ignoring an attachment here could turn a photo post into a text-only post.
-  const strictWrite = { error: 'This request has an unsupported field. Nothing changed. Send only the listed fields. The person adds images and videos in Builtiz. If they asked for an attachment, wait for them to add it before you try again.' };
+  const strictWrite = { error: 'This request has an unsupported field. Nothing changed. Send only the listed fields. Use attach_draft_media for saved files. The person uploads new files in Builtiz. Wait for the files before proceeding.' };
   const words = {
     title: z.string().optional().describe('A title only the person sees, at most 120 characters.'),
     text: z.string().optional().describe('The words every chosen network posts, unless it has its own. At most 10,000 characters.'),
@@ -345,7 +345,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Write a draft',
       description:
-        'Saves a new draft in Builtiz, with the social accounts and the time you propose. Nothing is scheduled or posted: the person approves it in Builtiz. For YouTube, send the video\'s title and who can see it in `youtube`. Only the person can add images and videos in Builtiz. Sending the same draft again within 10 minutes returns the first one and saves nothing new.',
+        'Saves a new draft in Builtiz, with the social accounts and the time you propose. Nothing is scheduled or posted: the person approves it in Builtiz. For YouTube, send the video\'s title and who can see it in `youtube`. Use attach_draft_media to reuse files from another draft. The person uploads new files in Builtiz. Sending the same draft again within 10 minutes returns the first one and saves nothing new.',
       inputSchema: z.strictObject(words, strictWrite),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Write a draft' },
     },
@@ -357,7 +357,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Change a draft',
       description:
-        'Changes a draft at the revision you last read (get_draft). Send only what changes. If the draft changed after you read it, nothing is saved: read it again. Only the person can add images and videos in Builtiz. A scheduled post keeps its words until the person updates it in Builtiz.',
+        'Changes a draft at the revision you last read (get_draft). Send only what changes. If the draft changed after you read it, nothing is saved: read it again. Use attach_draft_media to reuse files from another draft. The person uploads new files in Builtiz. A scheduled post keeps its words until the person updates it in Builtiz.',
       inputSchema: z.strictObject({ id: z.string().uuid(), revision: z.number().int().min(1).max(2_147_483_647), ...words }, strictWrite),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Change a draft' },
     },
@@ -421,7 +421,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Schedule a post',
       description:
-        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, saved attachments, social accounts and time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
+        'Schedules a draft to post at a time, at least 5 minutes from now. First show the person the exact words, saved attachments, social accounts and time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. Only the person can answer made for kids in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day. If the person keeps email notices on, Builtiz emails a link to undo a post due within 1 hour. The person can unschedule it in Builtiz until it posts.',
       inputSchema: z.strictObject({
         ...postingArgs,
         publishAt: z.string().max(40).describe("When it posts, in the person's time zone (`timeZone` from list_social_accounts), with its offset, like `2027-01-12T09:05:00-08:00`. If they have none set, ask them."),
@@ -436,7 +436,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Post now',
       description:
-        'Posts a draft in 5 minutes. The person can unschedule it in Builtiz until then. If they keep email notices on, Builtiz emails them a link to undo it. First show the person the exact words, saved attachments, social accounts and time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs the video and the made for kids answer, which only the person adds in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
+        'Posts a draft in 5 minutes. The person can unschedule it in Builtiz until then. If they keep email notices on, Builtiz emails them a link to undo it. First show the person the exact words, saved attachments, social accounts and time. For YouTube, also show the video\'s title and who can see it. Call it only after they say yes in the chat. A YouTube post needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. Only the person can answer made for kids in Builtiz. It posts only to social accounts the person allowed for you. All their AI assistants together may post at most 10 times a day.',
       inputSchema: z.strictObject(postingArgs, strictWrite),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, title: 'Post now' },
     },
@@ -753,14 +753,14 @@ function youtubeLine(draft: Draft, networks: SocialNetwork[]): string {
   if (problem === 'title_too_long' || problem === 'title_characters') lines.push(`${youtubeDetailsSentence(problem).reason} Send a new \`videoTitle\` with update_draft.`);
   const video = chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video');
   const kids = typeof details?.madeForKids === 'boolean';
-  const theirs = [...(video ? [] : ['a video']), ...(kids ? [] : ['an answer to made for kids'])];
-  if (theirs.length > 0) lines.push(`YouTube still needs ${theirs.join(' and ')}. The person ${theirs.length === 2 ? 'adds them' : video ? 'answers it' : 'adds it'} in Builtiz.`);
+  if (!video) lines.push('YouTube still needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz.');
+  if (!kids) lines.push('YouTube still needs an answer to made for kids. The person answers it in Builtiz.');
   return lines.map((line) => `${line} `).join('');
 }
 
 /**
  * A draft's or a post's images as an assistant reads them: how many, in order, and each one's description. Never a
- * file's id or address: an assistant cannot add, remove or reorder images, and has no use for either.
+ * file's id or address here. Use list_draft_media for the IDs of files available to reuse.
  */
 function imagesData(media: Draft['media']): Array<{ description: string }> {
   return (media ?? []).map((one) => ({ description: one.description }));
@@ -771,7 +771,7 @@ function imagesLine(draft: Draft): string {
   const videos = draft.media?.filter((one) => one.kind === 'video').length ?? 0;
   const images = (draft.media?.length ?? 0) - videos;
   const parts = [...(images > 0 ? [count(images, 'image', 'images')] : []), ...(videos > 0 ? [count(videos, 'video', 'videos')] : [])];
-  return parts.length === 0 ? '' : `It has ${parts.join(' and ')}, which only the person can add or change in Builtiz. Review \`mediaByNetwork\` for each post. Positions start at 1 in \`images\`. An empty \`files\` list means no attachments. `;
+  return parts.length === 0 ? '' : `It has ${parts.join(' and ')}. Review \`mediaByNetwork\` for each post. Positions start at 1 in \`images\`. An empty \`files\` list means no attachments. `;
 }
 
 /**
@@ -831,9 +831,9 @@ function previewOn(network: SocialNetwork, text: string, textMax?: number) {
     ...(notTaken.length > 0 ? { notTaken } : {}),
     ...(tagsOver.length > 0 ? { tooMany: tagsOver } : {}),
     ...(RULES[network].needsVideo
-      ? { alsoNeeds: `A ${name} post also needs a video, which only the person can add in Builtiz, and a title.` }
+      ? { alsoNeeds: `A ${name} post also needs a video and a title. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz.` }
       : RULES[network].needsMedia
-        ? { alsoNeeds: `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name} post also needs photos or a video, which only the person can add in Builtiz.` }
+        ? { alsoNeeds: `${/^[AEIOU]/.test(name) ? 'An' : 'A'} ${name} post also needs photos or a video. Reuse saved files with attach_draft_media or ask the person to upload them in Builtiz.` }
         : {}),
   };
 }

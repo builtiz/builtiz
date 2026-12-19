@@ -207,7 +207,7 @@ describe('the inputs that write drafts and posts', () => {
       const attachment = key === 'videoUrl' ? canary : [{ url: canary }];
       const result = await tool(token, name, { ...args[name], [key]: attachment });
       expect(result.isError, name).toBe(true);
-      expect(result.text).toContain('The person adds images and videos in Builtiz.');
+      expect(result.text).toContain('Use attach_draft_media for saved files. The person uploads new files in Builtiz.');
       expect(JSON.stringify(result)).not.toContain(canary);
     }
     expect(await handle.db.select({ id: drafts.id, revision: drafts.revision }).from(drafts)).toEqual([{ id, revision }]);
@@ -281,7 +281,7 @@ describe('without sign-in', () => {
     const many = await tool(undefined, 'preview_post', { text: `Shipped ${tags}` });
     expect(many.text).toContain('It has 31 tags, and Instagram takes 30.');
     const instagram = many.data.networks.find((one: { network: string }) => one.network === 'Instagram');
-    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video, which only the person can add in Builtiz.' });
+    expect(instagram).toMatchObject({ fits: false, tooMany: [{ kind: 'tags', used: 31, most: 30 }], alsoNeeds: 'An Instagram post also needs photos or a video. Reuse saved files with attach_draft_media or ask the person to upload them in Builtiz.' });
     const names = await tool(undefined, 'preview_post', { text: Array.from({ length: 21 }, (_, n) => `@maker${n}`).join(' ') });
     expect(names.text).toContain('It has 21 @names, and Instagram takes 20.');
   });
@@ -739,7 +739,7 @@ describe('drafts from an assistant', () => {
     const read = await tool(token, 'get_draft', { id: made.id });
     // What the assistant can use: how many, in order, and what each one shows. Never a file's address or id.
     expect(read.data.draft.images).toEqual([{ description: 'The new settings screen' }, { description: '' }]);
-    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
+    expect(read.text.split('\n')[0]).toBe('Here is the draft. It has 2 images. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
     expect(read.text).not.toContain(ids[0]);
     expect(JSON.stringify(read.data)).not.toContain(ids[0]);
 
@@ -1529,23 +1529,23 @@ describe('YouTube from an assistant', () => {
     const id = made.data.draft.id as string;
     const bare = await tool(token, 'get_draft', { id });
     expect(bare.text.split('\n')[0]).toBe(
-      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.',
+      'Here is the draft. YouTube still needs a title for the video and who can see it. Send them in `youtube` with update_draft. YouTube still needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.',
     );
     expect(bare.data.draft.youtube).toBeNull();
 
     await tool(token, 'update_draft', { id, revision: bare.data.draft.revision, youtube: { videoTitle: 'Week 12', visibility: 'public' } });
     const titled = await tool(token, 'get_draft', { id });
-    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video and an answer to made for kids. The person adds them in Builtiz. Nothing was changed.');
+    expect(titled.text.split('\n')[0]).toBe('Here is the draft. YouTube still needs a video. Reuse one with attach_draft_media or ask the person to upload it in Builtiz. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
     expect(titled.data.draft.youtube).toEqual({ videoTitle: 'Week 12', visibility: 'public', madeForKids: null, madeWithAi: false });
 
     await personAddsVideo(ada, id);
     const filmed = await tool(token, 'get_draft', { id });
     expect(filmed.data.draft.mediaByNetwork).toEqual({ youtube: { mode: 'first', files: [{ position: 1, kind: 'video' }] } });
-    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
+    expect(filmed.text.split('\n')[0]).toBe('Here is the draft. It has 1 video. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. YouTube still needs an answer to made for kids. The person answers it in Builtiz. Nothing was changed.');
 
     await personAnswers(ada, id, { madeForKids: false });
     const ready = await tool(token, 'get_draft', { id });
-    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video, which only the person can add or change in Builtiz. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
+    expect(ready.text.split('\n')[0]).toBe('Here is the draft. It has 1 video. Review `mediaByNetwork` for each post. Positions start at 1 in `images`. An empty `files` list means no attachments. Nothing was changed.');
 
     // A draft with no YouTube account and no YouTube details says nothing about YouTube; an empty `youtube` adds none.
     const plain = await tool(token, 'create_draft', { text: 'Only words', youtube: {} });
@@ -1581,9 +1581,9 @@ describe('YouTube from an assistant', () => {
     };
 
     const noVideo = await tool(token, 'schedule_post', { draftId: id, revision: made.data.draft.revision, publishAt: inHours(3), socialAccountIds: [channel] });
-    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Only the person can add it, in Builtiz: ${link}` });
+    expect(noVideo).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was scheduled. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${link}` });
     const noVideoNow = await tool(token, 'post_now', { draftId: id, revision: made.data.draft.revision, socialAccountIds: [channel] });
-    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Only the person can add it, in Builtiz: ${link}` });
+    expect(noVideoNow).toMatchObject({ isError: true, text: `YouTube needs a video. Nothing was posted. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${link}` });
     await nothingWritten();
 
     const revision = await personAddsVideo(ada, id);
@@ -1611,7 +1611,7 @@ describe('YouTube from an assistant', () => {
   it("previews YouTube's description: 5,000 characters, also 5,000 bytes, no < or >, and says the post also needs a video and a title", async () => {
     const short = await tool(undefined, 'preview_post', { text: 'Shipped dark mode today.' });
     const youtube = short.data.networks.find((one: { network: string }) => one.network === 'YouTube');
-    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video, which only the person can add in Builtiz, and a title.' });
+    expect(youtube).toMatchObject({ fits: true, characters: 24, limit: 5000, alsoNeeds: 'A YouTube post also needs a video and a title. Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz.' });
     // Each € is 1 character and 3 bytes: under 5,000 characters, over 5,000 bytes.
     const euros = await tool(undefined, 'preview_post', { text: '€'.repeat(2_000) });
     const heavy = euros.data.networks.find((one: { network: string }) => one.network === 'YouTube');

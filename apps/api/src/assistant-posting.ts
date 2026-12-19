@@ -579,8 +579,8 @@ export async function scheduleForAssistant(
 }
 
 /**
- * A YouTube post an assistant cannot schedule yet, said for the assistant: the video and made for kids are the
- * person's alone (YouTube's own rules, `details.ts`); the title and who can see it are the assistant's to send.
+ * Explain what a YouTube post still needs. Assistants can reuse a saved video and set its title and visibility.
+ * The person uploads new files and answers made for kids in Builtiz.
  * Read before the schedule only to say whose step it is: `schedule()` checks the same again inside its transaction,
  * after the draft's lock, and refuses with nothing written.
  */
@@ -591,7 +591,7 @@ async function refuseYoutube(db: Database, accountId: string, draft: Draft, targ
     .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, targets), eq(socialAccounts.network, 'youtube')))
     .limit(1);
   if (!toYoutube) return undefined;
-  if (!chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Only the person can add it, in Builtiz: ${draftLink}`;
+  if (!chooseImages('youtube', draft.media ?? [], draft.mediaChoices ?? {}).some((one) => one.kind === 'video')) return `YouTube needs a video. ${nothing} Reuse a saved video with attach_draft_media or ask the person to upload it in Builtiz: ${draftLink}`;
   const problem = youtubeDetailsProblem(draft.networkDetails?.youtube);
   if (!problem) return undefined;
   const { reason } = youtubeDetailsSentence(problem);

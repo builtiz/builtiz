@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { ASSISTANT_POST_NOW_MINUTES, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, type SocialNetwork } from '@builtiz/contracts';
 import { assistantSocialAccounts, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { assistantPostsToday } from './assistant-posting.js';
 import { localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { readDraft } from './drafts.js';
@@ -78,6 +79,9 @@ export async function reviewAssistantDraftIn(
         blockers.push(`Choose a time at least ${ASSISTANT_POST_NOW_MINUTES} minutes away, or choose Post now.`);
       }
     }
+  }
+  if (assistant.canPost && hasPostingScope && await assistantPostsToday(db, accountId) >= ASSISTANT_POSTS_PER_DAY) {
+    blockers.push(`Your AI assistants reached the daily limit of ${ASSISTANT_POSTS_PER_DAY} posts. Schedule in Write or try again tomorrow.`);
   }
   const duplicateNetwork = refuseTwoOnOne([
     ...places.map(({ place }) => place),

@@ -100,7 +100,7 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
     const fromIso = from.toISOString();
     const toIso = to.toISOString();
     // A hint for accidental account switches. The signed-in session still owns every read.
-    const reportParams = new URLSearchParams({ from: fromIso, to: toIso, workspace: accountId.slice(-12) });
+    const reportParams = new URLSearchParams({ from: fromIso, to: toIso, workspace: accountId.slice(-12), timeZone: timeZone ?? 'UTC' });
     if (network) reportParams.set('network', network);
     if (socialAccountId) reportParams.set('account', socialAccountId);
     // The search can contain private post text. Ask for it again instead of putting it in the URL.
