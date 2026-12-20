@@ -7,7 +7,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p loadtest/tsconfig.json",
-    "loadtest": "node --env-file-if-exists=../../.env loadtest/run.ts",
+    "loadtest": "node loadtest/run.ts",
     "start": "node --env-file-if-exists=../../.env dist/main.js",
     "worker": "node --env-file-if-exists=../../.env dist/worker.js",
     "migrate": "node --env-file-if-exists=../../.env dist/migrate.js",

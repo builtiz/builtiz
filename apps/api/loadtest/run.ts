@@ -4,7 +4,7 @@
  * faults, and checks every post against the network's ledger.
  *
  *   pnpm build
- *   DATABASE_URL=... node loadtest/run.ts <scenario> [--posts 500] [--accounts 100] ...
+ *   LOADTEST_DATABASE_URL=... node loadtest/run.ts <scenario> [--posts 500] [--accounts 100] ...
  *
  * Scenarios: burst, faults, kill, pg-restart, drop, freeze, overlap, soak, all.
  * Results go to loadtest/results/ (not committed). See docs/load-test.md.
@@ -14,11 +14,12 @@ import { appendFileSync, mkdirSync, writeFileSync, createWriteStream } from 'nod
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { accounts, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
+import { accounts, connectionSettings, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
 import { createQueue, installQueue, STOP_TIMEOUT_MS, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
+import { loadTarget, processSettings, verifyTarget } from './target.ts';
 import { observeDuring, summarizeObservations, type Burst } from './soak-observations.ts';
 import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
@@ -56,11 +57,7 @@ const options = {
   port: opt('port', 4100),
 };
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  console.error('DATABASE_URL is not set.');
-  process.exit(1);
-}
+const databaseUrl = loadTarget(process.env.LOADTEST_DATABASE_URL, process.env.DATABASE_CA_FILE);
 /**
  * How to restart Postgres for the pg-restart scenario, e.g. "docker compose restart postgres".
  * The operator sets it for their own machine; it runs through a shell on purpose.
@@ -91,7 +88,7 @@ process.once('SIGINT', () => process.exit(130));
 
 function startProcess(name: string, args: string[], env: Record<string, string>, logFile: string): Proc {
   const out = createWriteStream(logFile, { flags: 'a' });
-  const child = spawn(process.execPath, args, { cwd: apiDir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, { cwd: apiDir, env: { ...processSettings(process.env), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   // Both streams write to one file, so neither may close it; it closes when the process has.
   child.stdout!.pipe(out, { end: false });
   child.stderr!.pipe(out, { end: false });
@@ -398,8 +395,8 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const workers: Proc[] = [];
   let stopping = false;
   let restarts = 0;
-  const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl!) : null;
-  const workerDatabaseUrl = proxy?.url ?? databaseUrl!;
+  const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl) : null;
+  const workerDatabaseUrl = proxy?.url ?? databaseUrl;
   const startWorker = (name: string): Proc => {
     const p = startProcess(name, ['dist/worker.js'], { DATABASE_URL: workerDatabaseUrl, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
     workers.push(p);
@@ -557,7 +554,7 @@ const plans: Record<string, () => ScenarioPlan> = {
         run: async (ctx) => {
           if (!pgRestartCmd) throw new Error('PG_RESTART_CMD is not set');
           const started = Date.now();
-          execSync(pgRestartCmd, { stdio: 'ignore' });
+          execSync(pgRestartCmd, { stdio: 'ignore', env: processSettings(process.env) });
           ctx.log(`Postgres restarted in ${((Date.now() - started) / 1000).toFixed(1)} s`);
         },
       },
@@ -629,7 +626,7 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   const network = new Network(`http://127.0.0.1:${options.port}`);
   await waitForNetwork(network, networkProc);
   await network.post('/config', { latencyMedianMs: options.latencyMedianMs, latencyP99Ms: options.latencyP99Ms });
-  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl!, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
+  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
   await sleep(3_000);
 
   const start = Date.now();
@@ -707,15 +704,19 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
 // ---------- main ----------
 
 async function main() {
-  mkdirSync(resultsDir, { recursive: true });
-  await runMigrations(databaseUrl!);
-  await installQueue(databaseUrl!);
-  const handle = createDb(databaseUrl!, 10);
-  handle.pool.on('error', (error) => console.error('[run] pool error', error.message));
-  // The runner schedules posts the way the API does, so it uses the API's queue role.
-  const queue = await createQueue(databaseUrl!, { role: 'api' });
   const names =
     scenarioArg === 'all' ? ['burst', 'faults', 'kill', 'drop', 'freeze', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
+  if (names.some((name) => name !== 'soak' && !Object.hasOwn(plans, name))) throw new Error('Unknown load test scenario');
+  if (names.includes('pg-restart') && !pgRestartCmd?.trim()) throw new Error('PG_RESTART_CMD is not set');
+  if (names.includes('freeze') && process.env.DATABASE_CA_FILE) throw new Error('The freeze relay requires a local non-TLS rehearsal');
+  const handle = createDb(databaseUrl, 10, 'builtiz-loadtest');
+  handle.pool.on('error', (error) => console.error('[run] pool error', error.message));
+  await verifyTarget(handle);
+  mkdirSync(resultsDir, { recursive: true });
+  const { connectionString, ssl } = connectionSettings(databaseUrl);
+  await runMigrations(databaseUrl);
+  await installQueue(connectionString, { ssl });
+  const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-loadtest-queue', ssl });
   const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult }> = [];
   for (const name of names) {
     if (name === 'soak') {

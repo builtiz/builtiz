@@ -58,13 +58,19 @@ Plain Node scripts in `apps/api/loadtest/`, run as TypeScript by Node 22 with no
 
 Faults use only what Postgres and the operating system already have: `kill -9`, `pg_ctl restart` (or `docker compose restart postgres`, through `PG_RESTART_CMD`) and `pg_terminate_backend`.
 
+Use a disposable Postgres instance with a dedicated database named `builtiz_loadtest`. Start with an empty database. The first run marks it for reuse. A restored copy, missing marker or unrelated data can require a fresh database. The runner ignores the app's `DATABASE_URL` and does not load its environment file. Give it a direct URL including a user, host and port, with no query or fragment. The example uses a local fixture. Keep real passwords in the environment.
+
 ```sh
 pnpm build
 cd apps/api
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz node loadtest/run.ts burst
-PG_RESTART_CMD="docker compose restart postgres" node loadtest/run.ts all
+createdb -h 127.0.0.1 -p 5432 -U postgres builtiz_loadtest
+export LOADTEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/builtiz_loadtest
+node loadtest/run.ts burst
+node loadtest/run.ts all
 node loadtest/run.ts soak --soak-minutes 120
 ```
+
+Set `PG_RESTART_CMD` only for an isolated server you intend to restart. A restart affects every database on that server. Without this setting, `all` skips the restart. The restart command runs with a limited environment. For a dedicated remote target, supply `DATABASE_CA_FILE` and run scenarios individually. The freeze relay needs local non-TLS Postgres. Never aim a load run at a shared service.
 
 Each run writes `loadtest/results/<run>/report.json` (not committed), with every sample.
 
