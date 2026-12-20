@@ -1,3 +1,4 @@
+import { type ReviewAccessAction } from '../../../packages/contracts/src/index.js';
 import { expect, test, type Page } from '@playwright/test';
 import { draftReviewCardHtml, draftReviewParts } from '../../api/src/assistant-review-card.js';
 
@@ -46,6 +47,8 @@ type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtL
   timeZone: string | null;
   publishAtLocal: string | null;
   destinations: Array<(typeof sample.destinations)[number] & {
+    socialAccountId?: string;
+    accessActions?: ReviewAccessAction[];
     previewParts?: ReturnType<typeof draftReviewParts>;
     youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
   }>;
@@ -102,6 +105,34 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await card.getByRole('button', { name: 'View media in Builtiz' }).press('Enter');
   await expect(page.locator('#opened')).toHaveText(draftUrl);
 });
+
+for (const openLinks of [true, false]) {
+  test(`shows account-specific permission links when the host ${openLinks ? 'can' : 'cannot'} open links`, async ({ page }) => {
+    const [otherAccount, socialAccountId] = query.getAll('destination') as [string, string];
+    const grants = `${appUrl}/settings?assistant=${query.get('assistant')}&account=${socialAccountId}#ai-assistants`;
+    const reconnect = `${appUrl}/social-accounts?access=${socialAccountId}`;
+    const card = await showCard(page, { ...sample, destinations: [sample.destinations[0]!, {
+      ...sample.destinations[1]!,
+      socialAccountId,
+      accessActions: [
+        { kind: 'assistant', link: grants },
+        { kind: 'social', link: reconnect },
+        { kind: 'social', link: reconnect.replace(socialAccountId, otherAccount) },
+        { kind: 'assistant', link: grants.replace(appUrl, 'https://bad.test') },
+      ],
+    }] }, openLinks);
+    await expect(page.locator('#opened')).toHaveText('');
+    if (openLinks) {
+      await card.getByRole('button', { name: 'Manage assistant access' }).press('Enter');
+      await expect(page.locator('#opened')).toHaveText(grants);
+      await card.getByRole('button', { name: 'Reconnect account' }).click();
+      await expect(page.locator('#opened')).toHaveText(reconnect);
+    } else {
+      await expect(card.getByRole('textbox', { name: 'Manage assistant access link' })).toHaveValue(grants);
+      await expect(card.getByRole('textbox', { name: 'Reconnect account link' })).toHaveValue(reconnect);
+    }
+  });
+}
 
 test('shows a copyable link when the host cannot open links', async ({ page }) => {
   const card = await showCard(page, sample, false);

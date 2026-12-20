@@ -4,6 +4,12 @@ As of 16 Dec 2026. Builtiz should feel like one product. That comes from one rul
 
 The look is "Airy" (decided 19 Nov): a light grey canvas, white cards, one accent for the main action, and soft pastels for state. Three words: fast, calm, honest. The accent is the brand's signal orange (7 Dec, brand direction D, "Ruler + warmth"): the app keeps Airy and takes only the brand's accent; the public pages, the wordmark and link previews carry the rest of the brand. The public pages share the tokens, and carry the wordmark and the brand's type (`apps/web/DESIGN.md`).
 
+## Give people a direct way to fix a problem
+
+When a problem has a known fix, put a specific action beside it. Open the affected account, draft, or setting with the relevant control in view. Preserve unsaved work and offer a way back. If the person needs another service, explain the step there. After they return, check the result before showing success.
+
+For example, **Review posting access** opens that assistant and that social account. **Reconnect** opens the selected network account. Show what access was confirmed and when, and identify any unknown permissions. A link alone must never grant access, change a subscription, or send a post. If the target is gone or belongs to someone else, offer a safe place to choose again.
+
 ## The layers
 
 | Layer | Where | What it is |

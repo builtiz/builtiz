@@ -1,10 +1,11 @@
 'use client';
 
-import type { SocialAccount } from '@builtiz/contracts';
+import type { Assistant, SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { ArrowUpRight, Ellipsis } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -19,11 +20,14 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { Skeleton } from '@/components/ui/skeleton';
+import { listAssistants } from '../lib/assistants';
+import { assistantAccountAccess, assistantAccountAccessHref, networkAccountAccess, socialAccountAccessHref, verifiedNetworkAccess } from '../lib/social-account-access';
 import { askName, namedByPerson } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
 import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
+import { readOnReturn } from '../lib/read-on-return';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { canCheckProfile, socialProfileHref, recentPostHref } from '../lib/social-profile';
@@ -64,6 +68,22 @@ export function SocialAccountsScreen() {
   const { status, accounts, turnedOn, onTestNetwork } = social;
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
+  const requestedAccess = params.get('access');
+  const accessAccount = accounts.find((account) => account.id === requestedAccess && account.state !== 'disconnected');
+  const accessId = accessAccount?.id;
+  useEffect(() => {
+    if (!accessId) return;
+    list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(accessId)}"] [data-access-heading]`)?.focus();
+  }, [accessId]);
+  const toggleAccess = (id: string) => {
+    const opened = id === accessId;
+    if (opened) {
+      router.replace(SOCIAL_ACCOUNTS, { scroll: false });
+      list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(id)}"] [data-access-toggle]`)?.focus();
+    } else {
+      router.replace(socialAccountAccessHref(id), { scroll: false });
+    }
+  };
 
   // The count of posts on the test network changes elsewhere (a post is scheduled or posted): this screen reads
   // the list once more, behind what it shows, each time it is opened.
@@ -155,6 +175,9 @@ export function SocialAccountsScreen() {
             {NOT_TURNED_ON}
           </Notice>
         ) : null}
+        {status === 'ready' && requestedAccess && !accessAccount ? (
+          <Notice tone="note" role="status">This social account isn’t available. Choose a connected account below to view its permissions.</Notice>
+        ) : null}
         {notice ? (
           <Notice
             role="status"
@@ -213,6 +236,8 @@ export function SocialAccountsScreen() {
                 <AccountRow
                   key={account.id}
                   account={account}
+                  accessOpen={accessId === account.id}
+                  onToggleAccess={() => toggleAccess(account.id)}
                   owner={owner}
                   canConnect={turnedOn}
                   busy={busy}
@@ -290,7 +315,18 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
 }
 
 /** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
-function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: { account: SocialAccount; owner: string | null; canConnect: boolean; busy: boolean; zone: string; leaving: boolean; onReconnect: () => void; onDisconnect: () => void }) {
+function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: {
+  accessOpen: boolean;
+  onToggleAccess: () => void;
+  account: SocialAccount;
+  owner: string | null;
+  canConnect: boolean;
+  busy: boolean;
+  zone: string;
+  leaving: boolean;
+  onReconnect: () => void;
+  onDisconnect: () => void;
+}) {
   const [checkingProfile, setCheckingProfile] = useState(false);
   const profileAttempt = useRef<AbortController | null>(null);
   useEffect(() => () => profileAttempt.current?.abort(), []);
@@ -352,6 +388,8 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
     }
   }
 
+  const accessPanelId = useId();
+  const verified = verifiedNetworkAccess(account);
   const going = leaving && signsInOnItsPage(account.network);
   const now = Date.now();
   const soon = endsSoon(account, now);
@@ -359,7 +397,7 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
   const words = soon ? { ...rowWords(account), state: 'Reconnect soon', needsYou: false, button: 'Reconnect' as const } : rowWords(account);
   const until = untilWords(account, zone, now);
   const line = words.line ?? until;
-  const network = RULES[account.network].name;
+  const { name: network, removeAccessAt } = RULES[account.network];
   const profile = socialProfileHref(account);
   const linkedChannel = account.network === 'discord' && profile !== null;
   const recentPost = recentPostHref(account);
@@ -455,6 +493,11 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
             {going ? leavingWords(account.network) : words.button}
           </Button>
         ) : null}
+        {account.state !== 'disconnected' ? (
+          <Button variant="ghost" size="sm" data-access-toggle aria-expanded={accessOpen} aria-controls={accessOpen ? accessPanelId : undefined} aria-label={`Permissions for ${name}`} className="pointer-coarse:min-h-11" onClick={onToggleAccess}>
+            Permissions
+          </Button>
+        ) : null}
         {words.canDisconnect ? (
           <DropdownMenu onOpenChange={(open) => { if (open) cancelProfileNavigation(owner); }}>
             <DropdownMenuTrigger asChild>
@@ -481,6 +524,92 @@ function AccountRow({ account, owner, canConnect, busy, zone, leaving, onReconne
           </DropdownMenu>
         ) : null}
       </span>
+      {accessOpen ? (
+        <div id={accessPanelId} className="grid min-w-0 basis-full gap-3 rounded-xl bg-muted p-3 text-sm sm:p-4">
+          <h3 data-access-heading tabIndex={-1} className="font-semibold [overflow-wrap:anywhere]">Permissions for {name}</h3>
+          <div className="grid gap-1">
+            <h4 className="font-medium">{network} access</h4>
+            <p className="text-ink-secondary">{networkAccountAccess(account)}</p>
+            {verified.length > 0 ? (
+              <ul aria-label="Checked when you connected" className="flex flex-wrap gap-1">
+                {verified.map((capability) => <li key={capability}><Badge variant="secondary">{capability}</Badge></li>)}
+              </ul>
+            ) : null}
+            {account.permissions?.destinationOnly ? <p className="text-ink-secondary">Builtiz uses this connection to post to this destination only.</p> : null}
+            {account.state === 'connected' && removeAccessAt ? (
+              <a href={removeAccessAt} target="_blank" rel="noopener noreferrer" className="inline-flex w-fit items-center gap-1 text-link underline underline-offset-2 pointer-coarse:min-h-11">
+                Manage access on {network} <ArrowUpRight className="size-4" aria-hidden="true" />
+                <span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            ) : null}
+            {canConnect && (account.state !== 'connected' || !removeAccessAt) ? (
+              <Button variant="outline" size="sm" aria-disabled={going || undefined} className="mt-1 w-fit max-w-full whitespace-normal pointer-coarse:min-h-11" onClick={onReconnect}>
+                {going ? leavingWords(account.network) : account.state === 'connected' ? 'Reconnect to review access' : 'Reconnect account'}
+              </Button>
+            ) : null}
+          </div>
+          <div className="grid gap-1">
+            <h4 className="font-medium">AI assistant posting</h4>
+            {account.network === 'tiktok' ? (
+              <p className="text-ink-secondary">AI assistants can prepare TikTok drafts. You post or schedule them in Builtiz.</p>
+            ) : (
+              <AccountAssistantAccess account={account} owner={owner} />
+            )}
+          </div>
+        </div>
+      ) : null}
     </li>
+  );
+}
+
+function AccountAssistantAccess({ account, owner }: { account: SocialAccount; owner: string | null }) {
+  const name = shownName(account);
+  const [assistantAccess, setAssistantAccess] = useState<Assistant[] | 'failed' | null>(null);
+  const [retry, setRetry] = useState(0);
+  useEffect(() => {
+    let reading = 0;
+    let current = true;
+    const read = async () => {
+      if (!theSession().stillSignedInAs(owner)) return;
+      const turn = ++reading;
+      const answer = await listAssistants();
+      if (current && turn === reading && theSession().stillSignedInAs(owner)) {
+        setAssistantAccess(answer.kind === 'ok' ? answer.value : 'failed');
+      }
+    };
+    void read();
+    const stop = readOnReturn({ document, window }, () => {
+      setAssistantAccess(null);
+      void read();
+    });
+    return () => {
+      current = false;
+      stop();
+    };
+  }, [owner, retry]);
+  return (
+  <>
+    {assistantAccess === null ? <p role="status" className="text-ink-secondary">Checking assistant access…</p> : null}
+    {assistantAccess === 'failed' ? (
+      <p className="text-ink-secondary">Builtiz couldn’t read assistant access. <button type="button" className="text-link underline underline-offset-2" onClick={() => setRetry((value) => value + 1)}>Try again</button></p>
+    ) : null}
+    {assistantAccess?.length === 0 ? <p className="text-ink-secondary">No AI assistants connected. <Link href="/settings#ai-assistants" className="text-link underline">Connect an AI assistant</Link></p> : null}
+    {Array.isArray(assistantAccess) && assistantAccess.length > 0 ? (
+      <ul className="grid gap-1">
+        {assistantAccess.map((assistant) => (
+          <li key={assistant.id} className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              {assistant.name} <span className="text-ink-secondary">· {assistant.address}</span>
+            </span>
+            <span className="text-ink-secondary">{assistantAccountAccess(assistant, account)}</span>
+            <Link href={assistantAccountAccessHref(assistant.id, account.id)} aria-label={`Edit ${assistant.name} posting access for ${name}`} className="text-link underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">Edit access</Link>
+          </li>
+        ))}
+      </ul>
+    ) : null}
+    {Array.isArray(assistantAccess) && assistantAccess.some((assistant) => assistant.canPost && assistant.socialAccountIds.includes(account.id)) ? (
+      <p className="text-ink-secondary">An assistant may need to reconnect Builtiz before it can post.</p>
+    ) : null}
+  </>
   );
 }

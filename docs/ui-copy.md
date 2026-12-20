@@ -12,6 +12,8 @@ A busy builder. Many read English as a second language, often on a phone, someti
 
 ## Rules
 
+**Make the next step easy.** State what stopped and what happened to the person’s work. When the fix is known, put a direct link or button beside the message. Open the affected item and focus the relevant control. Avoid instructions to search through settings. Keep changes separate from navigation and check the result before showing success.
+
 1. **Plain words.** Words a learner knows after a few years of English (CEFR level B1). Each screen reads at US grade 8 or lower (Flesch-Kincaid).
 2. **Short.** At most 20 words in a sentence, 25 in an email body. One idea per sentence. Buttons: 1 to 4 words, at most 24 characters. Headings: at most 6 words.
 3. **Active voice.** Say who did it: "X refused this post", "Builtiz paused posting". The outcome sentences are the one exception.

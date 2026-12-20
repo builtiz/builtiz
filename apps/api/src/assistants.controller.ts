@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { ASSISTANT_REQUEST_ENDED, type Assistant, type AssistantRedirect, type AssistantRequest } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
@@ -225,7 +225,20 @@ export class AssistantsController {
     const input = fields(body);
     const canPost = readCanPost(input.canPost, false);
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, false);
-    const changed = await changeAssistant(this.db, accountId, id, { ...(canPost !== undefined ? { canPost } : {}), ...(socialAccountIds ? { socialAccountIds } : {}) });
+    const before = input.expectedAccess === undefined ? undefined : fields(input.expectedAccess);
+    if (before && typeof before.address !== 'string') throw new BadRequestException('Review the current assistant before saving.');
+    const changed = await changeAssistant(this.db, accountId, id, {
+      ...(canPost !== undefined ? { canPost } : {}),
+      ...(socialAccountIds ? { socialAccountIds } : {}),
+      ...(before ? { expectedAccess: {
+        address: before.address as string,
+        canPost: readCanPost(before.canPost, true)!,
+        socialAccountIds: readSocialAccountIds(before.socialAccountIds, true)!,
+      } } : {}),
+    });
+    if (changed === 'access_changed') {
+      throw new ConflictException("This assistant’s access changed while you were reviewing it. Nothing was saved. Review the current accounts and try again.");
+    }
     if (changed === 'unknown_social_account') throw new BadRequestException(UNKNOWN_SOCIAL_ACCOUNT);
     if (!changed) throw new NotFoundException(NOT_FOUND);
     return changed;

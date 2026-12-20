@@ -1,5 +1,5 @@
 import { readMarks, RULES, type PostNetwork } from '@builtiz/connectors/rules';
-import { ASSISTANT_POST_NOW_MINUTES } from '@builtiz/contracts';
+import { ASSISTANT_POST_NOW_MINUTES, REVIEW_ACCESS_LABELS } from '@builtiz/contracts';
 import { reviewMarks, reviewWordmark } from './assistant-review-marks.js';
 import type { McpServer } from '@modelcontextprotocol/server';
 
@@ -120,6 +120,8 @@ export function draftReviewCardHtml(appUrl: string): string {
   ol,ul{padding-left:19px}
   .warning{border-radius:10px;background:var(--warm);color:var(--warn);padding:10px 12px;margin-top:12px;font-size:.89rem}
   .warning>p,.attachments>p,dt{font-weight:650}
+  .access-actions{display:flex;flex-wrap:wrap;gap:4px 16px}
+  .access-actions label{width:100%}
   section,dl{margin-top:9px}
   dl{display:grid;grid-template-columns:auto 1fr;gap:6px 14px;font-size:.88rem}
   .inline{padding:3px 0;background:none;border:none;color:var(--soft);text-decoration:underline;text-underline-offset:3px}
@@ -164,6 +166,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   let hostOrigin;
   let canOpenLinks = false;
   let linkRequest;
+  let linkError;
   let nextId = 2;
 
   function send(message) {
@@ -298,7 +301,43 @@ export function draftReviewCardHtml(appUrl: string): string {
     expand(false);
   }
 
-  function showAccounts(destinations) {
+  const accessLabels = ${JSON.stringify(REVIEW_ACCESS_LABELS)};
+  const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+  function showAccessActions(parent, destination, assistant) {
+    const account = text(destination.socialAccountId);
+    if (!uuid.test(account)) return;
+    const actions = add(parent, 'div');
+    actions.className = 'access-actions';
+    for (const action of items(destination.accessActions)) {
+      const kind = action?.kind;
+      if (kind !== 'assistant' && kind !== 'social') continue;
+      if (kind === 'assistant' && !uuid.test(assistant)) continue;
+      const path = kind === 'assistant'
+        ? '/settings?assistant=' + assistant + '&account=' + account + '#ai-assistants'
+        : '/social-accounts?access=' + account;
+      if (action.link !== appOrigin + path) continue;
+      const label = accessLabels[kind];
+      const copy = add(actions, 'label', label + ' link');
+      const field = add(copy, 'input');
+      field.type = 'text';
+      field.readOnly = true;
+      field.value = action.link;
+      copy.hidden = canOpenLinks;
+      if (canOpenLinks) {
+        const button = add(actions, 'button', label);
+        button.type = 'button';
+        button.className = 'inline';
+        button.onclick = () => openInBuiltiz(action.link, () => {
+          copy.hidden = false;
+          field.focus();
+          field.select();
+        });
+      }
+    }
+  }
+
+  function showAccounts(destinations, assistant) {
     if (!destinations.length) return;
     const tabs = add(review, 'nav');
     tabs.className = 'tabs';
@@ -378,6 +417,7 @@ export function draftReviewCardHtml(appUrl: string): string {
         const warning = add(article, 'div');
         warning.className = 'warning';
         showList(warning, 'Check before posting', issues);
+        showAccessActions(warning, destination, assistant);
       }
       return { button, article, hasMedia: media.length > 0, blocked: issues.length > 0 };
     });
@@ -403,6 +443,8 @@ export function draftReviewCardHtml(appUrl: string): string {
   }
 
   function render(result) {
+    linkRequest = undefined;
+    linkError = undefined;
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
     const destinations = items(result?.destinations).filter(value => value && typeof value === 'object');
@@ -427,19 +469,26 @@ export function draftReviewCardHtml(appUrl: string): string {
       showList(issues, 'Check before posting', blockers);
     }
     open.textContent = 'Open draft in Builtiz';
-    showAccounts(destinations);
     link.value = result ? draftUrl(result) : '';
+    const assistant = link.value ? new URL(link.value).searchParams.get('assistant') || '' : '';
+    showAccounts(destinations, assistant);
     document.getElementById('link-box').hidden = !link.value;
     open.hidden = !canOpenLinks;
     copyLink.hidden = canOpenLinks;
     linkStatus.textContent = '';
   }
 
-  open.addEventListener('click', () => {
-    if (!link.value || !canOpenLinks) return;
+  function openInBuiltiz(url, onError) {
+    if (!url || !canOpenLinks) return;
     linkRequest = nextId++;
-    send({ id: linkRequest, method: 'ui/open-link', params: { url: link.value } });
-  });
+    linkError = onError;
+    send({ id: linkRequest, method: 'ui/open-link', params: { url } });
+  }
+
+  open.addEventListener('click', () => openInBuiltiz(link.value, () => {
+    linkStatus.textContent = 'Could not open Builtiz. You can copy the draft link.';
+    copyLink.hidden = false;
+  }));
 
   const theme = context => {
     if (context?.theme === 'light' || context?.theme === 'dark') {
@@ -473,10 +522,7 @@ export function draftReviewCardHtml(appUrl: string): string {
     if ((message.method === 'ping' || message.method === 'ui/resource-teardown') && message.id != null) {
       send({ id: message.id, result: {} });
     }
-    if (linkRequest != null && message.id === linkRequest && message.error) {
-      linkStatus.textContent = 'Could not open Builtiz. You can copy the draft link.';
-      copyLink.hidden = false;
-    }
+    if (linkRequest != null && message.id === linkRequest && message.error) linkError?.();
   });
 
   send({

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Account access.** Social accounts shows what a network confirmed when an account was connected, where available. Older accounts can lack that record. Open a posting blocker in the app or assistant review to see the relevant account or edit a single assistant’s posting permission. Opening the link changes nothing. Existing scheduled posts remain in Calendar.
+
 - **Local app welcome.** Visitors to the hosted app root can see what Builtiz does and find pricing, support and policies before signing in. Signed-in accounts still open Write. Check both paths on the hosted domain after deployment.
 - **Local checkout alerts.** If a checkout reservation still lacks a transaction ID after five minutes, the worker can pair the newest affected support reference with the incident in its logs. Verify the alert and lookup on a hosted worker before opening checkout.
 

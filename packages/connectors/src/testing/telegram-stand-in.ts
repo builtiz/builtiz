@@ -67,8 +67,8 @@ export interface TelegramStandInChat {
   type: 'channel' | 'supergroup' | 'group';
   title: string;
   username: string | null;
-  /** A group's own rule for its members: false when only admins may send. */
-  membersMaySend?: boolean;
+  /** A group's own rule for its members. Null leaves the field out of the reply. */
+  membersMaySend?: boolean | null;
 }
 
 export interface TelegramStandIn {
@@ -333,7 +333,7 @@ export async function startTelegramStandIn(options: { port?: number } = {}): Pro
     updates.set(bot.id, list);
   };
   const chatJson = (chat: TelegramStandInChat) => ({ id: chat.id, type: chat.type, title: chat.title, ...(chat.username ? { username: chat.username } : {}) });
-  const chatFull = (chat: TelegramStandInChat) => ({ ...chatJson(chat), ...(chat.type !== 'channel' ? { permissions: { can_send_messages: chat.membersMaySend !== false } } : {}) });
+  const chatFull = (chat: TelegramStandInChat) => ({ ...chatJson(chat), ...(chat.type !== 'channel' ? { permissions: chat.membersMaySend === null ? {} : { can_send_messages: chat.membersMaySend !== false } } : {}) });
   const chatOf = (ref: unknown): TelegramStandInChat | undefined => {
     if (typeof ref === 'string' && ref.startsWith('@')) return [...chats.values()].find((chat) => chat.username?.toLowerCase() === ref.slice(1).toLowerCase());
     return chats.get(Number(ref));

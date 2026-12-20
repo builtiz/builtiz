@@ -50,7 +50,7 @@ export async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path:
 const nothing = (value: unknown): value is null => value === null;
 
 export const listAssistants = () => send('GET', 'assistants', isAssistants);
-export const changeAssistant = (id: string, change: { canPost?: boolean; socialAccountIds?: string[] }) => send('PATCH', `assistants/${id}`, isAssistant, change);
+export const changeAssistant = (id: string, change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<Assistant, 'canPost' | 'socialAccountIds' | 'address'> }) => send('PATCH', `assistants/${id}`, isAssistant, change);
 export const disconnectAssistant = (id: string) => send('DELETE', `assistants/${id}`, nothing);
 
 /** What the permission screen asks about: the signed request the sign-in put in its address. */

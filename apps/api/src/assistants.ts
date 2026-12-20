@@ -499,8 +499,8 @@ export async function changeAssistant(
   db: Database,
   accountId: string,
   id: string,
-  change: { canPost?: boolean; socialAccountIds?: string[] },
-): Promise<AssistantView | AllowRefusal | undefined> {
+  change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'socialAccountIds' | 'address'> },
+): Promise<AssistantView | AllowRefusal | 'access_changed' | undefined> {
   if (!UUID.test(id)) return undefined;
   return inTransaction(db, async ({ db: tx }) => {
     const [live] = await tx
@@ -509,11 +509,31 @@ export async function changeAssistant(
       .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)))
       .for('update');
     if (!live) return undefined;
+    // Compare the same visible accounts as Settings after locking the assistant. An older
+    // dialog must never re-grant an account removed by another tab.
+    if (change.expectedAccess) {
+      const [current] = await listAssistants(tx as unknown as Database, accountId, id);
+      const expected = new Set(change.expectedAccess.socialAccountIds);
+      if (!current || current.address !== change.expectedAccess.address || current.canPost !== change.expectedAccess.canPost ||
+          current.socialAccountIds.length !== expected.size ||
+          current.socialAccountIds.some((account) => !expected.has(account))) return 'access_changed';
+    }
     if (change.socialAccountIds) {
       const wanted = [...new Set(change.socialAccountIds)];
       if (!(await ownSocialAccounts(tx as unknown as Database, accountId, wanted))) return 'unknown_social_account';
-      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
-      if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+      // The dialog does not list disconnected destinations. Preserve their existing
+      // selection on a posting edit, but never restore them when enabling posting anew.
+      const keepHidden = change.expectedAccess?.canPost && change.canPost !== false;
+      const prior = keepHidden ? change.expectedAccess!.socialAccountIds : [];
+      const removed = prior.filter((account) => !wanted.includes(account));
+      const added = wanted.filter((account) => !prior.includes(account));
+      if (!keepHidden || removed.length) {
+        await tx.delete(assistantSocialAccounts).where(and(
+          eq(assistantSocialAccounts.assistantId, id),
+          keepHidden ? inArray(assistantSocialAccounts.socialAccountId, removed) : undefined,
+        ));
+      }
+      if (added.length) await tx.insert(assistantSocialAccounts).values(added.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     }
     if (change.canPost !== undefined) await tx.update(assistants).set({ canPost: change.canPost }).where(eq(assistants.id, id));
     const [view] = await listAssistants(tx as unknown as Database, accountId, id);

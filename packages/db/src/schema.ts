@@ -391,6 +391,8 @@ export const socialAccounts = pgTable(
     signInEndsAt: timestamp('sign_in_ends_at', { withTimezone: true, precision: 3 }),
     /** The last reminder email sent about that end: `week` or `day`. Cleared when the person signs in again. */
     signInReminder: text('sign_in_reminder').$type<SignInReminder>(),
+    /** Allowlisted provider confirmations from the last sign-in. No permission receipt was stored on legacy rows. */
+    permissionReceipt: jsonb('permission_receipt').$type<{ checkedAt: string; capabilities: string[] }>(),
     /**
      * The account's own text limit, where it differs from its network's (a Mastodon server's limit, X Premium's).
      * Read at connect. Empty: the network's limit.

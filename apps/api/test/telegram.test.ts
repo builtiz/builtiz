@@ -161,6 +161,7 @@ describe('connecting Telegram through the API', () => {
     const person = await api.person();
     const answer = await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${news.username}`, botToken: bot.token }).expect(200);
     expect(answer.body.account).toMatchObject({ network: 'telegram', handle: news.username, name: 'Builtiz news', state: 'connected', signInEndsAt: null });
+    expect(answer.body.account.permissions).toEqual({ posting: 'checked_at_connect', destinationOnly: true, verified: ['publish'], verifiedAt: expect.any(String) });
     expect(JSON.stringify(answer.body)).not.toContain(secretPart(bot.token));
     const [row] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, answer.body.account.id));
     expect(row).toMatchObject({ networkAccountId: String(news.id), serverUrl: stand.url });
@@ -195,6 +196,23 @@ describe('connecting Telegram through the API', () => {
     expect(connected.body.account).toMatchObject({ handle: '', name: 'Team' });
     stand.setWebhook(bot);
     expect((await person.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400)).body.problem).toBe('bot_in_use');
+  });
+
+  it('records plain member posting permission only after Telegram confirms the group allows it', async () => {
+    const person = await api.person();
+    const group = stand.addChat({ type: 'supergroup', title: 'Team without a posting flag', username: null, membersMaySend: null });
+    stand.addMember(bot, group);
+    const first = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(group.id), botToken: bot.token }).expect(200);
+    expect(first.body.account.permissions).toEqual({ posting: 'requested_at_connect', destinationOnly: true });
+
+    group.membersMaySend = true;
+    const again = await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: first.body.account.id, botToken: bot.token }).expect(200);
+    expect(again.body.account.permissions).toEqual({
+      posting: 'checked_at_connect',
+      destinationOnly: true,
+      verified: ['publish'],
+      verifiedAt: expect.any(String),
+    });
   });
 
   it('lets two people connect the same channel, each with their own bot, as two accounts that never touch', async () => {

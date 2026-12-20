@@ -14,6 +14,7 @@ import { theSession } from '../lib/session-store';
 import { loadSocialAccounts, socialAccountsRead } from '../lib/social-accounts-store';
 import { giveNewTimesNow } from '../lib/social-post-actions';
 import { useTimeZone } from '../lib/time-zone';
+import { socialAccountAccessHref } from '../lib/social-account-access';
 import { failureToast, say } from '../lib/toasts';
 
 /** How long the message about posts that need a new time stays: long enough to read and to press its button. */
@@ -60,7 +61,13 @@ export function NetworkReturn() {
         words.words,
         // The only confirmation of the connection, said as the page loads and the address is cleaned at once: it stays as
         // long as the one with new times (30 s), and its clock stops while the pointer or the keyboard is on it.
-        words.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : { tone: 'worked', duration: NEW_TIMES_MS },
+        words.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(returned.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone, { accountId: account.id }) } } : {
+          tone: 'worked',
+          duration: NEW_TIMES_MS,
+          action: { label: 'View permissions', onClick: () => {
+            if (theSession().stillSignedInAs(owner)) router.push(socialAccountAccessHref(account.id));
+          } },
+        },
       );
     });
     // Only when the address changes.

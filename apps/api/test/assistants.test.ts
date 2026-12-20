@@ -1158,6 +1158,25 @@ describe('Settings', () => {
     expect(changed.body).toEqual(expect.objectContaining({ canPost: false, socialAccountIds: [bluesky] }));
   });
 
+  it('keeps a change made in another tab when two access edits race', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const other = await socialAccount(ada, 'other.test');
+    await connect(ada, { canPost: true, socialAccountIds: [first, other] });
+    const [row] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const path = `/api/assistants/${row.id}`;
+    const expectedAccess = { canPost: true, socialAccountIds: [other, first], address: row.address };
+    const results = await Promise.all([first, other].map((id) =>
+      ada.agent.patch(path).send({ expectedAccess, socialAccountIds: [id] })));
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    const winner = results.find((r) => r.status === 200)!.body;
+    await ada.agent.patch(path).send({ expectedAccess, canPost: false }).expect(409);
+    await ada.agent.patch(path).send({ expectedAccess: {}, canPost: false }).expect(400);
+    const [saved] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(saved.socialAccountIds).toEqual(winner.socialAccountIds);
+    expect(saved.canPost).toBe(true);
+  });
+
   it('refuses a body it cannot read, in words', async () => {
     const ada = await api.person();
     await connect(ada);
@@ -1295,6 +1314,24 @@ describe('emails', () => {
 });
 
 describe('a social account disconnected since', () => {
+  it('preserves a hidden selection on a targeted edit and refuses an outdated assistant identity', async () => {
+    const ada = await api.person();
+    const visible = await socialAccount(ada);
+    const hidden = await socialAccount(ada, 'hidden.test');
+    await connect(ada, { canPost: true, socialAccountIds: [visible, hidden] });
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, hidden));
+    const [listed] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const path = `/api/assistants/${listed.id}`;
+    const expectedAccess = { canPost: true, socialAccountIds: [visible], address: listed.address };
+    await ada.agent.patch(path).send({ expectedAccess: { ...expectedAccess, address: 'other.test' }, socialAccountIds: [] }).expect(409);
+    const saved = await ada.agent.patch(path).send({ expectedAccess, socialAccountIds: [] }).expect(200);
+    expect(saved.body.socialAccountIds).toEqual([]);
+    expect(saved.body.disconnectedSocialAccounts).toBe(1);
+    await handle.db.update(socialAccounts).set({ status: 'connected' }).where(eq(socialAccounts.id, hidden));
+    const [again] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(again.socialAccountIds).toEqual([hidden]);
+  });
+
   it('is not listed as one the assistant may post to, and the list can be sent back as it is', async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);

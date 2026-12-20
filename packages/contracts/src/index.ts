@@ -4,6 +4,25 @@
  * apart. No code here touches a database or a browser.
  */
 
+export const REVIEW_ACCESS_LABELS = {
+  assistant: 'Manage assistant access',
+  social: 'Reconnect account',
+} as const;
+
+export type ReviewAccessKind = keyof typeof REVIEW_ACCESS_LABELS;
+
+export interface ReviewAccessAction {
+  kind: ReviewAccessKind;
+  link: string;
+}
+
+export function reviewAccessPath(kind: ReviewAccessKind, assistantId: string, socialAccountId: string): string {
+  const account = encodeURIComponent(socialAccountId);
+  return kind === 'assistant'
+    ? `/settings?assistant=${encodeURIComponent(assistantId)}&account=${account}#ai-assistants`
+    : `/social-accounts?access=${account}`;
+}
+
 /** The longest title and text a draft can hold. */
 export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
@@ -439,6 +458,20 @@ export function isMissedHold(problem: unknown): problem is MissedHold {
 export const SOCIAL_ACCOUNT_STATES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
 export type SocialAccountState = (typeof SOCIAL_ACCOUNT_STATES)[number];
 
+export const SOCIAL_VERIFIED_CAPABILITIES = ['publish', 'read_profile', 'read_posts', 'upload_media'] as const;
+export type SocialVerifiedCapability = (typeof SOCIAL_VERIFIED_CAPABILITIES)[number];
+
+export const SOCIAL_POSTING_EVIDENCE = ['checked_at_connect', 'requested_at_connect', 'unavailable'] as const;
+
+/** What the connection flow checked or requested. This is a connection summary, with no live provider probe. */
+export interface SocialAccountPermissions {
+  posting: (typeof SOCIAL_POSTING_EVIDENCE)[number];
+  verified?: SocialVerifiedCapability[];
+  verifiedAt?: string;
+  /** Builtiz selected a specific chat or channel as its publishing destination. */
+  destinationOnly: boolean;
+}
+
 /** A social account as the API answers it. What Builtiz holds to post as the person is never part of an answer. */
 export interface SocialAccount {
   id: string;
@@ -450,6 +483,8 @@ export interface SocialAccount {
   networkAccountId?: string;
   /** A connected Discord channel identified by a delivery receipt. */
   channelUrl?: string;
+  /** The network connection only. Assistant posting access is managed separately. */
+  permissions?: SocialAccountPermissions;
   /** A confirmed LinkedIn or X post or private Telegram message, when available on the account list. */
   recentPostUrl?: string;
   handle: string;
@@ -788,6 +823,14 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
     (value.channelUrl === undefined || (value.network === 'discord' && isText(value.channelUrl))) &&
+    (value.permissions === undefined || (
+      isRecord(value.permissions) &&
+      isOneOf(SOCIAL_POSTING_EVIDENCE, value.permissions.posting) &&
+      (value.permissions.verified === undefined ||
+        (Array.isArray(value.permissions.verified) && value.permissions.verified.every((one) => isOneOf(SOCIAL_VERIFIED_CAPABILITIES, one)))) &&
+      (value.permissions.verifiedAt === undefined || isText(value.permissions.verifiedAt)) &&
+      typeof value.permissions.destinationOnly === 'boolean'
+    )) &&
     (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin' || value.network === 'x') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&

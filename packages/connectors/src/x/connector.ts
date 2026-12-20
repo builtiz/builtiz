@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   PassExpired,
@@ -246,6 +247,7 @@ export function xConnector(config: XConfig): Connector {
         secrets,
         // Builtiz renews X's sign-in itself, for about 6 months from each renewal.
         signInEndsAt: null,
+        verifiedCapabilities: capabilitiesFromScopes(scopes, { publish: ['tweet.write'], read_profile: ['users.read'], read_posts: ['tweet.read'], upload_media: ['media.write'] }),
         // X Premium's longer posts through the API are not documented: every account counts to 280 until checked live.
         textMax: null,
       };

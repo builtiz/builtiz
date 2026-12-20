@@ -604,7 +604,13 @@ describe('reviewing a draft', () => {
     });
     const fallback = JSON.parse(checked.text.split('\n\n')[1]!);
     expect(fallback).toEqual(checked.data);
-    expect(new URL(checked.data.link).pathname).toBe(`/drafts/${draftId}/review`);
+    const reviewLink = new URL(checked.data.link);
+    const assistantId = reviewLink.searchParams.get('assistant');
+    const repairLink = `${reviewLink.origin}/settings?assistant=${assistantId}&account=${x}#ai-assistants`;
+    expect(reviewLink.pathname).toBe(`/drafts/${draftId}/review`);
+    expect(checked.data.destinations[0].accessActions).toEqual([{ kind: 'assistant', link: repairLink }]);
+    expect(checked.data.destinations[1].accessActions).toBeUndefined();
+    expect(checked.text.split('\n\n')[0]).toContain(repairLink);
     const ready = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
     expect(ready.data).toMatchObject({ ready: true, snapshot: expect.any(String) });
     expect(ready.data.snapshot).not.toBe(checked.data.snapshot);
@@ -612,6 +618,49 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('distinguishes drafts-only access from a granted account with a read-only sign-in', async () => {
+    const person = await api.person();
+    const sky = await socialAccount(person);
+    const token = await connect(person, { canPost: false, scope: 'offline_access drafts' });
+    const made = await tool(token, 'create_draft', { text: 'Library news', socialAccountIds: [sky] });
+    const args = { draftId: made.data.draft.id, socialAccountIds: [sky], mode: 'now' };
+    const blocked = await tool(token, 'review_draft', args);
+    const reviewLink = new URL(blocked.data.link);
+    const assistantId = reviewLink.searchParams.get('assistant');
+    expect(blocked.data).toMatchObject({
+      ready: false,
+      destinations: [{
+        blockers: [expect.stringContaining('Schedule the post in Builtiz'), expect.stringMatching(/update its access and then reconnect/i)],
+        accessActions: [{ kind: 'assistant', link: `${reviewLink.origin}/settings?assistant=${assistantId}&account=${sky}#ai-assistants` }],
+      }],
+    });
+    expect((await tool(token, 'list_social_accounts')).data.socialAccounts[0].mayPost).toBe(false);
+
+    await person.agent.patch(`/api/assistants/${assistantId}`).send({ canPost: true, socialAccountIds: [sky] }).expect(200);
+    expect((await tool(token, 'list_social_accounts')).data.socialAccounts[0].mayPost).toBe(true);
+    const reconnect = await tool(token, 'review_draft', args);
+    expect(reconnect.data.ready).toBe(false);
+    expect(reconnect.data.destinations[0].blockers).toEqual(['Reconnect Builtiz in this assistant to use its posting permission.']);
+    expect(reconnect.data.destinations[0].accessActions).toBeUndefined();
+  });
+
+  it('links to reconnect an owned social account and does not link to a foreign account', async () => {
+    const person = await api.person();
+    const sky = await socialAccount(person);
+    const x = await socialAccount(await api.person(), 'another', 'x');
+    const token = await connect(person, { socialAccountIds: [sky] });
+    const made = await tool(token, 'create_draft', { text: 'Read this post', socialAccountIds: [sky] });
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, sky));
+    const review = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds: [sky, x], mode: 'now' });
+    const { origin } = new URL(review.data.link);
+    expect(review.data.destinations[0]).toMatchObject({
+      blockers: [expect.stringMatching(/reconnect/i)],
+      accessActions: [{ kind: 'social', link: `${origin}/social-accounts?access=${sky}` }],
+    });
+    expect(review.data.destinations[1]).toMatchObject({ network: null });
+    expect(review.data.destinations[1].accessActions).toBeUndefined();
   });
 
   it('keeps the exact words in the text fallback and supplies Telegram emphasis only to the card', async () => {

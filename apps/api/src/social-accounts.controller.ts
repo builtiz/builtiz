@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, SOCIAL_VERIFIED_CAPABILITIES, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccountPermissions, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
@@ -71,6 +71,19 @@ function refusedAnswer(problem: ConnectProblem, network: SocialNetwork, retryAft
 /** True for a network whose Connect sends the person to its own sign-in page (with or without their address first). */
 const signsInOnItsPage = (network: SocialNetwork) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address';
 
+function permissionsOf({ network, status, permissionReceipt }: SocialAccountRow): SocialAccountPermissions {
+  const destinationOnly = network === 'discord' || network === 'telegram';
+  if (status !== 'connected') return { posting: 'unavailable', destinationOnly };
+  const verified = Array.isArray(permissionReceipt?.capabilities)
+    ? SOCIAL_VERIFIED_CAPABILITIES.filter((one) => permissionReceipt.capabilities.includes(one))
+    : [];
+  return {
+    posting: verified.includes('publish') ? 'checked_at_connect' : 'requested_at_connect',
+    destinationOnly,
+    ...(verified.length ? { verified, verifiedAt: permissionReceipt?.checkedAt } : {}),
+  };
+}
+
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
   return {
     id: row.id,
@@ -81,6 +94,7 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
     senderName: row.senderName,
     avatarUrl: row.avatarUrl,
     state: row.status,
+    permissions: permissionsOf(row),
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
     connectedAt: row.connectedAt.toISOString(),
     signInEndsAt: row.signInEndsAt?.toISOString() ?? null,

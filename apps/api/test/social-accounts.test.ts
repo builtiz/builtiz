@@ -227,16 +227,16 @@ describe('connecting a Bluesky account', () => {
 
     const answer = await connect(person, '@Builder.test').expect(200);
     expect(answer.body).toMatchObject({
-      account: { network: 'bluesky', handle: 'builder.test', name: 'Bea Builder', state: 'connected', problem: null, onHold: 0 },
+      account: { network: 'bluesky', handle: 'builder.test', name: 'Bea Builder', state: 'connected', problem: null, onHold: 0, permissions: { posting: 'requested_at_connect', destinationOnly: false } },
       scheduledAgain: 0,
       nextAt: null,
       stillOnHold: 0,
     });
-    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'networkAccountId', 'onHold', 'problem', 'senderName', 'signInEndsAt', 'state', 'textMax']);
+    expect(Object.keys(answer.body.account).sort()).toEqual(['avatarUrl', 'connectedAt', 'handle', 'id', 'name', 'network', 'networkAccountId', 'onHold', 'permissions', 'problem', 'senderName', 'signInEndsAt', 'state', 'textMax']);
     // Bluesky's sign-in is renewed by Builtiz: it has no end date.
     expect(answer.body.account.signInEndsAt).toBeNull();
     const listed = await person.agent.get('/api/social-accounts').expect(200);
-    expect(listed.body.accounts).toHaveLength(1);
+    expect(listed.body.accounts).toEqual([answer.body.account]);
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
   });
 
@@ -454,7 +454,7 @@ describe('disconnecting and reconnecting', () => {
 
     // Still listed while it has posts on hold, so the person sees why they wait.
     const listed = await person.agent.get('/api/social-accounts').expect(200);
-    expect(listed.body.accounts).toMatchObject([{ id, state: 'disconnected', onHold: 1 }]);
+    expect(listed.body.accounts).toMatchObject([{ id, state: 'disconnected', onHold: 1, permissions: { posting: 'unavailable', destinationOnly: false } }]);
     // On hold is in the Scheduled list and its count, not in Failed.
     expect((await person.agent.get('/api/posts/counts')).body).toMatchObject({ scheduled: 1, failed: 0 });
     // A new post cannot go to it.

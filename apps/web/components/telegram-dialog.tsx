@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import type { Connected, SocialAccount, TelegramChat } from '@builtiz/contracts';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
@@ -36,6 +37,7 @@ import {
   type TelegramStep,
 } from '../lib/telegram-connect';
 import { useTimeZone } from '../lib/time-zone';
+import { socialAccountAccessHref } from '../lib/social-account-access';
 import { say } from '../lib/toasts';
 import { CardMessage, Field, MainButton, PasswordInput } from './sign-in/pieces';
 
@@ -60,6 +62,7 @@ interface Shown {
  * list away, and an answer that comes after the edit is dropped. Rules and words: lib/telegram-connect.ts.
  */
 export function TelegramDialog({ asked }: { asked: OpenForm }) {
+  const router = useRouter();
   const social = useSocialAccounts();
   const zone = useTimeZone();
   // Everything this form sends belongs to the account that opened it.
@@ -171,7 +174,15 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
               onClick: () => void giveNewTimesNow(owner, zone.shown, reconnected),
             },
           }
-        : { tone: 'worked' },
+        : {
+            tone: 'worked',
+            action: {
+              label: 'View permissions',
+              onClick: () => {
+                if (theSession().stillSignedInAs(owner)) router.push(socialAccountAccessHref(result.account.id));
+              },
+            },
+          },
     );
   };
 

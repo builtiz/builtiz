@@ -6,7 +6,7 @@ import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, YOUTUBE_TITLE_MAX, YOUTUBE_VISIBILITIES, countText, linksOver, overLimit, readYoutubeDetails, textMaxOf, youtubeDetailsProblem, youtubeDetailsSentence, type YoutubeDetailsDraft } from '@builtiz/connectors/rules';
-import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, REVIEW_ACCESS_LABELS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { assistantActions, assistantSocialAccounts, draftNetworkDetails, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -45,6 +45,7 @@ const REVIEW_PRESENTATION =
   'Briefly summarize the review status and any blockers in plain text. Include the Builtiz review link. ' +
   'If you cannot tell whether the card appeared, use the same summary. Do not say that the card appeared or failed to appear. Do not create a second card. ' +
   'In a known text-only client, show the exact words from each destination’s text field. Include attachments, audience, accounts, time and blockers. ' +
+  'For a permission blocker, include the relevant accessActions link and say which account it opens. ' +
   'Also show those details if the person asks for the full review. ' +
   'Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.';
 
@@ -207,7 +208,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'List social accounts',
       description:
-        "Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` says whether the person allowed this AI assistant to schedule or post there. You can choose any of them for a draft. It also gives the person's time zone (`timeZone`, null when they have not set one): send every time in it.",
+        "Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` reports the posting access saved in Builtiz. Use review_draft to check the assistant's sign-in, the social account connection and whether the post is ready. You can choose any account for a draft. It also gives the person's time zone (`timeZone`, null when they have not set one): send every time in it.",
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'List social accounts' },
     },
@@ -306,8 +307,14 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         return previewParts ? { ...destination, previewParts } : destination;
       });
       const wait = review.mode === 'now' ? ` ${POST_NOW_REVIEW_NOTE}` : '';
+      const repairs = review.destinations.flatMap(destination => {
+        if (!destination.network || !('accessActions' in destination)) return [];
+        const accountName = (destination.handle || destination.name || '').replace(/\s+/g, ' ').trim();
+        const who = [RULES[destination.network].name, accountName].filter(Boolean).join(' · ');
+        return destination.accessActions.map(action => `\n${who} · ${REVIEW_ACCESS_LABELS[action.kind]}: ${action.link}`);
+      }).join('');
       return {
-        ...answer(`${message} Nothing was scheduled or posted.${wait} Review in Builtiz: ${review.link}`, { ...review, destinations: savedDestinations }),
+        ...answer(`${message} Nothing was scheduled or posted.${wait} Review in Builtiz: ${review.link}${repairs}`, { ...review, destinations: savedDestinations }),
         structuredContent: { ...review, destinations },
       };
     }),
