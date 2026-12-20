@@ -636,10 +636,24 @@ describe('reviewing a draft', () => {
         accessActions: [{ kind: 'assistant', link: `${reviewLink.origin}/settings?assistant=${assistantId}&account=${sky}#ai-assistants` }],
       }],
     });
-    expect((await tool(token, 'list_social_accounts')).data.socialAccounts[0].mayPost).toBe(false);
+    const draftsOnly = await tool(token, 'list_social_accounts');
+    expect(draftsOnly.data).toMatchObject({
+      postingSignInNeedsReconnect: true,
+      socialAccounts: [{
+        mayPost: false,
+        postingBlocker: 'drafts_only',
+        accessActions: blocked.data.destinations[0].accessActions,
+      }],
+    });
 
     await person.agent.patch(`/api/assistants/${assistantId}`).send({ canPost: true, socialAccountIds: [sky] }).expect(200);
-    expect((await tool(token, 'list_social_accounts')).data.socialAccounts[0].mayPost).toBe(true);
+    const granted = await tool(token, 'list_social_accounts');
+    expect(granted.data).toMatchObject({
+      postingSignInNeedsReconnect: true,
+      socialAccounts: [{ mayPost: true, postingBlocker: 'reconnect_assistant' }],
+    });
+    expect(granted.data.socialAccounts[0]).not.toHaveProperty('accessActions');
+    expect(granted.text).toContain('Reconnect Builtiz in this assistant to use its saved posting access.');
     const reconnect = await tool(token, 'review_draft', args);
     expect(reconnect.data.ready).toBe(false);
     expect(reconnect.data.destinations[0].blockers).toEqual(['Reconnect Builtiz in this assistant to use its posting permission.']);
@@ -1680,6 +1694,37 @@ describe('YouTube from an assistant', () => {
 describe("what an assistant is told about the person's time and what only the person can do (T9)", () => {
   const zone = (person: TestPerson, timeZone: string | null) => handle.db.update(accounts).set({ timeZone }).where(eq(accounts.id, person.accountId));
 
+  it('shows direct repair links for owned accounts that need them', async () => {
+    const person = await api.person();
+    const healthy = await socialAccount(person);
+    const stale = await socialAccount(person, 'needs-refresh', 'bluesky', healthy);
+    const notAllowed = await socialAccount(person, 'no-access', 'x', stale);
+    const disconnected = await socialAccount(person, 'disconnected', 'x', notAllowed);
+    const foreign = await socialAccount(await api.person(), 'another', 'x');
+    const token = await connect(person, { socialAccountIds: [healthy, stale] });
+    const [assistant] = await handle.db.select().from(assistants).where(eq(assistants.accountId, person.accountId));
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, stale));
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, disconnected));
+
+    const listed = await tool(token, 'list_social_accounts');
+    expect(listed.isError).toBe(false);
+    expect(listed.data.socialAccounts).toMatchObject([
+      { id: healthy, mayPost: true, needsReconnecting: false },
+      { id: stale, mayPost: true, needsReconnecting: true, accessActions: [
+        { kind: 'social', link: `${api.config.appUrl}/social-accounts?access=${stale}` },
+      ] },
+      { id: notAllowed, mayPost: false, needsReconnecting: false, postingBlocker: 'account_permission', accessActions: [
+        { kind: 'assistant', link: `${api.config.appUrl}/settings?assistant=${assistant!.id}&account=${notAllowed}#ai-assistants` },
+      ] },
+    ]);
+    expect(listed.data.socialAccounts[0]).not.toHaveProperty('accessActions');
+    expect(listed.data.socialAccounts[0]).not.toHaveProperty('postingBlocker');
+    expect(listed.data).not.toHaveProperty('postingSignInNeedsReconnect');
+    expect(listed.text).not.toContain(disconnected);
+    expect(listed.text).not.toContain(foreign);
+    expect(JSON.parse(listed.text.split('\n\n')[1]!)).toEqual(listed.data);
+  });
+
   it("gives the person's time zone where a time is chosen, and says so when none is set instead of guessing", async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
@@ -1753,6 +1798,9 @@ describe("what an assistant is told about the person's time and what only the pe
     const token = await connect(ada, { socialAccountIds: [bluesky, tiktok!.id] });
     const accounts_ = await tool(token, 'list_social_accounts');
     expect(accounts_.text).toContain('Only the person can schedule a TikTok post, in Builtiz.');
+    const tiktokAccess = accounts_.data.socialAccounts.find((row: { id: string }) => row.id === tiktok!.id);
+    expect(tiktokAccess).toMatchObject({ postingBlocker: 'builtiz_only' });
+    expect(tiktokAccess).not.toHaveProperty('accessActions');
     const made = await tool(token, 'create_draft', { text: 'Launch clip', socialAccountIds: [bluesky, tiktok!.id] });
     expect(made.isError).toBe(false);
     const ONLY = "Only the person can schedule this draft's TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Don't say you will schedule it.";

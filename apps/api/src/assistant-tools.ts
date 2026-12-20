@@ -6,7 +6,7 @@ import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, YOUTUBE_TITLE_MAX, YOUTUBE_VISIBILITIES, countText, linksOver, overLimit, readYoutubeDetails, textMaxOf, youtubeDetailsProblem, youtubeDetailsSentence, type YoutubeDetailsDraft } from '@builtiz/connectors/rules';
-import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, REVIEW_ACCESS_LABELS, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, REVIEW_ACCESS_LABELS, reviewAccessPath, type ReviewAccessAction, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { assistantActions, assistantSocialAccounts, draftNetworkDetails, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -208,7 +208,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'List social accounts',
       description:
-        "Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` reports the posting access saved in Builtiz. Use review_draft to check the assistant's sign-in, the social account connection and whether the post is ready. You can choose any account for a draft. It also gives the person's time zone (`timeZone`, null when they have not set one): send every time in it.",
+        "Lists the social accounts connected to Builtiz, each with its network and @name. `mayPost` reports the posting access saved in Builtiz. Use review_draft to confirm whether a post is ready. When explaining a blocker, share the relevant accessActions link for that account. If postingSignInNeedsReconnect is true, reconnect Builtiz in the assistant after any needed access change. You can choose any account for a draft. It also gives the person's time zone (`timeZone`, null when they have not set one): send every time in it.",
       inputSchema: z.object({}),
       annotations: { ...READ, title: 'List social accounts' },
     },
@@ -221,19 +221,44 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const allowed = new Set(
         (await db.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, assistant.id))).map((row) => row.id),
       );
-      const accounts = rows.map((row) => ({
-        id: row.id,
-        network: RULES[row.network as SocialNetwork].name,
-        handle: row.handle,
-        name: row.name,
-        needsReconnecting: row.status !== 'connected',
-        mayPost: assistant.canPost && allowed.has(row.id),
-      }));
+      const postingSignInNeedsReconnect = !(deps.scopes ?? []).includes('posts') &&
+        rows.some(row => row.network !== 'tiktok');
+      const accounts = rows.map(row => {
+        const needsReconnecting = row.status !== 'connected';
+        const mayPost = assistant.canPost && allowed.has(row.id);
+        const postingBlocker = row.network === 'tiktok' ? 'builtiz_only'
+          : !assistant.canPost ? 'drafts_only'
+          : !mayPost ? 'account_permission'
+          : postingSignInNeedsReconnect ? 'reconnect_assistant'
+          : undefined;
+        const accessActions: ReviewAccessAction[] = [];
+        const addAccess = (kind: ReviewAccessAction['kind']) => {
+          accessActions.push({ kind, link: `${appUrl}${reviewAccessPath(kind, assistant.id, row.id)}` });
+        };
+        if (needsReconnecting) addAccess('social');
+        if (postingBlocker === 'drafts_only' || postingBlocker === 'account_permission') addAccess('assistant');
+        return {
+          id: row.id,
+          network: RULES[row.network as SocialNetwork].name,
+          handle: row.handle,
+          name: row.name,
+          needsReconnecting,
+          mayPost,
+          ...(postingBlocker ? { postingBlocker } : {}),
+          ...(accessActions.length ? { accessActions } : {}),
+        };
+      });
       const listed = accounts.length === 0 ? 'No social account is connected to Builtiz yet. Nothing was changed.' : `${count(accounts.length, 'social account is', 'social accounts are')} connected to Builtiz. Nothing was changed.`;
       const timeZone = await zoneOf(db, assistant.accountId);
       const now = new Date();
       const tiktok = rows.some((row) => row.network === 'tiktok') ? ' Only the person can schedule a TikTok post, in Builtiz.' : '';
-      return answer(`${listed} ${zoneSentence(timeZone, now)}${tiktok}`, { socialAccounts: accounts, timeZone, utcOffsetNow: timeZone ? offsetAt(timeZone, now) : null });
+      const reconnect = accounts.some(row => row.postingBlocker === 'reconnect_assistant')
+        ? ' Reconnect Builtiz in this assistant to use its saved posting access.'
+        : '';
+      return answer(`${listed} ${zoneSentence(timeZone, now)}${tiktok}${reconnect}`, {
+        socialAccounts: accounts, timeZone, utcOffsetNow: timeZone ? offsetAt(timeZone, now) : null,
+        ...(postingSignInNeedsReconnect ? { postingSignInNeedsReconnect } : {}),
+      });
     }),
   );
 
@@ -272,7 +297,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         draftProposedTime(db, assistant.accountId, draft.id),
       ]);
       const tiktok = networks.includes('tiktok') ? `${TIKTOK_PERSON_ONLY} ` : '';
-      return answer(`Here is the draft. ${imagesLine(draft)}${youtubeLine(draft, networks)}${tiktok}${earlierLine(draft.posts)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id), timeZone, networks, proposedPublishAt), timeZone });
+      return answer(`Here is the draft. ${imagesLine(draft)}${youtubeLine(draft, networks)}${tiktok}${earlierLine(draft.posts)}Nothing was changed.`, { draft: draftData(draft, draftLink(draft.id), timeZone, networks, proposedPublishAt, assistant.id), timeZone });
     }),
   );
 
@@ -386,7 +411,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       if (after && !cursor) return refuse("Builtiz couldn't read where the last page ended. Nothing was changed. Send `after` as the `next` value from the page before.");
       const page = await listPosts(db, assistant.accountId, view, cursor, search ?? '');
       const timeZone = await zoneOf(db, assistant.accountId);
-      const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`, timeZone));
+      const posts = page.posts.map((post) => postData(post, `${appUrl}/drafts/${post.draftId}?view=${view}`, timeZone, assistant.id));
       const section = view === 'scheduled' ? 'Scheduled' : view === 'posted' ? 'Posted' : 'Failed';
       const beforeSearch = search?.trim() ? ' before search' : '';
       return answer(`${count(page.total, 'post', 'posts')} in ${section}${beforeSearch}. This page shows ${count(posts.length, 'result', 'results')}. A post appears once for each social account. ${earlierLine(page.posts, { named: true })}Nothing was changed.`, { posts, total: page.total, next: page.next, timeZone });
@@ -405,7 +430,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const post = await readPost(db, assistant.accountId, id.toLowerCase());
       if (!post) return refuse("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       const timeZone = await zoneOf(db, assistant.accountId);
-      return answer(`Here is the post. ${earlierLine([post])}Nothing was changed.`, { post: postData(post, `${appUrl}/drafts/${post.draftId}`, timeZone), timeZone });
+      return answer(`Here is the post. ${earlierLine([post])}Nothing was changed.`, { post: postData(post, `${appUrl}/drafts/${post.draftId}`, timeZone, assistant.id), timeZone });
     }),
   );
 
@@ -701,7 +726,7 @@ function mediaByNetwork(draft: Draft, networks: SocialNetwork[]) {
   }));
 }
 
-function draftData(draft: Draft, link: string, timeZone: string | null, networks: SocialNetwork[], proposedPublishAt: string | null): Record<string, unknown> {
+function draftData(draft: Draft, link: string, timeZone: string | null, networks: SocialNetwork[], proposedPublishAt: string | null, assistantId: string): Record<string, unknown> {
   return {
     id: draft.id,
     title: draft.title,
@@ -718,6 +743,7 @@ function draftData(draft: Draft, link: string, timeZone: string | null, networks
     posts: draft.posts.map((post) => ({
       id: post.id,
       state: post.state,
+      ...reconnectHelp(post, link, assistantId),
       publishAt: post.publishAt,
       ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}),
       network: post.network,
@@ -796,13 +822,23 @@ function earlierLine(posts: ReadonlyArray<Pick<Post, 'earlierMayPost' | 'network
   return '';
 }
 
-function postData(post: Post | PostSummary, link: string, timeZone: string | null): Record<string, unknown> {
+// A post can stay on hold after the scheduling conversation ends. Only suggest
+// reconnecting when the saved reason and the current account still agree.
+function reconnectHelp(post: Post | PostSummary, link: string, assistantId: string) {
+  if (post.state !== 'on_hold' || post.socialAccount?.state !== 'needs_reconnecting' ||
+      (post.problem !== 'needs_reconnecting' && post.problem !== 'account_cannot_post')) return {};
+  const path = reviewAccessPath('social', assistantId, post.socialAccount.id);
+  return { problem: post.problem, accessActions: [{ kind: 'social', link: new URL(path, link).href }] };
+}
+
+function postData(post: Post | PostSummary, link: string, timeZone: string | null, assistantId: string): Record<string, unknown> {
   return {
     id: post.id,
     draftId: post.draftId,
     title: post.title,
     ...('text' in post ? { text: post.text, images: imagesData(post.media) } : { excerpt: post.excerpt }),
     state: post.state,
+    ...reconnectHelp(post, link, assistantId),
     publishAt: post.publishAt,
     postedAt: post.postedAt,
     // The same moments on the person's clock, when their time zone is known.

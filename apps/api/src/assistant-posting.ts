@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/connectors/rules';
-import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, reviewAccessPath, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
 import { accounts, assistantActions, assistants, assistantSocialAccounts, authUsers, draftSocialAccounts, drafts, inTransaction, posts, socialAccounts, undoLinks, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, notInArray, notLike, or, sql } from 'drizzle-orm';
@@ -166,6 +166,35 @@ const sentenceName = (name: string) => name.charAt(0).toUpperCase() + name.slice
 
 const settingsLink = (appUrl: string) => `${appUrl}/settings#ai-assistants`;
 
+// Only offer access for rows belonging to the signed-in owner. A request can
+// contain stale or foreign IDs. Neither a draft ID nor the tool input proves ownership.
+async function accessDestinations(db: Database | TxDatabase, assistant: LiveAssistant, ids: string[]) {
+  return db
+    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name, allowed: assistantSocialAccounts.socialAccountId })
+    .from(socialAccounts)
+    .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
+    .where(and(eq(socialAccounts.accountId, assistant.accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
+}
+
+function accessLink(appUrl: string, assistant: LiveAssistant, id: string): string {
+  return `${appUrl}${reviewAccessPath('assistant', assistant.id, id)}`;
+}
+
+async function draftsOnlyHelp(db: Database | TxDatabase, assistant: LiveAssistant, ids: string[] | undefined, appUrl: string, draftId: string) {
+  const [own] = UUID.test(draftId) ? await db.select({ id: drafts.id }).from(drafts)
+    .where(and(eq(drafts.id, draftId), eq(drafts.accountId, assistant.accountId), isNull(drafts.deletedAt))) : [];
+  if (!own) return "Builtiz couldn't find this draft. Use list_drafts to find a current draft.";
+  const schedule = `The person can schedule the draft in Builtiz: ${appUrl}/drafts/${own.id}`;
+  const targets = [...new Set(ids?.map(id => id.toLowerCase()))];
+  if (!targets.length || !targets.every(id => UUID.test(id))) return schedule;
+  const rows = await accessDestinations(db, assistant, targets);
+  if (rows.length !== targets.length) return schedule;
+  const links = rows.filter(row => row.network !== 'tiktok').map(row =>
+    `${placeName(row.network, row.handle, row.name)}: ${accessLink(appUrl, assistant, row.id)}`);
+  if (!links.length) return schedule;
+  return `${schedule}\nTo allow posting, review access for each account and reconnect Builtiz in this assistant if needed. Review the post again before confirming.\n${links.join('\n')}`;
+}
+
 export type PostingArgs = { draftId: string; revision: number; publishAt?: string; socialAccountIds: string[] };
 
 /** A date and time with its offset or `Z`. */
@@ -189,7 +218,8 @@ export async function scheduleForAssistant(
   const nothingNew = now ? 'Nothing new was posted.' : nothing;
   const draftLink = `${appUrl}/drafts/${args.draftId.toLowerCase()}`;
   if (!assistant.canPost) {
-    return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} The person can schedule the draft in Builtiz: ${draftLink}`);
+    const help = await draftsOnlyHelp(db, assistant, args.socialAccountIds, appUrl, args.draftId);
+    return refused(`${sentenceName(assistant.name)} can only write drafts. ${nothing} ${help}`);
   }
   // Changing a draft's selected accounts does not change its revision. Never fill in the audience from the draft.
   if (!args.socialAccountIds?.length) return refused(`${nothing} Send the exact \`socialAccountIds\` the person approved.`);
@@ -392,7 +422,7 @@ export async function scheduleForAssistant(
         .where(and(eq(assistants.id, assistant.id), isNull(assistants.disconnectedAt)))
         .for('share');
       if (!live) return { reason: 'This AI assistant is no longer connected to Builtiz.', more: 'Connect Builtiz again in your AI assistant.' };
-      if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: `The person can schedule the draft in Builtiz: ${draftLink}` };
+      if (!live.canPost) return { reason: `${sentenceName(assistant.name)} can only write drafts.`, more: await draftsOnlyHelp(tx, assistant, targets, appUrl, draft.id) };
       // The draft lock makes this check and the action insert take turns. A slower duplicate must see the first
       // action even if its posts have since been moved back to drafts and there is room for a new one.
       repeatAtWrite = await repeat(tx, 'recheck');
@@ -495,7 +525,7 @@ export async function scheduleForAssistant(
   if (repeatAtWrite) return repeatAtWrite;
   switch (result.kind) {
     case 'created': {
-      let stored = postedAnswer(writtenPosts, writtenLeftOut, now, emails, timeZone, appUrl, storedAs!);
+      let stored = postedAnswer(writtenPosts, writtenLeftOut, now, emails, timeZone, appUrl, assistant.id, storedAs!);
       let postChanged = false;
       let undoWithheld = false;
       // Scheduling again into another plan month frees the place the replaced post had (`settleAfterChange`).
@@ -523,7 +553,7 @@ export async function scheduleForAssistant(
           }
         } else if (!ran || settled.some((post, at) => post.state !== writtenPosts[at]!.state || post.problem !== writtenPosts[at]!.problem)) {
           writtenPosts = settled;
-          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, storedAs!, !ran);
+          stored = postedAnswer(settled, writtenLeftOut, now, emails, timeZone, appUrl, assistant.id, storedAs!, !ran);
         }
       }
       // The mail is given a moment, never the answer: a slow mail service would keep the assistant waiting past the
@@ -610,7 +640,7 @@ async function refuseYoutube(db: Database, accountId: string, draft: Draft, targ
 }
 
 /** The answer for posts just written: when, where, and what waits on hold or was left out. */
-function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, submissionId: string, planUnchecked = false): ToolAnswer {
+function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean, emails: boolean, timeZone: string | null, appUrl: string, assistantId: string, submissionId: string, planUnchecked = false): ToolAnswer {
   const going = written.filter((post) => post.state === 'scheduled');
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
@@ -646,7 +676,10 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
       continue;
     }
     const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
-    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}/social-accounts`);
+    const reconnect = post.socialAccount && post.socialAccount.state !== 'disconnected'
+      ? reviewAccessPath('social', assistantId, post.socialAccount.id)
+      : '/social-accounts';
+    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}${reconnect}`);
   }
   for (const left of leftOut) parts.push(left.reason);
   return {
@@ -667,15 +700,33 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
  * all of them. An id that is not a connected social account of the account is not named (it may be anyone's).
  */
 async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistant, ids: string[], appUrl: string): Promise<Required<Refusal> | undefined> {
-  const rows = await (db as Database)
-    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name, allowed: assistantSocialAccounts.socialAccountId })
-    .from(socialAccounts)
-    .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
-    .where(and(eq(socialAccounts.accountId, assistant.accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
+  const rows = await accessDestinations(db, assistant, ids);
   if (rows.length < ids.length) return { reason: ids.length > 1 ? 'One of those social accounts is not connected.' : 'That social account is not connected.', more: 'Read them with list_social_accounts.' };
-  const barred = rows.find((row) => row.allowed === null);
-  if (barred) return { reason: `${sentenceName(assistant.name)} may not post to ${placeName(barred.network, barred.handle, barred.name)}.`, more: `The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}` };
+  const barred = rows.filter(row => row.allowed === null);
+  if (barred.length) {
+    const who = (row: typeof barred[number]) => placeName(row.network, row.handle, row.name);
+    return {
+      reason: `${sentenceName(assistant.name)} may not post to ${list(barred.map(who))}.`,
+      more: `Review assistant access in Builtiz. Confirm the post again after changing access.\n${barred.map(row => `${who(row)}: ${accessLink(appUrl, assistant, row.id)}`).join('\n')}`,
+    };
+  }
   return undefined;
+}
+
+// The owner can undo the pending post directly, without authorizing future posts.
+function managePost(post: Post, assistant: LiveAssistant, appUrl: string): string {
+  const direct = `The person can manage the post in Builtiz: ${appUrl}/drafts/${post.draftId}`;
+  if (post.state !== 'scheduled' && post.state !== 'on_hold') return `Check the post in Builtiz: ${appUrl}/drafts/${post.draftId}`;
+  if (!post.socialAccount || post.network === 'tiktok' || post.socialAccount.state === 'disconnected') return direct;
+  return `${direct}\nReview assistant access: ${accessLink(appUrl, assistant, post.socialAccount.id)}`;
+}
+
+async function draftsOnlyUnschedule(db: Database | TxDatabase, assistant: LiveAssistant, appUrl: string, id: string) {
+  const post = await readPost(db, assistant.accountId, id);
+  const help = post && (post.state === 'scheduled' || post.state === 'on_hold')
+    ? managePost(post, assistant, appUrl)
+    : `The person can check the calendar in Builtiz: ${appUrl}/calendar`;
+  return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. ${help}`);
 }
 
 /**
@@ -684,7 +735,7 @@ async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistan
  */
 export async function unscheduleForAssistant(deps: PostingDeps, assistant: LiveAssistant, args: { id: string }): Promise<ToolAnswer> {
   const id = args.id.toLowerCase();
-  if (!assistant.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
+  if (!assistant.canPost) return draftsOnlyUnschedule(deps.db, assistant, deps.appUrl, id);
   const gone = 'This AI assistant is no longer connected to Builtiz. Nothing was changed. Connect Builtiz again in your AI assistant.';
   const answer = await unscheduleInOne(deps, assistant, args, id, gone);
   // The place it freed in a plan month: the next post held for the plan goes back to waiting.
@@ -700,7 +751,7 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       .where(and(eq(assistants.id, assistant.id), isNull(assistants.disconnectedAt)))
       .for('share');
     if (!live) return refused(gone);
-    if (!live.canPost) return refused(`${sentenceName(assistant.name)} can only write drafts, so it can't unschedule posts. Nothing was changed. The person can unschedule it in Builtiz.`);
+    if (!live.canPost) return draftsOnlyUnschedule(tx, assistant, appUrl, id);
     // A destination change can hold the post lock. Wait for it before reading the destination and checking access.
     const [locked] = await tx
       .select({ id: posts.id })
@@ -714,7 +765,9 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       .select({ id: assistantSocialAccounts.socialAccountId })
       .from(assistantSocialAccounts)
       .where(and(eq(assistantSocialAccounts.assistantId, assistant.id), eq(assistantSocialAccounts.socialAccountId, post.socialAccount.id)));
-    if (!allowed) return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing was changed. The person can allow it in Builtiz, in Settings, under AI assistants: ${settingsLink(appUrl)}`);
+    if (!allowed) {
+      return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing was changed. ${managePost(post, assistant, appUrl)}`);
+    }
     const result = await cancel(tx as unknown as Database, assistant.accountId, id);
     switch (result.kind) {
       case 'not_found':
