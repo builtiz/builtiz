@@ -1663,22 +1663,28 @@ describe("what an assistant is told about the person's time and what only the pe
     const token = await connect(ada, { socialAccountIds: [bluesky] });
     await zone(ada, 'Asia/Kolkata');
     const own = await ada.agent.post('/api/drafts').send({ text: 'Release day' }).expect(201);
-    const at = '2026-12-20T03:30:00.000Z';
+    // The API requires future times. Kolkata has the same offset on all three dates.
+    const publishDate = inHours(24).slice(0, 10);
+    const proposedDate = inHours(48).slice(0, 10);
+    const scheduledDate = inHours(72).slice(0, 10);
+    const at = `${publishDate}T03:30:00.000Z`;
+    const localAt = `${publishDate}T09:00:00+05:30`;
     await ada.agent.post(`/api/drafts/${own.body.id}/schedule`).send({ revision: 1, publishAt: at, socialAccountIds: [bluesky] }).expect(201);
     const listed = await tool(token, 'list_posts', { view: 'scheduled' });
     expect(listed.data.timeZone).toBe('Asia/Kolkata');
-    expect(listed.data.posts[0]).toMatchObject({ publishAt: at, publishAtLocal: '2026-12-20T09:00:00+05:30' });
+    expect(listed.data.posts[0]).toMatchObject({ publishAt: at, publishAtLocal: localAt });
     const post = await tool(token, 'get_post', { id: listed.data.posts[0].id });
-    expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: '2026-12-20T09:00:00+05:30' } });
+    expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: localAt } });
     const draft = await tool(token, 'get_draft', { id: own.body.id });
-    expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: '2026-12-20T09:00:00+05:30' })] } });
+    expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: localAt })] } });
     // The answers that make a time say it too: a proposed time, a scheduled one, a draft's last edit.
-    const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: '2026-12-21T09:00:00+05:30' });
-    expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: '2026-12-21T03:30:00.000Z', proposedPublishAtLocal: '2026-12-21T09:00:00+05:30' } });
+    const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: `${proposedDate}T09:00:00+05:30` });
+    expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: `${proposedDate}T03:30:00.000Z`, proposedPublishAtLocal: `${proposedDate}T09:00:00+05:30` } });
     const fresh = await tool(token, 'get_draft', { id: proposed.data.draft.id });
-    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, socialAccountIds: [bluesky], publishAt: '2026-12-22T09:00:00+05:30' });
+    const scheduledLocalAt = `${scheduledDate}T09:00:00+05:30`;
+    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, socialAccountIds: [bluesky], publishAt: scheduledLocalAt });
     expect(scheduled.isError, scheduled.text).toBe(false);
-    expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: '2026-12-22T09:00:00+05:30' })] });
+    expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: scheduledLocalAt })] });
     await ada.agent.post('/api/drafts').send({ text: 'Not scheduled' }).expect(201);
     const list = await tool(token, 'list_drafts');
     expect(list.data.timeZone).toBe('Asia/Kolkata');
