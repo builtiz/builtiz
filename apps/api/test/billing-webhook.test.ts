@@ -1326,6 +1326,52 @@ describe('the webhook and its job', () => {
     expect(await handle.db.select().from(subscriptions)).toEqual([]);
   });
 
+  it('joins the unbound checkout alarm to the newest affected support reference only in the local log', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    const excluded = await api.person();
+    listed(owner, other);
+    const selection = { plan: 'builder', billingInterval: 'month' } as const;
+    const older = 'bf19dd11-7976-4f56-a44e-ce7115f148c1';
+    const newest = '8a6f6b39-28d8-4452-8385-de5fcf359d40';
+    const otherAccount = '8f489cc5-94ec-4b0c-86ff-8822e51e5eae';
+    const otherEnvironment = '7e3c5e22-0fa6-4501-b3c3-afc91ead6fc8';
+    const before = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    await handle.db.insert(sandboxCheckouts).values([
+      { ...selection, accountId: owner.accountId, providerEnv: 'sandbox', reference: newest, createdAt: before(7) },
+      { ...selection, accountId: other.accountId, providerEnv: 'sandbox', reference: older, createdAt: before(8) },
+      { ...selection, accountId: excluded.accountId, providerEnv: 'sandbox', reference: otherAccount, createdAt: before(6) },
+      { ...selection, accountId: owner.accountId, providerEnv: 'live', reference: otherEnvironment, createdAt: before(6) },
+    ]);
+
+    const sentry = await startSentryStandIn();
+    using errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await startErrorReports({ SENTRY_DSN: sentry.dsn }, 'worker');
+      const reportingDeps = { ...deps, alarm: undefined };
+      const seen = fresh();
+      await reconcilePlans(reportingDeps, seen);
+      await reconcilePlans(reportingDeps, seen);
+      const [envelope] = await sentry.waitFor(1);
+      expect(envelope?.items).toHaveLength(1);
+      expect(envelope?.items[0]!.type).toBe('event');
+      const event = envelope!.items[0]!.payload as { event_id: string };
+      expect(event).toMatchObject({ event_id: expect.stringMatching(/^[0-9a-f]{32}$/), tags: { where: 'worker', route: 'billing-checkout-unbound' } });
+      expect(errors.mock.calls).toContainEqual([
+        `[errors] worker billing-checkout-unbound: BillingAlarm (code BILLING_CHECKOUT_UNBOUND) sent to Sentry as ${event.event_id} reference=${newest}`,
+      ]);
+      for (const reference of [older, newest, otherAccount, otherEnvironment]) {
+        expect(envelope!.raw).not.toContain(reference);
+      }
+      expect(errors.mock.calls.filter(([line]) => String(line).includes('sent to Sentry'))).toHaveLength(1);
+      expect(stand.calls).toEqual([]);
+      expect(await handle.db.select().from(sandboxCheckouts)).toHaveLength(4);
+    } finally {
+      await closeErrorReports();
+      await sentry.close();
+    }
+  });
+
   it.each(['missing', 'ignored by the legacy worker'] as const)('recovers a completed checkout when its webhook is %s and never grants the provider-named account', async (initialWebhook) => {
     const owner = await api.person();
     const other = await api.person();

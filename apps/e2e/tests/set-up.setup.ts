@@ -1,6 +1,34 @@
 import { mkdirSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
 import { PERSON } from './person.ts';
+import { E2E } from '../ports.mjs';
+
+test('the app root explains Builtiz and links to its public pages before sign-in', async ({ page }) => {
+  const response = await page.request.get('/', { maxRedirects: 0 });
+  expect(response.status()).toBe(200);
+  expect(await response.text()).toContain('schedule posts across your social accounts');
+  expect(response.headers()['cache-control']).toContain('no-store');
+
+  await page.goto('/');
+  await expect(page).toHaveURL(url => url.pathname === '/');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Write once, shaped for each network.');
+  await expect(page.getByRole('link', { name: 'Explore Builtiz' })).toHaveAttribute('href', E2E.siteUrl);
+  for (const label of ['Pricing', 'Terms', 'Privacy', 'Refunds']) {
+    await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', `${E2E.siteUrl}/${label.toLowerCase()}`);
+  }
+  await expect(page.getByRole('link', { name: 'Support' })).toHaveAttribute('href', 'mailto:hello@builtiz.com');
+
+  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in');
+});
+
+test('signed-out recovery links preserve the selected Write view through sign-in', async ({ page }) => {
+  for (const view of ['failed', 'scheduled', 'posted']) {
+    const path = `/?view=${view}`;
+    await page.goto(path);
+    await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === path);
+  }
+});
 
 // Model a copy that sends email. Leave the real first account for the no-mail setup below.
 test('only a missing set-up code sends the installer back for another code', async ({ page }) => {
@@ -43,9 +71,8 @@ test('create the first account with the set-up code', async ({ page }) => {
   const code = process.env.E2E_SETUP_CODE;
   if (!code) throw new Error('E2E_SETUP_CODE is not set: run the tests with `pnpm --filter @builtiz/e2e e2e`.');
 
-  // Signed out, the app sends the browser to sign-in before any of its code is sent.
-  await page.goto('/');
-  await expect(page).toHaveURL(/\/sign-in/);
+  await page.goto('/calendar');
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === '/calendar');
   await page.goto('/set-up');
   await expect(page.getByRole('heading', { name: 'Set up Builtiz' })).toBeVisible();
   await page.getByLabel('Set-up code').fill(code);

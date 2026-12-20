@@ -4,8 +4,9 @@
  * One web app serves two hosts on the hosted copy: the public pages on `SITE_HOST` (builtiz.com) and the app
  * everywhere else (app.builtiz.com). The public pages live under one inner address, `/site`, in `app/(site)`,
  * because the app already answers `/` (Write). On the site host every address is read inside `/site`, except the
- * app's own routes, which go to the app, and the site's own calls to the API (`siteApiPaths`). On any other host `/site` does not exist, so the app's host never shows a
- * public page. With `SITE_HOST` unset (a self-hosted copy) there is no site: the app alone, as before.
+ * app's own routes, which go to the app, and the site's own calls to the API (`siteApiPaths`). The app's host
+ * shows its own public welcome at the root when signed out. The inner `/site` address stays unreachable directly.
+ * With `SITE_HOST` unset (a self-hosted copy) there is no site: the app alone, as before.
  */
 
 /** The inner address the public pages live under. Never reachable at this address on any host. */
@@ -35,6 +36,7 @@ export const APP_ROUTES = [
   'social-accounts',
   'undo',
   'week',
+  'welcome',
 ] as const;
 
 const APP_ROUTE_SET: ReadonlySet<string> = new Set(APP_ROUTES);
@@ -107,7 +109,7 @@ export type HostPlan =
   /** Answer as usual. `noindex`: tell search engines not to list it (the app's host, while a site host exists). */
   | { kind: 'next'; noindex: boolean }
   /** Answer from the site's inner address. */
-  | { kind: 'rewrite'; path: string; search: string }
+  | { kind: 'rewrite'; path: string; search: string; noindex?: boolean }
   /** Send the browser to the app's host. */
   | { kind: 'redirect'; url: string }
   /** Answer that nothing is here. */
@@ -125,8 +127,8 @@ export function sameHost(host: string | null, siteHost: string): boolean {
   return Boolean(host) && hostName(host as string) === siteHost;
 }
 
-export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string; emailList?: boolean }): HostPlan {
-  const { siteHost, appUrl, host, pathname, search, emailList = emailListOpen() } = input;
+export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string; emailList?: boolean; signedOutRead?: boolean }): HostPlan {
+  const { siteHost, appUrl, host, pathname, search, emailList = emailListOpen(), signedOutRead = false } = input;
   const parts = pathParts(pathname);
   const first = parts[1] ?? '';
   const isSiteHost = siteHost !== null && sameHost(host, siteHost);
@@ -143,6 +145,10 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
 
   if (!isSiteHost) {
     if (first === SITE_PREFIX.slice(1)) return { kind: 'not-found' };
+    // App links such as /?view=failed return to that view after sign-in.
+    if (siteHost !== null && appUrl && signedOutRead && pathname === '/' && search === '' && sameHost(host, hostName(new URL(appUrl).host))) {
+      return { kind: 'rewrite', path: '/welcome', search: '', noindex: true };
+    }
     return { kind: 'next', noindex: siteHost !== null };
   }
 

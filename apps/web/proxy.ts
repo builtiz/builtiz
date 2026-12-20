@@ -1,5 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { signInRedirect } from './lib/signed-out';
+import { hasSessionCookie, signInRedirect } from './lib/signed-out';
 import { hostPlan, readSiteSettings, type HostPlan } from './lib/site-host';
 
 /**
@@ -17,7 +17,9 @@ const NO_PAGE = '/_no-page';
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
-  const plan = hostPlan({ ...settings, host: request.headers.get('host'), pathname, search });
+  const cookieNames = request.cookies.getAll().map((cookie) => cookie.name);
+  const signedOutRead = (request.method === 'GET' || request.method === 'HEAD') && !hasSessionCookie(cookieNames);
+  const plan = hostPlan({ ...settings, host: request.headers.get('host'), pathname, search, signedOutRead });
   const response = answer(request, plan);
   // With a site, one address answers differently per host: a cache in front must keep the hosts apart. Next sets its
   // own Vary on pages, so this stays on redirects and API answers only; Vercel's cache keys on the host anyway.
@@ -31,7 +33,9 @@ function answer(request: NextRequest, plan: HostPlan): NextResponse {
       const url = request.nextUrl.clone();
       url.pathname = plan.path;
       url.search = plan.search;
-      return NextResponse.rewrite(url);
+      const response = NextResponse.rewrite(url);
+      if (plan.noindex) response.headers.set('x-robots-tag', 'noindex');
+      return response;
     }
     case 'redirect':
       // 308 keeps the method, so nothing posted to the wrong host is turned into a GET.

@@ -1,7 +1,7 @@
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, billingEvents, checkoutTransactions, inTransaction, posts, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
-import { and, asc, eq, exists, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, exists, gt, gte, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { afterCommit } from '../analytics-events.js';
 import { codeOf } from '../delete-account.js';
 import { reportError } from '../error-reports.js';
@@ -595,17 +595,22 @@ async function reconcilePendingCheckouts(
   // An interrupted create can lose the transaction ID before the ledger write. Never
   // expire that hold on a timer. Report the incident even when there's no ledger to read.
   const [unbound] = await db.select({
-    count: sql<number>`count(*)::int`,
-    newest: sql<string>`max(${sandboxCheckouts.createdAt})::text`,
+    count: sql<number>`(count(*) over ())::int`,
+    newest: sql<string>`${sandboxCheckouts.createdAt}::text`,
+    reference: sandboxCheckouts.reference,
   }).from(sandboxCheckouts).where(and(
     eq(sandboxCheckouts.providerEnv, provider.env),
     billing.accounts ? inArray(sandboxCheckouts.accountId, [...billing.accounts]) : undefined,
     sql`${sandboxCheckouts.providerTransactionId} is null and ${sandboxCheckouts.createdAt} < now() - interval '5 minutes'`,
-  ));
-  if (!unbound?.count) delete pending.unbound;
+  )).orderBy(desc(sandboxCheckouts.createdAt), asc(sandboxCheckouts.reference)).limit(1);
+  if (!unbound) delete pending.unbound;
   else if (!pending.unbound || unbound.count > pending.unbound.count || unbound.newest > pending.unbound.newest) {
-    if (!dropped(alarm('BILLING_CHECKOUT_UNBOUND'))) pending.unbound = unbound;
-  } else pending.unbound = unbound;
+    // Keep one alarm for the group. The newest reservation's reference links it to a support case in local logs.
+    const result = deps.alarm
+      ? deps.alarm('BILLING_CHECKOUT_UNBOUND')
+      : reportBillingAlarm('BILLING_CHECKOUT_UNBOUND', 'worker', unbound.reference ?? undefined);
+    if (!dropped(result)) pending.unbound = { count: unbound.count, newest: unbound.newest };
+  } else pending.unbound = { count: unbound.count, newest: unbound.newest };
   for (const [id, after] of pending.readAfter) if (after <= now) pending.readAfter.delete(id);
   const rows = await db.select({
     accountId: checkoutTransactions.accountId,

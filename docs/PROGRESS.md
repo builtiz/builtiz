@@ -4,6 +4,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local app welcome.** Visitors to the hosted app root can see what Builtiz does and find pricing, support and policies before signing in. Signed-in accounts still open Write. Check both paths on the hosted domain after deployment.
+- **Local checkout alerts.** If a checkout reservation still lacks a transaction ID after five minutes, the worker can pair the newest affected support reference with the incident in its logs. Verify the alert and lookup on a hosted worker before opening checkout.
+
 - **Local queue verification.** The load test requires a dedicated database before it migrates or starts a worker. It rejects empty workloads, missing commits, mismatched posts or accounts, and unconfirmed completion. The soak records worker pool usage, sample gaps and burst recovery through the final wait for delivery. The hosted soak and deploy headroom remain unverified.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
