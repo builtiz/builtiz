@@ -78,7 +78,11 @@ window.addEventListener('message', event => {
     send({ method: 'ui/notifications/tool-result', params: { structuredContent: ${JSON.stringify(result).replaceAll('<', '\\u003c')} } });
   }
   if (method === 'ui/notifications/size-changed') card.style.height = params.height + 'px';
-  if (method === 'ui/open-link') document.getElementById('opened').textContent = params.url;
+  if (method === 'ui/open-link') {
+    const opened = document.getElementById('opened');
+    opened.textContent = params.url;
+    opened.dataset.requestId = id;
+  }
 });
 </script>`,
   }));
@@ -133,6 +137,76 @@ for (const openLinks of [true, false]) {
     }
   });
 }
+
+test('offers the matching copy links when the host refuses requests out of order', async ({ page }) => {
+  const socialAccountId = query.getAll('destination')[1]!;
+  const reconnect = `${appUrl}/social-accounts?access=${socialAccountId}`;
+  const card = await showCard(page, { ...sample, destinations: [sample.destinations[0]!, {
+    ...sample.destinations[1]!, socialAccountId, accessActions: [{ kind: 'social', link: reconnect }],
+  }] }, true);
+  const opened = page.locator('#opened');
+  const requestId = async (label: string, url: string) => {
+    await card.getByRole('button', { name: label }).click();
+    await expect(opened).toHaveText(url);
+    return Number(await opened.getAttribute('data-request-id'));
+  };
+  const repairId = await requestId('Reconnect account', reconnect);
+  const draftRequestId = await requestId('Open draft in Builtiz', draftUrl);
+  const repairCopy = card.getByRole('textbox', { name: 'Reconnect account link' });
+  const draftCopy = card.getByRole('textbox', { name: 'Draft link' });
+  async function reply(...responses: object[]) {
+    await page.evaluate(messages => {
+      const frame = document.querySelector('iframe')!;
+      for (const response of messages) frame.contentWindow!.postMessage({ jsonrpc: '2.0', ...response }, 'https://sandbox.builtiz.test');
+    }, responses);
+  }
+
+  await reply(
+    { id: repairId + 100, result: { isError: true } },
+    { id: String(repairId), result: { isError: true } },
+    { id: draftRequestId, result: { isError: true } },
+  );
+  await expect(draftCopy).toBeVisible();
+  await expect(draftCopy).toHaveValue(draftUrl);
+  await expect(repairCopy).toBeHidden();
+
+  await reply({ id: repairId, error: { code: -32000, message: 'Link opening refused' } });
+  await expect(repairCopy).toBeVisible();
+  await expect(repairCopy).toHaveValue(reconnect);
+});
+
+test('ignores a failed stale attempt after the same link is requested again', async ({ page }) => {
+  const socialAccountId = query.getAll('destination')[1]!;
+  const reconnect = `${appUrl}/social-accounts?access=${socialAccountId}`;
+  const card = await showCard(page, { ...sample, destinations: [sample.destinations[0]!, {
+    ...sample.destinations[1]!, socialAccountId, accessActions: [{ kind: 'social', link: reconnect }],
+  }] }, true);
+  const opened = page.locator('#opened');
+  const repair = card.getByRole('button', { name: 'Reconnect account' });
+  await repair.click();
+  await expect(opened).toHaveText(reconnect);
+  const firstId = Number(await opened.getAttribute('data-request-id'));
+  await repair.click();
+  await expect(opened).not.toHaveAttribute('data-request-id', String(firstId));
+  const retryId = Number(await opened.getAttribute('data-request-id'));
+  await card.getByRole('button', { name: 'Open draft in Builtiz' }).click();
+  await expect(opened).toHaveText(draftUrl);
+  const draftRequestId = Number(await opened.getAttribute('data-request-id'));
+
+  await page.evaluate(({ firstId, retryId, draftRequestId }) => {
+    const frame = document.querySelector('iframe')!;
+    for (const message of [
+      { id: firstId, result: { isError: true } },
+      { id: retryId, result: { isError: false } },
+      { id: retryId, result: { isError: true } },
+      { id: draftRequestId, error: { code: -32000, message: 'Link opening refused' } },
+    ]) {
+      frame.contentWindow!.postMessage({ jsonrpc: '2.0', ...message }, 'https://sandbox.builtiz.test');
+    }
+  }, { firstId, retryId, draftRequestId });
+  await expect(card.getByRole('textbox', { name: 'Draft link' })).toBeVisible();
+  await expect(card.getByRole('textbox', { name: 'Reconnect account link' })).toBeHidden();
+});
 
 test('shows a copyable link when the host cannot open links', async ({ page }) => {
   const card = await showCard(page, sample, false);

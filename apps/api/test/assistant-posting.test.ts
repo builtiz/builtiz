@@ -322,8 +322,8 @@ describe('schedule_post', () => {
   });
 
   it('allowed to post in Settings after connecting with "Drafts only": the host is asked for the person\'s yes (step-up)', async () => {
-    const { person, claude, draft } = await ready({ canPost: false });
-    await person.agent.patch(`/api/assistants/${claude.id}`).send({ canPost: true }).expect(200);
+    const { person, social, claude, draft } = await ready({ canPost: false });
+    await person.agent.patch(`/api/assistants/${claude.id}`).send({ canPost: true, socialAccountIds: [social] }).expect(200);
     const answer = await rpc(claude.token, 'tools/call', { name: 'schedule_post', arguments: { ...draft.reviewed, publishAt: inHours(3) } });
     expect(answer.status).toBe(403);
     expect(answer.headers['www-authenticate']).toContain('error="insufficient_scope"');

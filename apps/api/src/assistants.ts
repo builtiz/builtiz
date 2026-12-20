@@ -499,7 +499,7 @@ export async function changeAssistant(
   db: Database,
   accountId: string,
   id: string,
-  change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'socialAccountIds' | 'address'> },
+  change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'socialAccountIds' | 'address' | 'name'> },
 ): Promise<AssistantView | AllowRefusal | 'access_changed' | undefined> {
   if (!UUID.test(id)) return undefined;
   return inTransaction(db, async ({ db: tx }) => {
@@ -514,7 +514,8 @@ export async function changeAssistant(
     if (change.expectedAccess) {
       const [current] = await listAssistants(tx as unknown as Database, accountId, id);
       const expected = new Set(change.expectedAccess.socialAccountIds);
-      if (!current || current.address !== change.expectedAccess.address || current.canPost !== change.expectedAccess.canPost ||
+      if (!current || current.address !== change.expectedAccess.address || current.name !== change.expectedAccess.name ||
+          current.canPost !== change.expectedAccess.canPost ||
           current.socialAccountIds.length !== expected.size ||
           current.socialAccountIds.some((account) => !expected.has(account))) return 'access_changed';
     }

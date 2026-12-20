@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { accountMayPost, assistantAccountTarget, changeAccountPosting } from './assistant-account-access';
+import { accountMayPost, assistantAccountTarget, changeAccountPosting, settingsPostingChange } from './assistant-account-access';
 
 describe('assistant account permission links', () => {
   const assistant = 'ddbec102-7dac-44de-9ef5-9941c7fe2dc4';
@@ -19,6 +19,18 @@ describe('assistant account permission links', () => {
     expect(added).toEqual({ canPost: true, socialAccountIds: ['other', account] });
     expect(changeAccountPosting(added, account, false)).toEqual(active);
     expect(accountMayPost(added, account)).toBe(true);
+  });
+
+  test('posting cannot be enabled if the visible account list is unavailable or empty', () => {
+    const access = { canPost: true, socialAccountIds: [account] };
+    expect(settingsPostingChange(access, null)).toBeNull();
+    expect(settingsPostingChange(access, [])).toBeNull();
+    expect(settingsPostingChange(access, [{ id: account, state: 'disconnected' }])).toBeNull();
+    expect(settingsPostingChange(access, [{ id: account, state: 'connected' }])).toEqual(access);
+  });
+
+  test('posting can be revoked without the social accounts list', () => {
+    expect(settingsPostingChange({ canPost: false, socialAccountIds: [account] }, null)).toEqual({ canPost: false });
   });
 
   test('a drafts-only assistant gains access to only the requested account', () => {

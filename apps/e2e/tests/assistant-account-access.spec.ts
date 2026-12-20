@@ -68,7 +68,7 @@ test('the permission link focuses one account and saves only after an explicit c
   await expect(dialog).toHaveCount(0);
   expect(writes).toEqual([{
     canPost: true, socialAccountIds: [otherId, accountId],
-    expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address },
+    expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address, name: assistant.name },
   }]);
 
   await page.goto(link('53bc2961-6498-4e9c-8336-2f398875bacd'));
@@ -93,4 +93,69 @@ test('the permission link focuses one account and saves only after an explicit c
   await expect(dialog.getByRole('checkbox')).toBeDisabled();
   await expect(save).toBeDisabled();
   expect(writes).toHaveLength(2);
+});
+
+test('identity changes close a stale permission dialog and require a fresh review', async ({ page }) => {
+  const next = { ...assistant, name: 'New helper', address: 'new-helper.example.test' };
+  let current = assistant;
+  let writes = 0;
+  await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+    accounts: [{
+      id: otherId, network: 'bluesky', networkAccountId: 'fixture-other', handle: 'studio1.example.test', name: 'Studio',
+      state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
+      avatarUrl: null, connectedAt: assistant.connectedAt, onHold: 0,
+    }],
+    turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [],
+  } }));
+  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    writes += 1;
+    current = next;
+    return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+  });
+  await page.goto('/settings#ai-assistants');
+  await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByText(assistant.address, { exact: true })).toBeVisible();
+  await dialog.getByRole('radio', { name: /Drafts only/ }).check();
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByText('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.')).toBeVisible();
+  expect(writes).toBe(1);
+  await page.getByRole('button', { name: 'Change what New helper may do' }).click();
+  await expect(dialog.getByText(next.address, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(assistant.address, { exact: true })).toHaveCount(0);
+  expect(writes).toBe(1);
+});
+
+test('an account load failure blocks granting posting and still allows revoking it', async ({ page }) => {
+  let current = { ...assistant, canPost: false };
+  const writes: unknown[] = [];
+  await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }));
+  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    writes.push(route.request().postDataJSON());
+    current = { ...current, canPost: false };
+    return route.fulfill({ json: current });
+  });
+
+  await page.goto('/settings#ai-assistants');
+  await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /Schedule after you confirm/ }).check();
+  await expect(dialog.getByText(/Builtiz couldn't load your social accounts/)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+  await dialog.getByRole('radio', { name: /Schedule after you confirm/ }).press('Enter');
+  expect(writes).toEqual([]);
+
+  current = assistant;
+  await page.reload();
+  await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+  await dialog.getByRole('radio', { name: /Drafts only/ }).check();
+  await dialog.getByRole('button', { name: 'Save changes' }).click();
+  await expect(dialog).toHaveCount(0);
+  expect(writes).toEqual([{
+    canPost: false,
+    expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address, name: assistant.name },
+  }]);
 });

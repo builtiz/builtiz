@@ -1158,6 +1158,23 @@ describe('Settings', () => {
     expect(changed.body).toEqual(expect.objectContaining({ canPost: false, socialAccountIds: [bluesky] }));
   });
 
+  it('allows revocation without the account list but never reactivates a saved list implicitly', async () => {
+    const ada = await api.person();
+    const first = await socialAccount(ada);
+    const other = await socialAccount(ada, 'other.test');
+    await connect(ada, { canPost: true, socialAccountIds: [first, other] });
+    const [row] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const path = `/api/assistants/${row.id}`;
+    await ada.agent.patch(path).send({ canPost: false }).expect(200);
+    const blocked = await ada.agent.patch(path).send({ canPost: true }).expect(400);
+    expect(blocked.body.message).toContain('Reload the social accounts');
+    const [saved] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(saved.canPost).toBe(false);
+    expect(saved.socialAccountIds).toHaveLength(2);
+    const explicit = await ada.agent.patch(path).send({ canPost: true, socialAccountIds: [first] }).expect(200);
+    expect(explicit.body.socialAccountIds).toEqual([first]);
+  });
+
   it('keeps a change made in another tab when two access edits race', async () => {
     const ada = await api.person();
     const first = await socialAccount(ada);
@@ -1165,7 +1182,7 @@ describe('Settings', () => {
     await connect(ada, { canPost: true, socialAccountIds: [first, other] });
     const [row] = (await ada.agent.get('/api/assistants').expect(200)).body;
     const path = `/api/assistants/${row.id}`;
-    const expectedAccess = { canPost: true, socialAccountIds: [other, first], address: row.address };
+    const expectedAccess = { canPost: true, socialAccountIds: [other, first], address: row.address, name: row.name };
     const results = await Promise.all([first, other].map((id) =>
       ada.agent.patch(path).send({ expectedAccess, socialAccountIds: [id] })));
     expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
@@ -1322,8 +1339,9 @@ describe('a social account disconnected since', () => {
     await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, hidden));
     const [listed] = (await ada.agent.get('/api/assistants').expect(200)).body;
     const path = `/api/assistants/${listed.id}`;
-    const expectedAccess = { canPost: true, socialAccountIds: [visible], address: listed.address };
+    const expectedAccess = { canPost: true, socialAccountIds: [visible], address: listed.address, name: listed.name };
     await ada.agent.patch(path).send({ expectedAccess: { ...expectedAccess, address: 'other.test' }, socialAccountIds: [] }).expect(409);
+    await ada.agent.patch(path).send({ expectedAccess: { ...expectedAccess, name: 'Previous assistant' }, socialAccountIds: [] }).expect(409);
     const saved = await ada.agent.patch(path).send({ expectedAccess, socialAccountIds: [] }).expect(200);
     expect(saved.body.socialAccountIds).toEqual([]);
     expect(saved.body.disconnectedSocialAccounts).toBe(1);

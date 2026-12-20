@@ -54,7 +54,7 @@ import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { downloadLabel, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { shownName } from '@/lib/shown-name';
-import { accountMayPost, assistantAccountTarget, changeAccountPosting } from '@/lib/assistant-account-access';
+import { accountMayPost, assistantAccountTarget, changeAccountPosting, settingsPostingChange } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -75,6 +75,7 @@ export function SettingsAssistants({ choices, target }: {
   const [emails, setEmails] = useState<boolean | null>(null);
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [targetDismissed, setTargetDismissed] = useState(false);
+  const [changeWarning, setChangeWarning] = useState<string | null>(null);
   const [asking, setAsking] = useState<Assistant | null>(null);
   const heading = useRef<HTMLDivElement>(null);
   // The button that opened a dialog, so the keyboard goes back to it when the dialog closes.
@@ -145,6 +146,7 @@ export function SettingsAssistants({ choices, target }: {
         <SectionHeader title="AI assistants" />
       </div>
       <SectionBody>
+        {changeWarning ? <CardMessage tone="problem">{changeWarning}</CardMessage> : null}
         {target !== undefined && !targetDismissed && Array.isArray(assistants) && !linkedAssistant ? (
           socialAccounts === null && target && assistants.some(assistant => assistant.id === target.assistantId) ? (
             <CardMessage tone="problem">
@@ -177,7 +179,10 @@ export function SettingsAssistants({ choices, target }: {
                     key={assistant.id}
                     assistant={assistant}
                     socialAccounts={socialAccounts}
-                    onChange={() => open(() => setChanging(assistant))}
+                    onChange={() => open(() => {
+                      setChangeWarning(null);
+                      setChanging(assistant);
+                    })}
                     onDisconnect={(from) => {
                       // Back to the row's "…" button afterwards: the menu item that was pressed is gone.
                       opener.current = from;
@@ -206,6 +211,10 @@ export function SettingsAssistants({ choices, target }: {
           socialAccounts={socialAccounts}
           onClose={closeChange}
           reload={load}
+          onIdentityChanged={(warning) => {
+            setChangeWarning(warning);
+            closeChange();
+          }}
           onSaved={(saved) => {
             changes.current += 1;
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
@@ -469,59 +478,65 @@ function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
   );
 }
 
-function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onSaved }: {
+function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onIdentityChanged, onSaved }: {
   assistant: Assistant;
   account?: SocialAccount;
   socialAccounts: SocialAccount[] | null;
   onClose: () => void;
   reload: () => Promise<Assistant[] | null>;
+  onIdentityChanged: (warning: string) => void;
   onSaved: (saved: Assistant) => void;
 }) {
   const { shown: zone } = useTimeZone();
-  const [choice, setChoice] = useState<Choice>({ canPost: assistant.canPost, socialAccountIds: assistant.socialAccountIds });
+  const [choice, setChoice] = useState<Choice>(() => settingsChoice(assistant));
   const [original, setOriginal] = useState(assistant);
   const [posting, setPosting] = useState(() => !!account && accountMayPost(assistant, account.id));
   const postingChanged = account ? posting !== accountMayPost(original, account.id) : true;
   const cannotGrant = account?.network === 'tiktok';
+  const change = account ? changeAccountPosting(original, account.id, posting) : settingsPostingChange(choice, socialAccounts);
+  const saveDisabled = !change || !postingChanged || Boolean(cannotGrant && posting);
   const accountCheckbox = useRef<HTMLInputElement>(null);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const save = async () => {
-    if (waiting || !postingChanged || (cannotGrant && posting)) return;
+    if (waiting || saveDisabled || !change) return;
     setWaiting(true);
     setProblem(null);
-    // Social accounts that could not be read are left as they are: only what the person saw is sent.
-    const change =
-      account ? changeAccountPosting(original, account.id, posting) : socialAccounts === null
-        ? { canPost: choice.canPost }
-        : {
-            canPost: choice.canPost,
-            // A social account disconnected since has no box to untick: it is left out, never sent to be refused.
-            socialAccountIds: choice.socialAccountIds.filter((id) => socialAccounts.some((account) => account.id === id && account.state !== 'disconnected')),
-          };
-    const { canPost, socialAccountIds, address } = original;
-    const expectedAccess = { canPost, socialAccountIds, address };
+    const { canPost, socialAccountIds, address, name } = original;
+    const expectedAccess = { canPost, socialAccountIds, address, name };
     const answer = await changeAssistant(assistant.id, { ...change, expectedAccess });
     if (answer.kind === 'refused' && answer.status === 409) {
       const latest = (await reload())?.find(item => item.id === assistant.id);
-      if (latest) {
-        setOriginal(latest);
-        setChoice({ canPost: latest.canPost, socialAccountIds: latest.socialAccountIds });
-        setPosting(!!account && accountMayPost(latest, account.id));
+      if (!latest) {
+        onIdentityChanged("Builtiz couldn't confirm this assistant is still connected. Reopen its settings to review access.");
+        return;
       }
-      setProblem(latest ? 'Assistant access changed. Review the current permissions before saving.' : answer.message);
+      if (latest.address !== original.address || latest.name !== original.name) {
+        onIdentityChanged('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.');
+        return;
+      }
+      setOriginal(latest);
+      setChoice(settingsChoice(latest));
+      setPosting(!!account && accountMayPost(latest, account.id));
+      setProblem('Assistant access changed. Review the current permissions before saving.');
       setWaiting(false);
       return;
     }
-    setWaiting(false);
     if (answer.kind === 'ok') {
+      if (answer.value.address !== original.address || answer.value.name !== original.name) {
+        await reload();
+        onIdentityChanged('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.');
+        return;
+      }
+      setWaiting(false);
       if (account && accountMayPost(answer.value, account.id) !== posting) {
         setProblem("Builtiz couldn't confirm that permission change. Reload this page to check the current permissions.");
         return;
       }
       onSaved(answer.value);
-    } else if (answer.kind !== 'signed_out') {
-      setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
+    } else {
+      setWaiting(false);
+      if (answer.kind !== 'signed_out') setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
     }
   };
   return (
@@ -539,14 +554,14 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onS
       >
         <DialogHeader>
           <DialogTitle className="[overflow-wrap:anywhere]">
-            {account ? `Manage posting access for ${assistant.name}` : `Change what ${assistant.name} may do`}
+            {account ? `Manage posting access for ${original.name}` : `Change what ${original.name} may do`}
           </DialogTitle>
           <DialogDescription className="[overflow-wrap:anywhere]">
             {account ? `${RULES[account.network].name} · ${shownName(account)}` : changeLine(original)}
           </DialogDescription>
-          {account ? <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{assistant.address}</p> : null}
+          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{original.address}</p>
           {/* Moved here from the row, which says only when it was last used. */}
-          <p className="text-xs text-muted-foreground">{connectedLine(assistant.connectedAt, Date.now(), zone)}</p>
+          <p className="text-xs text-muted-foreground">{connectedLine(original.connectedAt, Date.now(), zone)}</p>
         </DialogHeader>
         <form
           className="flex min-w-0 flex-col gap-4"
@@ -566,13 +581,16 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onS
                 disabled={waiting || (cannotGrant && !posting)}
                 onChange={event => setPosting(event.target.checked)}
               />
-              <span className="[overflow-wrap:anywhere]">Allow {assistant.name} to post to {shownName(account)}</span>
+              <span className="[overflow-wrap:anywhere]">Allow {original.name} to post to {shownName(account)}</span>
             </label>
           ) : (
-            <AssistantChoices name={assistant.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(assistant)} />
+            <AssistantChoices name={original.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(original)} />
           )}
+          {!account && choice.canPost && !change && socialAccounts?.some(item => item.state !== 'disconnected') ? (
+            <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
+          ) : null}
           {cannotGrant ? <p className="text-body text-muted-foreground">Schedule TikTok posts in Builtiz.</p> : null}
-          {account && posting && !cannotGrant ? <p className="text-body text-muted-foreground">{choicesFor(assistant)[0].hint}</p> : null}
+          {account && posting && !cannotGrant ? <p className="text-body text-muted-foreground">{choicesFor(original)[0].hint}</p> : null}
           {account && posting && !cannotGrant && !original.canPost ? <p className="text-body text-muted-foreground">{changeLine(original)}</p> : null}
           {account ? (
             <Link href={`/social-accounts?access=${account.id}`} className="text-body font-semibold text-link underline [overflow-wrap:anywhere]">
@@ -588,7 +606,7 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onS
             <Button type="button" variant="secondary" disabled={waiting} onClick={onClose}>
               Keep as it is
             </Button>
-            <Button type="submit" disabled={!postingChanged || (cannotGrant && posting)} aria-disabled={waiting || undefined}>
+            <Button type="submit" disabled={saveDisabled} aria-disabled={waiting || undefined}>
               {waiting ? 'Saving…' : 'Save changes'}
             </Button>
           </DialogFooter>
@@ -596,4 +614,8 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onS
       </DialogContent>
     </Dialog>
   );
+}
+
+function settingsChoice(assistant: Assistant): Choice {
+  return { canPost: assistant.canPost, socialAccountIds: assistant.canPost ? assistant.socialAccountIds : [] };
 }

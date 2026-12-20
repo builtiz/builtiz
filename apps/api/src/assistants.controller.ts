@@ -225,13 +225,19 @@ export class AssistantsController {
     const input = fields(body);
     const canPost = readCanPost(input.canPost, false);
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, false);
+    // A failed account lookup must never reactivate the old selection. A revoke
+    // is still safe without a list and must work during an account lookup outage.
+    if (canPost === true && !socialAccountIds) {
+      throw new BadRequestException('Nothing changed. Reload the social accounts and choose where this assistant may post.');
+    }
     const before = input.expectedAccess === undefined ? undefined : fields(input.expectedAccess);
-    if (before && typeof before.address !== 'string') throw new BadRequestException('Review the current assistant before saving.');
+    if (before && (typeof before.address !== 'string' || typeof before.name !== 'string')) throw new BadRequestException('Review the current assistant before saving.');
     const changed = await changeAssistant(this.db, accountId, id, {
       ...(canPost !== undefined ? { canPost } : {}),
       ...(socialAccountIds ? { socialAccountIds } : {}),
       ...(before ? { expectedAccess: {
         address: before.address as string,
+        name: before.name as string,
         canPost: readCanPost(before.canPost, true)!,
         socialAccountIds: readSocialAccountIds(before.socialAccountIds, true)!,
       } } : {}),

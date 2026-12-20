@@ -1,4 +1,4 @@
-import type { Assistant } from '@builtiz/contracts';
+import type { Assistant, SocialAccount } from '@builtiz/contracts';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 
@@ -24,4 +24,11 @@ export function changeAccountPosting(assistant: PostingAccess, accountId: string
     canPost: true,
     socialAccountIds: assistant.canPost ? [...new Set([...assistant.socialAccountIds, accountId])] : [accountId],
   };
+}
+
+export function settingsPostingChange(choice: PostingAccess, accounts: readonly Pick<SocialAccount, 'id' | 'state'>[] | null) {
+  if (!choice.canPost) return { canPost: false };
+  const selected = choice.socialAccountIds.filter(id => accounts?.some(account => account.id === id && account.state !== 'disconnected'));
+  if (selected.length === 0) return null;
+  return { canPost: true, socialAccountIds: selected };
 }

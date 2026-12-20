@@ -165,8 +165,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   const linkStatus = document.getElementById('link-status');
   let hostOrigin;
   let canOpenLinks = false;
-  let linkRequest;
-  let linkError;
+  const linkRequests = new Map();
   let nextId = 2;
 
   function send(message) {
@@ -328,10 +327,12 @@ export function draftReviewCardHtml(appUrl: string): string {
         const button = add(actions, 'button', label);
         button.type = 'button';
         button.className = 'inline';
-        button.onclick = () => openInBuiltiz(action.link, () => {
+        button.onclick = () => openInBuiltiz(button, action.link, () => {
           copy.hidden = false;
-          field.focus();
-          field.select();
+          if (document.activeElement === button) {
+            field.focus();
+            field.select();
+          }
         });
       }
     }
@@ -443,8 +444,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   }
 
   function render(result) {
-    linkRequest = undefined;
-    linkError = undefined;
+    linkRequests.clear();
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
     const destinations = items(result?.destinations).filter(value => value && typeof value === 'object');
@@ -478,14 +478,28 @@ export function draftReviewCardHtml(appUrl: string): string {
     linkStatus.textContent = '';
   }
 
-  function openInBuiltiz(url, onError) {
+  function openInBuiltiz(button, url, onError) {
     if (!url || !canOpenLinks) return;
-    linkRequest = nextId++;
-    linkError = onError;
-    send({ id: linkRequest, method: 'ui/open-link', params: { url } });
+    const id = nextId++;
+    // Keep each destination separate. A retry replaces the pending request for that button.
+    linkRequests.set(button, { id, onError });
+    send({ id, method: 'ui/open-link', params: { url } });
   }
 
-  open.addEventListener('click', () => openInBuiltiz(link.value, () => {
+  function finishLinkRequest(message) {
+    if (message.method !== undefined || typeof message.id !== 'number') return;
+    const error = message.error && typeof message.error === 'object';
+    const result = message.result;
+    if (!error && (!result || typeof result !== 'object' || Array.isArray(result))) return;
+    for (const [button, request] of linkRequests) {
+      if (request.id !== message.id) continue;
+      linkRequests.delete(button);
+      if (error || result?.isError === true) request.onError();
+      break;
+    }
+  }
+
+  open.addEventListener('click', () => openInBuiltiz(open, link.value, () => {
     linkStatus.textContent = 'Could not open Builtiz. You can copy the draft link.';
     copyLink.hidden = false;
   }));
@@ -522,7 +536,7 @@ export function draftReviewCardHtml(appUrl: string): string {
     if ((message.method === 'ping' || message.method === 'ui/resource-teardown') && message.id != null) {
       send({ id: message.id, result: {} });
     }
-    if (linkRequest != null && message.id === linkRequest && message.error) linkError?.();
+    finishLinkRequest(message);
   });
 
   send({
