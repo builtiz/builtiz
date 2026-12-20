@@ -4,7 +4,7 @@ import { authorizeFallback, cappedRange, keptFor, plainMark, CLIENT_HEADER, clie
 import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
-import { readWebBilling } from '../../../lib/billing-config';
+import { checkoutForPurchase, readWebBilling } from '../../../lib/billing-config';
 
 /**
  * The web app's proxy to the API. Browsers call the web app's own address, so
@@ -91,7 +91,14 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   // Keep the web app's Paddle environment aligned with the authenticated API's billing environment.
   if ((request.method === 'GET' && plan.path === '/api/plan') ||
       (request.method === 'POST' && plan.path === '/api/plan/checkout')) {
-    headers.set('x-builtiz-billing-mode', readWebBilling(process.env)?.mode ?? 'off');
+    const billing = readWebBilling(process.env);
+    if (request.method === 'POST' && !checkoutForPurchase(billing)) {
+      return Response.json(
+        { code: 'checkout_not_opened', message: 'No checkout was opened. Try again later or contact support.' },
+        { status: 503, headers: { 'cache-control': 'no-store' } },
+      );
+    }
+    headers.set('x-builtiz-billing-mode', billing?.mode ?? 'off');
   }
   if (plan.hasBody) headers.set('content-type', 'application/json');
   for (const name of PASSED_ON) {

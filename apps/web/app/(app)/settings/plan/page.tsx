@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { SettingsPlan } from '@/components/settings-plan';
 import { TopBar } from '@/components/top-bar';
 import { Button } from '@/components/ui/button';
-import { readWebBilling } from '@/lib/billing-config';
+import { checkoutForPurchase, readWebBilling } from '@/lib/billing-config';
 import { checkoutChoice } from '@/lib/plan-checkout';
 import { legalLinks } from '@/lib/legal-links';
 
@@ -26,7 +26,7 @@ export default async function PlanPage({ searchParams }: {
         mode={billing?.mode ?? null}
         portalHref={billing?.portalHref ?? null}
         refundHref={legalLinks()?.refunds ?? null}
-        checkoutConfig={billing?.checkout ?? null}
+        checkoutConfig={checkoutForPurchase(billing)}
       />
     </>
   );

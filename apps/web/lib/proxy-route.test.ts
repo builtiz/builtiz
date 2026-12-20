@@ -259,10 +259,10 @@ describe('billing mode on the plan routes', () => {
         headers: { ...headers, origin, 'content-type': 'application/json', 'x-builtiz-client': 'web' },
         body: JSON.stringify({ plan: 'builder', billingInterval: 'month' }),
       }), { params: Promise.resolve({ path: ['plan', 'checkout'] }) });
-      expect(checkout.status).toBe(200);
+      expect(checkout.status).toBe(expected === 'sandbox' ? 200 : 503);
       const me = await GET(new NextRequest(origin + '/api/me', { headers }), { params: Promise.resolve({ path: ['me'] }) });
       expect(me.status).toBe(200);
-      expect(upstream).toEqual([expected, expected, undefined]);
+      expect(upstream).toEqual(expected === 'sandbox' ? [expected, expected, undefined] : [expected, undefined]);
     },
   );
 });

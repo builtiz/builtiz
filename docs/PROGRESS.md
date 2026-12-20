@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local checkout guard.** If the live portal address or client token is missing or invalid, the web app hides paid choices and refuses checkout requests from older tabs. Plan checks remain available. Existing payment links can work with a valid token when only the portal is missing. Live purchases remain disabled.
+
 - **Local payment recovery.** When a worker receives a different billing environment’s payment event, it leaves the receipt pending and requests a retry. Recovery only requeues events for that worker’s provider and environment. A separate alert flags a mismatch. Drain older workers before changing billing environments. Live checkout stays disabled.
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.

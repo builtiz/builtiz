@@ -32,6 +32,12 @@ export function allowsPaddleCheckout(mode: PaddleMode): boolean {
   return mode === 'sandbox' || (mode === 'live' && PAID_CHECKOUT_READY);
 }
 
+/** New live purchases require self-service billing. Existing payment links only need the SDK. */
+export function checkoutForPurchase(billing: WebBilling | null): PaddleCheckoutConfig | null {
+  if (!billing || (billing.mode === 'live' && !billing.portalHref)) return null;
+  return billing.checkout;
+}
+
 /** Called on the server at request time. Only the validated public config is sent to the browser. */
 export function readWebBilling(env: Record<string, string | undefined>): WebBilling | null {
   const mode = env.BILLING?.trim().toLowerCase();

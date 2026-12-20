@@ -10,7 +10,7 @@
  * may join only while `FEATURES.foundingOpen`.
  */
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
-import { readWebBilling } from './billing-config';
+import { checkoutForPurchase, readWebBilling } from './billing-config';
 import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
@@ -156,7 +156,7 @@ export function periodAnnouncement(period: BillingPeriod): string {
 export function pricingStatus(env: Record<string, string | undefined> = process.env): 'before' | 'open' {
   if (phaseFrom(env.SIGNUPS) !== 'open') return 'before';
   const billing = readWebBilling(env);
-  return billing?.mode === 'live' && billing.checkout && billing.portalHref ? 'open' : 'before';
+  return billing?.mode === 'live' && checkoutForPurchase(billing) ? 'open' : 'before';
 }
 
 /** The note under the lead while plans cannot be paid for. `email`: whether "Leave your email" follows, to the form. */
