@@ -81,6 +81,17 @@ function DeliveryBreakdown({ report, network, account, changeNetwork, changeAcco
   );
 }
 
+function deliveryRefusal(problem: unknown, previous: boolean) {
+  if (!(problem instanceof ApiRefusal) || problem.status !== 400) return null;
+  if (problem.code === 'delivery_limit_exceeded') return previous
+    ? 'The previous period has more than 2,000 deliveries. Choose a shorter period to compare.'
+    : 'Choose a shorter period to see up to 2,000 deliveries at a time.';
+  if (problem.code === 'delivery_dates_invalid') return previous
+    ? 'We couldn’t read the previous dates. Choose a different period to compare.'
+    : 'We couldn’t read these dates. Choose up to 90 days ending today or earlier.';
+  return null;
+}
+
 function ActivityWithComparison({ report, partial, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval }: {
   report: Report; partial: boolean; bounds: NonNullable<ReturnType<typeof reportDates>>; filters: DeliveryFilters;
   owner: string; zone: string; today: string; selection: ActivityRange | null;
@@ -90,7 +101,7 @@ function ActivityWithComparison({ report, partial, bounds, filters, owner, zone,
   setMeasure: (measure: ActivityMeasure) => void;
   setInterval: (interval: ActivityInterval) => void;
 }) {
-  const [previous, setPrevious] = useState<{ state: 'idle' | 'loading' | 'failed' } | { state: 'ready'; rows: PostSummary[] }>({ state: 'idle' });
+  const [previous, setPrevious] = useState<{ state: 'idle' | 'loading' | 'failed' } | { state: 'refused'; message: string } | { state: 'ready'; rows: PostSummary[] }>({ state: 'idle' });
   const range = previousPeriod(bounds);
   async function load() {
     if (previous.state === 'loading') return;
@@ -100,14 +111,16 @@ function ActivityWithComparison({ report, partial, bounds, filters, owner, zone,
     try {
       const rows = await loadDeliveries(owner, active, from, to);
       if (active()) setPrevious({ state: 'ready', rows });
-    } catch {
-      if (active()) setPrevious({ state: 'failed' });
+    } catch (problem) {
+      const message = deliveryRefusal(problem, true);
+      if (active()) setPrevious(message ? { state: 'refused', message } : { state: 'failed' });
     }
   }
   const prior = previous.state === 'ready' && reportFor(previous.rows, zone, today, { ...filters, ...range, period: 'custom' });
   let comparison: PreviousActivity;
   if (partial) comparison = { state: 'partial' };
   else if (prior) comparison = { state: 'ready', range, posts: prior.groups.length, deliveries: prior.deliveries.length };
+  else if (previous.state === 'refused') comparison = previous;
   else if (previous.state === 'loading') comparison = { state: 'loading' };
   else comparison = { state: previous.state === 'failed' ? 'failed' : 'idle', load };
   return <PublishingActivity range={bounds} rows={report.deliveries} zone={zone} selection={selection} select={select}
@@ -218,7 +231,8 @@ const EMPTY: PostSummary[] = [];
 
 type HistoryResult = { request: string } & (
   | { status: 'ready'; rows: PostSummary[] }
-  | { status: 'failed' | 'too-many' }
+  | { status: 'failed' }
+  | { status: 'refused'; message: string }
 );
 
 type LinkedReport = Exclude<ReturnType<typeof analyticsLink>, string>;
@@ -274,7 +288,8 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
     void loadDeliveries(owner, active, from, to).then((rows) => {
       if (active()) setData({ request, status: 'ready', rows });
     }).catch((problem) => {
-      if (active()) setData({ request, status: problem instanceof ApiRefusal && problem.status === 400 ? 'too-many' : 'failed' });
+      const message = deliveryRefusal(problem, false);
+      if (active()) setData(message ? { request, status: 'refused', message } : { request, status: 'failed' });
     });
     return () => { current = false; };
   }, [from, to, request, owner]);
@@ -358,7 +373,7 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           <p>We couldn’t load your posts.</p>
           <Button variant="outline" className="mt-3" onClick={refresh}>Try again</Button>
         </div> :
-        result.status === 'too-many' ? <p role="alert" className={card}>Choose a shorter period to see up to 2,000 deliveries at a time.</p> :
+        result.status === 'refused' ? <p role="alert" className={card}>{result.message}</p> :
         needsSearch ? <div className={card}>
           <p role="status">This link keeps your search private. Enter the same words above to see matching posts.</p>
           <Button className="mt-3" variant="outline" onClick={() => setNeedsSearch(false)}>Continue without search</Button>
@@ -383,8 +398,11 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           {rows.length > 0 && !hasPosts && <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
             <p className={hint}>Try a different date range or clear your search.</p>
           </div>}
-          {hasPosts && report.deliveries.some(({ network }) => network === 'bluesky' || network === 'mastodon') &&
-            <p className={hint}>When you check public stats, Builtiz saves one set of counts per post per hour at most.</p>}
+          {hasPosts && <p className={hint}>
+            {groups.some((posts) => posts.some(({ network }) => network === 'bluesky' || network === 'mastodon'))
+              ? 'Open a Bluesky or Mastodon post to check public stats. Builtiz saves one set of counts per post per hour at most.'
+              : 'Public stats are available only for Bluesky and Mastodon. You can still see confirmed deliveries here.'}
+          </p>}
           <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries} network={chosenNetwork} />
           {hasPosts && <section className={card}>
             <div className="flex flex-wrap items-center justify-between gap-2">

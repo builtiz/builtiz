@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Analytics in this branch.** An invalid date range and a period with more than 2,000 deliveries have separate guidance. A refused comparison leaves the current report and CSV available. Reports explain where to check public stats.
+
 - Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
 
 - **In this branch, video conversion** — The worker writes fast-start MP4s without edit lists for Instagram and YouTube. Local checks cover trimmed frames, delayed audio and video, variable frame rates, phone rotation, poster selection and inconsistent durations. The image job checks a silent recording with a long final frame using the production converter.

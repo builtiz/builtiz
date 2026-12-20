@@ -12,6 +12,7 @@ export const activityRange = ({ start, end }: ActivityRange) =>
 
 export type PreviousActivity =
   | { state: 'partial' }
+  | { state: 'refused'; message: string }
   | { state: 'idle'; load: () => void }
   | { state: 'loading' }
   | { state: 'failed'; load: () => void }
@@ -103,6 +104,7 @@ export function PublishingActivity({
           <Button variant="ghost" size="sm" onClick={previous.load}>Compare previous period</Button>}
       </div>}
       <div role="status" className="mt-2 text-sm text-ink-secondary empty:hidden">
+        {previous.state === 'refused' && <p>{previous.message}</p>}
         {previous.state === 'loading' && <p>Loading the previous period…</p>}
         {previous.state === 'failed' && <p>Couldn’t load the previous period.</p>}
         {previous.state === 'ready' && <>

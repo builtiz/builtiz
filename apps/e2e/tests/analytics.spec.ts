@@ -654,3 +654,70 @@ test('switching accounts or failing to load never reports a false zero', async (
   await expect(page.getByText('No deliveries for this account')).toHaveCount(0);
   await expect(csv(page)).toBeDisabled();
 });
+
+test('distinguishes invalid dates, capped history and an unrecognized refusal without showing false totals', async ({ page }) => {
+  let code: string | undefined = 'delivery_dates_invalid';
+  await servePosted(page, () => ({ status: 400, json: { code, message: 'Internal diagnostic' } }));
+  await page.goto('/analytics');
+  const alert = page.getByRole('alert').filter({ hasText: /Choose|couldn’t load/ });
+  await expect(alert).toContainText('We couldn’t read these dates. Choose up to 90 days');
+  await expect(alert).not.toContainText('2,000');
+  await expect(csv(page)).toBeDisabled();
+  code = 'delivery_limit_exceeded';
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(alert).toContainText('2,000 deliveries');
+  code = undefined;
+  await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await expect(alert).toContainText('We couldn’t load your posts.');
+  await expect(alert).not.toContainText('Internal diagnostic');
+  await expect(page.getByText('Days active')).toHaveCount(0);
+  await expect(csv(page)).toBeDisabled();
+});
+
+test('explains public stats coverage when only unsupported deliveries are visible', async ({ page }) => {
+  await servePosted(page, () => ({ json: { posts: samplePosts(), total: 2, next: null } }));
+  await page.goto('/analytics');
+  await expect(page.getByText(/once per hour|per hour at most/)).toBeVisible();
+  await page.getByRole('combobox', { name: 'Network', exact: true }).selectOption('linkedin');
+  await expect(page.getByText(/Public stats are available only for Bluesky and Mastodon/)).toBeVisible();
+  await expect(page.getByText(/once per hour|per hour at most/)).toHaveCount(0);
+  await summary(page, RELEASE_TITLE).click();
+  await expect(page.getByRole('button', { name: /^Show .* stats$/ })).toHaveCount(0);
+  await expect(csv(page)).toBeEnabled();
+});
+
+test('keeps current posts and export available when the previous period exceeds the limit', async ({ page }) => {
+  let previous = false;
+  await servePosted(page, () => previous
+    ? { status: 400, json: { code: 'delivery_limit_exceeded' } }
+    : { json: { posts: samplePosts(), total: 2, next: null } });
+  await page.goto('/analytics');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  previous = true;
+  await page.getByRole('button', { name: 'Compare previous period' }).click();
+  await expect(page.getByRole('region', { name: 'Posting activity' })).toContainText('The previous period has more than 2,000 deliveries.');
+  await expect(summary(page, RELEASE_TITLE)).toBeVisible();
+  await expect(csv(page)).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Compare previous period' })).toHaveCount(0);
+  previous = false;
+  await page.getByRole('combobox', { name: 'Period', exact: true }).selectOption('7');
+  await expect(page.getByRole('button', { name: 'Compare previous period' })).toBeVisible();
+  await expect(page.getByText(/The previous period has more/)).toHaveCount(0);
+});
+
+test('matches stats guidance to the selected day and restores it with all dates', async ({ page }) => {
+  const posts = samplePosts();
+  const now = Date.now();
+  for (const post of posts) {
+    post.postedAt = new Date(now - (post.network === 'linkedin' ? 50 : 2) * 3_600_000).toISOString();
+    post.publishAt = post.postedAt;
+  }
+  await servePosted(page, () => ({ json: { posts, total: 2, next: null } }));
+  await page.goto('/analytics');
+  const picker = page.getByRole('combobox', { name: 'Activity day', exact: true });
+  await expect(picker.locator('option')).toHaveCount(3);
+  await picker.selectOption({ index: 2 });
+  await expect(page.getByText(/Public stats are available only for Bluesky and Mastodon/)).toBeVisible();
+  await page.getByRole('button', { name: 'Show all dates' }).click();
+  await expect(page.getByText(/Open a Bluesky or Mastodon post/)).toBeVisible();
+});
