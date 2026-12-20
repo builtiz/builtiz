@@ -19,6 +19,7 @@ import { createQueue, installQueue, STOP_TIMEOUT_MS, type Queue } from '@builtiz
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
+import { observeDuring, summarizeObservations, type Burst } from './soak-observations.ts';
 import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
@@ -152,7 +153,6 @@ async function q<T = Record<string, unknown>>(handle: DbHandle, text: string, va
 }
 
 async function sample(handle: DbHandle, runTag: string, workers: Proc[], network: Network) {
-  const at = new Date().toISOString();
   const safe = async <T>(f: () => Promise<T>): Promise<T | null> => {
     try {
       return await f();
@@ -173,12 +173,14 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
   const jobs = await safe(() =>
     q<{ state: string; n: number }>(handle, `select state::text, count(*)::int as n from pgboss.job where name = 'publish-post' group by 1`),
   );
+  const startedAt = Date.now();
   const readyBacklog = await safe(() =>
-    q<{ n: number; oldest: number | null }>(
+    q<{ n: number; oldest: number | null; databaseAt: number }>(
       handle,
-      `select count(*)::int as n, extract(epoch from now() - min(start_after))::float as oldest
+      `select count(*)::int as n, extract(epoch from now() - min(start_after))::float as oldest,
+              extract(epoch from statement_timestamp())::float * 1000 as "databaseAt"
        from pgboss.job where name = 'publish-post' and state in ('created', 'retry') and start_after <= now()`,
-    ).then((r) => r[0]!),
+    ).then((r) => ({ ...r[0]!, startedAt, finishedAt: Date.now() })),
   );
   const postStatus = await safe(() =>
     q<{ status: string; n: number }>(handle, `select status::text, count(*)::int as n from posts where text like $1 group by 1`, [`${runTag}%`]),
@@ -199,7 +201,7 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
   );
   const net = await safe(() => network.stats());
   return {
-    at,
+    at: new Date().toISOString(),
     workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, alive: w.exitedAt === undefined, rssMb: w.exitedAt === undefined ? measureWorkerRssMb(w.child.pid) : null })),
     connections,
     totalConnections,
@@ -636,31 +638,38 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   const committed = new Map<string, string>();
   let index = 0;
   let scheduleFailed = 0;
-  let nextBurst = start + 2 * 60_000;
-  let nextSample = start;
-  // Every 10 s, schedule the posts due in one 10-second window about a minute ahead.
-  for (let windowStart = start + 60_000; windowStart < end; windowStart += 10_000) {
-    const n = Math.round((options.soakPerMinute / 6) * (0.5 + Math.random()));
-    let due = Array.from({ length: n }, () => new Date(windowStart + Math.random() * 10_000));
-    if (windowStart >= nextBurst) {
-      // A slot-time burst: many posts due in the same minute.
-      due = due.concat(Array.from({ length: options.soakBurstPosts }, () => new Date(windowStart + Math.random() * 60_000)));
-      nextBurst += options.soakBurstEveryMinutes * 60_000;
-    }
-    scheduleFailed += await schedulePosts(base.handle, base.queue, runTag, due, index, committed, 4);
-    index += due.length;
-    while (Date.now() < windowStart - 50_000) {
-      if (Date.now() >= nextSample) {
-        const s = await sample(base.handle, runTag, workers, network);
-        samples.push(s);
-        appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
-        nextSample += options.sampleSeconds * 1000;
-      }
-      await sleep(500);
-    }
+  const bursts: Burst[] = [];
+  async function record() {
+    const s = await sample(base.handle, runTag, workers, network);
+    samples.push(s);
+    appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
   }
-  const settlement = await settle(base.handle, runTag, network, end + 5 * 60_000);
-  samples.push(await sample(base.handle, runTag, workers, network));
+  const settlement = await observeDuring(options.sampleSeconds * 1000, record, async () => {
+    let nextBurst = start + 2 * 60_000;
+    // Schedule one ten-second window about a minute ahead. Sampling continues during inserts and drain.
+    for (let windowStart = start + 60_000; windowStart < end; windowStart += 10_000) {
+      const wait = windowStart - 60_000 - Date.now();
+      if (wait > 0) await sleep(wait);
+      const n = Math.round((options.soakPerMinute / 6) * (0.5 + Math.random()));
+      const due = Array.from({ length: n }, () => new Date(windowStart + Math.random() * 10_000));
+      const burst = windowStart >= nextBurst
+        ? Array.from({ length: options.soakBurstPosts }, () => new Date(windowStart + Math.random() * 60_000))
+        : [];
+      if (windowStart >= nextBurst) nextBurst += options.soakBurstEveryMinutes * 60_000;
+      const batch = due.concat(burst);
+      const failed = await schedulePosts(base.handle, base.queue, runTag, batch, index, committed, 4);
+      scheduleFailed += failed;
+      index += batch.length;
+      if (burst.length) {
+        const lastDue = burst.reduce((max, date) => Math.max(max, date.getTime()), 0);
+        bursts.push({ lastDue, scheduledAt: Date.now(), count: burst.length, failed });
+      }
+    }
+    const remaining = end - Date.now();
+    if (remaining > 0) await sleep(remaining);
+    return settle(base.handle, runTag, network, end + 5 * 60_000);
+  });
+  const observations = summarizeObservations(samples, bursts, start, Date.now());
   await stopWorkers(workers);
   const postsRows = await readPosts(base.handle, runTag);
   const ledger = await network.ledger();
@@ -680,12 +689,16 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
     settledSecondsAfterEnd: settlement.confirmed ? (settlement.at - end) / 1000 : null,
     result,
     exactlyOnce: exactlyOnceHolds(result),
+    observations,
     ...summarizeSoakMemory(samples, start),
     networkStats: netStats,
     samples,
   };
   writeFileSync(`${dir}report.json`, JSON.stringify(report, null, 2));
   printReport('soak', result, report.exactlyOnce, [{ name: 'worker-1', exitCode: workers[0]!.exitCode ?? null }], netStats, samples);
+  const unverified = observations.bursts.filter((b) => b.drainMs === null).length;
+  console.log(`samples: ${samples.length}, longest gap: ${observations.maxGapMs} ms, backlog observations missing: ${observations.missingBacklog}`);
+  console.log(`bursts: ${bursts.length}, without confirmed drain within two minutes: ${unverified}`);
   const memorySlope = report.rssSlopeMbPerHour === null ? 'inconclusive' : `${report.rssSlopeMbPerHour} MB/hour`;
   console.log(`rss slope after warm-up: ${memorySlope} over ${report.rssSamplesAfterWarmup} samples; pgboss bytes first/last: ${samples[0]?.pgbossBytes} / ${samples.at(-1)?.pgbossBytes}`);
   return report;
