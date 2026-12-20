@@ -66,10 +66,29 @@ test('the permission link focuses one account and saves only after an explicit c
   expect(writes).toEqual([]);
   await save.click();
   await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL('/settings#ai-assistants');
+  await expect(page.locator('#ai-assistants')).toBeFocused();
   expect(writes).toEqual([{
     canPost: true, socialAccountIds: [otherId, accountId],
     expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address, name: assistant.name },
   }]);
+
+  await page.reload();
+  await expect(page.getByRole('button', { name: 'Change what Draft helper may do' })).toBeVisible();
+  await expect(dialog).toHaveCount(0);
+  await page.goto(link(accountId));
+  await expect(permission).toBeChecked();
+
+  const withRef = link(accountId).replace('#', '&ref=permissions#');
+  await page.goto(withRef);
+  await expect(permission).toBeFocused();
+  await dialog.getByRole('button', { name: 'Keep as it is' }).click();
+  await expect(page).toHaveURL('/settings?ref=permissions#ai-assistants');
+  await expect(page.locator('#ai-assistants')).toBeFocused();
+  await expect(dialog).toHaveCount(0);
+  await page.goto(withRef);
+  await expect(permission).toBeFocused();
+  expect(writes).toHaveLength(1);
 
   await page.goto(link('53bc2961-6498-4e9c-8336-2f398875bacd'));
   await expect(page.getByText('This permission link is unavailable.', { exact: false })).toBeVisible();
@@ -95,38 +114,43 @@ test('the permission link focuses one account and saves only after an explicit c
   expect(writes).toHaveLength(2);
 });
 
-test('identity changes close a stale permission dialog and require a fresh review', async ({ page }) => {
-  const next = { ...assistant, name: 'New helper', address: 'new-helper.example.test' };
-  let current = assistant;
-  let writes = 0;
-  await page.route('**/api/social-accounts', route => route.fulfill({ json: {
-    accounts: [{
-      id: otherId, network: 'bluesky', networkAccountId: 'fixture-other', handle: 'studio1.example.test', name: 'Studio',
-      state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
-      avatarUrl: null, connectedAt: assistant.connectedAt, onHold: 0,
-    }],
-    turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [],
-  } }));
-  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
-  await page.route(`**/api/assistants/${assistantId}`, route => {
-    writes += 1;
-    current = next;
-    return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+for (const scoped of [false, true]) {
+  test(`identity changes require a fresh review in the ${scoped ? 'account' : 'general'} permission dialog`, async ({ page }) => {
+    const next = { ...assistant, name: 'New helper', address: 'new-helper.example.test' };
+    let current = assistant;
+    let writes = 0;
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts: [{
+        id: otherId, network: 'bluesky', networkAccountId: 'fixture-other', handle: 'studio1.example.test', name: 'Studio',
+        state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
+        avatarUrl: null, connectedAt: assistant.connectedAt, onHold: 0,
+      }],
+      turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [],
+    } }));
+    await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+    await page.route(`**/api/assistants/${assistantId}`, route => {
+      writes += 1;
+      current = next;
+      return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+    });
+    await page.goto(scoped ? link(otherId) : '/settings#ai-assistants');
+    if (!scoped) await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(assistant.address, { exact: true })).toBeVisible();
+    if (scoped) await dialog.getByRole('checkbox').uncheck();
+    else await dialog.getByRole('radio', { name: /Drafts only/ }).check();
+    await dialog.getByRole('button', { name: 'Save changes' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page).toHaveURL('/settings#ai-assistants');
+    if (scoped) await expect(page.locator('#ai-assistants')).toBeFocused();
+    await expect(page.getByText('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.')).toBeVisible();
+    expect(writes).toBe(1);
+    await page.getByRole('button', { name: 'Change what New helper may do' }).click();
+    await expect(dialog.getByText(next.address, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(assistant.address, { exact: true })).toHaveCount(0);
+    expect(writes).toBe(1);
   });
-  await page.goto('/settings#ai-assistants');
-  await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
-  const dialog = page.getByRole('dialog');
-  await expect(dialog.getByText(assistant.address, { exact: true })).toBeVisible();
-  await dialog.getByRole('radio', { name: /Drafts only/ }).check();
-  await dialog.getByRole('button', { name: 'Save changes' }).click();
-  await expect(dialog).toHaveCount(0);
-  await expect(page.getByText('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.')).toBeVisible();
-  expect(writes).toBe(1);
-  await page.getByRole('button', { name: 'Change what New helper may do' }).click();
-  await expect(dialog.getByText(next.address, { exact: true })).toBeVisible();
-  await expect(dialog.getByText(assistant.address, { exact: true })).toHaveCount(0);
-  expect(writes).toBe(1);
-});
+}
 
 test('an account load failure blocks granting posting and still allows revoking it', async ({ page }) => {
   let current = { ...assistant, canPost: false };

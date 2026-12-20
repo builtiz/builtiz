@@ -3,6 +3,7 @@
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { CircleAlert, Copy, Ellipsis } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
@@ -65,16 +66,13 @@ const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Tr
  * and address, what it may do and where, and when it was last used, with Change, and Disconnect in its "…" menu. With
  * none, the address to paste into an assistant.
  */
-export function SettingsAssistants({ choices, target }: {
-  choices: PickerChoice[];
-  target?: ReturnType<typeof assistantAccountTarget>;
-}) {
+export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
+  const target = permissionTarget(useSearchParams());
   const [assistants, setAssistants] = useState<Assistant[] | null | undefined>(undefined);
   const [socialAccounts, setSocialAccounts] = useState<SocialAccount[] | null>(null);
   // Email notices before an assistant posts, the account's setting; null when it couldn't be read (no switch then).
   const [emails, setEmails] = useState<boolean | null>(null);
   const [changing, setChanging] = useState<Assistant | null>(null);
-  const [targetDismissed, setTargetDismissed] = useState(false);
   const [changeWarning, setChangeWarning] = useState<string | null>(null);
   const [asking, setAsking] = useState<Assistant | null>(null);
   const heading = useRef<HTMLDivElement>(null);
@@ -127,7 +125,7 @@ export function SettingsAssistants({ choices, target }: {
     if (answer.kind !== 'signed_out') say(answer.kind === 'refused' ? answer.message : UNREACHABLE, { tone: 'failed' });
   };
 
-  const linkedAccount = target && !targetDismissed
+  const linkedAccount = target
     ? socialAccounts?.find(account => account.id === target.accountId && account.state !== 'disconnected')
     : undefined;
   const linkedAssistant = target && linkedAccount ? assistants?.find(assistant => assistant.id === target.assistantId) : undefined;
@@ -135,9 +133,19 @@ export function SettingsAssistants({ choices, target }: {
   const targetedAccount = changing ? undefined : linkedAccount;
   const closeChange = () => {
     setChanging(null);
-    setTargetDismissed(true);
-    if (targetedAccount) window.setTimeout(() => heading.current?.focus(), 50);
-    else backToOpener();
+    if (targetedAccount && target) {
+      const url = new URL(window.location.href);
+      const current = permissionTarget(url.searchParams);
+      if (url.pathname === '/settings' && current?.assistantId === target.assistantId && current.accountId === target.accountId) {
+        url.searchParams.delete('assistant');
+        url.searchParams.delete('account');
+        // Update the target without remounting Settings and losing the warning or keyboard focus.
+        window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+      window.setTimeout(() => heading.current?.focus(), 50);
+    } else {
+      backToOpener();
+    }
   };
 
   return (
@@ -147,7 +155,7 @@ export function SettingsAssistants({ choices, target }: {
       </div>
       <SectionBody>
         {changeWarning ? <CardMessage tone="problem">{changeWarning}</CardMessage> : null}
-        {target !== undefined && !targetDismissed && Array.isArray(assistants) && !linkedAssistant ? (
+        {target !== undefined && Array.isArray(assistants) && !linkedAssistant ? (
           socialAccounts === null && target && assistants.some(assistant => assistant.id === target.assistantId) ? (
             <CardMessage tone="problem">
               Builtiz couldn't load the social account for this link.{' '}
@@ -205,7 +213,7 @@ export function SettingsAssistants({ choices, target }: {
       </SectionBody>
       {editing ? (
         <ChangeDialog
-          key={editing.id}
+          key={targetedAccount ? `${editing.id}/${targetedAccount.id}` : editing.id}
           assistant={editing}
           account={targetedAccount}
           socialAccounts={socialAccounts}
@@ -618,4 +626,12 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
 
 function settingsChoice(assistant: Assistant): Choice {
   return { canPost: assistant.canPost, socialAccountIds: assistant.canPost ? assistant.socialAccountIds : [] };
+}
+
+function permissionTarget(params: Pick<URLSearchParams, 'getAll'>) {
+  const singleValue = (key: string) => {
+    const values = params.getAll(key);
+    return values.length > 1 ? values : values[0];
+  };
+  return assistantAccountTarget(singleValue('assistant'), singleValue('account'));
 }
