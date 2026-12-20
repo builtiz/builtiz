@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -54,22 +54,64 @@ test('signed-out payment link opens exactly once on request and strips the provi
   await expect(page.getByText('Check your plan in Builtiz for the payment status.')).toBeVisible();
 });
 
+async function silentPaymentForm(page: Page) {
+  await page.route('https://*.paddle.com/**', route => route.abort());
+  await page.route(sdkUrl, route => route.fulfill({ contentType: 'application/javascript', body: `
+    window.Paddle = {
+      Environment: { set() {} },
+      Initialize({ eventCallback }) {
+        window.addEventListener('paddle-test-event', event => eventCallback(event.detail));
+      },
+      Checkout: {
+        open() { document.documentElement.dataset.fixtureCheckout = (document.documentElement.dataset.fixtureCheckout || '') + 'open'; },
+        close() { document.documentElement.dataset.fixtureCheckout += 'close'; },
+      },
+    };
+  ` }));
+  return (name: string, id?: string) => page.evaluate(({ name, id }) => {
+    window.dispatchEvent(new CustomEvent('paddle-test-event', { detail: { name, data: { transaction_id: id } } }));
+  }, { name, id });
+}
+
+for (const loaded of [false, true]) {
+  test(`signed-out payment link waits for a late completion when the form is ${loaded ? 'loaded' : 'silent'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+    const emit = await silentPaymentForm(page);
+    let attempts = 0;
+    await page.route('**/api/plan/checkout', route => { attempts++; return route.abort(); });
+    await page.goto(`/pay?_ptxn=${transactionId}`);
+    await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+    const sdk = page.locator('html');
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    const warning = page.getByText('The payment form is taking longer than expected.');
+    if (loaded) await emit('checkout.loaded', transactionId);
+    await page.clock.fastForward(14_999);
+    await expect(warning).toHaveCount(0);
+    await page.clock.fastForward(1);
+    if (loaded) {
+      await expect(warning).toHaveCount(0);
+    } else {
+      await expect(warning).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Continue to sandbox checkout' })).toHaveCount(0);
+      await expect(page.getByRole('link', { name: 'View plan in Builtiz' })).toHaveAttribute('href', '/settings/plan');
+      await emit('checkout.completed', 'txn_99999999999999999999999999');
+      await expect(warning).toBeVisible();
+    }
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    await emit('checkout.completed', transactionId);
+    await expect(page.getByText('Check your plan in Builtiz for the payment status.')).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    expect(attempts).toBe(0);
+  });
+}
+
 for (const terminalEvent of ['checkout.closed', 'checkout.error']) {
   test(`payment link accepts a matching completion after ${terminalEvent}`, async ({ page }) => {
-    await page.route('https://*.paddle.com/**', (route) => route.abort());
-    await page.route(sdkUrl, (route) => route.fulfill({ contentType: 'application/javascript', body: `
-      window.Paddle = {
-        Environment: { set() {} },
-        Initialize({ eventCallback }) {
-          window.addEventListener('paddle-test-event', event => eventCallback(event.detail));
-        },
-        Checkout: { open() { document.documentElement.dataset.fixtureCheckout = 'open'; } },
-      };
-    ` }));
-    const emit = (name: string, id?: string) => page.evaluate(({ name, id }) => {
-      window.dispatchEvent(new CustomEvent('paddle-test-event', { detail: { name, data: { transaction_id: id } } }));
-    }, { name, id });
-
+    const emit = await silentPaymentForm(page);
     await page.goto(`/pay?_ptxn=${transactionId}`);
     const start = page.getByRole('button', { name: 'Continue to sandbox checkout' });
     await start.click();

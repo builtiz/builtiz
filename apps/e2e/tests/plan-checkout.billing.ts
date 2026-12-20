@@ -16,7 +16,7 @@ function billingSql(query: string): string {
 
 // The browser talks to Builtiz's real API, which calls the local stand-in for Paddle's server API.
 // Replace Paddle.js at the browser boundary so it cannot contact Paddle directly.
-async function standInForCheckout(page: Page) {
+async function standInForCheckout(page: Page, silent = false) {
   await page.route('https://*.paddle.com/**', (route) => route.abort());
   await page.route(PADDLE_SCRIPT, (route) =>
     route.fulfill({
@@ -33,7 +33,12 @@ async function standInForCheckout(page: Page) {
             if (auto) this.Checkout.open({ transactionId: auto });
           },
           Checkout: {
+            close() { document.documentElement.dataset.fixtureCheckout += 'close'; },
             open({ transactionId }) {
+              if (${silent}) {
+                document.documentElement.dataset.fixtureCheckout = (document.documentElement.dataset.fixtureCheckout || '') + 'open';
+                return;
+              }
               const dialog = document.createElement('dialog');
               dialog.setAttribute('aria-label', 'Payment provider stand-in');
               dialog.dataset.environment = environment;
@@ -206,6 +211,99 @@ for (const closeButton of ['Close test checkout', 'Fail test checkout']) {
     }
   });
 }
+
+for (const loaded of [false, true]) {
+  test(`plan checkout waits for a late completion when the form is ${loaded ? 'loaded' : 'silent'}`, async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+    await standInForCheckout(page, true);
+    const transactionId = 'txn_00000000000000000000000002';
+    let attempts = 0;
+    await page.route('**/api/plan/checkout', route => {
+      attempts++;
+      return route.fulfill({ json: { transactionId } });
+    });
+    // A real order can still look open while the provider is confirming payment.
+    await page.route('**/api/plan', route => route.fulfill({ json: {
+      plan: 'free', checkoutAvailable: true,
+      ...(attempts ? { checkout: { plan: 'builder', billingInterval: 'month', state: 'open', transactionId } } : {}),
+    } }));
+    await page.goto('/settings/plan');
+    await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+    const sdk = page.locator('html');
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    const warning = page.getByText('The payment form is taking longer than expected.');
+    if (loaded) await emitCheckoutEvent(page, 'checkout.loaded', transactionId);
+    await page.clock.fastForward(14_999);
+    await expect(warning).toHaveCount(0);
+    await page.clock.fastForward(1);
+    if (loaded) {
+      await expect(warning).toHaveCount(0);
+    } else {
+      await expect(warning).toBeVisible();
+      await expect(page.getByText('Checking your plan…')).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Resume sandbox checkout' })).toBeDisabled();
+      const checked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/plan');
+      await page.getByRole('button', { name: 'Check plan status' }).click();
+      await checked;
+      await expect(page.getByText('Checking your plan…')).toHaveCount(0);
+      await emitCheckoutEvent(page, 'checkout.completed', 'txn_99999999999999999999999999');
+      await expect(page.getByText('Waiting for payment confirmation.')).toHaveCount(0);
+    }
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await expect(warning).toHaveCount(0);
+    await expect(page.getByText('Current plan · Free')).toBeVisible();
+    await expect(sdk).toHaveAttribute('data-fixture-checkout', 'open');
+    expect(attempts).toBe(1);
+  });
+}
+
+test('a status read started before a late completion cannot release the checkout hold', async ({ page }) => {
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+  await standInForCheckout(page, true);
+  const transactionId = 'txn_00000000000000000000000003';
+  let attempts = 0;
+  await page.route('**/api/plan/checkout', route => {
+    attempts++;
+    return route.fulfill({ json: { transactionId } });
+  });
+  let release!: () => void;
+  const stalled = new Promise<void>(resolve => { release = resolve; });
+  await page.route('**/api/plan', async route => {
+    if (attempts) await stalled;
+    await route.fulfill({ json: { plan: 'free', checkoutAvailable: true } });
+  });
+  await page.goto('/settings/plan');
+  await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-checkout', 'open');
+  const checking = page.waitForRequest(request => new URL(request.url()).pathname === '/api/plan');
+  await page.clock.fastForward(15_000);
+  await checking;
+  try {
+    await expect(page.getByText('Checking your plan…')).toBeVisible();
+    await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText('Checking your plan…')).toHaveCount(0);
+  await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Continue to sandbox checkout' })).toHaveCount(0);
+  // The next scheduled read, not a second checkout, resolves the hold.
+  await page.route('**/api/plan', route => route.fulfill({ json: {
+    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+  } }));
+  await page.clock.fastForward(2_000);
+  await expect(page.getByText('Your sandbox plan is active.')).toBeVisible();
+  expect(attempts).toBe(1);
+});
 
 test('a late completion prevents a racing replacement response from opening checkout', async ({ page }) => {
   const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');

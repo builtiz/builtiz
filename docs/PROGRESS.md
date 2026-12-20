@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.
+
 - **Local checkout guard.** If the live portal address or client token is missing or invalid, the web app hides paid choices and refuses checkout requests from older tabs. Plan checks remain available. Existing payment links can work with a valid token when only the portal is missing. Live purchases remain disabled.
 
 - **Local payment recovery.** When a worker receives a different billing environment’s payment event, it leaves the receipt pending and requests a retry. Recovery only requeues events for that worker’s provider and environment. A separate alert flags a mismatch. Drain older workers before changing billing environments. Live checkout stays disabled.

@@ -19,7 +19,7 @@ import { useTimeZone } from '@/lib/time-zone';
 
 const PLAN_LABELS: Record<PlanName, string> = { free: 'Free', builder: 'Builder', pro: 'Pro' };
 const CYCLES = [{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }] as const;
-type CheckoutState = 'idle' | 'opening' | 'open' | 'closed';
+type CheckoutState = 'idle' | 'opening' | 'open' | 'delayed' | 'closed';
 const RECHECK_DELAYS = [2_000, 4_000, 8_000, 16_000];
 
 function selectionLabel(selection: CheckoutSelection) {
@@ -85,11 +85,14 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     }
     if (reading.current) return;
     reading.current = true;
+    const completionsAtRead = checkoutCompletions.current;
     if (!quiet) setLoading(true);
     if (clearProblem) setProblem(null);
     try {
       const latest = await fetchCheckoutPlan(account);
       if (!active.current || currentAccount() !== account) return;
+      // An older status check must not clear a completion that arrived while it was in flight.
+      if (completionsAtRead !== checkoutCompletions.current) return;
       setStatus(latest);
       // After a successful read, use only the reference supplied for the current checkout.
       setCheckoutErrorReference(null);
@@ -113,7 +116,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         setCompletedTransaction((seen) => (seen ?? saved) === openId ? openId : null);
       }
     } catch (failure) {
-      if (active.current) {
+      if (active.current && completionsAtRead === checkoutCompletions.current) {
         setNeedsCheck(true);
         setProblem(sentenceOf(failure, 'Builtiz could not load your plan. Try again.'));
       }
@@ -235,11 +238,17 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
           opening.current = false;
           setCheckout('idle');
           void readPlan();
+        } else if (event.name === 'checkout.loaded') {
+          setCheckout('open');
         } else if (event.name === 'checkout.closed' || event.name === 'checkout.error') {
           opening.current = false;
           setCheckout(event.name === 'checkout.closed' ? 'closed' : 'idle');
           if (event.name === 'checkout.error') setProblem('The payment form could not open. Try again.');
         }
+      }, () => {
+        if (!canFinishOpening()) return;
+        setCheckout('delayed');
+        void readPlan();
       });
       stopCheckout.current = cleanUpNewOverlay;
       setCheckout('open');
@@ -318,6 +327,17 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             ) : null}
           </>
         ) : null}
+        {checkout === 'delayed' && !waiting && !subscription ? (
+          <Notice tone="note" role="status">
+            <span className="block font-semibold">The payment form is taking longer than expected.</span>
+            If you already paid, don’t pay again. If the form never opened, reload this page to review your order.
+            <span className="mt-2 block">
+              <Button type="button" variant="outline" aria-disabled={loading} className="min-h-11 aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan(); }}>
+                Check plan status
+              </Button>
+            </span>
+          </Notice>
+        ) : null}
         {waiting ? (
           <Notice tone={checksFinished ? 'needs-you' : 'note'} role="status" actions={
             <>
@@ -360,7 +380,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         ) : null}
         {canChoose ? (
           <>
-            {reservation?.state === 'open' && !replacement ? <Notice tone="note" role="status">{checkout === 'closed' ? 'Checkout closed.' : sandbox ? 'You have a sandbox checkout in progress.' : 'You have a checkout in progress.'}</Notice> : null}
+            {reservation?.state === 'open' && !replacement && checkout !== 'delayed' ? <Notice tone="note" role="status">{checkout === 'closed' ? 'Checkout closed.' : sandbox ? 'You have a sandbox checkout in progress.' : 'You have a checkout in progress.'}</Notice> : null}
             <fieldset disabled={!choosing}>
               <legend className="mb-2 font-semibold">Billing period</legend>
               <div className="flex flex-wrap items-center gap-x-6">
