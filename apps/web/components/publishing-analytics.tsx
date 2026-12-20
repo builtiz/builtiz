@@ -2,11 +2,11 @@
 
 import type { PostEngagement, PostSummary } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { BarChart3, ChevronDown, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
+import { ChevronDown, Download, ExternalLink, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { analyticsLink } from '../lib/analytics-link';
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { countValues, metrics } from '../lib/compare-posts';
 import { rangeOf } from '../lib/calendar-dates';
 import { deliveryCsv, postLink, reportDates, reportFor, type DeliveryFilters } from '../lib/delivery-report';
@@ -92,7 +92,8 @@ function deliveryRefusal(problem: unknown, previous: boolean) {
   return null;
 }
 
-function ActivityWithComparison({ report, partial, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval }: {
+function ActivityWithComparison({ report, partial, bounds, filters, owner, zone, today, selection, select, measure, interval, setMeasure, setInterval, empty }: {
+  empty?: { title: string; detail: string; action: ReactNode };
   report: Report; partial: boolean; bounds: NonNullable<ReturnType<typeof reportDates>>; filters: DeliveryFilters;
   owner: string; zone: string; today: string; selection: ActivityRange | null;
   select: (range: ActivityRange | null) => void;
@@ -124,7 +125,7 @@ function ActivityWithComparison({ report, partial, bounds, filters, owner, zone,
   else if (previous.state === 'loading') comparison = { state: 'loading' };
   else comparison = { state: previous.state === 'failed' ? 'failed' : 'idle', load };
   return <PublishingActivity range={bounds} rows={report.deliveries} zone={zone} selection={selection} select={select}
-    measure={measure} interval={interval} setMeasure={setMeasure} setInterval={setInterval} previous={comparison} totals={{ posts: report.groups.length, deliveries: report.deliveries.length }} includesToday={bounds.end === today} />;
+    measure={measure} interval={interval} setMeasure={setMeasure} setInterval={setInterval} empty={empty} previous={comparison} totals={{ posts: report.groups.length, deliveries: report.deliveries.length }} includesToday={bounds.end === today} />;
 }
 
 const countWords = {
@@ -302,6 +303,25 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
   };
   const report = useMemo(() => reportFor(rows, zone, today, filters), [rows, zone, today, filters]);
   const hasPosts = (report?.groups.length ?? 0) > 0;
+  const showEmpty = !!bounds && result?.status === 'ready' && !needsSearch && !hasPosts;
+  const canExport = result?.status === 'ready' && !needsSearch && !!report?.deliveries.length;
+  const resetFilters = () => {
+    setNeedsSearch(false);
+    setSelectedAccount(undefined);
+    update(defaults);
+  };
+  const filteredEmpty = rows.length > 0 || filters.network || filters.account || filters.search.trim();
+  const showResetInToolbar = !showEmpty || (!filteredEmpty && (filters.period !== '30' || !!partial || throughToday));
+  const emptyContent = filteredEmpty ? {
+    title: 'No posts match your filters',
+    detail: 'Reset to the last 30 days across all networks and accounts.',
+    action: <Button onClick={resetFilters}>Reset filters</Button>,
+  } : {
+    title: 'No deliveries in this period',
+    detail: 'Try another date range. Scheduled posts appear here once delivery is confirmed.',
+    action: <Button asChild><Link href="/drafts/new">Write a post</Link></Button>,
+  };
+  const empty = showEmpty ? emptyContent : undefined;
   const networks = [...new Set(rows.map((post) => post.network))].sort();
   const accounts = new Map<string, { label: string; network: PostSummary['network'] }>();
   for (const post of rows) {
@@ -355,10 +375,10 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <span className={hint}>{report && `${activityRange(report)} · `}{zone.replaceAll('_', ' ')}</span>
-          <div className="flex flex-wrap gap-1">
-            <Button variant="ghost" onClick={() => { setNeedsSearch(false); setSelectedAccount(undefined); update(defaults); }}>Reset filters</Button>
-            <Button variant="outline" disabled={needsSearch || !report?.deliveries.length} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>
-          </div>
+          {showResetInToolbar && <div className="flex flex-wrap gap-1">
+            <Button variant="ghost" onClick={resetFilters}>Reset filters</Button>
+            {!showEmpty && <Button variant={canExport ? 'default' : 'outline'} disabled={!canExport} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>}
+          </div>}
         </div>
         {partial && <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
           <span>From {windowLabel(partial.from, zone)} until {windowLabel(partial.to, zone)} (end time excluded).</span>
@@ -386,21 +406,12 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           <div className={hasPosts ? 'grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : undefined}>
             {bounds && <ActivityWithComparison key={request} partial={!!partial} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
               today={today} selection={selection} select={selectRange} measure={measure} interval={interval}
-              setMeasure={setMeasure} setInterval={setInterval} />}
+              setMeasure={setMeasure} setInterval={setInterval} empty={empty} />}
             {hasPosts && <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />}
           </div>
-          {!rows.length && <div className={`${card} flex flex-col items-center gap-3 py-16 text-center`}>
-            <BarChart3 className="size-8 text-ink-secondary" aria-hidden />
-            <h2 className="text-lg font-semibold">No posts in this period</h2>
-            <p className={hint}>Choose other dates or write a post to get started.</p>
-            <Button asChild><Link href="/drafts/new">Write a post</Link></Button>
-          </div>}
-          {rows.length > 0 && !hasPosts && <div className={card}><h2 className="font-semibold">No posts match these filters</h2>
-            <p className={hint}>Try a different date range or clear your search.</p>
-          </div>}
           {hasPosts && <p className={hint}>
             {groups.some((posts) => posts.some(({ network }) => network === 'bluesky' || network === 'mastodon'))
-              ? 'Open a Bluesky or Mastodon post to check public stats. Builtiz saves one set of counts per post per hour at most.'
+              ? 'Open a Bluesky or Mastodon post to check public stats. Builtiz saves counts at most once an hour per post.'
               : 'Public stats are available only for Bluesky and Mastodon. You can still see confirmed deliveries here.'}
           </p>}
           <ComparePosts key={JSON.stringify([request, filters])} owner={owner} zone={zone} posts={report.deliveries} network={chosenNetwork} />

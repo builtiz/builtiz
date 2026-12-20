@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Analytics actions in this branch.** The report highlights Export CSV when results are available, Reset filters when there are no matches, and Write a post when the period is empty. Empty reports can still compare the previous period. Retry remains a quiet action.
+
 - **Analytics in this branch.** An invalid date range and a period with more than 2,000 deliveries have separate guidance. A refused comparison leaves the current report and CSV available. Reports explain where to check public stats.
 
 - Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
