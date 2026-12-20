@@ -63,6 +63,8 @@ export interface PlanInForce {
 }
 
 export interface Billing {
+  /** Stop live order starts without disabling plan reads, renewals or event handling. */
+  readonly checkoutPaused?: boolean;
   mode: Exclude<BillingMode, 'off'>;
   /** The plan in force for the account. Null: no plan counts this account (not in `BILLING_ACCOUNTS` on the sandbox). */
   planOf(db: Reader, accountId: string): Promise<PlanInForce | null>;
@@ -93,7 +95,10 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
   // A set-aside event, a lost webhook or a refused key is told to a person only through error reports.
   if (mode === 'live' && !env.SENTRY_DSN?.trim()) throw new Error('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
   if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout enabled in this release. Use off or sandbox.');
-  return billingFor(mode as 'sandbox' | 'live', listed);
+  const billing = billingFor(mode as 'sandbox' | 'live', listed);
+  // A misspelled pause must not allow new purchases or take existing plans offline.
+  const pause = env.BILLING_CHECKOUT_PAUSED?.trim().toLowerCase();
+  return mode === 'live' && pause && pause !== 'off' ? { ...billing, checkoutPaused: true } : billing;
 }
 
 /**

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
+
 - **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.
 
 - **Local checkout guard.** If the live portal address or client token is missing or invalid, the web app hides paid choices and refuses checkout requests from older tabs. Plan checks remain available. Existing payment links can work with a valid token when only the portal is missing. Live purchases remain disabled.

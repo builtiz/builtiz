@@ -107,8 +107,9 @@ export class PlanController {
     if (subscription) return subscribedPlan(plan.name, subscription);
     const checkout = this.checkout;
     if (checkout?.env !== env || plan.name !== 'free') return { plan: plan.name, checkoutAvailable: false };
+    const checkoutAvailable = !billing.checkoutPaused;
     const [pending] = await this.db.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
-    if (!pending) return { plan: plan.name, checkoutAvailable: true };
+    if (!pending) return { plan: plan.name, checkoutAvailable };
     const selected = { plan: pending.plan, billingInterval: pending.billingInterval };
     const transactionId = pending.providerTransactionId;
     // Two tabs can each load the plan and run four automatic checks. Limit only the provider read.
@@ -130,7 +131,7 @@ export class PlanController {
       const current = await currentSubscription(tx, accountId, env);
       if (current) return subscribedPlan(plan.name, current);
       const [latest] = await tx.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
-      if (!latest) return { plan: plan.name, checkoutAvailable: true };
+      if (!latest) return { plan: plan.name, checkoutAvailable };
       const support = latest.reference ? { reference: latest.reference } : {};
       if (latest.reference !== pending.reference || latest.providerTransactionId !== transactionId || latest.plan !== selected.plan || latest.billingInterval !== selected.billingInterval) {
         return {
@@ -141,10 +142,10 @@ export class PlanController {
       }
       const completed = typeof state === 'object';
       if (state === 'canceled' || (completed && await completedCheckoutEnded(tx, accountId, env, state))) {
-        return { plan: plan.name, checkoutAvailable: true };
+        return { plan: plan.name, checkoutAvailable };
       }
       if ((state === 'open' || state === 'restart') && transactionId) {
-        return { plan: plan.name, checkoutAvailable: true, checkout: { ...selected, state, transactionId } };
+        return { plan: plan.name, checkoutAvailable, checkout: { ...selected, state, transactionId } };
       }
       return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, ...support, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
     });
@@ -157,6 +158,13 @@ export class PlanController {
     const billing = this.networks.billing;
     const checkout = this.checkout;
     if (!eligible(billing, accountId, mode) || checkout?.env !== billing.mode) throw notAvailable();
+    // Even a resume request may create a replacement if the previous checkout has ended.
+    if (billing.checkoutPaused) {
+      throw new ServiceUnavailableException({
+        code: 'checkout_not_opened',
+        message: 'Checkout is temporarily unavailable. No new checkout was opened. Check your plan or contact support.',
+      });
+    }
     const env = billing.mode;
     const { replaceTransactionId, restart, ...input } = selection(body);
     const reference = randomUUID();
