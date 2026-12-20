@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local queue verification.** The load test now rejects empty workloads, missing commits, mismatched posts or accounts, and unconfirmed completion. The hosted soak and its performance targets remain open.
+
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
 - **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.

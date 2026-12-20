@@ -68,6 +68,10 @@ node loadtest/run.ts soak --soak-minutes 120
 
 Each run writes `loadtest/results/<run>/report.json` (not committed), with every sample.
 
+The exit code checks delivery integrity. Each run needs a positive workload, a successful commit for every requested post and a confirmed stop to network activity before the deadline. The runner reconciles post IDs and account IDs against every stored row for the run and the entire dedicated network ledger after workers stop. Burst and soak require one delivery per post. Fault scenarios also allow a failed post with no delivery.
+
+Check fault injection, sample coverage, timing, memory, connections and backlog against the targets separately. Missing measurements leave that target unverified. A short local run cannot certify the hosted soak.
+
 ## What this test does not prove
 
 - **Real networks.** Their speed, limits, what their errors mean, and whether Bluesky refuses a reused record key. Each connector's research pass and recorded fixtures cover those.
