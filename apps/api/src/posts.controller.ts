@@ -427,13 +427,13 @@ export class PostsController {
     const start = deliveryBoundary(from);
     const end = deliveryBoundary(to);
     if (!start || !end || end <= start) {
-      throw new BadRequestException("Builtiz couldn't read the dates. Choose a start date and a later end date.");
+      throw new BadRequestException({ code: 'delivery_dates_invalid', message: "Builtiz couldn't read the dates. Choose a start date and a later end date." });
     }
     if (end.getTime() - start.getTime() > DELIVERY_RANGE_MAX_MS) {
-      throw new BadRequestException('Choose a period of 90 days or less.');
+      throw new BadRequestException({ code: 'delivery_dates_invalid', message: 'Choose a period of 90 days or less.' });
     }
     const page = await listDeliveries(this.db, currentAccount(request), start, end);
-    if (!page) throw new BadRequestException('Too many deliveries in this period. Choose a shorter period.');
+    if (!page) throw new BadRequestException({ code: 'delivery_limit_exceeded', message: 'Too many deliveries in this period. Choose a shorter period.' });
     return page;
   }
 
