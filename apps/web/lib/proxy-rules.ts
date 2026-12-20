@@ -271,10 +271,16 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       if (method !== 'POST' || more.length !== 0) return ASSISTANT_NOT_FOUND;
       return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
     }
+    // Reviewed consent must reach an API that checks the workspace, client and access shown on the screen.
+    if ((id === 'allow' || id === 'code') && more.length === 1 && more[0] === 'reviewed' && method === 'POST') {
+      return { kind: 'forward', path: `/api/assistants/${id}/reviewed`, hasBody: true, search: 'none' };
+    }
+    if ((id === 'allow' || id === 'code') && more.length === 0 && method === 'POST') {
+      return { kind: 'refuse', status: 409, message: 'Nothing changed. Reload this page to review the current permissions and try again.' };
+    }
     // A terminal's code (`builtiz login`): what it is, then Allow, or Not now.
     if (id === 'code') {
       if (more.length === 0 && method === 'GET') return { kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' };
-      if (more.length === 0 && method === 'POST') return { kind: 'forward', path: '/api/assistants/code', hasBody: true, search: 'none' };
       if (more.length === 1 && more[0] === 'deny' && method === 'POST') return { kind: 'forward', path: '/api/assistants/code/deny', hasBody: true, search: 'none' };
       return ASSISTANT_NOT_FOUND;
     }
@@ -288,7 +294,6 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     // The permission screen: what is asking (with its signed request), then Allow or Not now.
     if (id === 'allow') {
       if (method === 'GET') return { kind: 'forward', path: '/api/assistants/allow', hasBody: false, search: 'assistant-request' };
-      if (method === 'POST') return { kind: 'forward', path: '/api/assistants/allow', hasBody: true, search: 'none' };
       return ASSISTANT_NOT_FOUND;
     }
     if (id === 'deny') return method === 'POST' ? { kind: 'forward', path: '/api/assistants/deny', hasBody: true, search: 'none' } : ASSISTANT_NOT_FOUND;

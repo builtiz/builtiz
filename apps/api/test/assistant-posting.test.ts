@@ -10,7 +10,7 @@ import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, h
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, reviewedConsent, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -58,7 +58,7 @@ async function connect(person: TestPerson, options: { canPost?: boolean; socialA
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
   const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
   const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [], ...(options.assistantPostEmails !== undefined ? { assistantPostEmails: options.assistantPostEmails } : {}) }).expect(200);
+  const allowed = await reviewedConsent(person, 'allow', { request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [], ...(options.assistantPostEmails !== undefined ? { assistantPostEmails: options.assistantPostEmails } : {}) });
   const code = new URL(allowed.body.url as string).searchParams.get('code')!;
   const tokens = await server()
     .post('/api/auth/oauth2/token')
@@ -925,7 +925,7 @@ describe('email notices off (the account\'s setting)', () => {
     const query = new URLSearchParams({ response_type: 'code', client_id: registered.body.client_id, redirect_uri: REDIRECT, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
     const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-    const refused = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [], assistantPostEmails: 'yes' }).expect(400);
+    const refused = await reviewedConsent(person, 'allow', { request: signed, canPost: true, socialAccountIds: [], assistantPostEmails: 'yes' }, 400);
     expect(refused.body.message).toBe("Builtiz couldn't read the email setting, so nothing was connected. Send `assistantPostEmails` as true or false.");
     expect(await handle.db.select().from(assistants).where(eq(assistants.accountId, person.accountId))).toHaveLength(0);
   });

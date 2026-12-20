@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { assistants, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
+import { assistants, authDeviceCodes, authOneTimeCodes, authOauthAccessTokens, authOauthClients, authOauthConsents, authOauthRefreshTokens, authSignInMethods, memberships, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -10,8 +10,8 @@ import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, 
 import { ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { addressOf, disconnectEveryAssistant, forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns, markConnected, trustworthyName } from '../src/assistants.js';
 import { NOT_MARKED } from '../src/mcp-server.js';
-import { CLOSED_ASSISTANT_PATHS } from '../src/sign-in/assistant-sign-in.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID } from '../src/sign-in/assistant-sign-in.js';
+import { consentReviewBody, reviewedConsent, forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * AI assistants connect the way their own servers do: no browser, no cookie, no `origin` (docs/architecture.md,
@@ -115,7 +115,7 @@ async function connect(person: TestPerson, options: { name?: string; canPost?: b
   const clientId = options.clientId ?? (await register(options.name));
   const { verifier, challenge } = pkce();
   const signed = await startSignIn(person, clientId, challenge);
-  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const allowed = await reviewedConsent(person, 'allow', { request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] });
   const back = new URL(allowed.body.url as string);
   expect(`${back.origin}${back.pathname}`).toBe(REDIRECT);
   expect(back.searchParams.get('state')).toBe('xyz');
@@ -207,7 +207,7 @@ describe('connecting an assistant', () => {
     const opened = await api.browser().get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const screen = new URL(opened.headers.location as string, api.config.appUrl);
     expect(screen.pathname).toBe('/assistants/allow');
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: screen.search.slice(1), canPost: true, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: screen.search.slice(1), canPost: true, socialAccountIds: [] });
     const code = new URL(allowed.body.url).searchParams.get('code')!;
     await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
   });
@@ -252,7 +252,7 @@ describe('connecting an assistant', () => {
     const signed = await startSignIn(ada, first.clientId, challenge, 'offline_access drafts posts');
     const answer = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     expect(answer.body.connected).toEqual(expect.objectContaining({ canPost: false }));
-    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     const list = await ada.agent.get('/api/assistants').expect(200);
     expect(list.body).toHaveLength(1);
     expect(list.body[0].canPost).toBe(true);
@@ -265,7 +265,7 @@ describe('connecting an assistant', () => {
     const clientId = await register();
     const { challenge } = pkce();
     const signed = await startSignIn(ada, clientId, challenge);
-    const answer = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [beasAccount] }).expect(400);
+    const answer = await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [beasAccount] }, 400);
     expect(answer.body.message).toBe('One of those social accounts is not connected, so Claude was not connected. Choose from your connected social accounts.');
     expect(await handle.db.select().from(assistants)).toHaveLength(0);
     // The library was never given the yes, so the next sign-in shows the screen again instead of skipping it.
@@ -282,7 +282,7 @@ describe('connecting an assistant', () => {
     await handle.db.execute(sql`create or replace function builtiz_test_gone() returns trigger language plpgsql as $$ begin update social_accounts set status = 'disconnected' where id = '${sql.raw(bluesky)}'::uuid; return new; end $$`);
     await handle.db.execute(sql`create trigger builtiz_test_gone after insert on auth_oauth_consents for each row execute function builtiz_test_gone()`);
     try {
-      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [bluesky] }).expect(400);
+      await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [bluesky] }, 400);
     } finally {
       await handle.db.execute(sql`drop trigger builtiz_test_gone on auth_oauth_consents`);
       await handle.db.execute(sql`drop function builtiz_test_gone()`);
@@ -323,7 +323,7 @@ describe('connecting an assistant', () => {
     const signed = location.search.slice(1);
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     expect(shown.body.address).toBe('other.example');
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     const back = new URL(allowed.body.url);
     expect(`${back.origin}${back.pathname}`).toBe('https://other.example/cb');
     await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: 'https://other.example/cb', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
@@ -336,7 +336,7 @@ describe('connecting an assistant', () => {
     const clientId = await register('Builtiz (official)', 'https://evil.example/cb');
     const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts posts', 'https://evil.example/cb');
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
-    expect(shown.body).toEqual({ name: 'evil.example', address: 'evil.example', connected: null });
+    expect(shown.body).toEqual({ name: 'evil.example', address: 'evil.example', connected: null, accountId: ada.accountId, accessVersion: 'new' });
   });
 
   it('shows an app on the person\'s computer by its scheme alone', async () => {
@@ -369,7 +369,7 @@ describe('connecting an assistant', () => {
     expect(location.pathname).toBe('/assistants/allow');
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(location.search.slice(1))}`).expect(400);
     expect(shown.body.message).toContain("doesn't send a sign-in to the address");
-    await ada.agent.post('/api/assistants/allow').send({ request: location.search.slice(1), canPost: true, socialAccountIds: [] }).expect(400);
+    await ada.agent.post('/api/assistants/allow/reviewed').send({ request: location.search.slice(1), canPost: true, socialAccountIds: [] }).expect(400);
     expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
   });
 
@@ -390,7 +390,7 @@ describe('connecting an assistant', () => {
     const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz', scope: 'offline_access drafts posts', resource: '' });
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
     const code = new URL(allowed.body.url as string).searchParams.get('code')!;
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId }).expect(200);
     const listed = await callMcp(tokens.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(200);
@@ -408,7 +408,7 @@ describe('connecting an assistant', () => {
     const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 'xyz' });
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
     const code = new URL(allowed.body.url as string).searchParams.get('code')!;
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId }).expect(200);
     await callMcp(tokens.body.access_token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_social_accounts', arguments: {} } }).expect(200);
@@ -431,8 +431,8 @@ describe('connecting an assistant', () => {
     const { verifier, challenge } = pkce();
     const signed = await startSignIn(ada, clientId, challenge, 'offline_access drafts posts', 'http://127.0.0.1:51234/callback');
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
-    expect(shown.body).toEqual({ name: 'Claude Code', address: 'an app on this computer', connected: null });
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    expect(shown.body).toEqual({ name: 'Claude Code', address: 'an app on this computer', connected: null, accountId: ada.accountId, accessVersion: 'new' });
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     expect(allowed.body.url).toMatch(/^http:\/\/127\.0\.0\.1:51234\/callback\?/);
     const code = new URL(allowed.body.url).searchParams.get('code')!;
     await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: 'http://127.0.0.1:51234/callback', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
@@ -477,7 +477,7 @@ describe('connecting an assistant', () => {
     await handle.db.execute(sql`create or replace function builtiz_test_gone() returns trigger language plpgsql as $$ begin update social_accounts set status = 'disconnected' where id = '${sql.raw(bluesky)}'::uuid; return new; end $$`);
     await handle.db.execute(sql`create trigger builtiz_test_gone after insert or update on auth_oauth_consents for each row execute function builtiz_test_gone()`);
     try {
-      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [bluesky] }).expect(400);
+      await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [bluesky] }, 400);
     } finally {
       await handle.db.execute(sql`drop trigger builtiz_test_gone on auth_oauth_consents`);
       await handle.db.execute(sql`drop function builtiz_test_gone()`);
@@ -495,7 +495,7 @@ describe('connecting an assistant', () => {
     const { challenge } = pkce();
     const signed = await startSignIn(ada, clientId, challenge);
     const changed = signed.replace('state=xyz', 'state=abc');
-    const answer = await ada.agent.post('/api/assistants/allow').send({ request: changed, canPost: true, socialAccountIds: [] }).expect(400);
+    const answer = await ada.agent.post('/api/assistants/allow/reviewed').send({ request: changed, canPost: true, socialAccountIds: [] }).expect(400);
     expect(answer.body.message).toBe('This request ran out of time, or was already used. Nothing was connected. Start again from your AI assistant.');
   });
 
@@ -506,7 +506,7 @@ describe('connecting an assistant', () => {
     const signed = await startSignIn(ada, clientId, challenge);
     const answer = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     // A character that turns text around is taken out, so the name reads as it is.
-    expect(answer.body).toEqual({ name: 'Claude evil', address: 'an app on this computer', connected: null });
+    expect(answer.body).toEqual({ name: 'Claude evil', address: 'an app on this computer', connected: null, accountId: ada.accountId, accessVersion: 'new' });
   });
 
   it('sends the assistant back with "access denied" on Not now, and keeps nothing', async () => {
@@ -526,7 +526,7 @@ describe('connecting an assistant', () => {
     const signed = await startSignIn(ada, clientId, pkce().challenge);
     // A signed request is not tied to who opened it (as in OAuth generally): whoever allows it connects their own
     // account, and the screen showed them the app's name and where the code goes.
-    await bea.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(bea, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     const rows = await handle.db.select().from(assistants);
     expect(rows.map((row) => row.accountId)).toEqual([bea.accountId]);
     const consents = await handle.db.select().from(authOauthConsents);
@@ -540,8 +540,9 @@ describe('safe twice', () => {
     const clientId = await register();
     const { challenge } = pkce();
     const signed = await startSignIn(ada, clientId, challenge);
-    const both = await Promise.all([1, 2].map(() => ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] })));
-    expect(both.some((answer) => answer.status === 200)).toBe(true);
+    const reviewed = await consentReviewBody(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
+    const both = await Promise.all([1, 2].map(() => ada.agent.post('/api/assistants/allow/reviewed').send(reviewed)));
+    expect(both.map((answer) => answer.status).sort()).toEqual([200, 409]);
     expect((await handle.db.select().from(assistants)).filter((a) => a.disconnectedAt === null)).toHaveLength(1);
   });
 
@@ -560,7 +561,7 @@ describe('tokens for something else', () => {
     const clientId = await register();
     const { verifier, challenge } = pkce();
     const signed = await startSignIn(ada, clientId, challenge, 'offline_access drafts');
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: false, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
     const code = new URL(allowed.body.url).searchParams.get('code')!;
     // Allowed for the MCP server, then asked at the token call for another address: no token at all.
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: 'https://elsewhere.example/mcp' }).expect(400);
@@ -616,7 +617,7 @@ describe('tokens for something else', () => {
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const screen = new URL(opened.headers.location as string, api.config.appUrl);
     expect(screen.pathname).toBe('/assistants/allow');
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: screen.search.slice(1), canPost: true, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: screen.search.slice(1), canPost: true, socialAccountIds: [] });
     const back = new URL(allowed.body.url as string);
     expect(back.origin + back.pathname).toBe(REDIRECT);
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: REDIRECT, code_verifier: verifier, client_id: old.clientId }).expect(200);
@@ -640,14 +641,14 @@ describe('connected once its app collects its key', () => {
   async function allowOnly(person: TestPerson, options: { clientId?: string; canPost?: boolean; scope?: string } = {}): Promise<string> {
     const clientId = options.clientId ?? (await register('Codex'));
     const signed = await startSignIn(person, clientId, pkce().challenge, options.scope);
-    await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(person, 'allow', { request: signed, canPost: options.canPost ?? true, socialAccountIds: [] });
     return clientId;
   }
   /** Allow pressed; the code is answered, for the test to exchange (or not) as the app's server would, with the signed request. */
   async function allowForCode(person: TestPerson, clientId: string, scope = 'offline_access drafts posts', canPost = true): Promise<{ exchange: () => request.Test; signed: string }> {
     const { verifier, challenge } = pkce();
     const signed = await startSignIn(person, clientId, challenge, scope);
-    const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(person, 'allow', { request: signed, canPost, socialAccountIds: [] });
     const code = new URL(allowed.body.url as string).searchParams.get('code')!;
     return { signed, exchange: () => server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }) };
   }
@@ -788,28 +789,27 @@ describe('connected once its app collects its key', () => {
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
   });
 
-  it('never forgets a yes given in the last minutes, so an Allow meeting the clean-up keeps both', async () => {
+  it('keeps a recent yes when clean-up removes a pending assistant and requires a fresh review', async () => {
     const ada = await api.person();
     const clientId = await register('Codex');
-    // One permission screen, its Allow pressed again and again (the signed request stays good for 10 minutes).
     const request = await startSignIn(ada, clientId, pkce().challenge);
-    const allow = () => ada.agent.post('/api/assistants/allow').send({ request, canPost: true, socialAccountIds: [] }).expect(200);
-    await allow();
-    // An Allow writes the library's yes before Builtiz's row, so the clean-up can find a row past its time beside a
-    // yes given a moment ago: it takes the row, which that Allow then writes again, and leaves the yes.
+    const choice = { request, canPost: true, socialAccountIds: [] };
+    await reviewedConsent(ada, 'allow', choice);
+    // Set up an expired uncollected row beside recent consent, as an earlier API could leave it.
     await allowedAgo(16);
     await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` });
+    const oldReview = await consentReviewBody(ada, 'allow', choice);
+    expect(oldReview.expectedVersion).toMatch(/^pending:/);
+    const before = await handle.db.select().from(authOauthConsents);
     expect(await forgetUnfinishedSignIns(handle.db)).toBe(1);
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+    expect(await handle.db.select().from(authOauthConsents)).toEqual(before);
+    await ada.agent.post('/api/assistants/allow/reviewed').send(oldReview).expect(409);
+    expect(await handle.db.select().from(assistants)).toHaveLength(0);
+    expect(await handle.db.select().from(authOauthConsents)).toEqual(before);
+    await reviewedConsent(ada, 'allow', choice);
+    expect(await handle.db.select().from(assistants)).toEqual([expect.objectContaining({ name: 'Codex', connectedAt: null })]);
     expect(await handle.db.select().from(authOauthConsents)).toHaveLength(1);
-    await allow();
-    for (let round = 0; round < 8; round += 1) {
-      // As the clean-up finds it mid-Allow: the row past its time, the yes just written.
-      await allowedAgo(16);
-      await handle.db.update(authOauthConsents).set({ updatedAt: sql`now()` });
-      await Promise.all([forgetUnfinishedSignIns(handle.db), allow()]);
-      expect(await handle.db.select().from(assistants)).toEqual([expect.objectContaining({ name: 'Codex', connectedAt: null })]);
-      expect(await handle.db.select().from(authOauthConsents)).toHaveLength(1);
-    }
   });
 
   it('forgets a yes left with no assistant once its time is over, and keeps every other yes', async () => {
@@ -920,7 +920,7 @@ describe('analytics', () => {
   it('counts "connected" when the app collects its key, not at Allow, and counts only connected assistants on the person', async () => {
     const ada = await api.person();
     const waiting = await register('Codex');
-    await startSignIn(ada, waiting, pkce().challenge).then((signed) => ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200));
+    await startSignIn(ada, waiting, pkce().challenge).then((signed) => reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] }));
     const { clientId } = await connect(ada, { name: 'Claude' });
     await vi.waitFor(() => expect(transport.persons.filter((p) => 'assistants_connected' in p.properties)).toHaveLength(1));
     await analytics.shutdown(5_000);
@@ -986,7 +986,7 @@ describe('Disconnect', () => {
     // Allowed again, its code not collected yet; the old key is still within its 15 minutes.
     const { verifier, challenge } = pkce();
     const signed = await startSignIn(ada, first.clientId, challenge);
-    const allowed = await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     // As if Allow came 10 seconds after the old key (past the clock's slack): the test runs within one second.
     await handle.db.update(assistants).set({ createdAt: sql`now() + interval '10 seconds'` }).where(isNull(assistants.disconnectedAt));
     await callMcp(first.accessToken).expect(401);
@@ -1148,6 +1148,90 @@ describe('Disconnect', () => {
   });
 });
 
+describe('stale assistant consent after a Settings edit', () => {
+  it('requires a reviewed owner and does not reuse a first-time approval after connecting and disconnecting', async () => {
+    const ada = await api.person();
+    const bea = await api.person();
+    const clientId = await register();
+    const request = await startSignIn(ada, clientId, pkce().challenge);
+    const choice = { request, canPost: false, socialAccountIds: [] };
+    const first = await consentReviewBody(ada, 'allow', choice);
+    expect(first.expectedAccess).toBeNull();
+    expect(first.expectedVersion).toBe('new');
+    await bea.agent.post('/api/assistants/allow').send(choice).expect(409);
+    await bea.agent.post('/api/assistants/allow/reviewed').send(first).expect(409);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+
+    await connect(ada, { clientId });
+    const [row] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    await ada.agent.delete(`/api/assistants/${row.id}`).expect(204);
+    await ada.agent.post('/api/assistants/allow/reviewed').send(first).expect(409);
+    expect(await handle.db.select().from(authOauthConsents)).toHaveLength(0);
+    const fresh = await consentReviewBody(ada, 'allow', choice);
+    expect(fresh.expectedAccess).toBeNull();
+    expect(fresh.expectedVersion).toMatch(/^ended:/);
+    await ada.agent.post('/api/assistants/allow/reviewed').send(fresh).expect(200);
+  });
+
+  function accessOf({ id, name, address, canPost, socialAccountIds }: {
+    id: string; name: string; address: string; canPost: boolean; socialAccountIds: string[];
+  }) {
+    return { id, name, address, canPost, socialAccountIds };
+  }
+
+  it('refuses a browser consent that would restore a removed account before writing OAuth consent or a code', async () => {
+    const ada = await api.person();
+    const kept = await socialAccount(ada);
+    const removed = await socialAccount(ada, 'other.test');
+    const { clientId } = await connect(ada, { canPost: true, socialAccountIds: [kept, removed] });
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: REDIRECT,
+      code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'old-approval',
+      scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent',
+    });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const reviewed = await consentReviewBody(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [kept, removed] });
+    const expectedAccess = accessOf(reviewed.expectedAccess as Parameters<typeof accessOf>[0]);
+    expect(expectedAccess.socialAccountIds).toEqual(expect.arrayContaining([kept, removed]));
+    await ada.agent.patch(`/api/assistants/${expectedAccess.id}/access`).send({ expectedAccess, socialAccountIds: [kept] }).expect(200);
+    const consents = await handle.db.select().from(authOauthConsents).where(eq(authOauthConsents.clientId, clientId));
+    const codes = await handle.db.select().from(authOneTimeCodes);
+    const obsolete = await ada.agent.post('/api/assistants/allow/reviewed').send(reviewed);
+    expect.soft(obsolete.status).toBe(409);
+    expect.soft(obsolete.body).not.toHaveProperty('url');
+    expect.soft(await handle.db.select().from(authOauthConsents).where(eq(authOauthConsents.clientId, clientId))).toEqual(consents);
+    expect.soft(await handle.db.select().from(authOneTimeCodes)).toEqual(codes);
+    const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(current).toMatchObject({ id: expectedAccess.id, canPost: true, socialAccountIds: [kept] });
+  });
+
+  it('refuses an old device approval after posting was revoked and leaves the code pending', async () => {
+    const ada = await api.person();
+    const selected = await socialAccount(ada);
+    const startCode = async () => (await server().post('/api/auth/device/code').type('form').send({
+      client_id: COMMAND_LINE_CLIENT_ID, scope: 'offline_access drafts posts',
+    }).expect(200)).body;
+    const initial = await startCode();
+    await reviewedConsent(ada, 'code', { userCode: initial.user_code, canPost: true, socialAccountIds: [selected] });
+    await server().post('/api/auth/oauth2/token').type('form').send({
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: initial.device_code, client_id: COMMAND_LINE_CLIENT_ID,
+    }).expect(200);
+    const next = await startCode();
+    const reviewed = await consentReviewBody(ada, 'code', { userCode: next.user_code, canPost: true, socialAccountIds: [selected] });
+    const expectedAccess = accessOf(reviewed.expectedAccess as Parameters<typeof accessOf>[0]);
+    expect(expectedAccess).toMatchObject({ canPost: true, socialAccountIds: [selected] });
+
+    await ada.agent.patch(`/api/assistants/${expectedAccess.id}/access`).send({ expectedAccess, canPost: false }).expect(200);
+    const obsolete = await ada.agent.post('/api/assistants/code/reviewed').send(reviewed);
+    expect.soft(obsolete.status).toBe(409);
+    const [pending] = await handle.db.select().from(authDeviceCodes).where(eq(authDeviceCodes.userCode, next.user_code));
+    expect.soft(pending).toMatchObject({ status: 'pending', userId: null });
+    const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(current).toMatchObject({ id: expectedAccess.id, canPost: false });
+  });
+});
+
 describe('Settings', () => {
   it('changes what an assistant may do', async () => {
     const ada = await api.person();
@@ -1302,7 +1386,7 @@ describe('emails', () => {
     expect(connected()[0]!.subject.length).toBeLessThanOrEqual(50);
     // Allowed to post as well: told at Allow, since the row is the setting and the change applies at once.
     const signed = await startSignIn(ada, first.clientId, pkce().challenge, 'offline_access drafts posts');
-    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     await waitFor(async () => (more().length === 1 ? true : undefined), 2000);
     expect(more()[0]!.text).toMatch(/^An AI assistant on your Builtiz account may now do more\.\n\nName: Claude Code\n/);
     expect(more()[0]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
@@ -1321,7 +1405,7 @@ describe('emails', () => {
       const query = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent' });
       const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
       const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds }).expect(200);
+      await reviewedConsent(ada, 'allow', { request: signed, canPost, socialAccountIds });
     };
     await allowAgain([bluesky]);
     await waitFor(async () => (more().length === 1 ? true : undefined), 2000);
@@ -1342,7 +1426,7 @@ describe('emails', () => {
     // "Drafts only" first; the app then asks for more, so the permission screen shows again, and posting is allowed.
     const allow = async (canPost: boolean) => {
       const signed = await startSignIn(ada, clientId, pkce().challenge, canPost ? 'offline_access drafts posts' : 'offline_access drafts');
-      await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost, socialAccountIds: [] }).expect(200);
+      await reviewedConsent(ada, 'allow', { request: signed, canPost, socialAccountIds: [] });
     };
     await allow(false);
     await allow(true);
@@ -1358,7 +1442,7 @@ describe('emails', () => {
     const query = new URLSearchParams({ response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent' });
     const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-    await ada.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     const me = await ada.agent.get('/api/me').expect(200);
     expect(me.body.assistantPostEmails).toBe(false);
   });

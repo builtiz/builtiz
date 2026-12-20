@@ -5,6 +5,7 @@
 
 import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
+import { ACCOUNT_HEADER } from './drafts-api';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
@@ -21,13 +22,13 @@ export type Answer<T> =
 
 const UNREADABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
 
-export async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, check: (value: unknown) => value is T, body?: object, quietSignedOut = false): Promise<Answer<T>> {
+export async function send<T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, check: (value: unknown) => value is T, body?: object, quietSignedOut = false, account?: string): Promise<Answer<T>> {
   let response: Response;
   try {
     response = await fetch(`/api/${path}`, {
       method,
       cache: 'no-store',
-      headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}) },
+      headers: { ...(account ? { [ACCOUNT_HEADER]: account } : {}), ...(body ? { 'content-type': 'application/json' } : {}), ...(method !== 'GET' ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}) },
       ...(body ? { body: JSON.stringify(body) } : {}),
     });
   } catch {
@@ -54,14 +55,53 @@ export const changeAssistant = (id: string, change: { canPost?: boolean; socialA
 export const disconnectAssistant = (id: string) => send('DELETE', `assistants/${id}`, nothing);
 
 /** What the permission screen asks about: the signed request the sign-in put in its address. */
-export const describeRequest = (request: string) => send<AssistantRequest>('GET', `assistants/allow?request=${encodeURIComponent(request)}`, isAssistantRequest, undefined, true);
+export const describeRequest = (request: string, account?: string) => send<AssistantRequest>('GET', `assistants/allow?request=${encodeURIComponent(request)}`, isAssistantRequest, undefined, true, account);
 /**
  * Allow, with what the assistant may do. The email box is sent only with posting chosen and only when the screen
  * read the account's setting (`emailsBeforePosts` not null): it is the account's setting, and "Drafts only", or a
  * setting that couldn't be read, leaves it as it is.
  */
-export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox) =>
-  send('POST', 'assistants/allow', isAssistantRedirect, { request, ...choice, ...emailSettingToSend(choice.canPost, emails) }, true);
+export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox, review: ConsentReview) =>
+  send('POST', 'assistants/allow/reviewed', isAssistantRedirect, { request, ...choice, ...review, ...emailSettingToSend(choice.canPost, emails) }, true);
+
+export interface ConsentReview {
+  expectedAccountId: string;
+  expectedVersion: string;
+  expectedClient: Pick<AssistantRequest, 'name' | 'address'>;
+  expectedAccess: Pick<Assistant, 'id' | 'name' | 'address' | 'canPost' | 'socialAccountIds'> | null;
+}
+
+export function consentReview(request: AssistantRequest, accountId: string): ConsentReview | null {
+  const { connected, name, address, accessVersion } = request;
+  if (request.accountId !== accountId || !accessVersion) return null;
+  return {
+    expectedAccountId: accountId,
+    expectedVersion: accessVersion,
+    expectedClient: { name, address },
+    expectedAccess: connected ? {
+      id: connected.id, name: connected.name, address: connected.address, canPost: connected.canPost,
+      socialAccountIds: [...connected.socialAccountIds].sort(),
+    } : null,
+  };
+}
+
+export const CONSENT_CHANGED = 'Assistant access changed. Review the current permissions before allowing access.';
+export const CONSENT_UNAVAILABLE = "Builtiz couldn't confirm this permission review. Reload this page to review access and try again.";
+
+export function reviewAgainChoice(connected: Assistant | null, usable: readonly string[] | null) {
+  return connected?.canPost && usable ? startingChoice(connected, usable) : { canPost: false, socialAccountIds: [] };
+}
+
+/** Every submitted posting destination must be visible on the consent screen. */
+export function consentChoice(
+  choice: { canPost: boolean; socialAccountIds: string[] },
+  accounts: readonly Pick<SocialAccount, 'id' | 'state'>[] | null,
+) {
+  if (!choice.canPost) return { canPost: false, socialAccountIds: [] };
+  if (accounts === null) return null;
+  const visible = new Set(accounts.filter(account => account.state !== 'disconnected').map(account => account.id));
+  return { canPost: true, socialAccountIds: choice.socialAccountIds.filter(id => visible.has(id)) };
+}
 
 /** The permission screen's email box: the account's setting as the screen read it, and as it is ticked now. */
 export interface EmailBox {
@@ -315,9 +355,9 @@ export const shownCode = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}
 const isCodeAnswer = (value: unknown): value is { allowed: boolean } => typeof (value as { allowed?: unknown } | null)?.allowed === 'boolean';
 
 /** What the screen shows for a code still waiting: Builtiz's own command line, and what it may do if already connected. */
-export const describeCode = (code: string) => send<AssistantRequest>('GET', `assistants/code?userCode=${encodeURIComponent(code)}`, isAssistantRequest, undefined, true);
+export const describeCode = (code: string, account?: string) => send<AssistantRequest>('GET', `assistants/code?userCode=${encodeURIComponent(code)}`, isAssistantRequest, undefined, true, account);
 /** Allow, for a terminal's code, with what it may do. The email box follows the permission screen's rule (`emailSettingToSend`). */
-export const allowCode = (code: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox) =>
-  send('POST', 'assistants/code', isCodeAnswer, { userCode: code, ...choice, ...emailSettingToSend(choice.canPost, emails) }, true);
+export const allowCode = (code: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox, review: ConsentReview) =>
+  send('POST', 'assistants/code/reviewed', isCodeAnswer, { userCode: code, ...choice, ...review, ...emailSettingToSend(choice.canPost, emails) }, true);
 /** Not now, for a terminal's code: the command line is told no. */
 export const denyCode = (code: string) => send('POST', 'assistants/code/deny', isCodeAnswer, { userCode: code }, true);

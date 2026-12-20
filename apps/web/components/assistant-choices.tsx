@@ -73,11 +73,11 @@ export function AssistantChoices({
         <fieldset className="flex min-w-0 flex-col gap-1" disabled={disabled}>
           <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">Social accounts {name} may post to</legend>
           {socialAccounts === null ? (
-            <p className="text-body text-muted-foreground">
-              {place === 'allow'
-                ? "Builtiz couldn't load your social accounts. You can choose them later in Settings, under AI assistants."
-                : "Builtiz couldn't load your social accounts, so they stay as they are. Close this and try again in 1 minute."}
-            </p>
+            place === 'settings' ? (
+              <p className="text-body text-muted-foreground">
+                Builtiz couldn't load your social accounts, so they stay as they are. Close this and try again in 1 minute.
+              </p>
+            ) : null
           ) : usable.length === 0 ? (
             <p className="text-body text-muted-foreground">
               {place === 'allow'

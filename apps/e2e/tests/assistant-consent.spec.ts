@@ -1,0 +1,206 @@
+import type { Page } from '@playwright/test';
+import { E2E } from '../ports.mjs';
+import { expect, test } from './traffic.ts';
+
+const accountId = '0e64f9e2-a1e3-4311-913b-72fb7c775a0b';
+const assistantId = '166c5881-5d76-44cf-b3bd-c71a34ff2f3f';
+const firstId = '1cba90bc-ef3a-438c-9832-85e57947273d';
+const secondId = '39b7a233-7fb8-4128-b7df-0a03c553e139';
+const connectedAt = '2026-12-19T15:00:00Z';
+const userCode = 'ABCD2345';
+const browserQuery = 'request=fictional-consent-request';
+const completed = '/fictional-consent-complete';
+const me = {
+  accountId,
+  user: { id: '56def162-8d78-4556-859b-f01f0581413f', email: 'consent-review@example.test', name: 'Consent reviewer' },
+  timeZone: 'America/Los_Angeles',
+  assistantPostEmails: true,
+};
+const socialAccounts = [firstId, secondId].map((id, index) => ({
+  id, network: 'bluesky', handle: `consent-${index}.example.test`, name: '', avatarUrl: null, state: 'connected',
+  problem: null, connectedAt, signInEndsAt: null, textMax: null, onHold: 0,
+}));
+
+const flows = [
+  {
+    label: 'browser', view: `/assistants/allow?${browserQuery}`, endpoint: '/api/assistants/allow',
+    deny: '/api/assistants/deny', input: { request: browserQuery },
+    client: { name: 'Fixture assistant', address: 'consent-old.example.test' },
+    refreshedClient: { name: 'Updated fixture assistant', address: 'consent-new.example.test' },
+    posting: /Schedule after you confirm in the chat/,
+  },
+  {
+    label: 'terminal', view: '/assistants/code', endpoint: '/api/assistants/code',
+    deny: '/api/assistants/code/deny', input: { userCode },
+    client: { name: 'Builtiz command line', address: 'builtiz login, in a terminal' },
+    refreshedClient: { name: 'Builtiz command line', address: 'builtiz login, in a terminal' },
+    posting: /Schedule when you say so/,
+  },
+] as const;
+
+type Flow = (typeof flows)[number];
+type Scenario = 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
+
+async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
+  const connected = {
+    id: assistantId, ...flow.client, canPost: true, socialAccountIds: [firstId],
+    connectedAt, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+  };
+  const expectedAccess = {
+    id: connected.id, name: connected.name, address: connected.address,
+    canPost: connected.canPost, socialAccountIds: connected.socialAccountIds,
+  };
+  let stale = false;
+  let descriptions = 0;
+  const reviewedWrites: unknown[] = [];
+  const legacyWrites: unknown[] = [];
+  const denials: unknown[] = [];
+  const redirect = { url: `${E2E.appUrl}${completed}` };
+  await page.route(`**${completed}`, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Fixture consent closed</h1>' }));
+  await page.route('**/api/me', route => route.fulfill({ json: me }));
+  await page.route('**/api/social-accounts', route => route.fulfill({
+    json: { accounts: socialAccounts, turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [] },
+  }));
+  if (scenario === 'offline list') {
+    await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
+  }
+  await page.route(url => url.pathname === flow.endpoint, route => {
+    if (route.request().method() === 'POST') {
+      legacyWrites.push(route.request().postDataJSON());
+      return route.fulfill({ status: 500, json: { message: 'Unexpected legacy consent submission.' } });
+    }
+    descriptions += 1;
+    const identity = stale ? flow.refreshedClient : flow.client;
+    const reviewed = scenario === 'older description' ? {} : {
+      accountId,
+      accessVersion: stale ? 'absent:fixture' : 'active:fixture',
+    };
+    return route.fulfill({ json: { ...identity, connected: stale ? null : connected, ...reviewed } });
+  });
+  await page.route(`**${flow.endpoint}/reviewed`, route => {
+    reviewedWrites.push(route.request().postDataJSON());
+    if (scenario === 'missing reviewed route') {
+      return route.fulfill({ status: 404, json: { message: 'Review is unavailable.' } });
+    }
+    if (scenario === 'stale' && !stale) {
+      stale = true;
+      return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+    }
+    return route.fulfill({ json: flow.label === 'terminal' ? { allowed: true } : redirect });
+  });
+  await page.route(`**${flow.deny}`, route => {
+    denials.push(route.request().postDataJSON());
+    return route.fulfill({ json: flow.label === 'terminal' ? { allowed: false } : redirect });
+  });
+  await page.goto(flow.view);
+  if (flow.label === 'terminal') {
+    await page.getByRole('textbox', { name: 'Code' }).fill('ABCD-2345');
+    await page.getByRole('button', { name: 'Continue', exact: true }).click();
+  }
+  await expect(page.getByRole('heading', { name: `Allow ${flow.client.name} to use Builtiz?` })).toBeVisible();
+  return { reviewedWrites, legacyWrites, denials, expectedAccess, descriptions: () => descriptions };
+}
+
+for (const flow of flows) {
+  test(`${flow.label} consent drops stale choices and waits for a fresh Allow`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width: 390, height: 840 });
+    const fixture = await consentFixture(page, flow, 'stale');
+    const allow = page.getByRole('button', { name: 'Allow', exact: true });
+    const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
+    const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
+    const emails = page.getByRole('checkbox', { name: /Email me before an AI assistant posts/ });
+    const posting = page.getByRole('radio', { name: flow.posting });
+    const drafts = page.getByRole('radio', { name: /Drafts only/ });
+
+    await expect(first).toBeChecked();
+    await second.check();
+    await emails.uncheck();
+    await allow.click();
+    await expect(page.getByText('Assistant access changed. Review the current permissions before allowing access.')).toBeVisible();
+    await expect(page.getByRole('heading', { name: `Allow ${flow.refreshedClient.name} to use Builtiz?` })).toBeVisible();
+    if (flow.label === 'browser') {
+      await expect(page.getByText(flow.refreshedClient.address, { exact: true })).toBeVisible();
+      await expect(page.getByText(flow.client.address, { exact: true })).toHaveCount(0);
+    }
+    await expect(drafts).toBeChecked();
+    await expect(first).toHaveCount(0);
+    await expect(second).toHaveCount(0);
+    const evidence = process.env.BUILTIZ_ACCESS_EVIDENCE;
+    if (evidence) await page.screenshot({ animations: 'disabled', path: `${evidence}/consent-${flow.label}-stale.png` });
+
+    await posting.check();
+    await expect(first).not.toBeChecked();
+    await expect(second).not.toBeChecked();
+    await expect(emails).toBeChecked();
+    await second.check();
+    await posting.press('Enter');
+    expect(fixture.descriptions()).toBeGreaterThanOrEqual(2);
+    expect(fixture.reviewedWrites).toEqual([{
+      ...flow.input, expectedAccountId: accountId, expectedVersion: 'active:fixture',
+      expectedClient: flow.client, expectedAccess: fixture.expectedAccess,
+      canPost: true, socialAccountIds: [firstId, secondId], assistantPostEmails: false,
+    }]);
+
+    await allow.click();
+    if (flow.label === 'terminal') {
+      await expect(page.getByRole('heading', { name: `You allowed ${flow.refreshedClient.name}` })).toBeVisible();
+    } else {
+      await expect(page).toHaveURL(completed);
+    }
+    expect(fixture.reviewedWrites[1]).toEqual({
+      ...flow.input, expectedAccountId: accountId, expectedVersion: 'absent:fixture',
+      expectedClient: flow.refreshedClient, expectedAccess: null,
+      canPost: true, socialAccountIds: [secondId],
+    });
+    expect(fixture.reviewedWrites).toHaveLength(2);
+    expect(fixture.legacyWrites).toEqual([]);
+    expect(fixture.denials).toEqual([]);
+    expect(traffic.sent.filter(sent => sent.method === 'POST' && new URL(sent.url).pathname === flow.endpoint)).toHaveLength(0);
+  });
+
+  for (const recovery of ['load accounts', 'drafts only'] as const) {
+    test(`${flow.label} cannot approve hidden destinations after a failed read and can choose to ${recovery}`, async ({ page }) => {
+      const fixture = await consentFixture(page, flow, 'offline list');
+      const allow = page.getByRole('button', { name: 'Allow', exact: true });
+      await expect(allow).toBeDisabled();
+      await expect(page.getByRole('button', { name: 'Not now', exact: true })).toBeEnabled();
+      if (recovery === 'load accounts') {
+        await page.getByRole('button', { name: 'Try again', exact: true }).click();
+        const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
+        await expect(first).toBeVisible();
+        await first.check();
+      } else {
+        await page.getByRole('radio', { name: /Drafts only/ }).check();
+      }
+      await expect(allow).toBeEnabled();
+      expect(fixture.reviewedWrites).toHaveLength(0);
+      await allow.click();
+      await expect.poll(() => fixture.reviewedWrites.length).toBe(1);
+      expect(fixture.reviewedWrites[0]).toMatchObject({
+        canPost: recovery === 'load accounts',
+        socialAccountIds: recovery === 'load accounts' ? [firstId] : [],
+      });
+      expect(fixture.legacyWrites).toEqual([]);
+    });
+  }
+
+  for (const scenario of ['older description', 'missing reviewed route'] as const) {
+    test(`${flow.label} consent can decline after an API compatibility failure (${scenario})`, async ({ page, traffic }) => {
+      const fixture = await consentFixture(page, flow, scenario);
+      const allow = page.getByRole('button', { name: 'Allow', exact: true });
+      if (scenario === 'missing reviewed route') await allow.click();
+      await expect(allow).toBeDisabled();
+      await expect(page.getByText(/couldn't confirm this permission review/i)).toBeVisible();
+      expect(fixture.reviewedWrites).toHaveLength(scenario === 'missing reviewed route' ? 1 : 0);
+      await page.getByRole('button', { name: 'Not now', exact: true }).click();
+      if (flow.label === 'terminal') {
+        await expect(page.getByRole('heading', { name: 'Nothing was connected' })).toBeVisible();
+      } else {
+        await expect(page).toHaveURL(completed);
+      }
+      expect(fixture.denials).toEqual([flow.input]);
+      expect(fixture.legacyWrites).toEqual([]);
+      expect(traffic.sent.filter(sent => sent.method === 'POST' && new URL(sent.url).pathname === flow.endpoint)).toHaveLength(0);
+    });
+  }
+}

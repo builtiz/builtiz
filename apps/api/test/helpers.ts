@@ -5,7 +5,7 @@ import type { Storage } from '../src/media/storage.js';
 import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, storageDeletions, type Database, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
-import request from 'supertest';
+import request, { type Response as TestResponse } from 'supertest';
 import { createApp } from '../src/app.module.js';
 import { forgetRemembered } from '../src/call-limit.js';
 import { settleKey } from '../src/networks/key-records.js';
@@ -227,4 +227,26 @@ export function diesAfterCommit(db: Database): Database {
       };
     },
   });
+}
+
+/** What the person saw on the browser or command line consent screen. */
+export async function consentReviewBody(
+  person: TestPerson,
+  endpoint: 'allow' | 'code',
+  body: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const query = endpoint === 'allow' ? { request: body.request } : { userCode: body.userCode };
+  const shown = await person.agent.get(`/api/assistants/${endpoint}`).query(query).expect(200);
+  const { accountId, accessVersion, connected, name, address } = shown.body;
+  return { ...body, expectedAccountId: accountId, expectedVersion: accessVersion, expectedAccess: connected, expectedClient: { name, address } };
+}
+
+/** Reads the review and submits the person's choice. Use consentReviewBody directly for stale or racing reviews. */
+export async function reviewedConsent(
+  person: TestPerson,
+  endpoint: 'allow' | 'code',
+  body: Record<string, unknown>,
+  status = 200,
+): Promise<TestResponse> {
+  return person.agent.post(`/api/assistants/${endpoint}/reviewed`).send(await consentReviewBody(person, endpoint, body)).expect(status);
 }

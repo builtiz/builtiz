@@ -363,6 +363,43 @@ export function cleanName(name: string | null | undefined): string {
 
 export type AllowRefusal = 'unknown_social_account';
 
+class ConsentDestinationChanged extends Error {}
+
+type ConsentAccess = Pick<AssistantView, 'id' | 'name' | 'address' | 'canPost' | 'socialAccountIds'>;
+
+export type ConsentReview = {
+  version: string;
+  access: ConsentAccess | null;
+};
+
+/** The latest connection lifecycle for this app, including an uncollected or disconnected one. */
+async function consentVersion(db: Database, accountId: string, clientId: string): Promise<string> {
+  const [latest] = await db
+    .select({ id: assistants.id, connectedAt: assistants.connectedAt, disconnectedAt: assistants.disconnectedAt, revision: sql<string>`"assistants".xmin::text` })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId)))
+    .orderBy(desc(assistants.createdAt), desc(assistants.id))
+    .limit(1);
+  if (!latest) return 'new';
+  const state = latest.disconnectedAt ? 'ended' : latest.connectedAt ? 'active' : 'pending';
+  return state === 'pending' ? `${state}:${latest.id}:${latest.revision}` : `${state}:${latest.id}`;
+}
+
+export async function describeAssistantAccess(db: Database, accountId: string, clientId: string) {
+  const accessVersion = await consentVersion(db, accountId, clientId);
+  const connected = await connectedAssistant(db, accountId, clientId);
+  return { accountId, accessVersion, connected: connected ?? null };
+}
+
+function sameConsentAccess(current: ConsentAccess | undefined, expected: ConsentAccess | null): boolean {
+  if (!current || !expected) return !current && expected === null;
+  const ids = new Set(expected.socialAccountIds);
+  return current.id === expected.id && current.name === expected.name && current.address === expected.address &&
+    current.canPost === expected.canPost && current.socialAccountIds.length === ids.size &&
+    current.socialAccountIds.every((id) => ids.has(id));
+}
+
+
 /**
  * Allows an assistant on an account, or changes what an assistant already allowed may do. One live row per account
  * and app: allowing the same app again updates it, never adds a second. The social accounts must be this account's
@@ -379,14 +416,13 @@ export async function allowAssistant(
     canPost: boolean;
     socialAccountIds: string[];
     assistantPostEmails?: boolean;
-    /** The library's yes given in the same transaction (a terminal's code): false refuses the whole Allow, nothing kept. */
-    claim?: (tx: Database) => Promise<boolean>;
+    review: ConsentReview;
+    /** Both browser consent and device approval write on this transaction. */
+    claim: (tx: Database) => Promise<boolean>;
   },
-): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> {
+): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> {
   const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> => {
-    if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
-    if (input.claim && !(await input.claim(tx as unknown as Database))) return 'request_ended';
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> => {
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
@@ -394,6 +430,14 @@ export async function allowAssistant(
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
+    const database = tx as unknown as Database;
+    const version = await consentVersion(database, input.accountId, input.client.clientId);
+    const [current] = live?.connected ? await listAssistants(database, input.accountId, live.id) : [];
+    if (version !== input.review.version || !sameConsentAccess(current, input.review.access)) return 'access_changed';
+    if (!(await ownSocialAccounts(database, input.accountId, wanted))) return 'unknown_social_account';
+    if (!(await input.claim(database))) return 'request_ended';
+    // Recheck after claim as well. A failure must roll back any OAuth consent, code or approval written.
+    if (!(await ownSocialAccounts(database, input.accountId, wanted))) throw new ConsentDestinationChanged();
     // A connected assistant allowed to do more than before (posting, or posting to a social account it could not use),
     // or through another place: told to the person at once. One whose app has not yet connected is told when it does.
     const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
@@ -432,6 +476,9 @@ export async function allowAssistant(
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
     return { id, widened, wasConnected: Boolean(live?.connected) };
+  }).catch((error: unknown) => {
+    if (error instanceof ConsentDestinationChanged) return 'unknown_social_account';
+    throw error;
   });
 }
 

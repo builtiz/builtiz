@@ -7,8 +7,8 @@ import { Check } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
-import { choicesReader, keepChoices } from '@/lib/allow-choices';
-import { allowRequest, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, startingChoice } from '@/lib/assistants';
+import { choicesReader, consentFingerprint, keepChoices } from '@/lib/allow-choices';
+import { allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
@@ -35,31 +35,39 @@ export function AssistantAllowScreen() {
   // (or the API can't save it): no box, and Allow leaves the setting as it is. Allow sends it only if the box changed.
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
   const [waiting, setWaiting] = useState<'allow' | 'deny' | null>(null);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
   const card = useRef<HTMLDivElement>(null);
   const [readKept] = useState(choicesReader);
+  const reviewingAgain = useRef(false);
 
   const load = useCallback(async (search: string) => {
     setScreen(undefined);
-    const described = await describeRequest(search);
+    const me = await fetchMe().catch(() => undefined);
+    if (me === null) return signInAgain(search);
+    if (!me) return setScreen('unreachable');
+    const described = await describeRequest(search, me.accountId);
     if (described.kind === 'signed_out') return signInAgain(search);
     if (described.kind === 'refused') {
+      if (described.status !== 400) return setScreen('unreachable');
       setMessage(described.message);
       return setScreen('expired');
     }
     if (described.kind === 'unreachable') return setScreen('unreachable');
-    const [socialAccounts, me] = await Promise.all([
-      listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
-      fetchMe().catch(() => null),
-    ]);
-    // Signed in and at the place a sign-up kept: the kept email and place are done with (the privacy page says so).
-    if (me) forgetSignUpPlace(browserStorage());
+    const socialAccounts = await listSocialAccounts(me.accountId).then((answer) => answer.accounts).catch(() => null);
+    forgetSignUpPlace(browserStorage());
     const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
-    // Back from signing in midway: what the person chose before comes back (lib/allow-choices.ts).
-    const kept = me ? readKept(tabStorage(), me.accountId, search, usable) : null;
-    setChoice(kept ? { canPost: kept.canPost, socialAccountIds: kept.socialAccountIds } : startingChoice(described.value.connected, usable));
+    const review = consentReview(described.value, me.accountId);
+    const [requestKey, reviewKey] = await Promise.all([consentFingerprint(search), review ? consentFingerprint(JSON.stringify(review)) : null]);
+    const kept = readKept(tabStorage(), me.accountId, requestKey, usable, reviewKey);
+    const refresh = reviewingAgain.current || kept === 'stale';
+    const restored = review && !refresh ? kept : null;
+    setChoice(restored ? { canPost: restored.canPost, socialAccountIds: restored.socialAccountIds } : refresh
+      ? reviewAgainChoice(described.value.connected, usable)
+      : startingChoice(described.value.connected, usable));
     const read = assistantPostEmailsOf(me);
-    setEmails({ read, ticked: read !== null && kept?.emails != null ? kept.emails : read });
-    setScreen({ request: described.value, socialAccounts, email: me?.user.email ?? null, account: me?.accountId ?? null });
+    setEmails({ read, ticked: read !== null && restored?.emails != null ? restored.emails : read });
+    if (refresh) setMessage(CONSENT_CHANGED);
+    setScreen({ request: described.value, socialAccounts, email: me.user.email, account: me.accountId });
   }, [readKept]);
 
   // The assistant's sign-in link the API did not answer (the web app's proxy sends the browser here with it): Try again
@@ -120,11 +128,20 @@ export function AssistantAllowScreen() {
   }
 
   const { name, address } = screen.request;
+  const review = screen.account ? consentReview(screen.request, screen.account) : null;
+  const submittedChoice = consentChoice(choice, screen.socialAccounts);
+  const retryAccounts = async () => {
+    if (loadingAccounts || !screen.account) return;
+    setLoadingAccounts(true);
+    const accounts = await listSocialAccounts(screen.account).then(answer => answer.accounts).catch(() => null);
+    if (accounts) setScreen(current => current === screen ? { ...screen, socialAccounts: accounts } : current);
+    setLoadingAccounts(false);
+  };
   const answer = async (allow: boolean) => {
-    if (!request || waiting) return;
+    if (!request || waiting || (allow && (!review || !submittedChoice))) return;
     setWaiting(allow ? 'allow' : 'deny');
     setMessage(null);
-    const result = allow ? await allowRequest(request, choice, emails) : await denyRequest(request);
+    const result = allow && review && submittedChoice ? await allowRequest(request, submittedChoice, emails, review) : await denyRequest(request);
     if (result.kind === 'ok') {
       // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
       // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.
@@ -140,16 +157,24 @@ export function AssistantAllowScreen() {
     setWaiting(null);
     if (result.kind === 'signed_out') {
       // The sign-in ended while the screen was open: the choices wait in this tab for the same account to come back.
-      if (screen.account) keepChoices(tabStorage(), screen.account, request, { ...choice, emails: emails.read === null ? null : emails.ticked });
+      if (screen.account && review && allow && submittedChoice) {
+        const [requestKey, reviewKey] = await Promise.all([consentFingerprint(request), consentFingerprint(JSON.stringify(review))]);
+        if (requestKey && reviewKey) keepChoices(tabStorage(), screen.account, requestKey, { ...submittedChoice, emails: emails.read === null ? null : emails.ticked }, reviewKey);
+      }
       signInAgain(request);
     }
-    else if (result.kind === 'refused' && result.message === ASSISTANT_REQUEST_ENDED) {
+    else if (allow && result.kind === 'refused' && result.status === 409) {
+      reviewingAgain.current = true;
+      void load(request);
+    } else if (allow && result.kind === 'refused' && result.status === 404) {
+      setScreen({ ...screen, account: null });
+    } else if (result.kind === 'refused' && result.message === ASSISTANT_REQUEST_ENDED) {
       // Left open past its 10 minutes, or already answered: neither button can work here any more.
       setMessage(result.message);
       setScreen('expired');
     } else setMessage(result.kind === 'refused' ? result.message : notAnsweredLine(allow));
   };
-  const noAccountChosen = choice.canPost && screen.socialAccounts !== null && choice.socialAccountIds.length === 0;
+  const noAccountChosen = submittedChoice?.canPost === true && submittedChoice.socialAccountIds.length === 0;
 
   return frame(
     `Allow ${name} to use Builtiz?`,
@@ -166,10 +191,16 @@ export function AssistantAllowScreen() {
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
+        {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
         <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
         <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} />
-        {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
-        <MainButton type="button" waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
+        {!review ? (
+          <CardMessage tone="problem">
+            {CONSENT_UNAVAILABLE}{' '}
+            <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button>
+          </CardMessage>
+        ) : message ? <CardMessage tone="problem">{message}</CardMessage> : null}
+        <MainButton type="button" disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
           Allow
         </MainButton>
         <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>
@@ -224,5 +255,16 @@ export function AllowLimits({ name, canPost, noAccountChosen }: { name: string; 
         </li>
       </ul>
     </div>
+  );
+}
+
+export function ConsentAccountListRetry({ waiting, onRetry }: { waiting: boolean; onRetry: () => void }) {
+  return (
+    <CardMessage tone="problem">
+      Builtiz couldn't load your social accounts. Try again to load the posting accounts, or choose Drafts only.{' '}
+      <Button type="button" variant="outline" size="sm" aria-disabled={waiting || undefined} onClick={onRetry}>
+        {waiting ? 'Loading social accounts…' : 'Try again'}
+      </Button>
+    </CardMessage>
   );
 }

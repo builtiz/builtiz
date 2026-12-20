@@ -1322,6 +1322,9 @@ export const ASSISTANT_REQUEST_ENDED = 'This request ran out of time, or was alr
 
 /** What the permission screen shows: the app asking, and whether it is already connected (allowing again changes it). */
 export interface AssistantRequest {
+  /** The signed-in account and connection revision shown for review. Older servers omit both. */
+  accountId?: string;
+  accessVersion?: string;
   name: string;
   address: string;
   /** The assistant already connected for this app on the account, if any: its choices are the screen's starting point. */
@@ -1329,7 +1332,10 @@ export interface AssistantRequest {
 }
 
 export function isAssistantRequest(value: unknown): value is AssistantRequest {
-  return isRecord(value) && isText(value.name) && isText(value.address) && (value.connected === null || isAssistant(value.connected));
+  return isRecord(value) && isText(value.name) && isText(value.address)
+    && (value.accountId === undefined || isText(value.accountId))
+    && (value.accessVersion === undefined || isText(value.accessVersion))
+    && (value.connected === null || isAssistant(value.connected));
 }
 
 /** The answer to Allow or Not now: where the browser goes next (back to the assistant). */
