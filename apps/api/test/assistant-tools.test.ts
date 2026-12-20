@@ -646,7 +646,11 @@ describe('reviewing a draft', () => {
       }],
     });
 
-    await person.agent.patch(`/api/assistants/${assistantId}`).send({ canPost: true, socialAccountIds: [sky] }).expect(200);
+    const listed = await person.agent.get('/api/assistants').expect(200);
+    const { name, address, canPost, socialAccountIds } = listed.body.find((assistant: { id: string }) => assistant.id === assistantId);
+    await person.agent.patch(`/api/assistants/${assistantId}/access`).send({
+      expectedAccess: { name, address, canPost, socialAccountIds }, canPost: true, socialAccountIds: [sky],
+    }).expect(200);
     const granted = await tool(token, 'list_social_accounts');
     expect(granted.data).toMatchObject({
       postingSignInNeedsReconnect: true,

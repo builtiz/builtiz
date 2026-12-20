@@ -671,7 +671,16 @@ describe('an AI assistant\'s server calls', () => {
     }
     expect(forwarded('POST', 'assistants/allow')).toBe('/api/assistants/allow');
     expect(forwarded('POST', 'assistants/deny')).toBe('/api/assistants/deny');
-    expect(forwarded('PATCH', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
+    expect(planCall(call('PATCH', `assistants/${ID}/access`))).toEqual({
+      kind: 'forward', path: `/api/assistants/${ID}/access`, hasBody: true, search: 'none',
+    });
+    expect(planCall(call('PATCH', `assistants/${ID}`))).toEqual({
+      kind: 'refuse', status: 409, message: 'Nothing changed. Reload Settings to review the current permissions and try again.',
+    });
+    expect(forwarded('PATCH', 'assistants/not-an-id/access')).toBe('refused 404');
+    expect(forwarded('PATCH', `assistants/${ID}/access/extra`)).toBe('refused 404');
+    expect(forwarded('GET', `assistants/${ID}/access`)).toBe('refused 404');
+    expect(forwarded('PATCH', `assistants/${ID}/access`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('DELETE', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
     expect(forwarded('DELETE', 'assistants/not-an-id')).toBe('refused 404');
     expect(forwarded('POST', 'assistants')).toBe('refused 404');

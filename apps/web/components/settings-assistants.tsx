@@ -59,6 +59,7 @@ import { accountMayPost, assistantAccountTarget, changeAccountPosting, settingsP
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
+const ASSISTANT_DISCONNECTED = "Builtiz couldn't find this AI assistant. It may already be disconnected.";
 const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
 
 /**
@@ -502,7 +503,8 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
   const postingChanged = account ? posting !== accountMayPost(original, account.id) : true;
   const cannotGrant = account?.network === 'tiktok';
   const change = account ? changeAccountPosting(original, account.id, posting) : settingsPostingChange(choice, socialAccounts);
-  const saveDisabled = !change || !postingChanged || Boolean(cannotGrant && posting);
+  const [requiresReload, setRequiresReload] = useState(false);
+  const saveDisabled = requiresReload || !change || !postingChanged || Boolean(cannotGrant && posting);
   const accountCheckbox = useRef<HTMLInputElement>(null);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -544,7 +546,12 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
       onSaved(answer.value);
     } else {
       setWaiting(false);
-      if (answer.kind !== 'signed_out') setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
+      if (answer.kind === 'refused' && answer.status === 404 && answer.message !== ASSISTANT_DISCONNECTED) {
+        setRequiresReload(true);
+        setProblem("Builtiz couldn't confirm the permission change. Reload to check access and try again if needed.");
+      } else if (answer.kind !== 'signed_out') {
+        setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
+      }
     }
   };
   return (
@@ -609,7 +616,12 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
             Removing posting access still lets the assistant read and edit drafts. Already scheduled posts stay on the calendar.
             {' '}<Link className="font-semibold text-link underline" href="/calendar">View Calendar</Link>
           </p>
-          {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
+          {problem ? (
+            <CardMessage tone="problem">
+              {problem}{' '}
+              {requiresReload ? <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button> : null}
+            </CardMessage>
+          ) : null}
           <DialogFooter>
             <Button type="button" variant="secondary" disabled={waiting} onClick={onClose}>
               Keep as it is

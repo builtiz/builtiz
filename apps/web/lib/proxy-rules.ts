@@ -278,8 +278,12 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       if (more.length === 1 && more[0] === 'deny' && method === 'POST') return { kind: 'forward', path: '/api/assistants/code/deny', hasBody: true, search: 'none' };
       return ASSISTANT_NOT_FOUND;
     }
+    // Settings uses the guarded editor route, separate from older versions of the API.
+    if (id && UUID.test(id) && more.length === 1 && more[0] === 'access' && method === 'PATCH') {
+      return { kind: 'forward', path: `/api/assistants/${id}/access`, hasBody: true, search: 'none' };
+    }
     if (more.length > 0) return ASSISTANT_NOT_FOUND;
-    // Settings > AI assistants: the list, then one assistant by its id (what it may do, or Disconnect).
+    // Settings > AI assistants: list or disconnect an assistant.
     if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' } : ASSISTANT_NOT_FOUND;
     // The permission screen: what is asking (with its signed request), then Allow or Not now.
     if (id === 'allow') {
@@ -289,7 +293,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     }
     if (id === 'deny') return method === 'POST' ? { kind: 'forward', path: '/api/assistants/deny', hasBody: true, search: 'none' } : ASSISTANT_NOT_FOUND;
     if (!UUID.test(id)) return ASSISTANT_NOT_FOUND;
-    if (method === 'PATCH') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
+    // An older tab can include grants that have since been revoked. Never send
+    // that selection to a server which may not know about reviewed edits.
+    if (method === 'PATCH') return { kind: 'refuse', status: 409, message: 'Nothing changed. Reload Settings to review the current permissions and try again.' };
     if (method === 'DELETE') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: false, search: 'none' };
     return ASSISTANT_NOT_FOUND;
   }

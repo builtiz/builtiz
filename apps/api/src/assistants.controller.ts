@@ -218,23 +218,39 @@ export class AssistantsController {
     return { allowed: false };
   }
 
-  /** Changes what a connected assistant may do, from Settings. Its next call follows the change. */
+  /** Saves the access edit only if it still matches what the person reviewed. */
+  @Patch(':id/access')
+  async changeAccess(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Assistant> {
+    return this.saveAccess(request, id, body, true);
+  }
+
+  /** Lets older clients turn off posting. Editing where an assistant can post requires a review. */
   @Patch(':id')
   async change(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Assistant> {
+    return this.saveAccess(request, id, body, false);
+  }
+
+  private async saveAccess(request: object, id: string, body: unknown, requireReview: boolean): Promise<Assistant> {
     const accountId = currentAccount(request);
     const input = fields(body);
     const canPost = readCanPost(input.canPost, false);
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, false);
-    // A failed account lookup must never reactivate the old selection. A revoke
-    // is still safe without a list and must work during an account lookup outage.
+    if (requireReview && input.expectedAccess === undefined) {
+      throw new BadRequestException('Review the current assistant before saving. Nothing was changed.');
+    }
+    const before = input.expectedAccess === undefined ? undefined : fields(input.expectedAccess);
+    if (!before && canPost !== false) {
+      throw new ConflictException('Nothing was changed. Reload Settings and review which accounts this assistant may post to.');
+    }
+    // A failed account lookup must never reactivate the old selection.
     if (canPost === true && !socialAccountIds) {
       throw new BadRequestException('Nothing changed. Reload the social accounts and choose where this assistant may post.');
     }
-    const before = input.expectedAccess === undefined ? undefined : fields(input.expectedAccess);
     if (before && (typeof before.address !== 'string' || typeof before.name !== 'string')) throw new BadRequestException('Review the current assistant before saving.');
     const changed = await changeAssistant(this.db, accountId, id, {
       ...(canPost !== undefined ? { canPost } : {}),
-      ...(socialAccountIds ? { socialAccountIds } : {}),
+      // An older editor may send a stale account selection alongside a revoke.
+      ...(before && socialAccountIds ? { socialAccountIds } : {}),
       ...(before ? { expectedAccess: {
         address: before.address as string,
         name: before.name as string,

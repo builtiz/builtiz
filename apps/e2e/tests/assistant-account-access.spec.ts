@@ -24,7 +24,7 @@ test('the permission link focuses one account and saves only after an explicit c
   let current = assistant;
   let changedElsewhere = false;
   await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
-  await page.route(`**/api/assistants/${assistantId}`, route => {
+  await page.route(`**/api/assistants/${assistantId}/access`, route => {
     writes.push(route.request().postDataJSON());
     if (changedElsewhere) {
       current = { ...current, socialAccountIds: [] };
@@ -128,7 +128,7 @@ for (const scoped of [false, true]) {
       turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [],
     } }));
     await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
-    await page.route(`**/api/assistants/${assistantId}`, route => {
+    await page.route(`**/api/assistants/${assistantId}/access`, route => {
       writes += 1;
       current = next;
       return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
@@ -157,7 +157,7 @@ test('an account load failure blocks granting posting and still allows revoking 
   const writes: unknown[] = [];
   await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }));
   await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
-  await page.route(`**/api/assistants/${assistantId}`, route => {
+  await page.route(`**/api/assistants/${assistantId}/access`, route => {
     writes.push(route.request().postDataJSON());
     current = { ...current, canPost: false };
     return route.fulfill({ json: current });
@@ -182,4 +182,34 @@ test('an account load failure blocks granting posting and still allows revoking 
     canPost: false,
     expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address, name: assistant.name },
   }]);
+});
+
+
+test('an older API cannot receive the editor’s change through the legacy route', async ({ page }) => {
+  const guardedWrites: unknown[] = [];
+  const legacyWrites: unknown[] = [];
+  await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }));
+  await page.route('**/api/assistants', route => route.fulfill({ json: [assistant] }));
+  await page.route(`**/api/assistants/${assistantId}/access`, route => {
+    guardedWrites.push(route.request().postDataJSON());
+    return route.fulfill({ status: 404, json: { statusCode: 404, message: 'Cannot PATCH the requested address' } });
+  });
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    legacyWrites.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...assistant, canPost: false } });
+  });
+  await page.goto('/settings#ai-assistants');
+  await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByRole('radio', { name: /Drafts only/ }).check();
+  const save = dialog.getByRole('button', { name: 'Save changes' });
+  await save.click();
+  await expect(dialog.getByText('Reload to check access and try again if needed.', { exact: false })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  await expect(save).toBeDisabled();
+  expect(guardedWrites).toEqual([{
+    canPost: false,
+    expectedAccess: { canPost: true, socialAccountIds: [otherId], address: assistant.address, name: assistant.name },
+  }]);
+  expect(legacyWrites).toEqual([]);
 });

@@ -368,7 +368,11 @@ describe('schedule_post', () => {
 
   it('allowed to post in Settings after connecting with "Drafts only": the host is asked for the person\'s yes (step-up)', async () => {
     const { person, social, claude, draft } = await ready({ canPost: false });
-    await person.agent.patch(`/api/assistants/${claude.id}`).send({ canPost: true, socialAccountIds: [social] }).expect(200);
+    const listed = await person.agent.get('/api/assistants').expect(200);
+    const { name, address, canPost, socialAccountIds } = listed.body.find((assistant: { id: string }) => assistant.id === claude.id);
+    await person.agent.patch(`/api/assistants/${claude.id}/access`).send({
+      expectedAccess: { name, address, canPost, socialAccountIds }, canPost: true, socialAccountIds: [social],
+    }).expect(200);
     const answer = await rpc(claude.token, 'tools/call', { name: 'schedule_post', arguments: { ...draft.reviewed, publishAt: inHours(3) } });
     expect(answer.status).toBe(403);
     expect(answer.headers['www-authenticate']).toContain('error="insufficient_scope"');
@@ -1943,7 +1947,13 @@ describe('grouped undo through MCP', () => {
 
   it('respects narrower access and refuses a reordered retry after access returns', async () => {
     const { person, assistant, targets, draft, args, undo, read } = await twoDestinations();
-    const change = (socialAccountIds: string[]) => person.agent.patch(`/api/assistants/${assistant.id}`).send({ socialAccountIds }).expect(200);
+    const change = async (selected: string[]) => {
+      const listed = await person.agent.get('/api/assistants').expect(200);
+      const { name, address, canPost, socialAccountIds } = listed.body.find((one: { id: string }) => one.id === assistant.id);
+      return person.agent.patch(`/api/assistants/${assistant.id}/access`).send({
+        expectedAccess: { name, address, canPost, socialAccountIds }, socialAccountIds: selected,
+      }).expect(200);
+    };
     await change([targets[0]!]);
     expect((await read()).data.posts.filter((post: { canUndo: boolean }) => post.canUndo)).toHaveLength(1);
     expect((await undo()).data.undone).toHaveLength(1);
