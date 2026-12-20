@@ -1,19 +1,22 @@
 'use client';
 
-import type { SocialNetwork } from '@builtiz/contracts';
+import type { SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { askName } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
 import { newTimesButton } from '../lib/missed-posts';
-import { connectedBackWords, readReturn, refusedBackWords, returnPathOf } from '../lib/network-sign-in';
+import { connectedBackWords, readReturn, refusedBackWords, refusedReturnAction, returnPathOf, returnRepairAccount } from '../lib/network-sign-in';
 import { goToNetworkSignIn } from '../lib/network-sign-in-go';
 import { refreshPostLists } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
+import { shownName } from '../lib/shown-name';
+import { listSocialAccounts } from '../lib/social-accounts-api';
 import { loadSocialAccounts, socialAccountsRead } from '../lib/social-accounts-store';
 import { giveNewTimesNow } from '../lib/social-post-actions';
 import { useTimeZone } from '../lib/time-zone';
+import { SOCIAL_ACCOUNTS } from '../lib/social-accounts';
 import { socialAccountAccessHref } from '../lib/social-account-access';
 import { failureToast, say } from '../lib/toasts';
 
@@ -39,14 +42,46 @@ export function NetworkReturn() {
     if (!returned || said.current === search) return;
     said.current = search;
     router.replace(returnPathOf({ pathname: path, search: `?${search}` }), { scroll: false });
+    const session = theSession();
+    const owner = session.account();
     if (returned.kind === 'refused') {
-      const words = refusedBackWords(returned.network, returned.problem);
-      if (words.tryAgain) {
-        say(words.words, { tone: 'failed', duration: NEW_TIMES_MS, action: { label: 'Try again', onClick: () => void goToNetworkSignIn(returned.network as SocialNetwork, null) } });
-      } else failureToast(words.words);
+      const action = refusedReturnAction(returned);
+      const detail = refusedBackWords(returned.network, returned.problem, action === 'account').words;
+      const words = action === 'accounts' && returned.problem !== 'took_too_long'
+        ? `Builtiz couldn't finish signing in to ${RULES[returned.network].name}. Nothing was connected. Check Social accounts before trying again.`
+        : detail;
+      const current = () => said.current === search && session.state().status === 'signed_in' && session.stillSignedInAs(owner);
+      const showRecovery = (account?: SocialAccount) => {
+        if (!current()) return;
+        const accountId = account?.id;
+        const message = account && returned.problem === 'posting_not_allowed'
+          ? `Couldn't reconnect ${shownName(account)}. ${RULES[returned.network].name} didn't grant posting access.`
+          : words;
+        say(message, {
+          tone: 'failed', duration: NEW_TIMES_MS,
+          action: {
+            label: accountId ? 'View permissions' : 'View social accounts',
+            onClick: () => {
+              if (!current()) return;
+              router.push(accountId ? socialAccountAccessHref(accountId) : SOCIAL_ACCOUNTS);
+            },
+          },
+        });
+      };
+      if (action === 'account' && owner && current()) {
+        void listSocialAccounts(owner).then(
+          ({ accounts }) => showRecovery(returnRepairAccount(returned, accounts)),
+          () => showRecovery(),
+        );
+      } else if (action === 'accounts' || action === 'account') {
+        showRecovery();
+      } else if (action === 'retry') {
+        say(words, { tone: 'failed', duration: NEW_TIMES_MS, action: {
+          label: 'Try again', onClick: () => { if (current()) void goToNetworkSignIn(returned.network, null); },
+        } });
+      } else failureToast(words);
       return;
     }
-    const owner = theSession().account();
     loadSocialAccounts(true);
     refreshPostLists();
     refreshCalendar();

@@ -32,7 +32,7 @@ import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { canCheckProfile, socialProfileHref, recentPostHref } from '../lib/social-profile';
 import { shownName } from '../lib/shown-name';
-import { endsSoon, leavingWords, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
+import { endsSoon, leavingWords, readReturn, signsInOnItsPage, untilWords } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { useTimeZone } from '../lib/time-zone';
 import { disconnectSocialAccount, isGone, moveTestNetworkPosts } from '../lib/social-accounts-api';
@@ -68,7 +68,8 @@ export function SocialAccountsScreen() {
   const { status, accounts, turnedOn, onTestNetwork } = social;
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
-  const requestedAccess = params.get('access');
+  const returned = readReturn(params.toString());
+  const requestedAccess = returned ? null : params.get('access');
   const accessAccount = accounts.find((account) => account.id === requestedAccess && account.state !== 'disconnected');
   const accessId = accessAccount?.id;
   useEffect(() => {
@@ -95,8 +96,8 @@ export function SocialAccountsScreen() {
   // A link opens this place with the form for one account (`?reconnect=<id>`) or for a new one (`?connect=1`).
   // What it opens is plain code (lib/connect-form.ts `formAsked`). The address is then put back to the place's
   // own, so closing the form, a reload or Back do not open it again.
-  const reconnect = params.get('reconnect');
-  const connect = params.get('connect');
+  const reconnect = returned ? null : params.get('reconnect');
+  const connect = returned ? null : params.get('connect');
   useEffect(() => {
     if (status !== 'ready') return;
     const asked = formAsked({ reconnect, connect }, accounts, turnedOn);
