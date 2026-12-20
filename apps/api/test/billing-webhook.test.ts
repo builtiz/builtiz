@@ -616,16 +616,40 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toMatchObject({ name: 'free' });
   });
 
-  it("a sandbox row grants nothing under live; a row of the other world written by hand is refused (the route's guard is each world's own signing secret)", async () => {
+  it('a sandbox subscription grants no plan in live', async () => {
     const maya = await api.person();
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'pro', billingInterval: 'year', status: 'active', providerUpdatedAt: new Date() });
-    const live = billingFor('live');
-    expect(await live.planOf(handle.db, maya.accountId)).toMatchObject({ name: 'free', limits: PLANS.free });
-    const [other] = await handle.db.insert(billingEvents).values({ provider: 'paddle', providerEnv: 'live', eventId: paddleId('evt'), eventType: 'subscription.created', occurredAt: new Date(), providerSubscriptionId: paddleId('sub'), detail: { kind: 'subscription' } }).returning();
-    expect(await workBillingEvent(deps, other!.id)).toBe('refused');
-    expect(stand.calls).toHaveLength(0);
-    // Set aside for good, so a person hears of it.
-    expect(alarms).toEqual(['BILLING_SET_ASIDE']);
+    expect(await billingFor('live').planOf(handle.db, maya.accountId)).toMatchObject({ name: 'free', limits: PLANS.free });
+  });
+
+  it('leaves a wrong-environment job retryable until the matching worker finishes it once', async () => {
+    const maya = await api.person();
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId, { status: 'past_due' });
+    stand.subscriptions.set(sub.id, sub);
+    await handle.db.insert(subscriptions).values({
+      accountId: maya.accountId, provider: 'paddle', providerEnv: 'live', providerSubscriptionId: sub.id,
+      providerCustomerId: sub.customer_id, plan: 'builder', billingInterval: 'month', status: 'active',
+      providerUpdatedAt: new Date(new Date(sub.updated_at).getTime() - 1000),
+    });
+    const event = await recorded('subscription.past_due', sub.id, 'live');
+    const stored = async () => (await handle.db.select().from(billingEvents).where(eq(billingEvents.id, event.id)))[0];
+
+    const workInSandbox = workBillingEvent(deps, event.id);
+    await expect(workInSandbox).rejects.toBeInstanceOf(ProviderError);
+    await expect(workInSandbox).rejects.toMatchObject({ kind: 'retry' });
+    expect(await stored()).toMatchObject({ outcome: 'received', doneAt: null, accountId: null });
+    expect(stand.calls).toEqual([]);
+    expect(alarms).toEqual(['BILLING_EVENT_ENVIRONMENT']);
+
+    const live: BillingDeps = { ...deps, billing: billingFor('live'), provider: { ...deps.provider, env: 'live' } };
+    expect(await workBillingEvent(live, event.id)).toBe('applied');
+    expect(await stored()).toMatchObject({ outcome: 'applied', doneAt: expect.any(Date), accountId: maya.accountId });
+    expect((await handle.db.select().from(subscriptions))[0]).toMatchObject({ status: 'past_due' });
+    const finished = await stored();
+    expect(await workBillingEvent(live, event.id)).toBe('done_before');
+    expect(await stored()).toEqual(finished);
+    expect(stand.calls).toEqual([`GET /subscriptions/${sub.id}`]);
+    expect(alarms).toEqual(['BILLING_EVENT_ENVIRONMENT']);
   });
 
   // ---- The account's X posts follow the plan (question 3) -------------------------------------------------------
@@ -1635,15 +1659,15 @@ describe('the webhook and its job', () => {
 
   it("an event whose job never finished is queued again once its job's tries are spent (a day), about hourly", async () => {
     const event = await recorded('subscription.created', paddleId('sub'));
-    expect(await stuckBillingEvents(handle.db)).toEqual([]);
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([]);
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '2 hours' - interval '1 minute'` }).where(eq(billingEvents.id, event.id));
-    expect(await stuckBillingEvents(handle.db)).toEqual([]);
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([]);
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '1 day' - interval '1 minute'` }).where(eq(billingEvents.id, event.id));
-    expect(await stuckBillingEvents(handle.db)).toEqual([event.id]);
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([event.id]);
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '1 day' - interval '30 minutes'` }).where(eq(billingEvents.id, event.id));
-    expect(await stuckBillingEvents(handle.db)).toEqual([]);
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([]);
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '5 days'` }).where(eq(billingEvents.id, event.id));
-    expect(await stuckBillingEvents(handle.db)).toEqual([]);
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([]);
   });
 
   it('a stuck event is queued again only when no job of it is waiting or retrying', async () => {
@@ -1963,7 +1987,7 @@ describe('the webhook and its job', () => {
 
   it('the sweep reports an event stuck 2 hours once, and one stuck 4 days once, by age, however late the worker came', async () => {
     const seen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
-    const sweep = () => sweepBillingEvents(handle.db, queue, (code) => alarms.push(code), seen);
+    const sweep = () => sweepBillingEvents(handle.db, queue, (code) => alarms.push(code), seen, deps.provider);
     const event = await recorded('subscription.created', paddleId('sub'));
     expect(await sweep()).toEqual({ requeued: 0, stuck: 0, abandoned: 0 });
     // Just under 2 hours its job is still given its time; just over, a person hears: a new payer has no plan yet.
@@ -1985,6 +2009,65 @@ describe('the webhook and its job', () => {
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '1 day' - interval '1 minute'` }).where(eq(billingEvents.id, other.id));
     expect(await sweep()).toEqual({ requeued: 1, stuck: 1, abandoned: 0 });
     expect(await sweep()).toEqual({ requeued: 0, stuck: 0, abandoned: 0 });
+  });
+
+  it('billing sweeps only requeue and report events in the matching environment', async () => {
+    const agedEvent = async (world: 'sandbox' | 'live', days: 1 | 5) => {
+      const event = await recorded('subscription.created', paddleId('sub'), world);
+      await handle.db.update(billingEvents)
+        .set({ receivedAt: sql`now() - make_interval(days => ${days}, mins => 1)` })
+        .where(eq(billingEvents.id, event.id));
+      return event.id;
+    };
+    const sandbox = { retry: await agedEvent('sandbox', 1), abandoned: await agedEvent('sandbox', 5) };
+    const live = { retry: await agedEvent('live', 1), abandoned: await agedEvent('live', 5) };
+    const sandboxSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+    const liveSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+    const liveProvider = { ...deps.provider, env: 'live' as const };
+    const report = (code: BillingAlarmCode) => { alarms.push(code); };
+
+    expect(await stuckBillingEvents(handle.db, deps.provider)).toEqual([sandbox.retry]);
+    expect(await stuckBillingEvents(handle.db, liveProvider)).toEqual([live.retry]);
+    expect(await sweepBillingEvents(handle.db, queue, report, sandboxSeen, deps.provider))
+      .toEqual({ requeued: 1, stuck: 1, abandoned: 1 });
+    expect(sandboxSeen.stuck).toEqual(new Set([sandbox.retry]));
+    expect(sandboxSeen.abandoned).toEqual(new Set([sandbox.abandoned]));
+    expect(await queue.billingEventQueued(sandbox.retry)).toBe(true);
+    expect(await queue.billingEventQueued(live.retry)).toBe(false);
+    expect(alarms).toEqual(['BILLING_EVENT_ENVIRONMENT', 'BILLING_EVENT_STUCK', 'BILLING_EVENT_ABANDONED']);
+
+    alarms.length = 0;
+    expect(await sweepBillingEvents(handle.db, queue, report, liveSeen, liveProvider))
+      .toEqual({ requeued: 1, stuck: 1, abandoned: 1 });
+    expect(liveSeen.stuck).toEqual(new Set([live.retry]));
+    expect(liveSeen.abandoned).toEqual(new Set([live.abandoned]));
+    expect(await queue.billingEventQueued(live.retry)).toBe(true);
+    expect(await queue.billingEventQueued(sandbox.abandoned)).toBe(false);
+    expect(await queue.billingEventQueued(live.abandoned)).toBe(false);
+    expect(alarms).toEqual(['BILLING_EVENT_ENVIRONMENT', 'BILLING_EVENT_STUCK', 'BILLING_EVENT_ABANDONED']);
+  });
+
+  it('retries a dropped environment alert and re-arms after the unmatched backlog clears', async () => {
+    const seen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
+    const report = (code: BillingAlarmCode) => alarms.push(code) === 1 ? 'dropped' : undefined;
+    const sweep = () => sweepBillingEvents(handle.db, queue, report, seen, deps.provider);
+    const event = await recorded('subscription.created', paddleId('sub'), 'live');
+    const age = async () => {
+      await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '3 hours'` })
+        .where(eq(billingEvents.id, event.id));
+    };
+    await age();
+    await sweep();
+    await sweep();
+    await sweep();
+    expect(alarms).toEqual(['BILLING_EVENT_ENVIRONMENT', 'BILLING_EVENT_ENVIRONMENT']);
+    await handle.db.update(billingEvents).set({ receivedAt: sql`now()` }).where(eq(billingEvents.id, event.id));
+    await sweep();
+    await age();
+    await sweep();
+    expect(alarms).toHaveLength(3);
+    expect(alarms[2]).toBe('BILLING_EVENT_ENVIRONMENT');
+    expect(await queue.billingEventQueued(event.id)).toBe(false);
   });
 
   it("a failed payment's 7 days start when Paddle says it failed, never earlier than the state before it", async () => {
@@ -2638,7 +2721,7 @@ describe('the webhook and its job', () => {
     alarms.length = 0;
     answers.push('dropped', undefined);
     const events: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
-    const sweepEvents = () => sweepBillingEvents(handle.db, queue, limited.alarm!, events);
+    const sweepEvents = () => sweepBillingEvents(handle.db, queue, limited.alarm!, events, limited.provider);
     const event = await recorded('subscription.created', paddleId('sub'));
     await handle.db.update(billingEvents).set({ receivedAt: sql`now() - interval '121 minutes'` }).where(eq(billingEvents.id, event.id));
     for (let sweep = 0; sweep < 3; sweep += 1) await sweepEvents();

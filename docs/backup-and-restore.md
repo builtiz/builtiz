@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 17 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
+As of 19 Dec 2026. What protects the data, how a restore runs without posting anything twice, and the drill that proves it. The design is the v1 architecture's Operations section (approved 19 Nov); this file holds the steps.
 
 ## What protects the data
 
@@ -39,6 +39,8 @@ The drill checks table counts. It cannot check files or tell you which accounts 
 Keep the migrated database in place. A successful startup against the current schema does not prove the old worker understands current jobs.
 
 - **Before switching versions**, stop new checkout starts and check for pending orders, active plans, incoming provider events and queued billing work. If billing has been in use, keep a compatible webhook handler, worker and account deletion command. Roll forward with a fix if those components cannot stay compatible. Disabling billing can also remove plan limits.
+- **Before switching billing environments**, drain pending billing jobs and stop workers for the previous environment before accepting new payments. Check the API and every worker against the intended provider environment. Older workers can permanently refuse a payment from another environment.
+- **If `BILLING_EVENT_ENVIRONMENT` fires**, check which environment owns the outstanding receipts. Keep the affected checkout closed. Restore the matching worker and confirm the original event finishes and the right customer has the expected plan. Wrong workers can repeatedly take retries from the shared queue. After four days the sweep stops requeuing the event. Reconcile the original transaction with the provider and use signed redelivery for a still-pending receipt if needed. Never ask the buyer to pay again to recover an order.
 - **If a payment was missed**, preserve the checkout reservation, transaction ledger and event history. An older worker can mark a completed transaction as ignored. Repeating the same event ID leaves it ignored. A compatible worker can recover the plan from the matching reservation and ledger by checking the payment and subscription with the provider. Verify the buyer, plan and scheduled posts before closing the incident. If either record is missing, keep checkout on hold and reconcile with the provider. Never ask the customer to pay again to test recovery.
 - **Before resuming posting**, check the running API and worker versions. A publishing pause still permits billing work. A completed queue job can leave its post scheduled during a pause. Check the post and delivery attempts before deciding whether any action is needed. Wait for the publishing monitor to report active after old heartbeats expire. A missing monitor, mixed worker reports or an unknown mode leave recovery unverified.
 

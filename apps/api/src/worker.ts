@@ -268,7 +268,7 @@ async function main(): Promise<void> {
         name: 'billing events not finished',
         route: 'billing',
         run: async () => {
-          const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
+          const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen, billingDeps.provider);
           if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
         },
       },

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local payment recovery.** When a worker receives a different billing environment’s payment event, it leaves the receipt pending and requests a retry. Recovery only requeues events for that worker’s provider and environment. A separate alert flags a mismatch. Drain older workers before changing billing environments. Live checkout stays disabled.
+
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
 - **Local support recovery.** An explicit refusal from the mail server allows a later submission. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.

@@ -36,6 +36,7 @@ export interface BillingDeps {
  */
 export const BILLING_ALARMS = {
   BILLING_KEY_REFUSED: "Paddle refused Builtiz's API key (401 or 403): check PADDLE_API_KEY and its permissions",
+  BILLING_EVENT_ENVIRONMENT: 'a payment event is waiting for a different billing environment. Check the API and worker settings and drain outdated workers before taking payments',
   BILLING_EVENT_STUCK: 'a webhook event is still not applied 2 hours after it came: its job keeps failing, and is tried for a day',
   BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way. Paddle sends a refused body again, so one such event is reported once per delivery',
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
@@ -58,6 +59,7 @@ export type Alarm = (code: BillingAlarmCode) => unknown;
 /** Each alarm under its own route, so a burst of one (a revoked key on every event) never hides the others. */
 const ALARM_ROUTE: Record<BillingAlarmCode, string> = {
   BILLING_KEY_REFUSED: 'billing-key',
+  BILLING_EVENT_ENVIRONMENT: 'billing-event-environment',
   BILLING_EVENT_STUCK: 'billing-stuck',
   BILLING_EVENT_UNREADABLE: 'billing-unreadable',
   BILLING_EVENT_ABANDONED: 'billing-abandoned',
@@ -128,12 +130,11 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       .where(and(eq(billingEvents.id, billingEventId), eq(billingEvents.outcome, 'received')));
     return outcome;
   };
-  // A row of another world. Not reachable through the route, which records each event under its own provider's world
-  // once its signature matched: each world's destination signs with its own secret (`PADDLE_WEBHOOK_SECRETS`), and
-  // that is the real guard. Kept for a row written any other way.
-  if (event.provider !== deps.provider.provider || event.providerEnv !== deps.provider.env) {
-    (deps.alarm ?? reportBillingAlarm)('BILLING_SET_ASIDE');
-    return finish('refused');
+  // During a rollout an old worker can claim another environment's job from the shared queue.
+  // Preserve the signed receipt so a compatible worker can retry it or handle redelivery.
+  if (event.provider !== deps.provider.provider || event.providerEnv !== deps.provider.env || event.providerEnv !== deps.billing.mode) {
+    (deps.alarm ?? reportBillingAlarm)('BILLING_EVENT_ENVIRONMENT');
+    throw new ProviderError('retry', 'payment event needs a worker in its own billing environment');
   }
   const detail = (event.detail ?? { kind: 'ignored' }) as EventDetail;
   const subscriptionId = event.providerSubscriptionId;
@@ -1326,18 +1327,25 @@ async function planOfOtherPosts(tx: TxDatabase, plan: PlanInForce, accountId: st
   return { release, hold };
 }
 
+type EventSourceProvider = Pick<BillingProvider, 'provider' | 'env'>;
+
+function matchingProvider(provider: EventSourceProvider) {
+  return and(eq(billingEvents.provider, provider.provider), eq(billingEvents.providerEnv, provider.env));
+}
+
 /**
  * Events still `received` a day after they came, and no older than 4 days: their job ran out of its tries (about a
  * day, the provider down for long) or was lost. The worker's sweep queues them again about once an hour (in the first
  * 5 minutes past each full hour they waited), and logs how many; a repeat is harmless, since a job does nothing for an
  * event already done.
  */
-export async function stuckBillingEvents(db: Database): Promise<string[]> {
+export async function stuckBillingEvents(db: Database, provider: EventSourceProvider): Promise<string[]> {
   const rows = await db
     .select({ id: billingEvents.id })
     .from(billingEvents)
     .where(
       and(
+        matchingProvider(provider),
         eq(billingEvents.outcome, 'received'),
         sql`${billingEvents.receivedAt} < now() - interval '1 day'`,
         sql`${billingEvents.receivedAt} > now() - interval '4 days'`,
@@ -1350,6 +1358,7 @@ export async function stuckBillingEvents(db: Database): Promise<string[]> {
 
 /** What this process already reported, so each stuck or abandoned event is reported once (a restart reports again). */
 export interface BillingSweepMemory {
+  foreignBacklog?: boolean;
   stuck: Set<string>;
   abandoned: Set<string>;
 }
@@ -1367,14 +1376,22 @@ export async function sweepBillingEvents(
   queue: Pick<Queue, 'billingEventQueued' | 'scheduleBillingEvent'>,
   alarm: Alarm,
   seen: BillingSweepMemory,
+  provider: EventSourceProvider,
 ): Promise<{ requeued: number; stuck: number; abandoned: number }> {
   const again: string[] = [];
-  for (const id of await stuckBillingEvents(db)) if (!(await queue.billingEventQueued(id))) again.push(id);
+  for (const id of await stuckBillingEvents(db, provider)) if (!(await queue.billingEventQueued(id))) again.push(id);
   for (const id of again) await queue.scheduleBillingEvent(id);
+  // Keep a separate alarm for a stranded environment, without letting its rows fill
+  // the matching worker's alert batch. Re-arm after it clears or a report is dropped.
+  const overdue = and(eq(billingEvents.outcome, 'received'), sql`${billingEvents.receivedAt} < now() - interval '2 hours'`);
+  const [foreign] = await db.select({ id: billingEvents.id }).from(billingEvents)
+    .where(and(overdue, or(ne(billingEvents.provider, provider.provider), ne(billingEvents.providerEnv, provider.env))))
+    .limit(1);
+  seen.foreignBacklog = !!foreign && (seen.foreignBacklog || !dropped(alarm('BILLING_EVENT_ENVIRONMENT')));
   const rows = await db
     .select({ id: billingEvents.id, abandoned: sql<boolean>`${billingEvents.receivedAt} <= now() - interval '4 days'` })
     .from(billingEvents)
-    .where(and(eq(billingEvents.outcome, 'received'), sql`${billingEvents.receivedAt} < now() - interval '2 hours'`))
+    .where(and(overdue, matchingProvider(provider)))
     .orderBy(asc(billingEvents.receivedAt))
     .limit(1000);
   const stuck = rows.filter((row) => !row.abandoned).map((row) => row.id);
