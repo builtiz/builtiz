@@ -34,16 +34,3 @@ export function revealBy(link: Edges, row: Edges, inset: number): number {
   if (link.left >= row.left + inset && link.right <= row.right - inset) return 0;
   return link.left - row.left - inset;
 }
-
-/**
- * Below 768 px the bar's places sit in a row under the bar, and a Menu button joins the row only with a fifth place
- * (Register 10 Dec, 2). Four fit whole from 360 px and scroll sideways at 320 (measured 10 Dec: 28 px too wide).
- * Nothing draws the Menu yet, since the bar has fewer places; a test fails once `barLinks()` reaches five, so the
- * fifth place brings the Menu.
- */
-export const BAR_MENU_AT = 5;
-
-/** Whether the phone's row needs the Menu button beside it. */
-export function barMenu(places: readonly unknown[]): boolean {
-  return places.length >= BAR_MENU_AT;
-}

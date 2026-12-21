@@ -1,44 +1,50 @@
 import Link from 'next/link';
+import { Mail } from 'lucide-react';
+import { CONTACT_EMAIL } from '@/lib/site-claims';
 import { BrandMark } from '@/components/brand-mark';
-import { barLinks } from '@/lib/site-map';
+import { barLinks, footerGroups, siteMap, type FooterLink } from '@/lib/site-map';
 import { BarLink } from './bar-link';
+import { SiteMark } from './site-mark';
+import { SiteMenu } from './site-menu';
 import { LaunchButton } from './launch-button';
 
 const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium text-ink-secondary hover:bg-accent hover:text-foreground';
 
-/**
- * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
- * while the page scrolls. The mark and name lead home; at the right, from 768 px, the bar's places (`barLinks` in lib/site-map.ts:
- * Networks, AI assistants once one is shown, then the site's own pages), a quiet "Sign in" to the app, and before
- * launch "Email me at launch", which leads to the form on the home page. Once open, "Start free" goes to the app.
- * On a phone, keep Sign in beside the main action. The places go in a row below that scrolls away with the page.
- * The current place is marked `aria-current` at every width (lib/site-bar.ts), and underlined in the row.
- */
+const active = 'underline-offset-8 decoration-2 [&[aria-current]]:font-semibold [&[aria-current]]:text-foreground [&[aria-current]]:underline';
+
+/** Keep the main destinations visible. The sticky menu also goes straight to each guide and tool. */
 export function SiteBar({ signInHref, launch, startHref }: { signInHref: string; launch: boolean; startHref: string | null }) {
-  const places = barLinks();
+  const map = siteMap();
+  const places = barLinks(map);
+  const groups = footerGroups(map);
   return (
     <>
       <header data-site-bar="" className="sticky top-0 z-20 bg-background">
-        {/* `max-[20rem]`: a phone under 320 px, or a larger browser font (20 px: under 400 px), where the mark and the
-            button would push the page sideways. A rem breakpoint follows the browser's font size; pixels would not. */}
-        <nav aria-label="Builtiz" className="mx-auto flex min-h-16 w-full max-w-site flex-wrap items-center justify-between gap-x-2 px-4 max-[20rem]:gap-x-1 max-[20rem]:px-2 sm:min-h-[4.5rem] sm:gap-x-4 sm:px-6">
+        {/* Narrow layouts, including phones with larger text, need a shorter mark so the menu and
+            sign-in stay within reach. A rem breakpoint follows the browser font size. */}
+        <nav aria-label="Builtiz" className="mx-auto flex min-h-16 w-full max-w-site flex-wrap items-center justify-between gap-x-1 px-3 max-[22rem]:px-2 sm:min-h-[4.5rem] sm:gap-x-4 sm:px-6">
           <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 shrink-0 items-center rounded-md">
-            <BrandMark className="h-6 max-[20rem]:h-4 sm:h-7" />
+            <BrandMark className="h-6 max-[22rem]:h-5 max-[19rem]:h-4 sm:h-7" />
           </Link>
-          <ul className="ml-auto flex flex-wrap items-center justify-end gap-1 text-lead">
+          <ul className="ml-auto flex flex-wrap items-center justify-end text-lead lg:gap-1">
             {places.map((place) => (
               <li key={place.href} className="hidden md:block">
-                <BarLink href={place.href} label={place.label} className={linkClass} />
+                <BarLink href={place.href} label={place.label} className={`${linkClass} ${active} max-lg:px-2`} />
               </li>
             ))}
             <li>
+              <SiteMenu>
+                <Directory groups={groups} />
+              </SiteMenu>
+            </li>
+            <li>
               {/* Another host: a plain link, so the browser loads the app, not the site's next page. */}
-              <a href={signInHref} className={`${linkClass} whitespace-nowrap max-sm:px-1.5`}>
+              <a href={signInHref} className={`${linkClass} whitespace-nowrap max-sm:px-1 sm:max-lg:px-2`}>
                 Sign in
               </a>
             </li>
             {launch || startHref ? (
-              <li className="ml-1 max-[20rem]:ml-0 sm:ml-2">
+              <li className="ml-1 max-[21rem]:ml-0 sm:ml-2">
                 <LaunchButton startHref={startHref} />
               </li>
             ) : null}
@@ -57,7 +63,7 @@ export function SiteBar({ signInHref, launch, startHref }: { signInHref: string;
                   href={place.href}
                   label={place.label}
                   reveal
-                  className={`${linkClass} whitespace-nowrap underline-offset-8 active:bg-accent [&[aria-current]]:text-foreground [&[aria-current]]:underline [&[aria-current]]:decoration-2`}
+                  className={`${linkClass} ${active} whitespace-nowrap active:bg-accent`}
                 />
               </li>
             ))}
@@ -66,4 +72,48 @@ export function SiteBar({ signInHref, launch, startHref }: { signInHref: string;
       ) : null}
     </>
   );
+}
+
+const destination = 'flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 font-medium text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:font-semibold aria-[current=page]:underline aria-[current=page]:underline-offset-4 aria-[current=page]:text-foreground';
+
+/** Same publication rules as the footer, including the dated assistant list and in-review networks. */
+function Directory({ groups }: { groups: ReturnType<typeof footerGroups> }) {
+  const [builtiz, ...sections] = groups;
+  const legal = sections.find((group) => group.title === 'Legal');
+  return (
+    <div className="space-y-3">
+      <ul className="flex flex-wrap items-center gap-x-1 border-b border-border pb-2">
+        <Destinations links={[{ href: '/', label: 'Home' }, ...(builtiz?.links ?? [])]} />
+        <li className="ml-auto">
+          <a className={destination} href={`mailto:${CONTACT_EMAIL}`}>
+            <Mail aria-hidden="true" className="size-4" />
+            Contact us
+          </a>
+        </li>
+      </ul>
+      <div className="grid grid-cols-2 gap-x-2 gap-y-3 sm:grid-cols-3 sm:gap-x-5">
+        {sections.filter((group) => group !== legal).map(({ title, links }) => (
+          <div key={title} className={title === 'Free tools' ? 'col-span-2 sm:col-span-1' : ''}>
+            <h2 className="mb-1 px-2 text-title">{title}</h2>
+            <ul><Destinations links={links} /></ul>
+          </div>
+        ))}
+      </div>
+      {legal ? (
+        <ul className="grid grid-cols-2 border-t border-border pt-2 sm:flex sm:flex-wrap sm:gap-x-4">
+          <Destinations links={legal.links} />
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
+function Destinations({ links }: { links: FooterLink[] }) {
+  return links.map((link) => (
+    <li key={link.href}>
+      <BarLink directory href={link.href} label={link.label} className={destination}>
+        <SiteMark mark={link.mark} />
+      </BarLink>
+    </li>
+  ));
 }

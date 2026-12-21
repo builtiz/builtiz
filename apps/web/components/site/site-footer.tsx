@@ -1,9 +1,8 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { NetworkIcon } from '@/components/site/network-icon';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { SiteMark } from './site-mark';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
-import { footerGroups, type FooterLink } from '@/lib/site-map';
+import { footerGroups } from '@/lib/site-map';
 
 /**
  * The foot of every public page: one white card with a column per group, each under its own heading, from the one
@@ -25,7 +24,7 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
               {group.links.map((link) => (
                 <li key={link.href}>
                   <Link href={link.href} className={linkClass}>
-                    <Mark mark={link.mark} />
+                    <SiteMark mark={link.mark} />
                     {link.label}
                   </Link>
                 </li>
@@ -52,12 +51,6 @@ export function SiteFooter({ signInHref }: { signInHref: string }) {
       </div>
     </footer>
   );
-}
-
-/** A network's mark or an assistant's maker's logo before its name; nothing for the site's own pages. */
-function Mark({ mark }: { mark: FooterLink['mark'] }) {
-  if (!mark) return null;
-  return 'network' in mark ? <NetworkIcon network={mark.network} className="size-4" /> : <AssistantLogo id={mark.assistant} size="footer" />;
 }
 
 function FooterColumn({ title, children }: { title: string; children: ReactNode }) {

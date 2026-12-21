@@ -81,3 +81,99 @@ test('on a phone, Tab reaches the row right after the bar', async ({ page }) => 
   await page.keyboard.press('Tab');
   await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first()).toBeFocused();
 });
+
+test('the sticky menu reaches individual guides and tools and closes on navigation', async ({ page }) => {
+  const errors = watchErrors(page);
+  await page.setViewportSize({ width: 320, height: 570 });
+  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
+  await page.mouse.wheel(0, 900);
+  await expect(page.getByRole('navigation', { name: 'Pages' })).not.toBeInViewport();
+  const menu = page.getByRole('banner').locator('details');
+  const trigger = menu.locator('summary');
+  await trigger.click();
+  await expect(menu.locator('[aria-current]')).toHaveCount(1);
+  await expect(menu.getByRole('link', { name: 'Bluesky', exact: true })).toHaveAttribute('aria-current', 'page');
+  // Include all public guides, skip unreleased ones and follow the same date rules as the footer.
+  const listed = (await addresses(page.getByRole('navigation', { name: 'Footer' }).getByRole('link'))).filter((href) => href?.startsWith('/'));
+  expect((await addresses(menu.getByRole('link'))).filter((href) => href?.startsWith('/'))).toEqual(['/', ...listed]);
+  await menu.getByRole('link', { name: 'Social media bio generator' }).click();
+  await expect(page).toHaveURL(/\/tools\/social-media-bio-generator$/);
+  await expect(menu).not.toHaveAttribute('open', '');
+  await trigger.click();
+  await expect(menu.getByRole('link', { name: 'Social media bio generator' })).toHaveAttribute('aria-current', 'page');
+  await menu.getByRole('link', { name: 'Pricing' }).click();
+  await expect(page).toHaveURL(/\/pricing$/);
+  await expect(menu.getByRole('link', { name: 'Home' })).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test('the menu supports keyboard dismissal, outside clicks and focus leaving the menu', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(`${E2E.siteUrl}/pricing`);
+  const menu = page.getByRole('banner').locator('details');
+  const trigger = menu.locator('summary');
+  const home = menu.getByRole('link', { name: 'Home' });
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(home).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(home).toBeHidden();
+  await trigger.click();
+  await expect(home).toBeVisible();
+  await page.mouse.click(8, 180);
+  await expect(home).toBeHidden();
+  await trigger.click();
+  await menu.getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(page.getByRole('banner').getByRole('link', { name: 'Sign in' })).toBeFocused();
+  await expect(home).toBeHidden();
+});
+
+test('the menu works without scripts on a narrow phone and has accessible links', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 600 } });
+  const page = await context.newPage();
+  await page.goto(`${E2E.siteUrl}/pricing`);
+  const menu = page.getByRole('banner').locator('details');
+  await menu.locator('summary').click();
+  await expect(menu.getByRole('link', { name: 'Pricing' })).toHaveAttribute('aria-current', 'page');
+  await menu.getByRole('link', { name: 'Bluesky', exact: true }).click();
+  await expect(page).toHaveURL(/\/networks\/bluesky$/);
+  await context.close();
+});
+
+test('the open menu fits larger text and passes automated accessibility checks', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  const browser = await context.newCDPSession(page);
+  await browser.send('Page.enable');
+  await browser.send('Page.setFontSizes', { fontSizes: { standard: 20, fixed: 13 } });
+  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
+  await page.getByRole('banner').locator('summary').click();
+  const panel = page.getByRole('banner').locator('details > div');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight)).toBe(true);
+  const axe = await new AxeBuilder({ page }).include('[data-site-bar]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(axe.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')}`))).toEqual([]);
+});
+
+test('opening Menu before the page scripts arrive keeps the directory open', async ({ page }) => {
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route('**/_next/static/**/*.js*', async (route) => {
+    await pending;
+    await route.continue();
+  });
+  await page.goto(`${E2E.siteUrl}/`, { waitUntil: 'commit' });
+  const menu = page.getByRole('banner').locator('details');
+  try {
+    await menu.locator('summary').click();
+    await expect(menu.getByRole('link', { name: 'Home' })).toBeVisible();
+  } finally {
+    resume();
+  }
+  await expect(page.locator('form button[type=submit]')).toBeEnabled();
+  await expect(menu.getByRole('link', { name: 'Home' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu.getByRole('link', { name: 'Home' })).toBeHidden();
+});

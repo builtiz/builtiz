@@ -380,6 +380,17 @@ html:has([data-site-bar]) {
   scroll-padding-top: 5rem;
 }
 
+/* Without the focus handler, leave room below an open menu so Tab never lands behind it. */
+@media (scripting: none) {
+  [data-site-bar]:has(details[open]) {
+    position: relative;
+    margin-bottom: min(43rem, 100dvh - 5.5rem);
+  }
+  [data-site-bar] details > div {
+    max-height: min(43rem, 100dvh - 5.5rem);
+  }
+}
+
 /* A message, or sonner's list when its key brings the keyboard there: the page's outline, not sonner's faint grey ring. Outside any layer,
    as sonner's own rule is, and one attribute stronger. */
 [data-sonner-toaster]:focus-visible,

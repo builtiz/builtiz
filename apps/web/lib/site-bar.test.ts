@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { barMenu, currentPlace, revealBy } from './site-bar';
-import { barLinks } from './site-map';
+import { currentPlace, revealBy } from './site-bar';
 
 describe("the bar's current place", () => {
   it('marks the page itself as the current page', () => {
@@ -57,20 +56,5 @@ describe("the phone's row opening on the current place", () => {
 
   it('scrolls back a place cut at the left edge', () => {
     expect(revealBy({ left: -24, right: 66 }, row, 4)).toBe(-28);
-  });
-});
-
-describe("the phone's Menu button (Register 10 Dec, 2)", () => {
-  const places = (count: number) => Array.from({ length: count }, (_, index) => ({ href: `/place-${index}`, label: `Place ${index}` }));
-
-  it('comes only with a fifth place: the row alone holds four', () => {
-    expect(barMenu(places(0))).toBe(false);
-    expect(barMenu(places(4))).toBe(false);
-    expect(barMenu(places(5))).toBe(true);
-    expect(barMenu(places(6))).toBe(true);
-  });
-
-  it('is not needed by the bar today, so no Menu is drawn; a fifth place must bring the Menu in its own pull request', () => {
-    expect(barMenu(barLinks()), `The bar has ${barLinks().length} places: build the phone's Menu (Register 10 Dec, 2) with the fifth`).toBe(false);
   });
 });

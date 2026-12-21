@@ -49,7 +49,7 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
   });
 
   it('is read by no browser code: the bar\'s links get their places from the server', () => {
-    const browser = ['components/site/bar-link.tsx', 'components/site/launch-button.tsx', 'components/site/early-access-form.tsx', 'lib/site-bar.ts'];
+    const browser = ['components/site/bar-link.tsx', 'components/site/site-menu.tsx', 'components/site/launch-button.tsx', 'components/site/early-access-form.tsx', 'lib/site-bar.ts'];
     for (const file of browser) expect(readFileSync(join(web, file), 'utf8'), file).not.toMatch(/from '[^']*site-map'/);
   });
 });

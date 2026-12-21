@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ReactNode } from 'react';
 import { currentPlace, revealBy } from '@/lib/site-bar';
 
 /**
@@ -12,7 +12,9 @@ import { currentPlace, revealBy } from '@/lib/site-bar';
  * (`reveal`), the current place is scrolled into the row when it opens cut or out of sight; only the row moves,
  * never the page.
  */
-export function BarLink({ href, label, className, reveal = false }: { href: string; label: string; className: string; reveal?: boolean }) {
+export function BarLink({ href, label, className, reveal = false, directory = false, children }: {
+  href: string; label: string; className: string; reveal?: boolean; directory?: boolean; children?: ReactNode;
+}) {
   const current = currentPlace(usePathname() ?? '', href);
   const link = useRef<HTMLAnchorElement>(null);
 
@@ -24,7 +26,14 @@ export function BarLink({ href, label, className, reveal = false }: { href: stri
   }, [reveal, current]);
 
   return (
-    <Link ref={link} href={href} aria-current={current} className={className}>
+    <Link
+      ref={link}
+      href={href}
+      prefetch={directory ? false : null}
+      aria-current={directory && current !== 'page' ? undefined : current}
+      className={className}
+    >
+      {children}
       {label}
     </Link>
   );
