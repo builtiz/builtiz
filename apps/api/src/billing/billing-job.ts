@@ -42,7 +42,7 @@ export const BILLING_ALARMS = {
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
   BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
-  BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, or Paddle refused or does not have what it names): someone may be paying without a plan',
+  BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, a refund with no transaction ID, or Paddle refused or does not have what it names): check the payment and plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
   BILLING_EVENT_MISSED: 'the sweep restored a missing plan or corrected an overdue plan: a webhook was lost or is late',
   BILLING_CHECKOUT_UNBOUND: 'a checkout reservation has no transaction after five minutes. Reconcile it with Paddle before allowing another attempt',
@@ -50,7 +50,7 @@ export const BILLING_ALARMS = {
   BILLING_PLAN_NOT_READ: 'a stored plan that is not canceled could not be read from Paddle (it does not have it, refused, or kept failing for 6 hours): the plan is kept as stored; check the key is of the right Paddle account',
   BILLING_WEBHOOK_CLOCK: "two webhooks Paddle signed at different times were refused for their age within an hour: the API's clock and Paddle's differ by more than the signature window, and every webhook is refused until the clock is set right; the log has the seconds",
   BILLING_REFUND_MISSED: 'the sweep found an approved refund or chargeback Builtiz had not applied, and ended the subscription at Paddle: its webhook was lost or is over an hour late',
-  BILLING_REFUNDS_NOT_READ: "a running plan's refunds and chargebacks could not be read from Paddle (refused: the key needs the permission to read adjustments; or a payment it does not have; or failing for 6 hours), or its cancel after one was refused: a refunded plan may still be paid",
+  BILLING_REFUNDS_NOT_READ: "a running plan's refunds and chargebacks could not be read from Paddle (refused: the key needs the permission to read adjustments; or a refund with no transaction ID; a payment it does not have; or failing for 6 hours), or its cancel after one was refused: a refunded plan may still be paid",
 } as const;
 export type BillingAlarmCode = keyof typeof BILLING_ALARMS;
 /** Answers `dropped` when the alarm was not sent (the reports' per-minute limit): what is said once is then said again. */
@@ -306,12 +306,14 @@ export function mayEndThePlan(detail: Extract<EventDetail, { kind: 'adjustment' 
   return (detail.action === 'refund' || detail.action === 'chargeback') && detail.status === 'approved';
 }
 
+const MISSING_REFUND_PAYMENT = 'the refund has no usable provider transaction ID';
+
 /**
  * An approved adjustment that may end the plan. A chargeback does. A refund ends it only when the payment of the
  * period running now is refunded in full, whatever the refunds' types: partial refunds that add up to the whole
  * payment end it, and a full refund of an older period's payment does not (the period paid now still stands). The
- * payment is read from the provider with its approved refunds. An event recorded before its payment was kept with it
- * ends the plan only as a full refund, as before.
+ * payment is read from the provider with its approved refunds. Without its transaction ID, the period cannot be
+ * verified, even for a full refund recorded before the webhook began storing that ID.
  */
 async function adjustmentToEndPlan(
   deps: BillingDeps,
@@ -320,7 +322,7 @@ async function adjustmentToEndPlan(
 ): Promise<{ periodEndsAt: Date | null } | null> {
   if (!mayEndThePlan(detail)) return null;
   if (detail.action === 'chargeback') return { periodEndsAt: null };
-  if (!detail.transactionId) return detail.type === 'full' ? { periodEndsAt: null } : null;
+  if (!detail.transactionId) throw new ProviderError('refused', MISSING_REFUND_PAYMENT);
   const payment = await deps.provider.transaction(detail.transactionId);
   if (payment.subscriptionId !== subscriptionId || !payment.periodEndsAt) return null;
   // A full refund gives back the whole payment by itself; only partials are summed.
@@ -899,9 +901,9 @@ function saidRefund(deps: BillingDeps, row: { accountId: string; providerSubscri
  * Builtiz's own write: the provider's cancel event may write it first, and a write that fails is repaired by the
  * next sweep as an ordinary cancel, which would say nothing of a refund.
  *
- * Left alone: one approved under an hour ago (its own event has its time; `soon` has the plan read again in an
- * hour), and a refund whose payment is not named readably (the period it paid for cannot be checked; the event's job
- * ends a plan on such a full refund only for rows recorded before payments were kept).
+ * An adjustment approved less than an hour ago is checked again later to give its webhook time to arrive.
+ * A refund missing its transaction ID cannot end the plan. The sweep checks the remaining adjustments before
+ * reporting the missing ID so a verified refund or chargeback can still end the plan.
  *
  * Its failures are its own and are said as `BILLING_REFUNDS_NOT_READ`: a refused key (the key needs the permission
  * to read adjustments) once until a read works; a payment or a cancel the provider refuses for good, once a plan;
@@ -934,17 +936,22 @@ async function lostRefund(
         return provider.cancelNow(id);
       },
     } };
+    let missingPayment = false;
     for (const one of await provider.adjustments(row.providerSubscriptionId)) {
       if (now - one.at.getTime() <= MISSED_AFTER_MS) {
         young = true;
         continue;
       }
-      if (one.action === 'refund' && !one.transactionId) continue;
+      if (one.action === 'refund' && !one.transactionId) {
+        missingPayment = true;
+        continue;
+      }
       // The sweep's time for reads is spent (a plan with many refunded payments, each answered slowly): next sweep.
       if (Date.now() > until) return 'soon';
       ended = await endedBy(once, { kind: 'adjustment', action: one.action, status: one.status, type: one.type, transactionId: one.transactionId }, row.providerSubscriptionId);
       if (ended) break;
     }
+    if (missingPayment && !ended) throw new ProviderError('refused', MISSING_REFUND_PAYMENT);
     memory.keyRefused = false;
     memory.failing.delete(row.id);
     memory.said.delete(row.id);

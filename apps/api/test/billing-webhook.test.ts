@@ -576,9 +576,45 @@ describe('the webhook and its job', () => {
     expect(await workBillingEvent(deps, (await received('subscription.created', sub)).id)).toBe('applied');
     listed(other);
 
-    const adjustment = await received('adjustment.updated', { ...standInAdjustment(sub.id, 'refund', { status: 'approved', type: 'full' }), transaction_id: null });
+    const payment = standInTransaction(sub.id, '1500', new Date(sub.current_billing_period!.ends_at), [{ type: 'full', total: '1500' }]);
+    stand.transactions.set(payment.id, payment);
+    stand.calls.length = 0;
+    const adjustment = await received('adjustment.updated', standInAdjustment(sub.id, 'refund', { transaction_id: payment.id }));
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('refused');
+    expect(stand.calls).toContain(`GET /transactions/${payment.id}`);
+    expect(stand.calls).not.toContain(`GET /subscriptions/${sub.id}`);
+    expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+  });
+
+  it.each([null, 'not a transaction id', undefined])('sets aside an approved refund with an unusable transaction ID (%s)', async (transactionId) => {
+    const maya = await api.person();
+    listed(maya);
+    const renewed = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(renewed.id, renewed);
+    expect(await workBillingEvent(deps, (await received('subscription.created', renewed)).id)).toBe('applied');
+
+    const adjustment = await received('adjustment.updated', { ...standInAdjustment(renewed.id, 'refund'), transaction_id: transactionId });
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('refused');
+    expect(await workBillingEvent(deps, adjustment.id)).toBe('done_before');
+    expect(stand.calls).not.toContain(`POST /subscriptions/${renewed.id}/cancel`);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder' });
+    expect(alarms).toEqual(['BILLING_SET_ASIDE']);
+  });
+
+  it('sets aside an older stored refund that has no transaction evidence', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    expect(await workBillingEvent(deps, (await received('subscription.created', sub)).id)).toBe('applied');
+
+    const adjustment = await recorded('adjustment.updated', sub.id, 'sandbox', {
+      kind: 'adjustment', action: 'refund', status: 'approved', type: 'full',
+    });
     expect(await workBillingEvent(deps, adjustment.id)).toBe('refused');
     expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder' });
+    expect(alarms).toEqual(['BILLING_SET_ASIDE']);
   });
 
   it('only an approved full refund or an approved chargeback ends the plan; pending, partial, credits, warnings and reversals do not', async () => {
@@ -2350,8 +2386,14 @@ describe('the webhook and its job', () => {
       const rows = await handle.db.select({ id: posts.id, status: posts.status, problem: posts.problem }).from(posts).where(eq(posts.accountId, maya.accountId));
       return ids.map((id) => rows.find((row) => row.id === id)!);
     };
-    const adjustment = (action: 'refund' | 'chargeback') =>
-      recorded('adjustment.created', sub.id, 'sandbox', { kind: 'adjustment', action, status: 'approved', type: action === 'refund' ? 'full' : null, transactionId: null });
+    const adjustment = async (action: 'refund' | 'chargeback') => {
+      const payment = standInTransaction(sub.id, '1500', new Date(sub.current_billing_period!.ends_at), [{ type: 'full', total: '1500' }]);
+      if (action === 'refund') stand.transactions.set(payment.id, payment);
+      return recorded('adjustment.created', sub.id, 'sandbox', {
+        kind: 'adjustment', action, status: 'approved', type: action === 'refund' ? 'full' : null,
+        transactionId: action === 'refund' ? payment.id : null,
+      });
+    };
     return { maya, sub, ids, states, adjustment };
   }
 
@@ -3108,13 +3150,24 @@ describe('the webhook and its job', () => {
     expect(alarms).not.toContain('BILLING_REFUND_MISSED');
   });
 
-  it('a full refund whose payment Paddle names in no readable way never ends the plan: the period it paid for cannot be checked', async () => {
+  it('the sweep flags unreadable refund payment IDs once and keeps the plan active', async () => {
     const { sub, status, cancels } = await running();
     stand.adjustments.push(standInAdjustment(sub.id, 'refund', { transaction_id: 'not an id' }), standInAdjustment(sub.id, 'refund', { transaction_id: '' }));
-    expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 0, failed: 0, unsettled: 0 });
+    const seen = fresh();
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    seen.checked.clear();
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
     expect(await status()).toBe('active');
     expect(cancels()).toBe(0);
-    expect(alarms).toEqual([]);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
+
+    // One unreadable refund must not block a separately verified current-period refund.
+    seen.checked.clear();
+    const payment = standInTransaction(sub.id, '1500', new Date(sub.current_billing_period!.ends_at), [{ type: 'full', total: '1500' }]);
+    stand.transactions.set(payment.id, payment);
+    stand.adjustments.push(standInAdjustment(sub.id, 'refund', { transaction_id: payment.id }));
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
+    expect(cancels()).toBe(1);
   });
 
   it("another subscription's chargeback in the answer (a filter Paddle ignored), or one naming no subscription, never ends this plan", async () => {

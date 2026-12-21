@@ -112,6 +112,9 @@ export function AssistantChoices({
             ))
           )}
           {hasTikTok ? <p className="text-body text-muted-foreground">Post or schedule TikTok drafts in Builtiz.</p> : null}
+          {hasTikTok && usable.length === 0 ? (
+            <p className="text-body text-muted-foreground">Choose Drafts only. To allow posting, connect another network in Social accounts.</p>
+          ) : null}
         </fieldset>
       ) : null}
     </div>

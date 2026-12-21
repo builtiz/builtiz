@@ -225,7 +225,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         rows.some(row => row.network !== 'tiktok');
       const accounts = rows.map(row => {
         const needsReconnecting = row.status !== 'connected';
-        const mayPost = assistant.canPost && allowed.has(row.id);
+        const mayPost = row.network !== 'tiktok' && assistant.canPost && allowed.has(row.id);
         const postingBlocker = row.network === 'tiktok' ? 'builtiz_only'
           : !assistant.canPost ? 'drafts_only'
           : !mayPost ? 'account_permission'

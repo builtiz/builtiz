@@ -1038,6 +1038,10 @@ describe('unschedule_post', () => {
     }).returning();
     const assistant = await connect(person);
     await handle.db.insert(assistantSocialAccounts).values({ assistantId: assistant.id, socialAccountId: tiktok!.id });
+    const accounts = await tool(assistant.token, 'list_social_accounts', {});
+    expect(accounts.data.socialAccounts).toContainEqual(expect.objectContaining({
+      id: tiktok!.id, mayPost: false, postingBlocker: 'builtiz_only',
+    }));
     const draft = await newDraft(assistant.token, [tiktok!.id]);
     const [post] = await handle.db.insert(posts).values({
       accountId: person.accountId, draftId: draft.id, socialAccountId: tiktok!.id,
