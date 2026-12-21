@@ -65,7 +65,7 @@ async function deliveryRows(db: Reader, assistant: LiveAssistant, receipt: Recei
     url: posts.url,
     version: sql<string>`${posts}.xmin::text`,
     canUndo: sql<boolean>`coalesce(
-      ${posts.status} = 'scheduled' and ${posts.attempts} = 0 and ${posts.publishAt} > clock_timestamp()
+      ${posts.network} <> 'tiktok' and ${posts.status} = 'scheduled' and ${posts.attempts} = 0 and ${posts.publishAt} > clock_timestamp()
       and ${posts.restoredAt} is null and ${posts.uploadSessionUrl} is null
       and ${assistantSocialAccounts.socialAccountId} is not null, false)`,
   }).from(posts).leftJoin(socialAccounts, and(

@@ -25,8 +25,17 @@ describe('assistant account permission links', () => {
     const access = { canPost: true, socialAccountIds: [account] };
     expect(settingsPostingChange(access, null)).toBeNull();
     expect(settingsPostingChange(access, [])).toBeNull();
-    expect(settingsPostingChange(access, [{ id: account, state: 'disconnected' }])).toBeNull();
-    expect(settingsPostingChange(access, [{ id: account, state: 'connected' }])).toEqual(access);
+    expect(settingsPostingChange(access, [{ id: account, network: 'bluesky', state: 'disconnected' }])).toBeNull();
+    expect(settingsPostingChange(access, [{ id: account, network: 'bluesky', state: 'connected' }])).toEqual(access);
+  });
+
+  test('a settings save omits TikTok and retains other selected accounts', () => {
+    const tiktok = { id: 'video', network: 'tiktok', state: 'connected' } as const;
+    const choice = { canPost: true, socialAccountIds: [account, tiktok.id] };
+    expect(settingsPostingChange(choice, [tiktok])).toBeNull();
+    expect(settingsPostingChange(choice, [tiktok, { id: account, network: 'bluesky', state: 'connected' }])).toEqual({
+      canPost: true, socialAccountIds: [account],
+    });
   });
 
   test('posting can be revoked without the social accounts list', () => {

@@ -1245,6 +1245,23 @@ describe('Settings', () => {
     expect(changed.body).toEqual(expect.objectContaining({ canPost: false, socialAccountIds: [bluesky] }));
   });
 
+  it('keeps posting access to supported accounts when an older consent or editor includes TikTok', async () => {
+    const ada = await api.person();
+    const bluesky = await socialAccount(ada);
+    const [tiktok] = await handle.db.insert(socialAccounts).values({
+      accountId: ada.accountId, network: 'tiktok', networkAccountId: 'ada-tiktok', handle: 'ada.tiktok',
+    }).returning();
+    const selected = [bluesky, tiktok!.id];
+    await connect(ada, { socialAccountIds: selected });
+    const [assistant] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const { name, address, canPost, socialAccountIds } = assistant;
+    expect(socialAccountIds).toEqual([bluesky]);
+    const saved = await ada.agent.patch(`/api/assistants/${assistant.id}/access`).send({
+      expectedAccess: { name, address, canPost, socialAccountIds }, socialAccountIds: selected,
+    }).expect(200);
+    expect(saved.body.socialAccountIds).toEqual([bluesky]);
+  });
+
   it('allows revocation without the account list but never reactivates a saved list implicitly', async () => {
     const ada = await api.person();
     const first = await socialAccount(ada);

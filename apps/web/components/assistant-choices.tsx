@@ -5,6 +5,7 @@ import type { SocialAccount } from '@builtiz/contracts';
 import { useId } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
+import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { CHOICES, type COMMAND_LINE_CHOICES } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
@@ -41,9 +42,10 @@ export function AssistantChoices({
   choices?: typeof CHOICES | typeof COMMAND_LINE_CHOICES;
 }) {
   const id = useId();
-  const usable = [...(socialAccounts?.filter((account) => account.state !== 'disconnected') ?? [])].sort(
+  const usable = [...(socialAccounts?.filter(canChooseAssistantPostingAccount) ?? [])].sort(
     (a, b) => RULES[a.network].name.localeCompare(RULES[b.network].name) || shownName(a).localeCompare(shownName(b)),
   );
+  const hasTikTok = socialAccounts?.some(account => account.network === 'tiktok' && account.state !== 'disconnected');
   const toggle = (accountId: string, on: boolean) =>
     onChange({ ...value, socialAccountIds: on ? [...value.socialAccountIds, accountId] : value.socialAccountIds.filter((other) => other !== accountId) });
   return (
@@ -78,7 +80,7 @@ export function AssistantChoices({
                 Builtiz couldn't load your social accounts, so they stay as they are. Close this and try again in 1 minute.
               </p>
             ) : null
-          ) : usable.length === 0 ? (
+          ) : usable.length === 0 && !hasTikTok ? (
             <p className="text-body text-muted-foreground">
               {place === 'allow'
                 ? 'No social account yet. Once you connect one, you can choose it in Settings, under AI assistants.'
@@ -109,6 +111,7 @@ export function AssistantChoices({
               </label>
             ))
           )}
+          {hasTikTok ? <p className="text-body text-muted-foreground">Post or schedule TikTok drafts in Builtiz.</p> : null}
         </fieldset>
       ) : null}
     </div>

@@ -26,9 +26,13 @@ export function changeAccountPosting(assistant: PostingAccess, accountId: string
   };
 }
 
-export function settingsPostingChange(choice: PostingAccess, accounts: readonly Pick<SocialAccount, 'id' | 'state'>[] | null) {
+export function canChooseAssistantPostingAccount(account: Pick<SocialAccount, 'network' | 'state'>): boolean {
+  return account.network !== 'tiktok' && account.state !== 'disconnected';
+}
+
+export function settingsPostingChange(choice: PostingAccess, accounts: readonly Pick<SocialAccount, 'id' | 'network' | 'state'>[] | null) {
   if (!choice.canPost) return { canPost: false };
-  const selected = choice.socialAccountIds.filter(id => accounts?.some(account => account.id === id && account.state !== 'disconnected'));
+  const selected = choice.socialAccountIds.filter(id => accounts?.some(account => account.id === id && canChooseAssistantPostingAccount(account)));
   if (selected.length === 0) return null;
   return { canPost: true, socialAccountIds: selected };
 }

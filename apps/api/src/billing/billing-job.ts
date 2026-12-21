@@ -237,12 +237,13 @@ function logCheckoutApplied(reference: string | null, source: 'webhook' | 'recon
 }
 
 /**
- * The provider's half of a refund or chargeback that ends a plan (`endsThePlan`): the subscription ended there, as it
+ * The provider's half of a refund or chargeback that may end a plan: the subscription ended there, as it
  * stands after. Null when the adjustment does not end the plan. Shared by the event's job and the sweep's read of
  * lost ones (`reconcilePlans`), so the two cannot differ.
  */
 async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string): Promise<ProviderSubscription | null> {
-  if (!(await endsThePlan(deps, detail, subscriptionId))) return null;
+  const ending = await adjustmentToEndPlan(deps, detail, subscriptionId);
+  if (!ending) return null;
   const { db, billing, provider } = deps;
   const [binding] = await db.select({
     accountId: subscriptions.accountId,
@@ -261,6 +262,14 @@ async function endedBy(deps: BillingDeps, detail: Extract<EventDetail, { kind: '
   const state = await provider.subscription(subscriptionId);
   if (state.id !== subscriptionId || state.customerId !== binding.customerId) {
     throw new ProviderError('refused', 'the adjustment subscription does not match its local binding');
+  }
+  if (ending.periodEndsAt) {
+    // A renewal may have reached Paddle while the transaction or binding was being read. Compare the funded
+    // period with the fresh subscription, then check the database clock again before sending the cancel.
+    const periodEnds = ending.periodEndsAt.getTime();
+    if (state.currentPeriodStartsAt && state.currentPeriodStartsAt.getTime() >= periodEnds) return null;
+    const [clock] = await db.execute<{ now: Date }>(sql`select clock_timestamp() as now`).then((result) => result.rows);
+    if (periodEnds <= new Date(clock!.now).getTime()) return null;
   }
   const ended = state.status === 'canceled' ? state : await canceled(provider, subscriptionId);
   if (ended.id !== subscriptionId || ended.customerId !== binding.customerId) {
@@ -298,24 +307,28 @@ export function mayEndThePlan(detail: Extract<EventDetail, { kind: 'adjustment' 
 }
 
 /**
- * Whether an approved adjustment ends the plan. A chargeback does. A refund ends it only when the payment of the
+ * An approved adjustment that may end the plan. A chargeback does. A refund ends it only when the payment of the
  * period running now is refunded in full, whatever the refunds' types: partial refunds that add up to the whole
  * payment end it, and a full refund of an older period's payment does not (the period paid now still stands). The
  * payment is read from the provider with its approved refunds. An event recorded before its payment was kept with it
  * ends the plan only as a full refund, as before.
  */
-async function endsThePlan(deps: BillingDeps, detail: Extract<EventDetail, { kind: 'adjustment' }>, subscriptionId: string): Promise<boolean> {
-  if (!mayEndThePlan(detail)) return false;
-  if (detail.action === 'chargeback') return true;
-  if (!detail.transactionId) return detail.type === 'full';
+async function adjustmentToEndPlan(
+  deps: BillingDeps,
+  detail: Extract<EventDetail, { kind: 'adjustment' }>,
+  subscriptionId: string,
+): Promise<{ periodEndsAt: Date | null } | null> {
+  if (!mayEndThePlan(detail)) return null;
+  if (detail.action === 'chargeback') return { periodEndsAt: null };
+  if (!detail.transactionId) return detail.type === 'full' ? { periodEndsAt: null } : null;
   const payment = await deps.provider.transaction(detail.transactionId);
-  if (payment.subscriptionId !== subscriptionId || !payment.periodEndsAt) return false;
-  // The database's clock, as for every promise of time here.
-  const [clock] = await deps.db.execute<{ now: Date }>(sql`select now() as now`).then((result) => result.rows);
-  if (payment.periodEndsAt.getTime() <= new Date(clock!.now).getTime()) return false;
+  if (payment.subscriptionId !== subscriptionId || !payment.periodEndsAt) return null;
   // A full refund gives back the whole payment by itself; only partials are summed.
-  if (detail.type === 'full') return true;
-  return payment.paid > 0n && payment.refunded >= payment.paid;
+  if (detail.type !== 'full' && (payment.paid <= 0n || payment.refunded < payment.paid)) return null;
+  // Ignore an older period before fetching the subscription, then recheck against the latest state.
+  const [clock] = await deps.db.execute<{ now: Date }>(sql`select clock_timestamp() as now`).then((result) => result.rows);
+  if (payment.periodEndsAt.getTime() <= new Date(clock!.now).getTime()) return null;
+  return { periodEndsAt: payment.periodEndsAt };
 }
 
 /** The event a state was read for: its row (revenue events are seeded by it), its type and when it happened at the provider. */

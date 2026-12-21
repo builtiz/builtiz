@@ -21,6 +21,8 @@ const socialAccounts = [firstId, secondId].map((id, index) => ({
   problem: null, connectedAt, signInEndsAt: null, textMax: null, onHold: 0,
 }));
 
+const tiktok = { ...socialAccounts[0]!, id: 'd3f8ae60-cd7f-4b7c-adab-d153fdd9dbe9', network: 'tiktok', handle: 'review-tiktok' };
+
 const flows = [
   {
     label: 'browser', view: `/assistants/allow?${browserQuery}`, endpoint: '/api/assistants/allow',
@@ -59,7 +61,7 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
   await page.route(`**${completed}`, route => route.fulfill({ status: 200, contentType: 'text/html', body: '<h1>Fixture consent closed</h1>' }));
   await page.route('**/api/me', route => route.fulfill({ json: me }));
   await page.route('**/api/social-accounts', route => route.fulfill({
-    json: { accounts: socialAccounts, turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [] },
+    json: { accounts: [...socialAccounts, tiktok], turnedOn: true, offered: ['bluesky', 'tiktok'], onTestNetwork: 0, counted: [] },
   }));
   if (scenario === 'offline list') {
     await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }), { times: 1 });
@@ -113,6 +115,8 @@ for (const flow of flows) {
     const drafts = page.getByRole('radio', { name: /Drafts only/ });
 
     await expect(first).toBeChecked();
+    await expect(page.getByText('Post or schedule TikTok drafts in Builtiz.')).toBeVisible();
+    await expect(page.getByRole('checkbox', { name: /review-tiktok/ })).toHaveCount(0);
     await second.check();
     await emails.uncheck();
     await allow.click();

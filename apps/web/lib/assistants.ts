@@ -5,6 +5,7 @@
 
 import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
+import { canChooseAssistantPostingAccount } from './assistant-account-access';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { dateWords, dayOf } from './calendar-dates';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -95,11 +96,11 @@ export function reviewAgainChoice(connected: Assistant | null, usable: readonly 
 /** Every submitted posting destination must be visible on the consent screen. */
 export function consentChoice(
   choice: { canPost: boolean; socialAccountIds: string[] },
-  accounts: readonly Pick<SocialAccount, 'id' | 'state'>[] | null,
+  accounts: readonly Pick<SocialAccount, 'id' | 'network' | 'state'>[] | null,
 ) {
   if (!choice.canPost) return { canPost: false, socialAccountIds: [] };
   if (accounts === null) return null;
-  const visible = new Set(accounts.filter(account => account.state !== 'disconnected').map(account => account.id));
+  const visible = new Set(accounts.filter(canChooseAssistantPostingAccount).map(account => account.id));
   return { canPost: true, socialAccountIds: choice.socialAccountIds.filter(id => visible.has(id)) };
 }
 
@@ -174,7 +175,7 @@ export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /**
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
- * (asking again shows the same choices), else "Schedule after you confirm" with every connected social account ticked.
+ * (asking again shows the same choices), else "Schedule after you confirm" with every available posting account ticked.
  */
 export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[] | null): { canPost: boolean; socialAccountIds: string[] } {
   // The social accounts could not be read: a connected assistant keeps the ones it has, never loses them unseen.
@@ -237,15 +238,15 @@ export function rowWords(
   if (!assistant.canPost) return row;
   // Accounts that could not be read are said so: never a wrong list, and never silence.
   if (socialAccounts === null) return { ...row, reach: { kind: 'line', words: "Builtiz couldn't load its social accounts" } };
-  // A disconnected social account can no longer be posted to: it is never shown as one it may post to.
-  const connected = socialAccounts.filter((account) => account.state !== 'disconnected');
+  // Show only accounts an assistant can use for posting.
+  const connected = socialAccounts.filter(canChooseAssistantPostingAccount);
   const chosen = connected.filter((account) => assistant.socialAccountIds.includes(account.id));
   const disconnected = disconnectedLine(assistant.name, assistant.disconnectedSocialAccounts);
   // One that needs reconnecting stays chosen, with its picture: its posts wait on hold there until the person reconnects it.
   const toReconnect = reconnectLine(assistant.name, chosen.filter((account) => account.state === 'needs_reconnecting').length);
   const problems = [disconnected, toReconnect].filter((line) => line !== null);
   // With one it chose now disconnected, the amber line says so: "none connected yet" would contradict it.
-  if (connected.length === 0) return { ...row, reach: disconnected ? null : { kind: 'line', words: 'No social accounts connected yet' }, problems };
+  if (connected.length === 0) return { ...row, reach: disconnected ? null : { kind: 'line', words: socialAccounts.some(account => account.state !== 'disconnected') ? 'No connected accounts available for assistant posting' : 'No social accounts connected yet' }, problems };
   if (chosen.length > 0) return { ...row, reach: { kind: 'accounts', accounts: chosen }, problems };
   // None chosen is left: reconnecting is the step when it had one, else choosing one in Change.
   return { ...row, reach: null, problems: disconnected ? problems : ["It can't post until you choose a social account for it."] };

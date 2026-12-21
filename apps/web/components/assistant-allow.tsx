@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { choicesReader, consentFingerprint, keepChoices } from '@/lib/allow-choices';
+import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
@@ -55,7 +56,7 @@ export function AssistantAllowScreen() {
     if (described.kind === 'unreachable') return setScreen('unreachable');
     const socialAccounts = await listSocialAccounts(me.accountId).then((answer) => answer.accounts).catch(() => null);
     forgetSignUpPlace(browserStorage());
-    const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
+    const usable = socialAccounts === null ? null : socialAccounts.filter(canChooseAssistantPostingAccount).map((account) => account.id);
     const review = consentReview(described.value, me.accountId);
     const [requestKey, reviewKey] = await Promise.all([consentFingerprint(search), review ? consentFingerprint(JSON.stringify(review)) : null]);
     const kept = readKept(tabStorage(), me.accountId, requestKey, usable, reviewKey);

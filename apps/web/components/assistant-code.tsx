@@ -6,6 +6,7 @@ import { AllowLimits, ConsentAccountListRetry, EmailBeforePostsBox } from '@/com
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { allowCode, COMMAND_LINE_CHOICES, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyCode, describeCode, type EmailBox, notAnsweredLine, readCode, reviewAgainChoice, shownCode, startingChoice } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
@@ -86,7 +87,7 @@ export function AssistantCodeScreen() {
       return setMessage(described.kind === 'refused' ? described.message : "Builtiz couldn't check this code right now. Nothing was connected. Try again in 1 minute.");
     }
     const socialAccounts = await listSocialAccounts(person.accountId).then((answer) => answer.accounts).catch(() => null);
-    const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
+    const usable = socialAccounts === null ? null : socialAccounts.filter(canChooseAssistantPostingAccount).map((account) => account.id);
     setChoice(refresh ? reviewAgainChoice(described.value.connected, usable) : startingChoice(described.value.connected, usable));
     const read = assistantPostEmailsOf(person);
     setEmails({ read, ticked: read });

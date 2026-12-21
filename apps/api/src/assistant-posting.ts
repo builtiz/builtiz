@@ -760,6 +760,9 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       .for('no key update');
     const post = locked && await readPost(tx, assistant.accountId, id);
     if (!post) return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
+    if (post.network === 'tiktok') {
+      return refused(`Only the person can unschedule a TikTok post, in Builtiz. Nothing was changed. ${managePost(post, assistant, appUrl)}`);
+    }
     if (!post.socialAccount) return refused(`This post has no social account, so ${assistant.name} can't change it. Nothing was changed. The person can unschedule it in Builtiz.`);
     const [allowed] = await tx
       .select({ id: assistantSocialAccounts.socialAccountId })

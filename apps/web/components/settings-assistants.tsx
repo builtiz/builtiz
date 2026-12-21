@@ -55,7 +55,7 @@ import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { downloadLabel, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { shownName } from '@/lib/shown-name';
-import { accountMayPost, assistantAccountTarget, changeAccountPosting, settingsPostingChange } from '@/lib/assistant-account-access';
+import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting, settingsPostingChange } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -601,7 +601,7 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
           ) : (
             <AssistantChoices name={original.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(original)} />
           )}
-          {!account && choice.canPost && !change && socialAccounts?.some(item => item.state !== 'disconnected') ? (
+          {!account && choice.canPost && !change && socialAccounts?.some(canChooseAssistantPostingAccount) ? (
             <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
           ) : null}
           {cannotGrant ? <p className="text-body text-muted-foreground">Schedule TikTok posts in Builtiz.</p> : null}

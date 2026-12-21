@@ -170,6 +170,17 @@ describe("a Settings row's words", () => {
     expect(unread.problems).toEqual([]);
   });
 
+  it('does not list a legacy TikTok grant as working posting access', () => {
+    const tiktok = { ...account('video'), network: 'tiktok' } as const;
+    const saved = { ...claude, socialAccountIds: ['s1', 'video'] };
+    expect(rowWords(saved, [tiktok, account('s1')], now, LA).reach).toEqual({
+      kind: 'accounts', accounts: [account('s1')],
+    });
+    expect(rowWords(saved, [tiktok], now, LA).reach).toEqual({
+      kind: 'line', words: 'No connected accounts available for assistant posting',
+    });
+  });
+
   it('marks an app on this computer with a laptop', () => {
     expect(rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER }, accounts, now, LA).mark).toBe('computer');
     // An API a few minutes older than the web app may still send a row whose app has not collected its sign-in: it reads
@@ -184,10 +195,13 @@ const REVIEW: ConsentReview = {
 
 describe('calls', () => {
   it('only submits posting destinations shown in the current list and strips IDs from Drafts only', () => {
-    const selected = { canPost: true, socialAccountIds: ['retained', 'gone', 'absent'] };
+    const selected = { canPost: true, socialAccountIds: ['retained', 'gone', 'absent', 'video'] };
     expect(consentChoice(selected, null)).toBeNull();
     expect(consentChoice(selected, [
-      { id: 'retained', state: 'needs_reconnecting' }, { id: 'gone', state: 'disconnected' }, { id: 'other', state: 'connected' },
+      { id: 'retained', network: 'bluesky', state: 'needs_reconnecting' },
+      { id: 'gone', network: 'bluesky', state: 'disconnected' },
+      { id: 'other', network: 'bluesky', state: 'connected' },
+      { id: 'video', network: 'tiktok', state: 'connected' },
     ])).toEqual({ canPost: true, socialAccountIds: ['retained'] });
     expect(consentChoice({ ...selected, canPost: false }, null)).toEqual({ canPost: false, socialAccountIds: [] });
   });

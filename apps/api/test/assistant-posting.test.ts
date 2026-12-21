@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistantSocialAccounts, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -1031,6 +1031,38 @@ describe('with plans on', () => {
 });
 
 describe('unschedule_post', () => {
+  it('keeps a manually scheduled TikTok post in place even with an older assistant grant', async () => {
+    const person = await api.person();
+    const [tiktok] = await handle.db.insert(socialAccounts).values({
+      accountId: person.accountId, network: 'tiktok', networkAccountId: 'ada-tiktok', handle: 'ada.tiktok',
+    }).returning();
+    const assistant = await connect(person);
+    await handle.db.insert(assistantSocialAccounts).values({ assistantId: assistant.id, socialAccountId: tiktok!.id });
+    const draft = await newDraft(assistant.token, [tiktok!.id]);
+    const [post] = await handle.db.insert(posts).values({
+      accountId: person.accountId, draftId: draft.id, socialAccountId: tiktok!.id,
+      network: 'tiktok', text: 'A scheduled TikTok', assistantId: assistant.id, publishAt: new Date(inHours(3)), status: 'scheduled',
+    }).returning({ id: posts.id, approvedAt: posts.approvedAt, publishAt: posts.publishAt, version: sql<string>`${posts}.xmin::text` });
+    const answer = await tool(assistant.token, 'unschedule_post', { id: post!.id });
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('Only the person can unschedule a TikTok post, in Builtiz. Nothing was changed.');
+    expect(answer.text).toContain(`${api.config.appUrl}/drafts/${draft.id}`);
+    // An old receipt must not let the assistant undo the TikTok post through the grouped tool either.
+    const [receipt] = await handle.db.insert(assistantActions).values({
+      accountId: person.accountId, draftId: draft.id, assistantId: assistant.id, tool: 'schedule_post',
+      requestHash: 'historical-receipt', outcome: 'scheduled', createdAt: post!.approvedAt,
+      answer: {
+        data: { posts: [{ id: post!.id, publishAt: post!.publishAt.toISOString() }] },
+        destinations: { [post!.id]: tiktok!.id },
+        undoVersions: { [post!.id]: post!.version },
+      },
+    }).returning();
+    const undo = await tool(assistant.token, 'undo_delivery', { submissionId: receipt!.id });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.data).toMatchObject({ undone: [], posts: [{ id: post!.id, state: 'scheduled', canUndo: false }] });
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'scheduled' }]);
+  });
+
   it("with plans on, a place an assistant's unschedule or an Undo link frees sends the next post held for the plan back to waiting", async () => {
     // Its own API, with billing on and this person on Free: 15 posts a plan month on networks other than X.
     await api.close();

@@ -421,7 +421,7 @@ export async function allowAssistant(
     claim: (tx: Database) => Promise<boolean>;
   },
 ): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> {
-  const wanted = [...new Set(input.socialAccountIds)];
+  const selected = [...new Set(input.socialAccountIds)];
   return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> => {
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
@@ -434,10 +434,12 @@ export async function allowAssistant(
     const version = await consentVersion(database, input.accountId, input.client.clientId);
     const [current] = live?.connected ? await listAssistants(database, input.accountId, live.id) : [];
     if (version !== input.review.version || !sameConsentAccess(current, input.review.access)) return 'access_changed';
-    if (!(await ownSocialAccounts(database, input.accountId, wanted))) return 'unknown_social_account';
+    if (!(await ownedDestinations(database, input.accountId, selected))) return 'unknown_social_account';
     if (!(await input.claim(database))) return 'request_ended';
     // Recheck after claim as well. A failure must roll back any OAuth consent, code or approval written.
-    if (!(await ownSocialAccounts(database, input.accountId, wanted))) throw new ConsentDestinationChanged();
+    const destinations = await ownedDestinations(database, input.accountId, selected);
+    if (!destinations) throw new ConsentDestinationChanged();
+    const wanted = destinations.filter(({ network }) => network !== 'tiktok').map(({ id }) => id);
     // A connected assistant allowed to do more than before (posting, or posting to a social account it could not use),
     // or through another place: told to the person at once. One whose app has not yet connected is told when it does.
     const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
@@ -482,15 +484,15 @@ export async function allowAssistant(
   });
 }
 
-/** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
-export async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
-  if (ids.length === 0) return true;
-  if (ids.some((id) => !UUID.test(id))) return false;
-  const found = await db
-    .select({ id: socialAccounts.id })
+/** The selected social accounts, if all belong to this account and can be used or reconnected. */
+async function ownedDestinations(db: Database, accountId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  if (ids.some((id) => !UUID.test(id))) return undefined;
+  const rows = await db
+    .select({ id: socialAccounts.id, network: socialAccounts.network })
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
-  return found.length === ids.length;
+  return rows.length === ids.length ? rows : undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -567,12 +569,14 @@ export async function changeAssistant(
           current.socialAccountIds.some((account) => !expected.has(account))) return 'access_changed';
     }
     if (change.socialAccountIds) {
-      const wanted = [...new Set(change.socialAccountIds)];
-      if (!(await ownSocialAccounts(tx as unknown as Database, accountId, wanted))) return 'unknown_social_account';
+      const destinations = await ownedDestinations(tx as unknown as Database, accountId, [...new Set(change.socialAccountIds)]);
+      if (!destinations) return 'unknown_social_account';
       // The dialog does not list disconnected destinations. Preserve their existing
       // selection on a posting edit, but never restore them when enabling posting anew.
       const keepHidden = change.expectedAccess?.canPost && change.canPost !== false;
       const prior = keepHidden ? change.expectedAccess!.socialAccountIds : [];
+      // Old clients may still include every destination. Keep an existing TikTok selection only on a posting edit.
+      const wanted = destinations.filter(({ id, network }) => network !== 'tiktok' || prior.includes(id)).map(({ id }) => id);
       const removed = prior.filter((account) => !wanted.includes(account));
       const added = wanted.filter((account) => !prior.includes(account));
       if (!keepHidden || removed.length) {

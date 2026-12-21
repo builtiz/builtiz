@@ -2240,6 +2240,36 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
   });
 
+  it('a retried refund keeps the renewed plan when the provider period changes during verification', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const sub = standInSubscription(PRICES.builderMonth, maya.accountId);
+    stand.subscriptions.set(sub.id, sub);
+    await workBillingEvent(deps, (await recorded('subscription.created', sub.id)).id);
+    const periodEndsAt = new Date(sub.current_billing_period!.ends_at);
+    const payment = standInTransaction(sub.id, '1500', periodEndsAt, [{ type: 'full', total: '1500' }]);
+    stand.transactions.set(payment.id, payment);
+    const event = await recorded('adjustment.updated', sub.id, 'sandbox', {
+      kind: 'adjustment', action: 'refund', status: 'approved', type: 'full', transactionId: payment.id,
+    });
+
+    const failedRead = { ...deps, provider: { ...deps.provider, subscription: async () => {
+      throw new ProviderError('retry', 'subscription read unavailable');
+    } } };
+    await expect(workBillingEvent(failedRead, event.id)).rejects.toMatchObject({ kind: 'retry' });
+
+    const renewed = { ...deps, provider: { ...deps.provider, subscription: async (id: string) => {
+      stand.subscriptions.set(id, { ...sub, current_billing_period: {
+        starts_at: periodEndsAt.toISOString(),
+        ends_at: new Date(periodEndsAt.getTime() + 30 * 86_400_000).toISOString(),
+      } });
+      return deps.provider.subscription(id);
+    } } };
+    expect(await workBillingEvent(renewed, event.id)).toBe('ignored');
+    expect(stand.calls).not.toContain(`POST /subscriptions/${sub.id}/cancel`);
+    expect(await planOf(maya)).toMatchObject({ name: 'builder', limits: PLANS.builder });
+  });
+
   it('refunds end the plan only when the running period is refunded in full: partials adding up do; a full refund of an older payment does not', async () => {
     const maya = await api.person();
     listed(maya);
@@ -3056,6 +3086,26 @@ describe('the webhook and its job', () => {
     expect(await reconcilePlans(deps, fresh())).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
     expect(await status()).toBe('canceled');
     expect(alarms).toEqual(['BILLING_REFUND_MISSED']);
+  });
+
+  it('a lost refund keeps the renewed plan when a fresh read shows a later period', async () => {
+    const { sub, status, cancels } = await running();
+    const periodEndsAt = new Date(sub.current_billing_period!.ends_at);
+    const payment = standInTransaction(sub.id, '1500', periodEndsAt, [{ type: 'full', total: '1500' }]);
+    stand.transactions.set(payment.id, payment);
+    stand.adjustments.push(standInAdjustment(sub.id, 'refund', { transaction_id: payment.id }));
+    const renewed = { ...deps, provider: { ...provider, transaction: async (id: string) => {
+      const result = await provider.transaction(id);
+      stand.subscriptions.set(sub.id, { ...sub, current_billing_period: {
+        starts_at: periodEndsAt.toISOString(),
+        ends_at: new Date(periodEndsAt.getTime() + 30 * 86_400_000).toISOString(),
+      } });
+      return result;
+    } } };
+    expect(await reconcilePlans(renewed, fresh())).toMatchObject({ failed: 0 });
+    expect(cancels()).toBe(0);
+    expect(await status()).toBe('active');
+    expect(alarms).not.toContain('BILLING_REFUND_MISSED');
   });
 
   it('a full refund whose payment Paddle names in no readable way never ends the plan: the period it paid for cannot be checked', async () => {
