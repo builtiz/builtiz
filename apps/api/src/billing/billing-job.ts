@@ -974,7 +974,8 @@ async function lostRefund(
     console.error(`[billing] subscription ${row.providerSubscriptionId}: its refunds could not be read from Paddle, or its cancel was refused: ${error.message}`);
     if (!memory.said.has(row.id) && dropped(alarm('BILLING_REFUNDS_NOT_READ'))) return 'soon';
     memory.said.add(row.id);
-    return 'done';
+    // An unreadable older payment must not delay the recheck already owed to a recent adjustment.
+    return young && error.message === MISSING_REFUND_PAYMENT ? 'soon' : 'done';
   }
   if (!ended) {
     memory.ending?.delete(row.id);

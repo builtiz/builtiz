@@ -3170,6 +3170,27 @@ describe('the webhook and its job', () => {
     expect(cancels()).toBe(1);
   });
 
+  it('an unreadable old refund does not delay an early recheck for a recent adjustment', async () => {
+    const { sub, row, status, cancels } = await running();
+    const recent = standInAdjustment(sub.id, 'chargeback', { updated_at: new Date(Date.now() - 59 * 60_000).toISOString() });
+    stand.adjustments.push(standInAdjustment(sub.id, 'refund', { transaction_id: '' }), recent);
+    const seen = fresh();
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    expect(seen.soon?.has(row.id)).toBe(true);
+    expect(await status()).toBe('active');
+    expect(cancels()).toBe(0);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
+    expect(await reconcilePlans(deps, seen)).toMatchObject({ read: 0 });
+
+    // Let the adjustment age past its webhook window and the scheduled early recheck become due.
+    seen.checked.set(row.id, seen.checked.get(row.id)! - 61 * 60_000);
+    recent.updated_at = new Date(Date.now() - 61 * 60_000).toISOString();
+    expect(await reconcilePlans(deps, seen)).toEqual({ read: 1, applied: 1, failed: 0, unsettled: 0 });
+    expect(await status()).toBe('canceled');
+    expect(cancels()).toBe(1);
+    expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ', 'BILLING_REFUND_MISSED']);
+  });
+
   it("another subscription's chargeback in the answer (a filter Paddle ignored), or one naming no subscription, never ends this plan", async () => {
     const { sub, status, cancels } = await running();
     stand.ignoresFilters = true;
