@@ -13,9 +13,10 @@ import { DraftExample } from '@/components/site/draft-example';
 import { ChevronDown } from 'lucide-react';
 import { TextLink } from '@/components/site/text-link';
 import { NETWORKS_HREF } from '@/lib/site-networks';
-import { liveNetworks, networksSentence, phaseFrom } from '@/lib/site-claims';
+import { liveNetworks, networksAnswer, phaseFrom } from '@/lib/site-claims';
 import { approvalsHref, ASSISTANT_PAGES, connectCount } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
+import { pricingStatus } from '@/lib/site-pricing';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { sampleTopics } from '@/lib/site-draft-examples';
@@ -122,7 +123,7 @@ export default function AssistantsPage() {
           <Questions flush>
             {networks.length > 0 ? (
               <Question q="Which networks does Builtiz support?">
-                Free covers {networksSentence(networks.filter(n=>n.name!=='X').map(({ name }) => name))}. X requires a paid plan. <TextLink href={NETWORKS_HREF}>See network guides</TextLink>.
+                {networksAnswer(networks.map(({ name }) => name), pricingStatus() === 'open')} <TextLink href={NETWORKS_HREF}>See network guides</TextLink>.
               </Question>
             ) : null}
             <Question q="Do I need AI to write different versions?">

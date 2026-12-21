@@ -204,7 +204,7 @@ export default function PrivacyPage() {
 
           <h3 id="website-analytics" className="mt-8 scroll-mt-24 text-step font-bold">Visits to the public pages</h3>
           <P>
-            Builtiz uses PostHog to count visits to the public pages at builtiz.com without cookies.
+            Builtiz can use PostHog to count visits to the public pages at builtiz.com without cookies.
           </P>
           <P>When the public pages count a visit, they send PostHog only these details:</P>
           <List>
@@ -255,7 +255,9 @@ export default function PrivacyPage() {
             sending details to PostHog. The app does not load PostHog in your browser. PostHog keeps one record for your account.
           </P>
           <P>
-            Accounts made under this policy start with counting on. Accounts made before it start with it off, until you turn it on. In Settings, open Privacy and turn off “Share how I use Builtiz”. Builtiz then stops counting and asks PostHog to delete what it holds for your account.
+            When app usage counting is available, it starts on for accounts created under this policy and off for older accounts.
+            To stop sharing, open Settings, then Privacy, and turn off “Share how I use Builtiz”. Builtiz stops counting and asks PostHog to delete your usage data.
+            If you can’t find the switch, contact {mail}.
           </P>
 
           <H3>When something breaks</H3>
@@ -536,8 +538,8 @@ export default function PrivacyPage() {
         title: 'In short',
         body: (
           <List>
-          <li>The homepage post demo runs in your browser. Builtiz uses <A href="#website-analytics">cookieless visit counts</A> on the public site and skips them if your browser sends Do Not Track or Global Privacy Control.</li>
-          <li>Builtiz never includes your post text in <A href="#app-analytics">app usage counts</A>. Turn sharing off in Settings under Privacy.</li>
+          <li>The homepage post demo runs in your browser. Builtiz can <A href="#website-analytics">count visits without cookies</A> on the public site and skips them if your browser sends Do Not Track or Global Privacy Control.</li>
+          <li>Builtiz never includes your post text in <A href="#app-analytics">app usage counts</A>. When sharing is available, you can turn it off in Settings under Privacy.</li>
           <li>Builtiz never sells your data or shows ads.</li>
           <li>You can <A href="/data-deletion">request account deletion</A> at any time.</li>
           </List>
