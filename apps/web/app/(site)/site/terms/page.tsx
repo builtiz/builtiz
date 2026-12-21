@@ -50,7 +50,7 @@ export default function TermsPage() {
           <P>
             You let Builtiz store your words, show them to you, and post them on the networks you choose. Builtiz does this only to run the service for you.
           </P>
-          <P>Builtiz posts only what you schedule or post now, and what your AI assistant posts after your yes. You are responsible for what you post.</P>
+          <P>Builtiz posts what you schedule or post now and what an assistant schedules with the access you gave it. The AI assistants section below explains how that access works. You are responsible for what you post.</P>
         </>
       ),
     },
@@ -223,9 +223,9 @@ export default function TermsPage() {
         title: 'In short',
         body: (
           <List>
-          <li>Your words are yours. Builtiz posts only what you schedule or post now, or what an AI assistant posts after your yes.</li>
+          <li>Your words are yours. Choose Drafts only to review and post each update yourself. If you allow scheduling, your assistant can post to the accounts you choose. Builtiz cannot confirm what you agreed to in chat. See <A href="#assistants">AI assistants</A>.</li>
           <li>Follow the law and each network's rules.</li>
-          <li>You can delete your account at any time.</li>
+          <li>You can <A href="/data-deletion">delete your account</A> at any time.</li>
           </List>
         ),
       }}

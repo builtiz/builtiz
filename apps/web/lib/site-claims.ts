@@ -171,12 +171,12 @@ export { emailListOpen, PRIVACY_HREF, SITE_PAGES } from './site-pages';
 export const PRODUCT_LINES = {
   week: 'See your scheduled posts on the calendar. Drag a post to change its time.',
   delivery: 'Follow your update on each account. If Builtiz can’t confirm it was posted, it may ask you to check the network before you try again.',
-  promises: ['Builtiz never posts without your yes.', 'It never sends private messages for you.', "It never replies as you in other people's conversations."],
+  promises: ['You choose which accounts your assistant can post to.', 'Builtiz never sends private messages for you.', "It never replies as you in other people's conversations."],
   /**
    * The home page's answer to "Will Builtiz post without asking?", beside its AI assistants (Register 13 Dec, 6): it
    * names the assistant you allowed, as /assistants does, so the promise above it stays true once one is connected.
    */
-  asks: 'No. Builtiz posts only after you schedule a post, press Post now, or let an AI assistant you allowed schedule one. You can unschedule a post until posting starts.',
+  asks: 'Choose “Drafts only” to review every post yourself. If you allow scheduling, your assistant can post to the accounts you choose. Builtiz cannot check what you agreed to in chat. You can unschedule a post until posting starts.',
 } as const;
 
 /**
@@ -202,13 +202,14 @@ export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; email
  */
 export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
-  subline: 'Builtiz schedules posts across your social accounts. Type a post below to preview it on each network.',
+  marketingHeadline: 'One update. A different post for each network.',
+  subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
   freeTool: 'Free tool:',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
   deliveryTitle: 'What happened to my post?',
-  promisesTitle: 'What Builtiz will not do',
+  promisesTitle: 'You choose who can post',
   questionsTitle: 'Questions',
   /** Asked only before launch; the answer offers the form below while the email list is open. */
   now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.' },
@@ -251,8 +252,11 @@ export const LOAD_TEST = {
 } as const;
 
 /** The networks Builtiz posts on, as the questions say it: one whole sentence. */
-export function networksAnswer(live: string[]): string {
-  return `You can schedule posts on ${networksSentence(live)}.`;
+export function networksAnswer(live: string[], paidAvailable = false): string {
+  if (!live.includes('X')) return `You can schedule posts on ${networksSentence(live)}.`;
+  const free = live.filter(name => name !== 'X');
+  const intro = free.length ? `Free covers ${networksSentence(free)}. ` : '';
+  return `${intro}X requires a paid plan.${paidAvailable ? '' : ' Paid plans aren’t available yet.'}`;
 }
 
 /** The networks built but not open yet, as one whole sentence, or null when there are none. */

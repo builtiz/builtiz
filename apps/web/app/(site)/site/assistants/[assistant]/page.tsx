@@ -2,7 +2,7 @@ import { ConnectionGuide } from './connection-guide';
 import { ChevronRight } from 'lucide-react';
 import type { Metadata } from 'next';
 import type { CSSProperties, ReactNode } from 'react';
-import Image, { type StaticImageData } from 'next/image';
+import { GuideImage } from '@/components/site/guide-image';
 import { notFound } from 'next/navigation';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
@@ -16,7 +16,6 @@ import { possessive } from '@/lib/possessive';
 import { pageMetadata } from '@/lib/site-map';
 import { assistantPageStructuredData, jsonLd } from '@/lib/site-structured-data';
 import { FORM_PICTURES } from './pictures';
-import { TEXT_LINK } from '@/components/site/text-link';
 import { STEP } from '@/components/site/site-pieces';
 
 /**
@@ -85,26 +84,6 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
   );
 }
 
-function FullSize({ image, children }: { image: StaticImageData; children: ReactNode }) {
-  return (
-    <div className="relative">
-      {children}
-      <a href={image.src} tabIndex={-1} aria-hidden="true" className="absolute inset-0 cursor-zoom-in rounded-panel" />
-    </div>
-  );
-}
-
-function ZoomLink({ image, what }: { image: StaticImageData; what: string }) {
-  return (
-    <>
-      <a href={image.src} className={TEXT_LINK}>
-        {`Open the ${what} picture to zoom in`}
-      </a>
-      .
-    </>
-  );
-}
-
 function StepBody({ step, number }: { step: ConnectStep; number: number }) {
   switch (step.kind) {
     case 'path':
@@ -126,18 +105,14 @@ function StepBody({ step, number }: { step: ConnectStep; number: number }) {
               ))}
             </ol>
           </div>
-          {step.fields.length > 0 ? (
+          {step.fields.some((field) => !field.download) ? (
             <dl className="mt-4 flex flex-col divide-y divide-input-edge/30 rounded-lg bg-card shadow-card">
-              {step.fields.map((field) => (
+              {step.fields.filter((field) => !field.download).map((field) => (
                 <div key={field.label} className="grid gap-x-4 gap-y-1 px-3.5 py-3 sm:grid-cols-[7rem_minmax(0,1fr)] sm:items-center">
                   <dt className="text-body font-semibold text-ink-secondary">{field.label}</dt>
                   <dd className="min-w-0 text-body">
                     {field.copy ? (
                       <CopyText kind="address" text={field.value} what={`the ${field.label}, step ${number}`} inCard joined />
-                    ) : field.download ? (
-                      <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4 sm:min-h-8 pointer-coarse:min-h-11">
-                        {field.value}
-                      </a>
                     ) : (
                       field.value
                     )}
@@ -146,6 +121,14 @@ function StepBody({ step, number }: { step: ConnectStep; number: number }) {
               ))}
             </dl>
           ) : null}
+          {step.fields.flatMap((field) => field.download ? [
+            <Hint key={field.label} title="Optional Builtiz icon">
+              <p className={STEP}>Download the icon and upload it in the Icon field before creating the plugin.</p>
+              <a href={field.download} download className="inline-flex min-h-11 items-center underline underline-offset-4">
+                {field.value}
+              </a>
+            </Hint>,
+          ] : [])}
           <p className={`mt-4 ${STEP}`}>{wordsWithCode(step.line)}</p>
         </>
       );
@@ -171,12 +154,7 @@ function FormPicture({ id, name, picture }: { id: string; name: string; picture:
   if (!image) throw new Error(`No picture of ${possessive(name)} form: add form-${id}.webp to pictures.ts.`);
   return (
     <figure className="m-0 mt-5 w-full max-w-[min(30rem,var(--own))]" style={{ '--own': `${Math.round(image.width / 2)}px` } as CSSProperties}>
-      <FullSize image={image}>
-        <Image src={image} alt={picture.alt} width={Math.round(image.width / 2)} height={Math.round(image.height / 2)} unoptimized className="h-auto w-full rounded-panel" />
-      </FullSize>
-      <figcaption className="mt-2 text-xs text-muted-foreground">
-        <ZoomLink image={image} what="form" />
-      </figcaption>
+      <GuideImage image={image} alt={picture.alt} label={`Enlarge the ${name} setup screenshot`} />
     </figure>
   );
 }

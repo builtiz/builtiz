@@ -1,9 +1,8 @@
+import { HomeExample } from '@/components/site/home-example';
 import { RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
-import Link from 'next/link';
 import { NetworkIcon } from '@/components/site/network-icon';
-import { AssistantLogo } from '@/components/site/assistant-logo';
 import { StateBadge } from '@/components/post-state';
 import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
@@ -11,30 +10,30 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { serverAddress } from '@/lib/assistants';
 import { assistantRows } from '@/lib/site-assistant-pages';
-import { ASSISTANTS_HREF, ASSISTANTS_WORDS } from '@/lib/site-assistants';
-import { emailListOpen, HOME_WORDS, liveNetworkNames, LOAD_TEST, networksAnswer, phaseFrom, PRODUCT_LINES, reviewLine, reviewNetworks, soonAnswer } from '@/lib/site-claims';
+import {
+  emailListOpen,
+  HOME_WORDS,
+  liveNetworkNames,
+  networksAnswer,
+  phaseFrom,
+  PRODUCT_LINES,
+  soonAnswer,
+} from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { pageMetadata, siteMap } from '@/lib/site-map';
-import { NETWORKS_HREF, networkPages } from '@/lib/site-networks';
-import { PRICING_HREF, pricingAnswer } from '@/lib/site-pricing';
+import { pageMetadata } from '@/lib/site-map';
+import { networkPages } from '@/lib/site-networks';
+import { PRICING_HREF, pricingAnswer, pricingStatus } from '@/lib/site-pricing';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import captureList from '@/lib/site-captures.json';
 import { numbersFont } from '@/components/site/numbers-font';
 import { TextLink } from '@/components/site/text-link';
-import { SiteRow, SiteRows } from '@/components/site/site-row';
-import { H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
+import { H2, LEAD } from '@/components/site/site-pieces';
 
-/**
- * The home page of the public site (builtiz.com `/`), structure B, "Type and see" (chosen 26 Nov 2026): the visitor
- * types a post and sees it shaped for each network, then sees where Builtiz posts, the AI assistants it works in, the
- * week and how it posts, and leaves an email for launch. The numbered "How it works" steps were cut on 9 Dec 2026: the demo shows writing once
- * and a network's own words, and the week shows choosing a time. Every claim comes from lib/site-claims.ts; the demo
- * runs on the composer's own rules (lib/site-demo.ts), and every sentence the page says is in `HOME_WORDS` there.
- */
+/** Show one idea in two voices, or open the existing editor without sending a post. */
 export const metadata: Metadata = pageMetadata('/');
 
 /** The site's own address, for the structured data; none on a copy with no site. */
@@ -63,14 +62,11 @@ export default function SiteHome() {
   // The form takes addresses only once the privacy page exists; until then the page offers none.
   const emailList = emailListOpen();
   const live = liveNetworkNames();
-  // The rows name the open networks only; one in review is named in the answer below, with its review line.
-  const pages = networkPages().filter((page) => !page.inReview);
-  const review = reviewNetworks().map(reviewLine).join(' ');
-  const assistants = assistantRows(address);
-  const map = siteMap();
-  const tools = map.filter((page) => page.group === 'tools');
-  // "All networks" and "All assistants", as the footer says them.
-  const allOf = (group: 'networks' | 'assistants') => map.find((page) => page.group === group && page.all)?.all;
+  const networks = networkPages()
+    .filter((page) => !page.inReview)
+    .map((page) => page.slug);
+  const assistants = assistantRows(address).map((assistant) => assistant.id);
+  const paidAvailable = pricingStatus() === 'open';
   const soon = soonAnswer(
     demoNetworks()
       .filter((one) => one.soon)
@@ -80,76 +76,26 @@ export default function SiteHome() {
   return (
     // `contents`: the wrapper only carries the numbers' font, and takes no part in the layout.
     <div className={`${numbersFont.variable} contents`}>
-      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(homeStructuredData(siteOrigin(siteHost))) }} /> : null}
-      <section aria-labelledby="hero" className="pt-8 pb-20 sm:pt-12 lg:pt-14 lg:pb-28">
-        <Demo
-          intro={
-            <>
-              <h1 id="hero" className="max-w-[12ch] text-landing-phone lg:text-landing">
-                {HOME_WORDS.headline}
-              </h1>
-              <p className={`mt-5 max-w-[34rem] sm:mt-6 ${LEAD}`}>{HOME_WORDS.subline}</p>
-            </>
-          }
+      {siteHost ? (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{ __html: jsonLd(homeStructuredData(siteOrigin(siteHost))) }}
         />
+      ) : null}
+      <section aria-labelledby="hero" className="pt-4 pb-12 sm:pt-7 sm:pb-16">
+        <HomeExample
+          headline={HOME_WORDS.marketingHeadline}
+          subline={HOME_WORDS.subline}
+          networks={networks}
+          assistants={assistants}
+          prelaunch={prelaunch}
+          paidAvailable={paidAvailable}
+        >
+          <Demo intro={<h2 className={H2}>Preview your own post</h2>} />
+        </HomeExample>
       </section>
 
-      {pages.length > 0 ? (
-        <section aria-labelledby="where" className={AFTER_DEMO}>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
-            <div>
-              <h2 id="where" className={H2}>
-                Where Builtiz posts
-              </h2>
-              <p className="mt-5 text-lead">
-                <Link href={NETWORKS_HREF} className={STANDALONE_LINK}>
-                  {allOf('networks')}
-                </Link>
-              </p>
-              {/* The free tools, beside the networks they are for (decided 9 Dec 2026), until the bar links them at 3. */}
-              {tools.map((tool) => (
-                <p key={tool.href} className="mt-1 text-lead text-ink-secondary">
-                  {`${HOME_WORDS.freeTool} `}
-                  <Link href={tool.href} className={`${STANDALONE_LINK} text-foreground`}>
-                    {tool.label}
-                  </Link>
-                </p>
-              ))}
-            </div>
-            {/* All supported networks link to their setup guides. */}
-            <SiteRows>
-              {pages.map((page) => (
-                <SiteRow key={page.slug} href={page.href} mark={<NetworkIcon network={page.slug} className="size-5 shrink-0" />} name={page.name} />
-              ))}
-            </SiteRows>
-          </div>
-        </section>
-      ) : null}
-
-      {/* The assistants it works in, in the rows the networks have (Register 13 Dec, 3): each to its own page. */}
-      {assistants.length > 0 ? (
-        <section aria-labelledby="assistants" className={pages.length > 0 ? SECTION : AFTER_DEMO}>
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:gap-24">
-            <div>
-              <h2 id="assistants" className={H2}>
-                {ASSISTANTS_WORDS.title}
-              </h2>
-              <p className="mt-5 text-lead">
-                <Link href={ASSISTANTS_HREF} className={STANDALONE_LINK}>
-                  {allOf('assistants')}
-                </Link>
-              </p>
-            </div>
-            <SiteRows>
-              {assistants.map((assistant) => (
-                <SiteRow key={assistant.id} href={assistant.href} mark={<AssistantLogo id={assistant.id} size="home" />} name={assistant.name} />
-              ))}
-            </SiteRows>
-          </div>
-        </section>
-      ) : null}
-
-      <section aria-labelledby="week" className={pages.length > 0 || assistants.length > 0 ? SECTION : AFTER_DEMO}>
+      <section aria-labelledby="week" className={AFTER_DEMO}>
         <h2 id="week" className={H2}>
           {HOME_WORDS.weekTitle}
         </h2>
@@ -183,12 +129,7 @@ export default function SiteHome() {
             <h2 id="once" className={H2}>
               {HOME_WORDS.deliveryTitle}
             </h2>
-            <p className={`mt-4 max-w-[32rem] ${LEAD}`}>
-              {PRODUCT_LINES.delivery}
-            </p>
-            <p className="mt-6 max-w-[32rem] border-l-2 border-input-edge/60 pl-4 text-body leading-6 text-ink-secondary" data-numbers="">
-              {LOAD_TEST.line}
-            </p>
+            <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
           </div>
           <PostStates network={demoNetworks()[0]!.network} />
         </div>
@@ -216,17 +157,14 @@ export default function SiteHome() {
             ) : null}
             {live.length > 0 ? (
               <Question q={HOME_WORDS.networksQ}>
-                {networksAnswer(live)}
-                {soon ? ` ${soon}` : null}
-                {review ? ` ${review}` : null}
+                {networksAnswer(live, paidAvailable)}
+                {soon ? ` ${soon}` : null} <TextLink href="/networks">See account types and preview access</TextLink>.
               </Question>
             ) : null}
             <Question q={HOME_WORDS.asksQ}>{PRODUCT_LINES.asks}</Question>
             <Question q={HOME_WORDS.demo.q}>{HOME_WORDS.demo.a}</Question>
             <Question q={HOME_WORDS.cost.q}>
-              {pricingAnswer()}{' '}
-              <TextLink href={PRICING_HREF}>{HOME_WORDS.cost.link}</TextLink>
-              .
+              {pricingAnswer()} <TextLink href={PRICING_HREF}>{HOME_WORDS.cost.link}</TextLink>.
             </Question>
           </Questions>
         </div>
@@ -275,7 +213,9 @@ function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['n
             <div className="min-w-0 flex-1">
               <p className="font-semibold">{words.failedAt}</p>
               <p className="text-ink-secondary">{words.refused(name)}</p>
-              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">{words.tryAgain(name)}</span>
+              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">
+                {words.tryAgain(name)}
+              </span>
             </div>
             <StateBadge state="failed" />
           </li>

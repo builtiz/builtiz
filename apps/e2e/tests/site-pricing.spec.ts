@@ -15,6 +15,8 @@ test.describe('Comparing prices before paid plans open', () => {
     const monthly = page.getByRole('radio', { name: 'Monthly', exact: true });
     const yearly = page.getByRole('radio', { name: /^Yearly/ });
 
+    await expect(page.getByRole('table')).toHaveCount(1);
+    await expect(plans.getByRole('rowheader', { name: 'Good for' })).toBeVisible();
     await expect(monthly).toBeChecked();
     await expect(price('Builder', '$29')).toBeVisible();
     await expect(column('Builder').getByText('a month', { exact: true }).filter({ visible: true })).toBeVisible();
@@ -33,8 +35,10 @@ test.describe('Comparing prices before paid plans open', () => {
     await expect(plans.getByRole('link')).toHaveCount(0);
     await expect(plans.getByRole('button')).toHaveCount(0);
 
-    await page.getByRole('link', { name: 'Leave your email' }).click();
-    await expect(page).toHaveURL(`${E2E.siteUrl}/pricing#early-access`);
+    await expect(page.getByRole('link', { name: 'Leave your email' })).toHaveCount(0);
+    await page.getByRole('link', { name: 'Email me at launch' }).click();
+    // With scripts off the shared header falls back to the form on the homepage.
+    await expect(page).toHaveURL(`${E2E.siteUrl}/#early-access`);
     await expect(page.locator('#early-access-email')).toBeInViewport();
   });
 });

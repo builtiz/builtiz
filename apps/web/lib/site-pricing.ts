@@ -9,6 +9,7 @@
  * registration and configured live checkout. No founding-member line is drawn; one
  * may join only while `FEATURES.foundingOpen`.
  */
+import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
 import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
@@ -27,8 +28,9 @@ export type BillingPeriod = (typeof BILLING_PERIODS)[number];
 export interface PlanColumn {
   name: PlanName;
   label: string;
-  month: { price: string; per: string; alt: string | null };
-  year: { price: string; per: string; alt: string | null };
+  fit: string;
+  month: { price: string; per: string };
+  year: { price: string; per: string };
 }
 
 /** One cell: the figure, and under it what the figure counts, so no cell needs its row's name to be read. */
@@ -49,6 +51,20 @@ export interface PlanRow {
 
 const LABELS: Record<PlanName, string> = { free: 'Free', builder: 'Builder', pro: 'Pro' };
 const PAID = PLAN_NAMES.filter((name): name is PaidPlan => name !== 'free');
+
+const PLAN_FIT: Record<PlanName, string> = {
+  free: 'Occasional posting',
+  builder: 'Regular cross-posting',
+  pro: 'More accounts to manage',
+};
+
+export function monthlyPostingExample(): string {
+  return 'One update to three accounts uses three posts.';
+}
+
+export function dailyAssistantExample(): string {
+  return `All assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests a day. One request can cover all three accounts.`;
+}
 
 /** Whole dollars, as the table draws them. */
 function dollars(amount: number): string {
@@ -81,22 +97,23 @@ export function yearlyLabel(prices: Prices = PLAN_PRICES_USD): string | null {
 export function planColumns(): PlanColumn[] {
   return PLAN_NAMES.map((name): PlanColumn => {
     if (name === 'free') {
-      const free = { price: dollars(0), per: 'No card', alt: null };
-      return { name, label: LABELS[name], month: free, year: free };
+      const free = { price: dollars(0), per: 'No card' };
+      return { name, label: LABELS[name], fit: PLAN_FIT[name], month: free, year: free };
     }
     const price = PLAN_PRICES_USD[name];
     return {
       name,
       label: LABELS[name],
-      month: { price: dollars(price.month), per: 'a month', alt: `Or ${dollars(price.year)} a year` },
-      year: { price: dollars(price.year), per: 'a year', alt: `${dollars(yearlySaving(name))} less than monthly` },
+      fit: PLAN_FIT[name],
+      month: { price: dollars(price.month), per: 'a month' },
+      year: { price: dollars(price.year), per: 'a year' },
     };
   });
 }
 
 /**
  * The table's rows: only what differs between plans. A plan with no X says so in words; a plan whose posts are not
- * counted (`postsPerMonth` null) says "No limit". Links and images share a single allowance within the monthly X total.
+ * counted (`postsPerMonth` null) says "No limit". Links and images share a single limit within the monthly X total.
  */
 export function planRows(): PlanRow[] {
   const cells = (cell: (limits: PlanLimits) => PlanCell) => PLAN_NAMES.map((name) => cell(PLANS[name]));
@@ -105,7 +122,7 @@ export function planRows(): PlanRow[] {
     {
       id: 'other',
       name: 'Posts on all networks except X',
-      note: 'One update to 3 accounts counts as 3 posts.',
+      note: null,
       cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on posts' } : { value: String(limits.postsPerMonth), unit: 'posts a month' })),
     },
     {
@@ -134,18 +151,6 @@ function eachPaid(figure: (plan: PaidPlan) => string): string {
   return PAID.map((plan) => `${LABELS[plan]} ${figure(plan)}`).join(', ');
 }
 
-/**
- * The line under the table on a narrow screen, where a column head has no room for its small line: the other
- * period's prices while Monthly is chosen, and the saving while Yearly is.
- */
-export function periodNote(period: BillingPeriod): string {
-  if (period === 'month') return `Yearly prices: ${eachPaid((plan) => dollars(PLAN_PRICES_USD[plan].year))}.`;
-  const [first, ...rest] = PAID;
-  if (!first) return '';
-  const others = rest.map((plan) => `, ${LABELS[plan]} ${dollars(yearlySaving(plan))} less`).join('');
-  return `One payment a year. ${LABELS[first]} costs ${dollars(yearlySaving(first))} less than monthly${others}.`;
-}
-
 /** What a screen reader hears when the period changes: the paid prices, in one sentence. */
 export function periodAnnouncement(period: BillingPeriod): string {
   const per = period === 'month' ? 'a month' : 'a year';
@@ -163,7 +168,7 @@ export function pricingStatus(env: Record<string, string | undefined> = process.
 export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; emailList: boolean }): { strong: string; rest: string | null; email: boolean } {
   return {
     strong: 'Paid plans aren’t available yet.',
-    rest: prelaunch ? CLOSED_WORDS : `Start with Free for up to ${PLANS.free.postsPerMonth} posts a month outside X.`,
+    rest: prelaunch ? CLOSED_WORDS : null,
     email: prelaunch && emailList,
   };
 }
@@ -171,11 +176,9 @@ export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; em
 /** Shared wording for pricing, from the comparison through the launch form. */
 export const PRICING_WORDS = {
   h1: 'Plans and pricing',
-  lead: `Free includes ${PLANS.free.postsPerMonth} posts a month. Paid plans add posting on X, more posts and more accounts per network.`,
   currency: 'Prices in US dollars.',
   tax: 'Plus tax where it applies.',
   yearlyOnce: 'Billed once a year.',
-  xTitle: 'How X limits work',
   promise: 'Will my price change?',
   /** The promise's condition, said first under the heading. */
   promiseWhile: 'Your price stays the same for as long as you keep your plan.',
@@ -184,7 +187,6 @@ export const PRICING_WORDS = {
   promiseYearly: 'If your X limits go down while you pay yearly, you can ask for a refund of the unused months.',
   refund: 'Ask within 14 days of your first payment for a full refund. No reason needed.',
   launchTitle: HOME_WORDS.launchTitle,
-  launchLine: CLOSED_WORDS,
 } as const;
 
 /** "Free, Builder and Pro": the plans by name, in the table's order, for the pricing page's title. */
@@ -202,9 +204,8 @@ export function pricingAnswer(status = pricingStatus()): string {
 /** Why X is counted apart, in plain words, under the table. */
 export function xLimitLines(): string[] {
   return [
-    'Posts with links or images share one monthly limit within your X total. A post with both counts once.',
     // The one count by the day a plan has (decided 11 Dec 2026): the check before Schedule reads the same number.
-    `In its first week on Builtiz, an X account posts at most ${X_FIRST_WEEK.postsPerDay} times a day.`,
+    `Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`,
   ];
 }
 
@@ -221,8 +222,6 @@ export function freeNetworks(): string {
 
 export function pricingQuestions(status = pricingStatus()): { q: string; a: string }[] {
   return [
-    { q: 'Is Free a trial?', a: 'No. You can stay on Free as long as you like. No card required.' },
-    { q: 'What counts as one post?', a: 'Each account you send to counts separately. One update to 3 accounts counts as 3 posts.' },
     { q: 'When do my limits reset?', a: 'On Free, your month starts when you create your account. On a paid plan, it starts when your plan begins. Yearly plans also reset monthly.' },
     {
       q: 'What happens at a limit?',

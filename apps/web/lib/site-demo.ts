@@ -11,12 +11,11 @@ import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 import type { ScheduleNetwork } from './site-demo-schedule';
 
-/**
- * The sample post the demo starts with. The sample product is Builtiz itself (Register 10 Dec, 11): every sample says
- * only what is true of Builtiz the day it goes live, names no network that is not open (a test holds that), and is
- * labelled as a sample under the cards. 303 characters: Bluesky cuts the last 3, LinkedIn folds it after about 210.
- */
-export const SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. On both, an emoji counts as 2, so what fits in Builtiz fits there.
+/** The first sample fits on every network in the editor. */
+export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
+
+/** The longer example lets visitors see character limits and the LinkedIn fold. */
+export const LIMITS_SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. On both, an emoji counts as 2, so what fits in Builtiz fits there.
 
 Which network should Builtiz post to next? Reply here.
 
@@ -73,6 +72,11 @@ export function connectableBeforeOpen(network: Network): boolean {
 export function demoNetworks(): DemoNetwork[] {
   const all = SITE_NETWORK_ORDER.filter((network) => HOSTED_NETWORKS[network] === 'live' || BUILT_NOT_OPEN.has(network)).map((network) => ({ network, name: RULES[network].name, soon: HOSTED_NETWORKS[network] !== 'live' }));
   return [...all.filter((one) => !one.soon), ...all.filter((one) => one.soon)];
+}
+
+/** A tool or network guide may open a preview in the editor via its fragment. */
+export function demoNetworkFromHash(hash: string): Network | null {
+  return demoNetworks().find(({ network }) => hash === `#write-${network}`)?.network ?? null;
 }
 
 export type NoteTone = 'fits' | 'folds' | 'over';
@@ -244,17 +248,15 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
 
 /** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
 export interface DemoMoment {
-  id: 'release' | 'fix' | 'launch' | 'milestone';
+  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone';
   label: string;
   text: string;
 }
 
-/**
- * The moment chips (decided 2 Dec 2026, kept on 7 Dec): each fills the box with a sample post about Builtiz itself
- * (Register 10 Dec, 11), so a visitor sees a post like theirs before typing. A release is the sample the page opens with.
- */
+/** The editor opens with an event post. Other samples show product announcements and what happens at a network’s limit. */
 export const DEMO_MOMENTS: readonly DemoMoment[] = [
-  { id: 'release', label: 'A release', text: SAMPLE_POST },
+  { id: 'event', label: 'Photo walk', text: SAMPLE_POST },
+  { id: 'release', label: 'Test limits', text: LIMITS_SAMPLE_POST },
   {
     id: 'fix',
     label: 'A fix',
@@ -306,7 +308,7 @@ export interface DemoBox extends DemoDraft {
 
 export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
 
-export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, versions: NO_VERSIONS, kept: [], sampleVersions: {}, moment: 'release' };
+export const DEMO_BOX_START: DemoBox = { text: SAMPLE_POST, versions: NO_VERSIONS, kept: [], sampleVersions: {}, moment: 'event' };
 
 /** True when the box holds the visitor's own words: not a sample as written, and not empty. */
 export function isOwnText(text: string): boolean {
@@ -385,5 +387,5 @@ export function demoBoxLink(box: DemoBox): 'putWordsBack' | 'putOtherWordsBack' 
 /** The box after a reload: a sample a browser put back is not typing. */
 export function demoBoxFromEarly(typed: string): DemoBox {
   const moment = DEMO_MOMENTS.find((one) => one.text === typed);
-  return { ...DEMO_BOX_START, text: typed, moment: moment?.id ?? 'release' };
+  return { ...DEMO_BOX_START, text: typed, moment: moment?.id ?? DEMO_BOX_START.moment };
 }

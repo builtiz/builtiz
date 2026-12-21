@@ -1,0 +1,20 @@
+{
+  "/": ["Social post scheduler", "One update. A different post for each network.", "See how your announcement reads on each network.", "LinkedIn", "Join our free photo walk this Saturday.", "Discord", "Saturday crew, bring your phone and a friend!"],
+  "/networks": ["Supported destinations", "Where Builtiz posts", "See which accounts you can connect.", "LinkedIn", "Personal profile", "Discord", "Text or announcement channel"],
+  "/networks/bluesky": ["Bluesky guide", "Schedule posts for Bluesky", "A short update, with room to make it your own.", "Sample post", "Free photo walk this Saturday. Meet at the library at 10."],
+  "/networks/mastodon": ["Mastodon guide", "Schedule posts for Mastodon", "Check your server’s character limit before posting.", "Sample post", "Join us for a free photo walk. Meet at the library at 10."],
+  "/networks/discord": ["Discord guide", "Schedule Discord messages", "Pick a text or announcement channel.", "#photo-walks", "Saturday crew, bring your phone and a friend!"],
+  "/networks/linkedin": ["LinkedIn guide", "Schedule posts for LinkedIn", "Connect your personal profile.", "Sample post", "Join our free photo walk this Saturday. First-timers are welcome."],
+  "/networks/telegram": ["Telegram guide", "Schedule Telegram messages", "Post updates to your channel or group.", "Sample channel update", "Photo walk reminder. Library steps, Saturday at 10."],
+  "/networks/x": ["X guide", "Schedule posts for X", "Posting to X requires a paid Builtiz plan.", "Sample post", "Free photo walk Saturday at 10. Meet at the library steps."],
+  "/networks/instagram": ["Instagram preview", "See an Instagram post example", "Builtiz test accounts only.", "Sample caption", "Saturday’s photo walk starts at the library at 10."],
+  "/networks/youtube": ["YouTube preview", "See a YouTube video example", "Builtiz test accounts only.", "Sample video details", "A walk through the neighborhood · Private"],
+  "/assistants": ["AI assistants", "Draft posts with your AI assistant", "See one request become two social drafts.", "Ask your assistant", "Turn this photo walk invite into two drafts.", "Review in Builtiz", "One version for LinkedIn. One for Discord."],
+  "/assistants/claude": ["Claude guide", "Draft social posts with Claude", "Adapt one idea to each network in Builtiz.", "Ask Claude", "Write a LinkedIn post and a Discord message for our photo walk.", "Review in Builtiz", "Check the two drafts before posting."],
+  "/assistants/claude-code": ["Claude Code guide", "Draft posts from your terminal", "Connect Claude Code to Builtiz.", "Ask Claude Code", "Turn these release notes into two social drafts.", "Review in Builtiz", "Check the wording and destinations."],
+  "/assistants/codex": ["Codex guide", "Draft social posts with Codex", "Turn your notes into versions for different networks.", "Ask Codex", "Write a short update about the new calendar.", "Review in Builtiz", "Find the drafts in Approvals."],
+  "/assistants/chatgpt": ["ChatGPT guide", "Draft posts from a ChatGPT conversation", "Save the versions together in Builtiz.", "Ask ChatGPT", "Make this event invite work for LinkedIn and Discord.", "Review in Builtiz", "Choose what to schedule."],
+  "/pricing": ["Plans and pricing", "Find a plan for your social accounts", "Compare Free, Builder and Pro.", "Compare the plans", "Monthly post limits and connected accounts by plan"],
+  "/tools/social-media-bio-generator": ["Free Profile Kit", "Format a bio for each network", "Edit and copy the versions you want to use.", "Sample bio", "Weekend photo walks and tips for new photographers."],
+  "/tools/mastodon-character-limit": ["Free Mastodon tool", "Check a server’s character limit", "Look up the limit before you write or schedule a post.", "Example server", "Enter a Mastodon server to see its limit."]
+}

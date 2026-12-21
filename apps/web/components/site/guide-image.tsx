@@ -1,18 +1,30 @@
 import { ZoomIn } from 'lucide-react';
 import Image, { type StaticImageData } from 'next/image';
 import captures from '@/lib/site-captures.json';
+import { GuideImageZoom } from './guide-image-zoom';
 
-export function GuideImage({ image, capture, label }: { image: StaticImageData; capture: string; label: string }) {
-  const alt = captures.captures.find((item) => item.id === capture)?.alt;
+type Picture = { image: StaticImageData; label: string } & ({ capture: string; alt?: never } | { capture?: never; alt: string });
+
+export function GuideImage({ image, capture, label, alt: description }: Picture) {
+  const alt = description ?? captures.captures.find((item) => item.id === capture)?.alt;
   if (!alt) throw new Error(`Missing capture description for ${capture}`);
   const width = Math.round(image.width / 2);
   return (
-    <a href={image.src} className="group/zoom relative mx-auto block w-full cursor-zoom-in rounded-panel bg-card shadow-lift" style={{ maxWidth: width }}>
-      <span className="sr-only">{label}</span>
-      <Image src={image} width={width} height={Math.round(image.height / 2)} alt={alt} unoptimized className="h-auto w-full rounded-panel" />
-      <span className="absolute -right-2 -bottom-2 rounded-full bg-card p-2 shadow-card group-hover/zoom:bg-secondary">
-        <ZoomIn aria-hidden="true" className="size-4" />
-      </span>
-    </a>
+    <GuideImageZoom
+      href={image.src}
+      width={width}
+      thumbnail={
+        <>
+          <span className="sr-only">{label}</span>
+          <Image src={image} width={width} height={Math.round(image.height / 2)} alt={alt} unoptimized className="h-auto w-full rounded-panel" />
+          <span className="absolute -right-2 -bottom-2 rounded-full bg-card p-2 shadow-card group-hover/zoom:bg-secondary">
+            <ZoomIn aria-hidden="true" className="size-4" />
+          </span>
+        </>
+      }
+      preview={
+        <Image src={image} alt={alt} unoptimized className="mx-auto h-auto max-h-[calc(100dvh-8rem)] w-auto max-w-full rounded-xl object-contain" />
+      }
+    />
   );
 }

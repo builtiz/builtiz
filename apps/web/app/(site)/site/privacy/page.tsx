@@ -202,12 +202,11 @@ export default function PrivacyPage() {
           <H3>The launch email list</H3>
           <P>If you join the launch list, Builtiz keeps your email address and the time you joined. It also keeps the sentence you agreed to.</P>
 
-          <H3>Visits to the public pages</H3>
+          <h3 id="website-analytics" className="mt-8 scroll-mt-24 text-step font-bold">Visits to the public pages</h3>
           <P>
-            Builtiz can count visits to the public pages at builtiz.com with PostHog, without cookies. Until Builtiz starts counting, the pages send
-            PostHog nothing.
+            Builtiz uses PostHog to count visits to the public pages at builtiz.com without cookies.
           </P>
-          <P>Once Builtiz starts counting, each visit sends PostHog only these details:</P>
+          <P>When the public pages count a visit, they send PostHog only these details:</P>
           <List>
             <li>The address of the page and the site you came from, without its page. From anything after a question mark, only campaign tags.</li>
             <li>Your browser and its version, system, kind of device, screen and window size, language and time zone.</li>
@@ -222,8 +221,7 @@ export default function PrivacyPage() {
           </P>
           <P>
             PostHog counts visitors with a code it makes from your IP address and browser. The code changes each day, so nobody can link one day to the
-            next. PostHog reads your IP address to make that code, then does not keep it. If your browser asks sites not to track you, the pages
-            send PostHog nothing.
+            next. PostHog reads your IP address to make that code, then does not keep it. Builtiz skips visit counting if your browser sends Do Not Track or Global Privacy Control.
           </P>
 
           <H3>The free tools</H3>
@@ -231,12 +229,11 @@ export default function PrivacyPage() {
             {`The Mastodon lookup at builtiz.com asks the Mastodon server you type for its limit. Builtiz saves nothing you type there, and a post you check is counted in your browser and never sent. For 10 minutes it remembers each Mastodon server's limit, so many lookups of one server don't each ask it. To limit lookups, Builtiz counts them by IP address. It keeps that address only in a scrambled form, for about 2 days.`}
           </P>
 
-          <H3>How you use the app</H3>
+          <h3 id="app-analytics" className="mt-8 scroll-mt-24 text-step font-bold">How you use the app</h3>
           <P>
-            Builtiz can count what you do in the app with PostHog, in the European Union. Until Builtiz starts counting, it sends PostHog nothing
-            about the app.
+            If you share usage, Builtiz can count how you use the app with PostHog in the European Union.
           </P>
-          <P>Once Builtiz starts counting, it sends PostHog only these details:</P>
+          <P>When Builtiz counts app usage, it sends PostHog only these details:</P>
           <List>
             <li>What you did, such as connecting a social account, scheduling a post, or a post that posted or failed.</li>
             <li>Whether you or an AI assistant made a post, whether it was Post now, and how many tries it took.</li>
@@ -258,21 +255,16 @@ export default function PrivacyPage() {
             sending details to PostHog. The app does not load PostHog in your browser. PostHog keeps one record for your account.
           </P>
           <P>
-            Accounts made under this policy start with counting on. Accounts made before it start with it off, until you turn it on. Once counting starts,
-            you can turn it off in Settings, under Privacy: “Share how I use Builtiz”. Builtiz then stops counting, and deletes what PostHog holds for
-            your account.
+            Accounts made under this policy start with counting on. Accounts made before it start with it off, until you turn it on. In Settings, open Privacy and turn off “Share how I use Builtiz”. Builtiz then stops counting and asks PostHog to delete what it holds for your account.
           </P>
 
           <H3>When something breaks</H3>
           <P>
-            When part of Builtiz stops working, Builtiz can send a report to Sentry, in the European Union. Until Builtiz turns this on, it sends
-            Sentry nothing.
+            When part of Builtiz stops working, Builtiz sends reports to Sentry in the European Union.
           </P>
           <P>
             A report says what broke, its code, and where: the part of Builtiz, and the screen or the request. It never holds what you write or the
-            fault’s own words. Nor the page’s address, your account or your email address. On the app’s screens your browser sends the report itself.
-            Sentry then sees your IP address and which browser you use, as with any request. Builtiz asks Sentry not to keep your IP address. The
-            public pages at builtiz.com send Sentry nothing.
+            fault’s own words. Nor the page’s address, your account or your email address. If Builtiz turns on reports for the app’s screens, your browser sends the report itself. Sentry then sees your IP address and which browser you use, as with any request. Builtiz asks Sentry not to keep your IP address. The public pages at builtiz.com send Sentry nothing.
           </P>
 
           <H3>Emails you send</H3>
@@ -406,8 +398,8 @@ export default function PrivacyPage() {
               ['Cloudflare', 'Stores the images and videos you add', 'Western North America'],
               ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
-              ['PostHog', 'Counts visits to the public pages and use of the app, once Builtiz starts counting', 'European Union (Germany)'],
-              ['Sentry', 'Receives reports when part of Builtiz stops working, with none of your words, once Builtiz turns them on', 'European Union (Germany)'],
+              ['PostHog', 'Counts visits to the public pages and use of the app when you share usage', 'European Union (Germany)'],
+              ['Sentry', 'Receives reports when part of Builtiz stops working, with none of your words', 'European Union (Germany)'],
             ]}
           />
           <P>
@@ -544,10 +536,10 @@ export default function PrivacyPage() {
         title: 'In short',
         body: (
           <List>
-          <li>Builtiz keeps what it needs to schedule and post for you, and nothing more.</li>
-          <li>It can count what you do in the app, never what you write. Once it does, you can turn that off in Settings.</li>
-          <li>It never sells your data, never shows ads, and posts only what you schedule or post now.</li>
-          <li>Delete everything at any time: write to {mail}.</li>
+          <li>The homepage post demo runs in your browser. Builtiz uses <A href="#website-analytics">cookieless visit counts</A> on the public site and skips them if your browser sends Do Not Track or Global Privacy Control.</li>
+          <li>Builtiz never includes your post text in <A href="#app-analytics">app usage counts</A>. Turn sharing off in Settings under Privacy.</li>
+          <li>Builtiz never sells your data or shows ads.</li>
+          <li>You can <A href="/data-deletion">request account deletion</A> at any time.</li>
           </List>
         ),
       }}

@@ -2,7 +2,8 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { ClosedLine } from '@/components/site/closed-line';
-import { FEATURES, reviewLabel, soonAnswer } from '@/lib/site-claims';
+import { FEATURES, reviewLabel } from '@/lib/site-claims';
+import { pricingStatus } from '@/lib/site-pricing';
 import { siteOrigin } from '@/lib/site-crawl';
 import { demoNetworks } from '@/lib/site-demo';
 import { readSiteSettings } from '@/lib/site-host';
@@ -41,9 +42,12 @@ export default function NetworksPage() {
   const pages = networkPages();
   if (!pages.length) notFound();
   const supported = pages.filter((page) => !page.inReview);
+  const free = supported.filter((page) => page.slug !== 'x');
+  const paid = supported.filter((page) => page.slug === 'x');
+  const paidAvailable = pricingStatus() === 'open';
   const previews = pages.filter((page) => page.inReview);
   const hasExample = ['bluesky', 'discord'].every((slug) => supported.some((page) => page.slug === slug)) && shownAssistants().length > 0;
-  const soon = soonAnswer(demoNetworks().filter((one) => one.soon).map((one) => one.name));
+  const hasThreadsPreview = demoNetworks().some((network) => network.network === 'threads' && network.soon);
 
   return (
     <>
@@ -55,16 +59,30 @@ export default function NetworksPage() {
           <ClosedLine />
         </GuideIntro>
 
-        {supported.length ? (
-          <section aria-labelledby="supported" className="mt-8 sm:mt-10">
-            <h2 id="supported" className={H2_REFERENCE}>Choose a network</h2>
-            <Cards pages={supported} />
+        {free.length ? (
+          <section aria-labelledby="supported" className="mt-7 sm:mt-9">
+            <h2 id="supported" className={H2_REFERENCE}>Included on Free</h2>
+            <Cards pages={free} />
+          </section>
+        ) : null}
+        {paid.length ? (
+          <section aria-labelledby="paid" className="mt-8 border-t border-input-edge/40 pt-6">
+            <h2 id="paid" className={H2_REFERENCE}>Paid plan required</h2>
+            {!paidAvailable ? <p className="mt-2 text-lead text-ink-secondary">Paid plans aren’t available yet.</p> : null}
+            <Cards pages={paid} />
+          </section>
+        ) : null}
+        {hasThreadsPreview ? (
+          <section aria-labelledby="public-preview" className="mt-8 border-t border-input-edge/40 pt-6">
+            <h2 id="public-preview" className={H2_REFERENCE}>Preview only</h2>
+            <p className="mt-2 text-lead text-ink-secondary">Check how your post fits on Threads. Posting there is unavailable.</p>
+            <p className="mt-2 text-lead"><TextLink href="/#write-threads">Preview a Threads post</TextLink></p>
           </section>
         ) : null}
         {previews.length ? (
           <section aria-labelledby="previews" className="mt-9 border-t border-input-edge/40 pt-7">
-            <h2 id="previews" className={H2_REFERENCE}>Preview only</h2>
-            <p className="mt-2 text-lead text-ink-secondary">Only Builtiz test accounts can connect to these networks.</p>
+            <h2 id="previews" className={H2_REFERENCE}>Builtiz test accounts only</h2>
+            <p className="mt-2 text-lead text-ink-secondary">Explore the examples and see how setup would work.</p>
             <Cards pages={previews} />
           </section>
         ) : null}
@@ -78,10 +96,9 @@ export default function NetworksPage() {
             </Question>
             {FEATURES.plansShown && supported.some((page) => page.slug === 'x') ? (
               <Question q="Is X included on the free plan?">
-                Posting to X requires a paid plan. <TextLink href="/pricing">Compare plans</TextLink>.
+                Posting to X requires a paid plan. {paidAvailable ? null : 'Paid plans aren’t available yet. '}<TextLink href="/pricing">Compare plans</TextLink>.
               </Question>
             ) : null}
-            {soon ? <Question q="Which networks can I preview but not post to?">{soon}</Question> : null}
           </Questions>
         </section>
       </article>

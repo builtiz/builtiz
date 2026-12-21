@@ -9,7 +9,8 @@ const text = renderedText(html);
 
 it('starts with a description, a shortcut to the examples and three visible versions', () => {
   const editor = html.split('id="bios"')[1]!.split('</section>')[0]!;
-  expect(text).toContain('formats your own words as you type');
+  expect(text).toContain('Preview and copy each version without signing up.');
+  expect(text).toContain('Your profiles stay as they are until you edit them.');
   expect(editor.match(/data-main=/g)).toHaveLength(1);
   expect(editor).toContain('ph-no-capture');
   // Before the editor is interactive, a paste must never leave the sample beside a real description.

@@ -1,6 +1,7 @@
+import { GuideSwitch } from '@/components/site/home-example';
 import type { Metadata } from 'next';
-import { ArrowLeft, PenLine, ChevronDown } from 'lucide-react';
-import { GuideIntro } from '@/components/site/guide-intro';
+import { ChevronDown } from 'lucide-react';
+import { countText } from '@builtiz/connectors/rules';
 import { GuideImage } from '@/components/site/guide-image';
 import { HelpRow } from '@/components/site/guide-help';
 import { TextLink } from '@/components/site/text-link';
@@ -9,11 +10,11 @@ import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { ClosedLine } from '@/components/site/closed-line';
-import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
-import { FEATURES, phaseFrom, reviewLabel } from '@/lib/site-claims';
+import { Bullets, H2_REFERENCE as H2, LEAD } from '@/components/site/site-pieces';
+import { phaseFrom, reviewLabel } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { NETWORKS_HREF, networkPage, networkPages, type ShownNetworkPage } from '@/lib/site-networks';
+import { networkPage, networkPages } from '@/lib/site-networks';
 import { pricingNotice, pricingStatus } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networkPageStructuredData } from '@/lib/site-structured-data';
@@ -32,20 +33,17 @@ export async function generateMetadata({ params }: { params: Promise<{ network: 
 
 const { siteHost, appUrl } = readSiteSettings(process.env);
 
-/** From 1024 px (64rem) the picture sits beside the steps, in the first screen; narrower, under all of them. */
-const PICTURE_BESIDE = '(min-width: 64rem)';
-
 export default async function NetworkPage({ params }: { params: Promise<{ network: string }> }) {
   const page = networkPage((await params).network);
   if (!page) notFound();
   const picture = NETWORK_PICTURES[page.capture];
   if (!picture) throw new Error(`No picture for the capture "${page.capture}": import it in pictures.ts.`);
-  // Another network in review is left out, as on the home page and in the footer: a list of open networks never holds it.
-  const others = networkPages().filter((other) => other.slug !== page.slug && !other.inReview);
-
   const accounts = !page.inReview && appUrl && phaseFrom(process.env.SIGNUPS) !== 'prelaunch' ? `${appUrl}/social-accounts` : null;
   // The public checkout flag tells us whether someone can buy a plan, not who already has X access.
-  const xNotice = accounts && page.slug === 'x' && pricingStatus() === 'before' ? pricingNotice({ prelaunch: false, emailList: false }).strong : null;
+  const xNotice = page.slug === 'x' && pricingStatus() === 'before'
+    ? pricingNotice({ prelaunch: false, emailList: false }).strong
+    : null;
+  const exampleCount = page.slug === 'bluesky' ? countText('bluesky', page.example.text) : null;
   const setup = (
     <div className="grid items-stretch lg:grid-cols-[1.5fr_1fr]">
       <ol role="list" className="min-w-0 divide-y divide-input-edge/30 p-5 sm:p-8">
@@ -58,7 +56,6 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         ))}
       </ol>
       <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
-        {!page.inReview ? <link rel="preload" as="image" href={picture.src} media={PICTURE_BESIDE} fetchPriority="high" /> : null}
         <GuideImage image={picture} capture={page.capture} label={`Enlarge the ${page.name} setup screenshot`} />
         {page.captureNote ? <figcaption className="text-center text-body leading-5 text-ink-secondary">{page.captureNote}</figcaption> : null}
       </figure>
@@ -69,23 +66,36 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(networkPageStructuredData(siteOrigin(siteHost), page)) }} /> : null}
       <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
-        <Link href={NETWORKS_HREF} className={`${STANDALONE_LINK} mb-2 gap-1 text-lead text-ink-secondary`}>
-          <ArrowLeft aria-hidden="true" className="size-4" />All networks
-        </Link>
-        <GuideIntro source={<PenLine className="size-7" />} destination={<NetworkIcon network={page.slug} className="size-7" />}>
-          <h1 className="text-hero-phone text-balance sm:text-hero">{page.title}</h1>
-          {page.inReview ? <p className="mt-3 text-title leading-7 font-semibold">{reviewLabel(page.slug)} Only Builtiz test accounts can connect.</p> : null}
-          <p className={`mt-2 ${LEAD}`}>{page.line}</p>
-          {page.inReview ? null : <ClosedLine />}
-          {accounts ? (
-            <p className="mt-3 text-lead">
-              {xNotice ? (
-                <>{xNotice} If you already have access to X in Builtiz, <TextLink href={accounts}>open Social accounts</TextLink>.</>
-              ) : <TextLink href={accounts}>Open Social accounts in Builtiz</TextLink>}
+        <GuideSwitch group="networks" id={page.slug} />
+        <header className="grid items-start gap-5 rounded-3xl bg-muted p-5 sm:gap-7 sm:p-8 lg:grid-cols-2">
+          <div>
+            {page.inReview ? <p className="mb-2 text-lead font-semibold text-ink-secondary">{reviewLabel(page.slug)} Only Builtiz test accounts can connect.</p> : null}
+            <h1 className="text-hero-phone text-balance sm:text-hero">{page.title}</h1>
+            <p className={`mt-2 ${LEAD}`}>{page.line}</p>
+            {xNotice ? <p className="mt-2 text-lead font-semibold">{xNotice}</p> : null}
+            {page.inReview ? null : <ClosedLine />}
+          </div>
+          <figure id="example" className="min-w-0 scroll-mt-24 rounded-2xl border border-input-edge/30 bg-card p-4 shadow-card sm:p-5">
+            <p className="flex items-center gap-2 text-lead font-semibold">
+              <NetworkIcon network={page.slug} className="size-5 shrink-0" />
+              {page.name} example
             </p>
-          ) : null}
-        </GuideIntro>
+            <p className="mt-1 text-body text-ink-secondary">
+              {page.example.format}{exampleCount === null ? null : <> · {exampleCount} characters</>}
+            </p>
+            {page.example.title ? <p className="mt-3 text-title font-semibold">{page.example.title}</p> : null}
+            <blockquote className="mt-3 text-lead leading-6">{page.example.text}</blockquote>
+            {page.example.details ? <p className="mt-2 text-body font-semibold text-ink-secondary">{page.example.details}</p> : null}
+            {page.slug === 'x' ? <p className="mt-2 text-body"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
+          </figure>
+        </header>
 
+        {accounts ? (
+          <p className="mt-3 text-lead">
+            {xNotice ? <>If you already have access to X in Builtiz, <TextLink href={accounts}>open Social accounts</TextLink>.</>
+              : <TextLink href={accounts}>Open Social accounts in Builtiz</TextLink>}
+          </p>
+        ) : null}
         <section id="steps" aria-label="Setup" className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
           {page.inReview ? (
             <details className="group">
@@ -107,8 +117,6 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         <section aria-labelledby="questions" className="mt-10 grid gap-4 border-t border-input-edge/50 pt-7 lg:grid-cols-[1fr_2fr] lg:gap-10">
           <div>
             <h2 id="questions" className={H2}>Questions</h2>
-            {page.slug === 'x' && FEATURES.plansShown ? <p className="mt-3 text-lead"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
-            <p className="mt-3 text-lead"><TextLink href="/tools/social-media-bio-generator">Prepare your profile for free</TextLink></p>
             {page.accessLink ? <p className="mt-3 text-lead"><TextLink href={page.accessLink.href}>{page.accessLink.label}</TextLink></p> : null}
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
@@ -128,38 +136,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
           </div>
         </section>
 
-        <nav aria-labelledby="others" className="mt-10 border-t border-input-edge/50 pt-7">
-          <h2 id="others" className={H2}>
-            {others.length > 0 ? 'Other networks' : 'Networks'}
-          </h2>
-          {others.length > 0 ? (
-            <ul className="mt-6 flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-3">
-              {others.map((other) => (
-                <OtherNetwork key={other.slug} page={other} />
-              ))}
-            </ul>
-          ) : null}
-          <p className="mt-5 text-lead">
-            <Link href={NETWORKS_HREF} className={STANDALONE_LINK}>
-              All networks
-            </Link>
-          </p>
-        </nav>
       </article>
     </>
-  );
-}
-
-function OtherNetwork({ page }: { page: ShownNetworkPage }) {
-  return (
-    <li>
-      <Link
-        href={page.href}
-        className="inline-flex min-h-11 items-center gap-2.5 rounded-lg border border-input-edge/50 bg-card px-4 text-lead font-semibold transition-colors hover:border-input-edge hover:bg-accent active:bg-accent sm:min-h-12"
-      >
-        <NetworkIcon network={page.slug} className="size-4" />
-        {page.name}
-      </Link>
-    </li>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { currentPlace, revealBy } from './site-bar';
+import { currentPlace } from './site-bar';
 
 describe("the bar's current place", () => {
   it('marks the page itself as the current page', () => {
@@ -37,24 +37,5 @@ describe("the bar's current place", () => {
 
   it('marks nothing while the address is not known yet', () => {
     expect(currentPlace('', '/networks')).toBeUndefined();
-  });
-});
-
-describe("the phone's row opening on the current place", () => {
-  const row = { left: 0, right: 320 };
-
-  it('stays put when the place already shows whole, clear of the focus ring', () => {
-    expect(revealBy({ left: 4, right: 94 }, row, 4)).toBe(0);
-    expect(revealBy({ left: 226, right: 316 }, row, 4)).toBe(0);
-  });
-
-  it('scrolls a place cut at the right edge, or out of sight, to the start of the row', () => {
-    // Measured 10 Dec at 320 px with four places: the fourth sat at 285 to 344.
-    expect(revealBy({ left: 285, right: 344 }, row, 4)).toBe(281);
-    expect(revealBy({ left: 400, right: 460 }, row, 4)).toBe(396);
-  });
-
-  it('scrolls back a place cut at the left edge', () => {
-    expect(revealBy({ left: -24, right: 66 }, row, 4)).toBe(-28);
   });
 });

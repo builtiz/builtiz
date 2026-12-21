@@ -15,13 +15,11 @@ const RULE = 'border-input-edge/30';
  *
  * The prices depend on a `ChoiceOfTwo` in the same `group/choice` (`Either`): both periods are in the HTML.
  * `actions` aligns each link with its plan and stays below the features, outside the sticky header.
- * `corner` is what the top-left cell says from 768 px; narrower it is not drawn, and the page says it under the table.
  */
-export function PlanTable({ caption, columns, rows, corner, actions }: {
+export function PlanTable({ caption, columns, rows, actions }: {
   caption: string;
   columns: PlanColumn[];
   rows: PlanRow[];
-  corner: ReactNode;
   actions: ReactNode[];
 }) {
   return (
@@ -35,7 +33,7 @@ export function PlanTable({ caption, columns, rows, corner, actions }: {
           <tr role="row" className="grid grid-cols-3 md:table-row">
             {/* Narrower than 768 px it stays in the row for a screen reader, empty, so each plan's name still heads its own column. */}
             <td role="cell" className="align-middle text-lead text-card/85 max-md:sr-only md:table-cell md:w-[32%] md:rounded-tl-3xl md:bg-foreground md:px-6 md:py-5 lg:px-8">
-              <span className="max-md:hidden">{corner}</span>
+              <span className="max-md:hidden font-semibold">What’s included</span>
             </td>
             {columns.map((column) => (
               <th
@@ -52,15 +50,21 @@ export function PlanTable({ caption, columns, rows, corner, actions }: {
                 <span className="block text-body text-card/85 md:text-lead">
                   <Either first={column.month.per} second={column.year.per} />
                 </span>
-                {/* Its line is kept on every column, so the heads stay level and choosing a period moves nothing. */}
-                <span className="mt-1 hidden min-h-10 text-body text-card/80 md:block lg:min-h-5">
-                  {column.month.alt ? <Either first={column.month.alt} second={column.year.alt} /> : null}
-                </span>
               </th>
             ))}
           </tr>
         </thead>
         <tbody role="rowgroup" className="block md:table-row-group">
+          <tr role="row" className="grid grid-cols-3 md:table-row">
+            <th role="rowheader" scope="row" className="col-span-3 bg-accent px-3.5 py-2.5 text-lead font-semibold max-[22.5rem]:px-2.5 md:bg-transparent md:px-6 md:py-4 md:text-title lg:px-8">
+              Good for
+            </th>
+            {columns.map(({ name, fit }) => (
+              <td key={name} role="cell" className={`px-3.5 py-3 text-body leading-5 text-ink-secondary not-first-of-type:border-l max-[22.5rem]:px-2.5 md:px-5 md:py-4 md:text-lead lg:px-7 ${RULE}`}>
+                {fit}
+              </td>
+            ))}
+          </tr>
           {rows.map((row) => (
             <tr key={row.id} role="row" className="grid grid-cols-3 md:table-row">
               <th

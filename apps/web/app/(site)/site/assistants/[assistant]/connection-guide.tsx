@@ -1,19 +1,20 @@
-import { ArrowLeft, MessageCircleQuestion } from 'lucide-react';
+import { GuideSwitch } from '@/components/site/home-example';
+import { MessageCircleQuestion } from 'lucide-react';
 import { GuideIntro } from '@/components/site/guide-intro';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { HelpRow } from '@/components/site/guide-help';
-import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { wordsWithCode } from '@/components/command-words';
 import { ClosedLine } from '@/components/site/closed-line';
 import { CopyText } from '@/components/site/copy-text';
 import styles from '@/components/site/draft-example.module.css';
-import { Bullets, H2_REFERENCE, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
+import { Bullets, H2_REFERENCE, LEAD } from '@/components/site/site-pieces';
 import { TextLink } from '@/components/site/text-link';
 import { CHOICES } from '@/lib/assistants';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, type AssistantPage, type ConnectStep } from '@/lib/site-assistant-pages';
-import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
+import { type Assistant } from '@/lib/site-assistants';
 import { GuideImage } from '@/components/site/guide-image';
+import { FirstDraftPreview } from '../first-draft-preview';
 import { GuideExamples } from './guide-examples';
 import { ALLOW_PICTURES } from './pictures';
 
@@ -51,25 +52,30 @@ function Permissions({ name }: { name: string }) {
 export function ConnectionGuide({ assistant, page, connect, heading, account, address, renderStep, fixes, faq }: GuideProps) {
   const { id, name } = assistant;
   const { steps, guide, tryIt } = connect;
+  const existingConnection = guide.shortcut;
   const permissionScreen = steps.some((step) => step.kind === 'allow') && ALLOW_PICTURES[id];
   return (
     <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
-      <Link href={ASSISTANTS_HREF} className={`${STANDALONE_LINK} mb-2 gap-1 text-lead text-ink-secondary`}>
-        <ArrowLeft aria-hidden="true" className="size-4" />AI assistants
-      </Link>
+      <GuideSwitch group="assistants" id={id} />
       <GuideIntro source={<AssistantLogo id={id} size="directory" />}>
         <h1 className="text-hero-phone text-balance sm:text-hero">{heading}</h1>
         <p className={`mt-2 ${LEAD}`}>{page.lead}</p>
         <p className="mt-1 text-lead leading-6">Use your existing AI plan. No extra AI fees from Builtiz.</p>
         <ClosedLine />
+        {existingConnection ? <p className="mt-2 text-body"><TextLink href="#check">Check your connection first</TextLink></p> : null}
       </GuideIntro>
+      <FirstDraftPreview />
+      <div className="mt-4 rounded-2xl border border-input-edge/40 px-4 py-3 text-lead leading-6">
+        <p><strong>Drafts only</strong> lets you schedule and post each draft yourself.</p>
+        <p className="mt-1"><strong>Allow scheduling</strong> lets {name} post to the accounts you select. Builtiz can’t see what you agreed to in chat.</p>
+      </div>
 
       <section id="connect" aria-label={`Connect in ${steps.length} steps`} className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
         <div className={permissionScreen ? 'grid items-stretch lg:grid-cols-[1.5fr_1fr]' : ''}>
           <div className="min-w-0 p-5 sm:p-8">
             <p className="text-lead leading-6 text-ink-secondary">{account} {page.before}</p>
-            {guide.shortcut ? (
-              <p className="mt-1 text-lead leading-6">{guide.shortcut} <TextLink href="#check">Check your connection first</TextLink>.</p>
+            {existingConnection ? (
+              <p className="mt-1 text-lead leading-6">{existingConnection}</p>
             ) : null}
             <ol role="list" className="mt-6 divide-y divide-input-edge/30">
               {steps.map((step, index) => (
@@ -92,7 +98,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
           {permissionScreen ? (
             <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
               <GuideImage image={permissionScreen} capture={`allow-${id}`} label="Enlarge the permissions screenshot" />
-              <figcaption className="text-center text-body leading-5 text-ink-secondary">New connections start with scheduling enabled.<br />Existing connections use your saved choice.</figcaption>
+              <figcaption className="text-center text-body leading-5 text-ink-secondary">New connections start with scheduling enabled. Choose “Drafts only” to approve every post yourself.<br />Existing connections use your saved choice.</figcaption>
             </figure>
           ) : null}
         </div>
@@ -114,7 +120,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
         <h2 id="help" className={H2_REFERENCE}>Need help?</h2>
         <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
           <HelpRow title={`Can ${name} post without asking me?`}>
-            <p>With “Drafts only”, {name} can’t schedule or post. With scheduling enabled, {name} should ask first. Builtiz can’t see your chat.</p>
+            <p>With “Drafts only”, {name} can’t schedule or post. With scheduling enabled, {name} can post to the accounts you select. Builtiz can’t see your chat.</p>
             <Bullets className="mt-3" lines={[ASSISTANT_CAN[0], ASSISTANT_CAN[3]]} />
           </HelpRow>
           {fixes ? <HelpRow title="Having trouble connecting?">{fixes}</HelpRow> : null}

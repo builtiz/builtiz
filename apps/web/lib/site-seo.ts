@@ -4,12 +4,9 @@
  * which finds its words here through the one list of pages, so a test (site-seo.test.ts) reads every page's words in
  * one place. Imports nothing from the app; the live networks come from lib/site-claims.ts.
  *
- * The link card's image is the brand kit's link preview (7 Dec 2026), public/brand/link-preview.png, one for every
- * page; the site host serves /brand/ as it is (lib/site-host.ts `isBrandFile`). The X card is the large kind
- * (`summary_large_image`), which shows it.
  */
 import type { Metadata } from 'next';
-import { liveNetworkNames, networksSentence } from './site-claims';
+import shareCards from './site-share-cards.json';
 import { NETWORK_PAGES, stepCount } from './site-networks';
 import { planNames } from './site-pricing';
 
@@ -41,10 +38,10 @@ export interface PageSeo {
 /** Every public page, by its address on the site host. A page that is not here has no metadata to read. */
 export const SITE_SEO = {
   '/': {
-    title: 'Builtiz: the post scheduler for solo builders',
+    title: 'Builtiz | Social post scheduler for multiple accounts',
     whole: true,
     description:
-      'A social media scheduler for solo builders. Write once, preview your post on each network and schedule it. Check its status by account.',
+      'A social media scheduler for multiple accounts. Write once, preview each version, schedule it and check delivery status by account.',
   },
   '/privacy': {
     title: 'Privacy policy',
@@ -139,16 +136,18 @@ export function fullTitle(seo: PageSeo): string {
   return setWhole(seo) ? seo.title : TITLE_TEMPLATE.replace('%s', seo.title);
 }
 
-/**
- * The link preview every public page shows in a link card (scripts/brand/README.md). Its words name the live networks;
- * the picture names the ones listed in scripts/brand/link-preview.json, and a test fails when the two differ.
- */
-export const LINK_PREVIEW = {
-  url: '/brand/link-preview.png',
-  width: 1200,
-  height: 630,
-  alt: `Builtiz: write once, shaped for each network. For ${networksSentence(liveNetworkNames())}.`,
-} as const;
+/** Page artwork falls back to the Builtiz home card for policy pages. */
+export function shareImage(path: string) {
+  const cardPath = Object.hasOwn(shareCards, path) ? path as keyof typeof shareCards : '/';
+  const slug = cardPath === '/' ? 'home' : cardPath.slice(1).replaceAll('/', '-');
+  const [category, title, description, ...examples] = shareCards[cardPath];
+  return {
+    url: `/brand/share-${slug}.png`,
+    width: 1200,
+    height: 630,
+    alt: ['Builtiz', category, title, description, ...examples].join(' · '),
+  };
+}
 
 /**
  * The search fields of an assistant's own page, made from its name, so showing an assistant is one line in
@@ -168,11 +167,12 @@ export function assistantSeo(name: string): PageSeo {
  */
 export function metadataOf(path: string, seo: PageSeo): Metadata {
   const title = fullTitle(seo);
+  const image = shareImage(path);
   return {
     title: setWhole(seo) ? { absolute: seo.title } : seo.title,
     description: seo.description,
     alternates: { canonical: path },
-    openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', url: path, title, description: seo.description, images: [LINK_PREVIEW] },
-    twitter: { card: 'summary_large_image', title, description: seo.description, images: [LINK_PREVIEW] },
+    openGraph: { type: 'website', siteName: SITE_NAME, locale: 'en_US', url: path, title, description: seo.description, images: [image] },
+    twitter: { card: 'summary_large_image', title, description: seo.description, images: [image] },
   };
 }

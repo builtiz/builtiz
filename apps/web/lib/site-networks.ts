@@ -28,6 +28,13 @@ export interface NetworkPage {
   steps: { title: string; body: string }[];
   /** The kind of account or channel to choose in the directory. */
   destination: string;
+  /** A fictional example of a post tailored to this destination. */
+  example: {
+    text: string;
+    format: string;
+    title?: string;
+    details?: string;
+  };
   /** The picture beside the steps: a capture from site-captures.json, by its id. */
   capture: string;
   /** One line under the picture, when the capture stops before the network's own page. */
@@ -57,9 +64,7 @@ const DISCONNECT_IN_BUILTIZ = (name: string) =>
   `In Builtiz, open Social accounts and press Disconnect on your ${name} account. Builtiz deletes its sign-in at once. Posts you scheduled for it wait, on hold, until you connect it again. Its name, handle and picture stay with your posts.`;
 
 /**
- * Images on a network's page (15 Dec 2026): what a post may hold, from the network's rules (and a draft's most), and
- * under what Builtiz does not do, that no image has been posted on the network itself yet. Drop that line network by
- * network as each live check passes.
+ * Images on a network's page (15 Dec 2026): what a post may hold, from the network's rules and a draft's maximum.
  */
 function imagesLimit(rules: { images?: { max: number; descriptionMax: number | null } }): string {
   if (!rules.images) throw new Error('A network page says how many images a post holds: its rules have none.');
@@ -67,8 +72,6 @@ function imagesLimit(rules: { images?: { max: number; descriptionMax: number | n
   const described = rules.images.descriptionMax ? `, each with a description of up to ${number(rules.images.descriptionMax)} characters` : '';
   return `A post holds up to ${most} images${described}.`;
 }
-const IMAGES_NOT_CHECKED = (name: string) => `We haven’t tested image posts on ${name} yet. Builtiz doesn’t post videos here.`;
-
 const number = (value: number) => value.toLocaleString('en-US');
 
 /** Where Instagram folds a caption, from its rules: a page never says "about 0". */
@@ -116,6 +119,10 @@ function videoLength(network: 'youtube' | 'instagram'): string {
 export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
     slug: 'bluesky',
+    example: {
+      text: 'Free photo walk this Saturday morning. Meet us on the library steps. Bring your phone and come take a few photos with us. 📷',
+      format: 'Text or one photo with a description',
+    },
     counts: `${number(bluesky.text.max)} characters · Each emoji counts as one`,
     destination: 'Personal profile',
     steps: [
@@ -135,7 +142,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your handle, display name, picture and account ID, and posts what you schedule. It never reads your feed or your messages.',
     ],
     notDone: [
-      IMAGES_NOT_CHECKED('Bluesky'),
+      'Builtiz doesn’t post videos here.',
       'Builtiz posts individual updates. It doesn’t create threads.',
       'Builtiz doesn’t send replies or direct messages.',
       'You sign in with an app password. Bluesky\'s own sign-in page is not offered.',
@@ -166,6 +173,11 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   mastodon: {
     slug: 'mastodon',
+    example: {
+      text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
+      format: 'Text post',
+      details: 'For now, use text. Builtiz hasn’t confirmed image posts on Mastodon yet.',
+    },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
     destination: 'Mastodon account',
     steps: [
@@ -187,7 +199,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     ],
     notDone: [
       'Builtiz posts text with your account\'s own default visibility. It has no content warning or visibility choice per post.',
-      IMAGES_NOT_CHECKED('Mastodon'),
+      'Builtiz doesn’t post videos here.',
       'Builtiz posts individual updates. It doesn’t create threads.',
       'Builtiz doesn’t send replies or direct messages.',
     ],
@@ -217,6 +229,11 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   linkedin: {
     slug: 'linkedin',
+    example: {
+      text: 'Curious about street photography? Join our free neighborhood photo walk this Saturday morning. We will meet at the library steps. A phone is all you need, and first-timers are welcome.',
+      format: 'Personal profile',
+      details: 'For now, use text. Builtiz hasn’t confirmed image posts on LinkedIn yet.',
+    },
     counts: `${number(linkedin.text.max)} characters · “See more” after about ${number(linkedinFold())}`,
     destination: 'Personal profile only',
     steps: [
@@ -239,7 +256,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     notDone: [
       'Builtiz posts on your personal profile only, not on a company page.',
       'A mention of a LinkedIn member is posted as plain text, not as a link to them.',
-      IMAGES_NOT_CHECKED('LinkedIn'),
+      'Builtiz doesn’t post videos here.',
       'It never comments, and never sends messages.',
     ],
     disconnect: {
@@ -268,6 +285,11 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   x: {
     slug: 'x',
+    example: {
+      text: 'Free photo walk this Saturday morning. Library steps. Bring your phone! 📷',
+      format: 'Text post',
+      details: 'For now, use text. Builtiz hasn’t confirmed image posts on X yet.',
+    },
     counts: `${number(x.text.max)} characters · Each link counts as 23`,
     destination: 'X account · Paid plan',
     steps: [
@@ -289,7 +311,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
-      IMAGES_NOT_CHECKED('X'),
+      'Builtiz doesn’t post videos here.',
       'Builtiz posts individual updates. It doesn’t create threads.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
       'Builtiz doesn’t send replies or direct messages.',
@@ -322,6 +344,11 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   tiktok: null,
   telegram: {
     slug: 'telegram',
+    example: {
+      text: 'Saturday photo walk 📷 Meet outside the library Saturday morning. Swipe through these photos to see two stops on the route.',
+      format: 'Photo album caption',
+      details: 'Example private Telegram channel',
+    },
     counts: `${number(telegram.text.max)} characters · Each emoji counts as two`,
     destination: 'Channel or group via bot',
     steps: [
@@ -341,7 +368,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       "Builtiz keeps your bot's token encrypted, your bot's name, and the name, @name and ID of the channel or group. It uses the token only to check the bot, list your channels and post. It has no sign-in of your own Telegram account.",
     ],
     notDone: [
-      IMAGES_NOT_CHECKED('Telegram'),
+      'Builtiz doesn’t post videos here.',
       'Builtiz posts individual updates. It doesn’t create threads.',
       "To list your channels and groups, it reads your bot's recent updates and keeps none of them. It never reads your members or sends direct messages.",
       'It cannot choose a topic in a group with topics.',
@@ -376,6 +403,11 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   },
   discord: {
     slug: 'discord',
+    example: {
+      text: 'Saturday crew 📷 Library steps Saturday morning. Bring your phone and a friend. Who’s in?',
+      format: 'Message with a gallery',
+      details: 'Example private channel #photo-walks',
+    },
     counts: `${number(discord.text.max)} characters · Each emoji counts as two`,
     destination: 'Text or announcement channel',
     steps: [
@@ -397,7 +429,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       "Builtiz keeps that link encrypted, with your Discord channel's ID, its server's ID and the name you give it. It cannot read the Discord channel, and has no sign-in of your own Discord account.",
     ],
     notDone: [
-      IMAGES_NOT_CHECKED('Discord'),
+      'Builtiz doesn’t post videos here.',
       'It posts only to text and announcement channels on Discord, never to forum or media channels.',
       'It pings no one: Builtiz sends every Discord message with mentions turned off, @everyone included.',
       'It never reads messages, and never sends direct messages.',
@@ -433,6 +465,12 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   // In review (decision 1A, 14 Dec 2026): public so Google's reviewer can read how Builtiz uses YouTube; it says Builtiz has not asked yet.
   youtube: {
     slug: 'youtube',
+    example: {
+      text: 'A short practice clip from our neighborhood photo walk, starting at the library steps.',
+      format: 'Private video preview',
+      title: 'A walk around the neighborhood',
+      details: 'Visibility: Private',
+    },
     counts: `Video description · Up to ${number(descriptionBytes)} bytes`,
     destination: 'YouTube channel',
     steps: [
@@ -490,6 +528,10 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   // In review (decision 1A, 14 Dec 2026): public so Meta's App Review can read how Builtiz uses Instagram; it says Builtiz has not asked yet.
   instagram: {
     slug: 'instagram',
+    example: {
+      text: 'A few moments from our Saturday photo walk 📷 Next time, meet us on the library steps Saturday morning. Bring your phone!',
+      format: 'Reel caption preview',
+    },
     counts: `Photo or Reel caption · Up to ${number(instagram.text.max)} characters`,
     destination: 'Business or Creator account',
     steps: [

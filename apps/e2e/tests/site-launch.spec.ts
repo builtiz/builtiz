@@ -3,7 +3,7 @@ import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
 /**
- * "Email me at launch" and every "Leave your email" put the cursor in the email field when they arrive at the form
+ * The sticky "Email me at launch" action puts the cursor in the email field when they arrive at the form
  * (`#early-access`), so a keyboard or screen-reader visitor can type at once (the 13 Dec site audit: from a page with no
  * form, the field was 23 presses of Tab away at 1280 px). Each way of arriving is checked with real keys, and real
  * characters must land in the field. Before launch only: this copy is built with sign-ups at their default.
@@ -46,9 +46,10 @@ for (const size of sizes) {
       expect(errors).toEqual([]);
     });
 
-    test('"Leave your email" under a page\'s header puts the cursor in the field on the home page', async ({ page }) => {
+    test('the single launch link on a network guide puts the cursor in the field on the home page', async ({ page }) => {
       await page.goto(`${E2E.siteUrl}/networks/bluesky`);
-      await tabTo(page, 'Leave your email');
+      await expect(page.getByRole('link', { name: 'Leave your email' })).toHaveCount(0);
+      await tabTo(page, 'Email me at launch');
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(/\/#early-access$/);
       await typesInField(page);
@@ -59,27 +60,28 @@ for (const size of sizes) {
       await typesInField(page);
     });
 
-    test('pricing\'s "Leave your email", a link on the same page, puts the cursor in the field', async ({ page }) => {
+    test('pricing\'s sticky launch link puts the cursor in the field', async ({ page }) => {
       await page.goto(`${E2E.siteUrl}/pricing`);
-      await tabTo(page, 'Leave your email');
+      await expect(page.getByRole('link', { name: 'Leave your email' })).toHaveCount(0);
+      await tabTo(page, 'Email me at launch');
       await page.keyboard.press('Enter');
       await expect(page).toHaveURL(/\/pricing#early-access$/);
       await typesInField(page);
     });
 
-    test('pricing\'s "Leave your email" pressed when the address already ends in #early-access still puts the cursor in the field', async ({ page }) => {
+    test('pricing\'s sticky launch link pressed when the address already ends in #early-access still puts the cursor in the field', async ({ page }) => {
       await page.goto(`${E2E.siteUrl}/pricing`);
       // The bar's button sets the address without a `hashchange`; then the visitor scrolls up and presses the link.
       await tabTo(page, 'Email me at launch');
       await page.keyboard.press('Enter');
       await expect(page.locator('#early-access-email')).toBeFocused();
       await page.evaluate(() => window.scrollTo(0, 0));
-      await page.getByRole('link', { name: 'Leave your email' }).click();
+      await page.getByRole('link', { name: 'Email me at launch' }).click();
       await typesInField(page);
       // And a second press of the link, with the cursor moved away.
       await page.locator('#early-access-email').fill('');
       await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-      await page.getByRole('link', { name: 'Leave your email' }).click();
+      await page.getByRole('link', { name: 'Email me at launch' }).click();
       await typesInField(page);
     });
 

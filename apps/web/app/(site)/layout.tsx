@@ -61,7 +61,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
       <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
         {children}
       </main>
-      <SiteFooter signInHref={signInHref} />
+      <SiteFooter />
       <SiteAnalytics pages={sitemapPaths()} />
     </div>
   );

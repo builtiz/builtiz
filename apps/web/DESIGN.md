@@ -258,7 +258,7 @@ The first screen is two columns from 1024px. The left is the headline, one sente
 
 Sections on the canvas are split by a thin rule in the field-edge grey at low strength. Lists of steps and questions use the same rule between rows.
 
-The bar stays on top as the page scrolls, on the canvas colour, 64px tall and 72px from 640px. Anchor targets have 80px clearance. The wordmark, Menu, Sign in and any launch action remain visible on phones. Below 24rem “Email me at launch” shows “Email me” and keeps its full accessible name. The primary links sit below the bar on phones and scroll away with the page.
+The bar stays on top while scrolling. Keep the wordmark, Sign in and launch action visible. At 64rem and above, show the three category controls and a direct Pricing link. Smaller screens get a single Menu. Keep the full accessible launch label when the visible text shortens.
 
 Controls are at least 44px tall on a touch screen.
 
@@ -310,8 +310,8 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **The box to type in:** a plain text box with no edge of its own, inside the write box. Its label is visible. A hairline under the words splits off the count line and one dark orange (`link`) underlined link.
 
 ### Navigation
-- **Bar**. The mark leads home. Links use 15px medium secondary ink and 44px targets. A 2px underline and heavier ink identify the active section. Below 768px the row reveals that section even if the links overflow. Menu opens a white panel with network and assistant marks, direct links, tools, policies and contact. The current page is underlined on a quiet fill. On short screens the panel scrolls independently.
-- **Footer:** one white card, a column per group under a 13px semibold heading. Links are secondary ink and underline on hover.
+- **Bar**. The mark leads home. Give links a 44px target and distinguish the current page. Only one list opens at a time. Escape returns focus to the trigger. Short screens scroll within the menu. Keep policies and contact in the footer.
+- **Footer.** Use one white card for policy links and the support email. Leave guide navigation in the header. Links are secondary ink and underline on hover.
 
 ### The demo
 The page's signature piece. Four moment chips (a release, a fix, launch day, a milestone) over a box to type in, each filling the box with a sample post; then one large sentence on how many networks the post is too long for ("Too long for {n} of {total} networks.", or "Fits on all {total} networks.", counted from the demo's networks, never typed), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
