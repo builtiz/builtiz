@@ -3,7 +3,7 @@
 # offers the newer digest each week (.github/dependabot.yml), and scripts/check-pins.mjs fails a base without one.
 # It comes from AWS's public mirror of Docker's official images (same digest, same bytes), not Docker Hub, which
 # refused GitHub's runners on 16 Dec.
-FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS build
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
 WORKDIR /app
 RUN corepack enable
 COPY . .
@@ -13,7 +13,7 @@ RUN pnpm install --frozen-lockfile \
  && pnpm --filter @builtiz/api... run build \
  && rm packages/analytics/dist/testing.*
 
-FROM public.ecr.aws/docker/library/node:22-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS runtime
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.cjs ./
