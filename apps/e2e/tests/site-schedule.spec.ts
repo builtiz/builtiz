@@ -6,6 +6,7 @@ for (const width of [320, 375, 390, 1280]) {
     const errors = watchErrors(page);
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl);
+    await page.getByRole('button', { name: 'Write your own', exact: true }).click();
     const shared = page.getByLabel('Type your own post');
     const first = 'PrivatePreview517';
     const own = 'DiscordPreview913';
@@ -99,8 +100,33 @@ for (const width of [320, 375, 390, 1280]) {
   });
 }
 
+test('Home opens the editor with a photo walk and keeps a separate example for testing limits', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+
+  const shared = page.getByLabel('Type your own post');
+  await expect(shared).toHaveValue(/free photo walk this Saturday morning/);
+  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Try a schedule' }).click();
+  const pane = page.locator('#demo-schedule');
+  await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(3);
+  await expect(pane.getByText(/Saturday crew/)).toBeVisible();
+  await expect(pane.getByRole('button', { name: 'Review schedule' })).toBeEnabled();
+
+  // Turn off the schedule variants to inspect the shared caption's limits.
+  await pane.getByRole('button', { name: 'Close preview' }).click();
+  await page.getByRole('button', { name: 'Test limits', exact: true }).click();
+  await expect(page.getByText('Too long for 2 of 7 networks.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Bluesky · 3 characters over' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'X · 10 characters over' })).toBeVisible();
+  await page.getByRole('button', { name: 'Photo walk', exact: true }).click();
+  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+});
+
 test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {
   await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
 
   const shared = page.getByLabel('Type your own post');

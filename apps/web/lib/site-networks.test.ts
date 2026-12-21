@@ -17,7 +17,7 @@ const written = Object.values(NETWORK_PAGES).filter((page): page is NetworkPage 
 /** Every sentence a reader sees on a network page, the shared ones included. */
 function pageText(slug: string): string {
   const page = networkPage(slug)!;
-  return [page.title, page.line, page.destination, ...page.steps.flatMap(({ title, body }) => [title, body]), page.captureNote ?? '', ...page.limits, ...page.access, ...page.notDone, page.disconnect.builtiz, page.disconnect.network, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
+  return [page.title, page.line, page.destination, ...Object.values(page.example), ...page.steps.flatMap(({ title, body }) => [title, body]), page.captureNote ?? '', ...page.limits, ...page.access, ...page.notDone, page.disconnect.builtiz, page.disconnect.network, ...page.faq.flatMap((item) => [item.q, item.a])].join(' ');
 }
 
 /** The page's words in runs of 5, as the page overlap check reads them (docs/site-guide.md). */
@@ -50,6 +50,16 @@ describe('which network pages exist', () => {
     expect(networkPages().map((page) => page.slug)).toEqual([...live, ...review]);
     for (const page of networkPages()) expect(page.inReview, page.slug).toBe(review.includes(page.slug));
     expect(networkPage('youtube')?.inReview).toBe(true);
+  });
+
+  it('shows usable examples scoped to the intended destinations', () => {
+    for (const page of networkPages()) {
+      expect(page.example.text.length, page.slug).toBeGreaterThan(0);
+      expect(overLimit(page.slug, page.example.text), page.slug).toBe(0);
+    }
+    expect(networkPage('telegram')?.example.details).toContain('private Telegram channel');
+    expect(networkPage('discord')?.example.details).toContain('private channel');
+    expect(networkPage('youtube')?.example.details).toBe('Visibility: Private');
   });
 
   it('says in its questions that a network in review cannot be connected yet', () => {

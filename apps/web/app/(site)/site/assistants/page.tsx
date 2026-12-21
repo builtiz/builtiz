@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { GuideIntro } from '@/components/site/guide-intro';
 import { GuideCard } from '@/components/site/guide-card';
 import { GuideList } from './guide-list';
+import { FirstDraftPreview } from './first-draft-preview';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
@@ -12,9 +13,10 @@ import { DraftExample } from '@/components/site/draft-example';
 import { ChevronDown } from 'lucide-react';
 import { TextLink } from '@/components/site/text-link';
 import { NETWORKS_HREF } from '@/lib/site-networks';
-import { liveNetworks, networksSentence, phaseFrom } from '@/lib/site-claims';
+import { liveNetworks, networksAnswer, phaseFrom } from '@/lib/site-claims';
 import { approvalsHref, ASSISTANT_PAGES, connectCount } from '@/lib/site-assistant-pages';
 import { ASSISTANTS_WORDS, assistantHref, shownAssistants } from '@/lib/site-assistants';
+import { pricingStatus } from '@/lib/site-pricing';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { sampleTopics } from '@/lib/site-draft-examples';
@@ -37,7 +39,7 @@ export default function AssistantsPage() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const approvals = approvalsHref({ prelaunch, appUrl });
   const address = serverAddress(appUrl ?? '');
-  const { example, asks } = ASSISTANTS_WORDS;
+  const { example } = ASSISTANTS_WORDS;
   const networks = liveNetworks();
   const bluesky = networks.find(({ network }) => network === 'bluesky');
   const discord = networks.find(({ network }) => network === 'discord');
@@ -51,9 +53,9 @@ export default function AssistantsPage() {
           <h1 className="text-hero-phone text-balance sm:text-hero">{ASSISTANTS_WORDS.title}</h1>
           <p className={`mt-3 ${LEAD}`}>{ASSISTANTS_WORDS.lead}</p>
           <ClosedLine />
-          {shown.length > 8 && showSample ? <a href="#draft-example" className="mt-1 inline-flex min-h-11 items-center font-semibold underline underline-offset-4">See an example</a> : null}
         </GuideIntro>
 
+        <FirstDraftPreview />
         <section aria-labelledby="setup" className="mt-8 sm:mt-10">
           <GuideList guides={shown.map((assistant) => {
             const setup = ASSISTANT_PAGES[assistant.id]?.connect?.guide.setup;
@@ -121,13 +123,15 @@ export default function AssistantsPage() {
           <Questions flush>
             {networks.length > 0 ? (
               <Question q="Which networks does Builtiz support?">
-                Builtiz supports {networksSentence(networks.map(({ name }) => name))}. <TextLink href={NETWORKS_HREF}>See network guides</TextLink>.
+                {networksAnswer(networks.map(({ name }) => name), pricingStatus() === 'open')} <TextLink href={NETWORKS_HREF}>See network guides</TextLink>.
               </Question>
             ) : null}
             <Question q="Do I need AI to write different versions?">
               No. You can edit each network’s version yourself in Builtiz. If you ask your assistant to write or translate, your usual AI plan limits apply.
             </Question>
-            <Question q={asks.q}>{asks.a}</Question>
+            <Question q="Can my assistant post?">
+              With “Drafts only”, your assistant can’t schedule or post. If you allow scheduling, your assistant can post to the accounts you select. Builtiz can’t see your chat.
+            </Question>
             <Question q="Can I try it without a Builtiz account?">
               For bios and social posts, try the <TextLink href="/tools/social-media-bio-generator#skills">free AI writing skills</TextLink> in your own chat.
               If your assistant supports it, you can preview a post without signing in to Builtiz.

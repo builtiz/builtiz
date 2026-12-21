@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, closedLine, emailListOpen, FEATURES, HOME_WORDS, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
 describe('phaseFrom', () => {
@@ -79,6 +80,8 @@ describe('the questions about networks', () => {
   it('says each answer as whole sentences, for one network or several', () => {
     expect(networksAnswer(['Bluesky'])).toBe('You can schedule posts on Bluesky.');
     expect(networksAnswer(['Bluesky', 'LinkedIn'])).toBe('You can schedule posts on Bluesky and LinkedIn.');
+    expect(networksAnswer(['Bluesky','X'])).toBe('Free covers Bluesky. X requires a paid plan. Paid plans aren’t available yet.');
+    expect(networksAnswer(['Bluesky','X'], true)).toBe('Free covers Bluesky. X requires a paid plan.');
     expect(soonAnswer([])).toBeNull();
     expect(soonAnswer(['Threads'])).toBe('You can preview posts for Threads. Posting there is not available yet.');
     expect(soonAnswer(['LinkedIn', 'X'])).toBe('You can preview posts for LinkedIn and X. Posting there is not available yet.');
@@ -143,11 +146,11 @@ describe('the home page promise', () => {
     expect(PRODUCT_LINES.delivery).not.toMatch(/posts each post once|or marks it Failed|sends the post again/i);
   });
 
-  // Register 13 Dec, 6: the home page shows AI assistants beside this answer, so it names them; the promise stays.
-  it('keeps "never without your yes" and names the AI assistant you allowed among the ways a post is scheduled', () => {
-    expect(PRODUCT_LINES.promises[0]).toBe('Builtiz never posts without your yes.');
-    expect(PRODUCT_LINES.asks).toMatch(/^No\. /);
-    expect(PRODUCT_LINES.asks).toContain('an AI assistant you allowed');
+  it('separates manual review from assistant scheduling authority', () => {
+    expect(PRODUCT_LINES.promises[0]).toBe('You choose which accounts your assistant can post to.');
+    expect(PRODUCT_LINES.asks).toContain('Drafts only');
+    expect(PRODUCT_LINES.asks).toContain('your assistant can post to the accounts you choose');
+    expect(PRODUCT_LINES.asks).toContain('cannot check what you agreed to in chat');
     expect(PRODUCT_LINES.asks).toContain('You can unschedule a post until posting starts.');
   });
 });
@@ -177,13 +180,13 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   });
 
   it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
-    const { headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
+    const { marketingHeadline: headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
     expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
-      headline: 'Write once, shaped for each network.',
-      subline: 'Builtiz schedules posts across your social accounts. Type a post below to preview it on each network.',
+      headline: 'One update. A different post for each network.',
+      subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
       weekTitle: 'See your whole week.',
       deliveryTitle: 'What happened to my post?',
-      promisesTitle: 'What Builtiz will not do',
+      promisesTitle: 'You choose who can post',
       questionsTitle: 'Questions',
       launchTitle: 'Get an email when Builtiz opens.',
       questions: ['Can I use Builtiz now?', 'Which networks does Builtiz post on?', 'Will Builtiz post without asking?', 'Is the demo saved anywhere?', 'What does Builtiz cost?'],
@@ -206,14 +209,13 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
     for (const line of [HOME_WORDS.now.withList, HOME_WORDS.now.withoutList, CLOSED_WORDS]) expect(line).not.toMatch(/\d|January|February|soon|week/i);
   });
 
-  it('says "not open yet" in one sentence everywhere: the home and pricing email sections and the line under a page\'s lead', () => {
+  it('says "not open yet" in one sentence everywhere: the home, pricing notice and the line under a page\'s lead', () => {
     // Its words by value, as the Register (13 Dec, 5) settled them.
     expect(CLOSED_WORDS).toBe('Builtiz is not open to new accounts yet.');
     expect(HOME_WORDS.launchLine).toBe(CLOSED_WORDS);
     expect(closedLine({ prelaunch: true, emailList: true })).toEqual({ words: CLOSED_WORDS, email: true });
     expect(closedLine({ prelaunch: false, emailList: true })).toBeNull();
-    const pricing = readFileSync(join(web, 'lib/site-pricing.ts'), 'utf8');
-    expect(pricing).toContain('launchLine: CLOSED_WORDS');
+    expect(pricingNotice({ prelaunch: true, emailList: true }).rest).toBe(CLOSED_WORDS);
     expect(readFileSync(join(web, 'lib/site-assistant-pages.ts'), 'utf8')).toContain('closed: CLOSED_WORDS');
   });
 

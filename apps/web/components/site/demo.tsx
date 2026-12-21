@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworkFromHash, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -86,6 +86,15 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const networks = demoNetworks();
   // The card a visitor chose by pressing a pill or a row; until then, the first network that needs a change.
   const [chosen, setChosen] = useState<Network | null>(null);
+  useLayoutEffect(() => {
+    const selectLinkedNetwork = () => {
+      const network = demoNetworkFromHash(window.location.hash);
+      if (network) setChosen(network);
+    };
+    selectLinkedNetwork();
+    window.addEventListener('hashchange', selectLinkedNetwork);
+    return () => window.removeEventListener('hashchange', selectLinkedNetwork);
+  }, []);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const states = demoStates(text, networks, posts);

@@ -1,14 +1,10 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
 import { NetworkIcon } from '@/components/network-mark';
 import { MastodonLookup } from '@/components/site/mastodon-lookup';
 import { Question, Questions } from '@/components/site/questions';
-import { Bullets, H2_REFERENCE as H2, LEAD, STANDALONE_LINK as LINK } from '@/components/site/site-pieces';
-import { EARLY_ACCESS_ID } from '@/lib/early-access';
-import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { Bullets, H2_REFERENCE as H2, LEAD } from '@/components/site/site-pieces';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { networkPage } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, toolStructuredData } from '@/lib/site-structured-data';
 import { dayWords, exampleOf, MASTODON_TOOL_HREF, MASTODON_TOOL_WORDS as WORDS, readListedServers } from '@/lib/site-tools';
@@ -29,7 +25,6 @@ const siteHost = readSiteSettings(process.env).siteHost;
 export default async function MastodonCharacterLimitPage() {
   const servers = await readListedServers();
   const example = exampleOf(servers);
-  const mastodon = networkPage('mastodon');
 
   return (
     <>
@@ -45,7 +40,7 @@ export default async function MastodonCharacterLimitPage() {
         </header>
 
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-10 sm:mt-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-16">
-          <MastodonLookup example={example} listed={servers.length > 0} />
+          <div className="min-w-0"><MastodonLookup example={example} listed={servers.length > 0} /></div>
 
           {servers.length > 0 ? (
             <section aria-labelledby="listed">
@@ -120,19 +115,6 @@ export default async function MastodonCharacterLimitPage() {
             {WORDS.builtizTitle}
           </h2>
           <p className={`mt-4 max-w-[38rem] ${LEAD}`}>{WORDS.builtizLine}</p>
-          <p className="mt-4 flex flex-wrap gap-x-6 text-lead">
-            {mastodon ? (
-              <Link href={mastodon.href} className={LINK}>
-                {WORDS.mastodonPage}
-              </Link>
-            ) : null}
-            {/* The launch list's link, while Home draws its form (the same test as Home's). */}
-            {phaseFrom(process.env.SIGNUPS) === 'prelaunch' && emailListOpen() ? (
-              <Link href={`/#${EARLY_ACCESS_ID}`} className={LINK}>
-                {WORDS.joinList}
-              </Link>
-            ) : null}
-          </p>
         </section>
       </article>
     </>

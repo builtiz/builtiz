@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MASTODON_LOOKUP_MAX, mastodonHost, type ListedMastodonServer, type MastodonLimit } from '@builtiz/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { TextLink } from './text-link';
 import { dayWords, hashOf, lookUpMastodon, lookupLine, MASTODON_TOOL_WORDS as WORDS, POST_CHECK_MAX, postCheck, serverInHash, type LookupState } from '@/lib/site-tools';
 
 const FIELD_ID = 'mastodon-server';
@@ -160,6 +161,10 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
             </>
           ) : null}
         </div>
+      </div>
+
+      <div className="mt-2 text-body">
+        <TextLink href="/#write-mastodon">Preview a post for Mastodon</TextLink>
       </div>
 
       {/* Does a post fit? Counted against the limit shown, the way Mastodon counts. Kept when a lookup fails. */}

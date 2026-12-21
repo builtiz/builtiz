@@ -1,83 +1,221 @@
 import AxeBuilder from '@axe-core/playwright';
-import type { Locator } from '@playwright/test';
+import type { Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
-/**
- * The site's top bar on a phone (Register 10 Dec, 2). Under 768 px the bar's places sit in a row under the bar, from
- * the same list and in the same order as the wide bar's, with the place the visitor is in marked; the row scrolls away
- * with the page while the bar stays. No place is named here but Networks: "AI assistants" leaves the bar when its
- * tests lapse (`shownAssistants` in apps/web/lib/site-assistants.ts), and this test must not fail on that day.
- */
 const phone = { width: 390, height: 844 };
+const desktop = { width: 1280, height: 800 };
 
-/** The addresses of a list of links, in order. */
-const addresses = (links: Locator) => links.evaluateAll((all) => all.map((link) => link.getAttribute('href')));
+function disclosure(page: Page, title: string) {
+  return page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText(title, { exact: true }),
+  });
+}
 
-test('on a phone, the bar\'s places sit in a row under the bar, in the wide bar\'s order', async ({ page }) => {
-  await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${E2E.siteUrl}/networks`);
+test('desktop shows each category once and opens only one category at a time', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
   const banner = page.getByRole('banner');
-  const row = page.getByRole('navigation', { name: 'Pages' });
-  await expect(row).toBeHidden();
-  // The bar's places: its links on this site, less the mark (home) and the launch button (a place on the home page).
-  const wide = (await addresses(banner.getByRole('link'))).filter((href) => href?.startsWith('/') && href !== '/' && !href.startsWith('/#'));
-  expect(wide[0]).toBe('/networks');
-  // The place is marked at every width, though only the row shows it.
-  await expect(banner.getByRole('link', { name: 'Networks', exact: true })).toHaveAttribute('aria-current', 'page');
+  const networks = disclosure(page, 'Networks');
+  const tools = disclosure(page, 'Free tools');
 
-  await page.setViewportSize(phone);
-  await expect(row).toBeVisible();
-  expect(await addresses(row.getByRole('link'))).toEqual(wide);
-  // Each place is seen once: the bar's own copies are not drawn on a phone.
-  await expect(banner.getByRole('link', { name: 'Networks', exact: true })).toBeHidden();
+  await expect(disclosure(page, 'Menu')).toBeHidden();
+  await expect(banner.getByRole('link', { name: 'Pricing', exact: true })).toBeVisible();
+  await networks.locator('summary').click();
+  await expect(networks.getByRole('link', { name: 'Bluesky', exact: true })).toHaveAttribute('aria-current', 'page');
+  await tools.locator('summary').click();
+  await expect(networks).not.toHaveAttribute('open', '');
+  await expect(tools.getByRole('link', { name: 'Mastodon character limit' })).toBeVisible();
 });
 
-test('on a phone, the row marks the place the visitor is in, and a tap there keeps the bar on top', async ({ page }) => {
+test('desktop hover opens after a pause, crosses the panel gap, switches categories and dismisses', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  await page.goto(`${E2E.siteUrl}/pricing`);
+  await page.clock.install();
+  const networks = disclosure(page, 'Networks');
+  const tools = disclosure(page, 'Free tools');
+  const trigger = networks.locator('summary');
+  const bluesky = networks.getByRole('link', { name: 'Bluesky', exact: true });
+
+  await trigger.hover();
+  await page.clock.runFor(60);
+  await expect(bluesky).toBeHidden();
+  await page.mouse.move(8, 180);
+  await page.clock.runFor(300);
+  await expect(bluesky).toBeHidden();
+
+  await trigger.hover();
+  await page.clock.runFor(180);
+  await expect(bluesky).toBeVisible();
+  const [summary, panel] = await Promise.all([trigger.boundingBox(), networks.locator(':scope > div').boundingBox()]);
+  expect(summary && panel).toBeTruthy();
+  await page.mouse.move(summary!.x + summary!.width / 2, (summary!.y + summary!.height + panel!.y) / 2);
+  await page.clock.runFor(80);
+  await bluesky.hover();
+  await page.clock.runFor(280);
+  await expect(bluesky).toBeVisible();
+
+  await tools.locator('summary').hover();
+  await page.clock.runFor(180);
+  await expect(networks).not.toHaveAttribute('open', '');
+  const tool = tools.getByRole('link', { name: 'Mastodon character limit' });
+  await expect(tool).toBeVisible();
+  await page.mouse.move(8, 180);
+  await page.clock.runFor(280);
+  await expect(tool).toBeHidden();
+
+  await trigger.hover();
+  await page.clock.runFor(180);
+  await expect(bluesky).toBeVisible();
+  await page.keyboard.press('Escape');
+  await page.clock.runFor(300);
+  await expect(bluesky).toBeHidden();
+});
+
+test('clicking a category already open on hover keeps it open until the next click', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  await page.goto(`${E2E.siteUrl}/pricing`);
+  const menu = disclosure(page, 'Networks');
+  const trigger = menu.locator('summary');
+  await trigger.hover();
+  await expect(menu).toHaveAttribute('open', '');
+  await trigger.click();
+  await expect(menu).toHaveAttribute('open', '');
+  await trigger.click();
+  await expect(menu).not.toHaveAttribute('open', '');
+});
+
+test('a touch pointer can toggle the desktop category without a hover step', async ({ browser }) => {
+  const context = await browser.newContext({ hasTouch: true, viewport: desktop });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${E2E.siteUrl}/pricing`);
+    const menu = disclosure(page, 'Networks');
+    const trigger = menu.locator('summary');
+    await trigger.tap();
+    await expect(menu).toHaveAttribute('open', '');
+    await trigger.tap();
+    await expect(menu).not.toHaveAttribute('open', '');
+  } finally {
+    await context.close();
+  }
+});
+
+test('one mobile menu stays in reach, lists the guides and closes after navigation', async ({ page }) => {
   const errors = watchErrors(page);
   await page.setViewportSize(phone);
-  await page.goto(`${E2E.siteUrl}/`);
-  const row = page.getByRole('navigation', { name: 'Pages' });
-  const networks = row.getByRole('link', { name: 'Networks', exact: true });
-  // The home page is no place of the row's: nothing is marked.
-  await expect(row.locator('[aria-current]')).toHaveCount(0);
-
-  // Moved by the row's own link, so the bar stays and only the page under it changes.
-  await networks.click();
-  await expect(page).toHaveURL(/\/networks$/);
-  await expect(networks).toHaveAttribute('aria-current', 'page');
-  await expect(row.locator('[aria-current]')).toHaveCount(1);
-
-  const axe = await new AxeBuilder({ page }).include('header').include('nav[aria-label="Pages"]').withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-  expect(axe.violations.flatMap((violation) => violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')}`))).toEqual([]);
-
-  // A network's page is inside Networks.
   await page.goto(`${E2E.siteUrl}/networks/bluesky`);
-  await expect(networks).toHaveAttribute('aria-current', 'true');
-  // The row scrolls away with the page; the bar stays.
-  await page.mouse.wheel(0, 900);
-  await expect(row).not.toBeInViewport();
-  await expect(page.getByRole('banner')).toBeInViewport();
-  // The server's page and the browser's agree on the mark (React reports a mismatch as an error).
+  await page.evaluate(() => window.scrollTo(0, 900));
+  const banner = page.getByRole('banner');
+  await expect(banner).toBeInViewport();
+  await expect(disclosure(page, 'Networks')).toBeHidden();
+  const menu = disclosure(page, 'Menu');
+  const trigger = menu.locator('summary');
+  await trigger.click();
+  await expect(menu.getByRole('link', { name: 'Bluesky', exact: true })).toHaveAttribute('aria-current', 'page');
+
+  const promoLinks = page.getByRole('navigation', { name: 'Footer' }).locator('a[href^="/networks"], a[href^="/assistants"], a[href^="/tools"], a[href="/pricing"]');
+  await expect(promoLinks).toHaveCount(0);
+  await expect(menu.getByRole('link', { name: 'All networks', exact: true })).toHaveAttribute('href', '/networks');
+  await expect(menu.getByRole('link', { name: 'Pricing', exact: true })).toHaveAttribute('href', '/pricing');
+  await expect(menu.getByRole('link', { name: 'Mastodon character limit', exact: true })).toHaveAttribute('href', '/tools/mastodon-character-limit');
+  await menu.getByRole('link', { name: 'Social media bio generator' }).click();
+  await expect(page).toHaveURL(/\/tools\/social-media-bio-generator$/);
+  await expect(menu).not.toHaveAttribute('open', '');
+
+  await trigger.click();
+  const currentTool = menu.getByRole('link', { name: 'Social media bio generator' });
+  await expect(currentTool).toHaveAttribute('aria-current', 'page');
+  await currentTool.click();
+  await expect(menu).not.toHaveAttribute('open', '');
+  await expect(trigger).toBeFocused();
   expect(errors).toEqual([]);
 });
 
-test('on a phone, the row\'s mark is in the page the server draws, before any code runs', async ({ browser }) => {
-  const context = await browser.newContext({ javaScriptEnabled: false, viewport: phone });
-  const page = await context.newPage();
-  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link', { name: 'Networks', exact: true })).toHaveAttribute('aria-current', 'true');
-  await context.close();
+test('keyboard and pointer can dismiss the dropdown and keep focus usable', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  await page.goto(`${E2E.siteUrl}/pricing`);
+  const menu = disclosure(page, 'Networks');
+  const trigger = menu.locator('summary');
+  const first = menu.getByRole('link').first();
+
+  await trigger.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Tab');
+  await expect(first).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(first).toBeHidden();
+
+  await trigger.click();
+  await expect(first).toBeVisible();
+  await page.mouse.click(8, 180);
+  await expect(first).toBeHidden();
+
+  await trigger.click();
+  await menu.getByRole('link').last().focus();
+  await page.keyboard.press('Tab');
+  await expect(first).toBeHidden();
 });
 
-test('on a phone, Tab reaches the row right after the bar', async ({ page }) => {
-  await page.setViewportSize(phone);
-  await page.goto(`${E2E.siteUrl}/networks`);
-  const lastInBar = page.getByRole('banner').getByRole('link').last();
-  for (let presses = 0; presses < 8 && !(await lastInBar.evaluate((link) => link === document.activeElement)); presses++) {
-    await page.keyboard.press('Tab');
+test('the native mobile disclosure and its links work with scripts disabled', async ({ browser }) => {
+  const context = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 320, height: 600 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${E2E.siteUrl}/pricing`);
+    const menu = disclosure(page, 'Menu');
+    await menu.locator('summary').click();
+    await expect(menu.getByRole('link', { name: 'Pricing' })).toHaveAttribute('aria-current', 'page');
+    await menu.getByRole('link', { name: 'Bluesky', exact: true }).click();
+    await expect(page).toHaveURL(/\/networks\/bluesky$/);
+  } finally {
+    await context.close();
   }
-  await expect(lastInBar).toBeFocused();
-  await page.keyboard.press('Tab');
-  await expect(page.getByRole('navigation', { name: 'Pages' }).getByRole('link').first()).toBeFocused();
+});
+
+test('the open phone menu fits larger text and passes automated accessibility checks', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 600 });
+  const browser = await context.newCDPSession(page);
+  await browser.send('Page.enable');
+  await browser.send('Page.setFontSizes', { fontSizes: { standard: 20, fixed: 13 } });
+  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
+  const menu = disclosure(page, 'Menu');
+  await menu.locator('summary').click();
+  const panel = menu.locator(':scope > div');
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate((el) =>
+    el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom <= window.innerHeight,
+  )).toBe(true);
+  const axe = await new AxeBuilder({ page }).include('[data-site-bar]')
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+  expect(axe.violations.flatMap((violation) =>
+    violation.nodes.map((node) => `${violation.id}: ${node.target.join(' ')}`),
+  )).toEqual([]);
+});
+
+test('opening the mobile disclosure while scripts are loading keeps it open', async ({ page }) => {
+  await page.setViewportSize(phone);
+  let resume!: () => void;
+  const pending = new Promise<void>((resolve) => { resume = resolve; });
+  await page.route('**/_next/static/**/*.js*', async (route) => {
+    await pending;
+    await route.continue();
+  });
+  await page.goto(`${E2E.siteUrl}/pricing`, { waitUntil: 'commit' });
+  const menu = disclosure(page, 'Menu');
+  const trigger = menu.locator('summary');
+  const home = menu.getByRole('link', { name: 'Home', exact: true });
+  try {
+    await trigger.click();
+    await expect(home).toBeVisible();
+  } finally {
+    resume();
+  }
+  await page.waitForLoadState('load');
+  await expect(home).toBeVisible();
+  await expect(async () => {
+    await page.keyboard.press('Escape');
+    await expect(home).toBeHidden({ timeout: 250 });
+  }).toPass({ timeout: 5_000 });
+  await expect(trigger).toBeFocused();
 });

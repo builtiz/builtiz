@@ -1,12 +1,12 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ASSISTANTS, ASSISTANTS_HREF } from './site-assistants';
-import { liveNetworkNames, networksSentence } from './site-claims';
+import { isBrandFile } from './site-host';
 import { pageMetadata, siteMap } from './site-map';
 import { networkPages } from './site-networks';
 import { planNames } from './site-pricing';
-import { assistantSeo, DESCRIPTION_MAX, fullTitle, LINK_PREVIEW, metadataOf, setWhole, SITE_NAME, SITE_SEO, TITLE_MAX, TITLE_TEMPLATE, type PageSeo, type SitePath } from './site-seo';
+import { assistantSeo, DESCRIPTION_MAX, fullTitle, metadataOf, setWhole, shareImage, SITE_NAME, SITE_SEO, TITLE_MAX, TITLE_TEMPLATE, type PageSeo, type SitePath } from './site-seo';
 
 const pages = Object.entries(SITE_SEO) as [SitePath, PageSeo][];
 
@@ -90,6 +90,7 @@ describe('search fields', () => {
   it('says "scheduler" in the home page title and description, set whole', () => {
     expect(SITE_SEO['/'].title).toMatch(/scheduler/);
     expect(SITE_SEO['/'].description).toMatch(/scheduler/);
+    expect(SITE_SEO['/'].description).toContain('multiple accounts');
     expect(pageMetadata('/').title).toEqual({ absolute: SITE_SEO['/'].title });
   });
 
@@ -102,25 +103,30 @@ describe('search fields', () => {
     for (const [path, seo] of pages) {
       // From the fields alone, so a page hidden today (/assistants once every test lapsed) is still held to this.
       const meta = metadataOf(path, seo);
+      const image = shareImage(path);
       expect(meta.alternates?.canonical).toBe(path);
-      expect(meta.openGraph).toEqual({ type: 'website', siteName: 'Builtiz', locale: 'en_US', url: path, title: fullTitle(seo), description: seo.description, images: [LINK_PREVIEW] });
-      expect(meta.twitter).toEqual({ card: 'summary_large_image', title: fullTitle(seo), description: seo.description, images: [LINK_PREVIEW] });
+      expect(meta.openGraph).toEqual({ type: 'website', siteName: 'Builtiz', locale: 'en_US', url: path, title: fullTitle(seo), description: seo.description, images: [image] });
+      expect(meta.twitter).toEqual({ card: 'summary_large_image', title: fullTitle(seo), description: seo.description, images: [image] });
       expect(JSON.stringify(meta)).not.toMatch(/\/site\//);
     }
   });
 
-  it('has the link preview it names, in public/brand', () => {
-    expect(existsSync(join(__dirname, '..', 'public', LINK_PREVIEW.url))).toBe(true);
-  });
-
-  it('names the live networks in the link preview, in its words and in its picture', () => {
-    const live = liveNetworkNames();
-    expect(LINK_PREVIEW.alt).toContain(`For ${networksSentence(live)}.`);
-    // The picture is rendered by hand (scripts/brand/README.md): when a network opens or closes, render it again from
-    // the template and update the list beside it.
-    const drawn = (JSON.parse(readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.json'), 'utf8')) as { networks: string[] }).networks;
-    expect(drawn, 'link-preview.png names other networks than the live ones: render it again (scripts/brand/README.md)').toEqual(live);
-    const template = readFileSync(join(__dirname, '..', '..', '..', 'scripts', 'brand', 'link-preview.html'), 'utf8');
-    expect(template).toContain(`For ${networksSentence(drawn)}.`);
+  it('ships a distinct 1200 by 630 image for every public marketing page', () => {
+    const marketing = siteMap().filter((page) => page.group !== 'legal');
+    const urls = new Set<string>();
+    for (const page of marketing) {
+      const image = shareImage(page.href);
+      const png = readFileSync(join(__dirname, '..', 'public', image.url));
+      expect(isBrandFile(image.url), page.href).toBe(true);
+      expect(urls.has(image.url), page.href).toBe(false);
+      expect(png.readUInt32BE(16), page.href).toBe(image.width);
+      expect(png.readUInt32BE(20), page.href).toBe(image.height);
+      expect(metadataOf(page.href, page.seo).openGraph?.images).toEqual([image]);
+      expect(metadataOf(page.href, page.seo).twitter?.images).toEqual([image]);
+      urls.add(image.url);
+    }
+    expect(shareImage('/terms')).toEqual(shareImage('/'));
+    expect(shareImage('/networks/instagram').alt).toContain('test accounts only');
+    expect(shareImage('/networks/x').alt).toContain('paid Builtiz plan');
   });
 });

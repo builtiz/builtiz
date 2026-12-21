@@ -27,7 +27,7 @@ function download(filename: string, text: string) {
   window.setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-function CopyAction({ text, label, primary = false }: { text: string; label: string; primary?: boolean }) {
+function CopyAction({ text, label, primary = false, onCopy }: { text: string; label: string; primary?: boolean; onCopy?: () => void }) {
   const [result, setResult] = useState('');
   const timer = useRef<number | undefined>(undefined);
   const attempts = useRef(0);
@@ -41,6 +41,7 @@ function CopyAction({ text, label, primary = false }: { text: string; label: str
       await navigator.clipboard.writeText(text);
       if (attempt !== attempts.current) return;
       setResult('Copied');
+      onCopy?.();
     } catch {
       if (attempt !== attempts.current) return;
       setResult('Select the text to copy it.');
@@ -63,6 +64,7 @@ const ready = () => true;
 const loading = () => false;
 
 export function ProfileKit() {
+  const [copiedBio, setCopiedBio] = useState(false);
   // A paste before hydration would leave the sample showing next to the visitor's own words.
   const interactive = useSyncExternalStore(subscribe, ready, loading);
   const [kit, setKit] = useState(start);
@@ -182,7 +184,7 @@ export function ProfileKit() {
             }}>Use the suggested version</button></p>}
             <div data-main="" className="flex flex-wrap items-center gap-2">
               {sample ? <Button asChild className={quiet}><a href="#description">Write my own bio</a></Button> :
-                <CopyAction key={d.id + ':' + text} primary text={text} label={`Copy ${d.name} text`} />}
+                <CopyAction key={d.id + ':' + text} primary text={text} label={`Copy ${d.name} text`} onCopy={() => setCopiedBio(true)} />}
               <Button asChild variant="outline" className={quiet}>
                 <a href="#pictures"><Eye aria-hidden />Preview profile</a>
               </Button>
@@ -196,6 +198,9 @@ export function ProfileKit() {
                 <CopyAction key={d.id + ':' + link} text={link} label="Copy link" />
               </div>
             )}
+            {copiedBio && !sample ? (
+              <a href="/#write" className={STANDALONE_LINK}>Preview your next social post</a>
+            ) : null}
             {sameText && <p className={note}>These bios match. Edit this one to give {d.name} its own version.</p>}
             <details className="border-t border-input-edge/40">
               <summary className={disclosure}>Tips for {d.name}</summary>

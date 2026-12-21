@@ -8,7 +8,6 @@ import { ASSISTANTS, shownAssistants } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
 import { sampleTopics } from './site-draft-examples';
 import { liveNetworkNames, networksSentence } from './site-claims';
-import { DEMO_MOMENTS } from './site-demo';
 import { pageMetadata } from './site-map';
 import { assistantsStructuredData } from './site-structured-data';
 
@@ -33,6 +32,7 @@ describe('finding a setup guide', () => {
     const html = await directory('open');
     const names = shownAssistants(walked).sort((a, b) => a.name.localeCompare(b.name, 'en'));
     const setup = html.split('id="setup"')[1]!.split('</ul>')[0]!;
+    expect(html.indexOf('id="first-draft-title"')).toBeLessThan(html.indexOf('id="setup"'));
     expect(html.indexOf('id="setup"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
     const labels = renderedText(setup);
@@ -107,7 +107,8 @@ describe('the first private draft', () => {
     expect(header).toContain('Use your existing AI subscription');
     expect(header).toContain('No extra AI fees from Builtiz.');
     expect(html).toContain('your usual AI plan limits apply');
-    expect(html).toContain(`Builtiz supports ${networksSentence(liveNetworkNames())}.`);
+    expect(html).toContain(`Free covers ${networksSentence(liveNetworkNames().filter((name) => name !== 'X'))}.`);
+    expect(html).toContain('X requires a paid plan.');
     expect(html).toContain('href="/networks"');
   });
 
@@ -147,7 +148,8 @@ describe('the first private draft', () => {
     expect(html).toContain('Read both versions in your chat.');
     expect(html).toContain('Choose &quot;Drafts only&quot; before you press Allow.');
     expect(html).toContain('can read posts and drafts in Builtiz and edit drafts.');
-    expect(html).toContain('it can’t schedule or post');
+    expect(html).toContain('your assistant can’t schedule or post');
+    expect(html).toContain('If you allow scheduling, your assistant can post to the accounts you select.');
     expect(html).toContain('Choose Create account');
     expect(html).toContain('can’t see your chat');
     expect(html).toContain('Choose a sample topic');
@@ -161,9 +163,9 @@ describe('the first private draft', () => {
     expect(sample).toMatch(/<p[^>]*>Already connected\?[^<]*Settings[^<]*AI assistants[^<]*Change[^<]*Drafts only[^<]*Save changes\.<\/p>/);
   });
 
-  it('gives both audiences the same news as Home, with a different voice', () => {
+  it('gives both audiences the same facts, with a different voice', () => {
     const examples = sampleTopics(liveNetworkNames());
-    expect(examples.map((sample) => sample.name)).toEqual(DEMO_MOMENTS.map((moment) => moment.label));
+    expect(examples.map((sample) => sample.name)).toEqual(['A release', 'A fix', 'Launch day', 'A milestone']);
     const facts = [[/Telegram/, /Discord/], [/twice/i, /schedule posts/], [/Mastodon/, /free/i], [/Builtiz/, new RegExp(`${liveNetworkNames().length} networks`)]];
     for (const [index, sample] of examples.entries()) {
       expect(new Set([sample.news, sample.bluesky, sample.discord]).size).toBe(3);

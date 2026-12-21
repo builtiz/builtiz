@@ -31,11 +31,12 @@ export default function RefundsPage() {
     },
     {
       id: 'later',
-      title: 'After 14 days',
+      title: 'Cancellation and later payments',
       body: (
         <List>
           <li>Builtiz does not refund later payments, except as the next section says.</li>
           <li>You can cancel at any time. You keep the plan until the end of the time you paid for, and you pay nothing more.</li>
+          <li>To ask Builtiz to remove your account and its data, follow the <A href="/data-deletion">account deletion steps</A>.</li>
         </List>
       ),
     },
@@ -68,9 +69,9 @@ export default function RefundsPage() {
       summary={{
         title: 'In short',
         body: FEATURES.billing ? (
-          <P>A full refund within 14 days of your first payment. No reason needed.</P>
+          <P><A href="#how">Request a full refund</A> within 14 days of your first payment. No reason needed. See <A href="#later">how cancellation works</A>.</P>
         ) : FEATURES.plansShown ? (
-          <P>Plans cannot be paid for yet. Once they can, this policy applies: a full refund within 14 days of your first payment.</P>
+          <P>Paid plans aren’t available yet. When they open, you can <A href="#how">request a full refund</A> within 14 days of your first payment. See <A href="#later">how cancellation works</A>.</P>
         ) : (
           <P>Builtiz has no paid plans yet. Once it has, this policy applies: a full refund within 14 days of your first payment.</P>
         ),

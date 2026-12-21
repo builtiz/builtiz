@@ -131,11 +131,15 @@ export default function DataDeletionPage() {
       summary={{
         title: 'How to delete your data',
         body: (
-          <List numbered>
-          <li>Email {mail} from the address you sign in with. Say you want your data deleted.</li>
-          <li>Builtiz deletes what came from your networks within 24 hours, and the rest of your account within 7 days.</li>
-          <li>Builtiz emails you when it is done.</li>
-          </List>
+          <>
+            <List numbered>
+              <li>Email {mail} from the address you sign in with. Say you want your data deleted.</li>
+              <li>Builtiz deletes what came from your networks within 24 hours, and the rest of your account within 7 days.</li>
+              <li>Builtiz emails you when it is done.</li>
+            </List>
+            <P>To keep your account and remove a connection, <A href="#one-network">disconnect that network</A>. For a plan change or a refund, see <A href="/refunds">cancellation and refunds</A>.</P>
+            <P>See <A href="#stays">what stays after deletion</A>, including posts already on a network.</P>
+          </>
         ),
         // An edge that shows on the white card (`outline`'s own is near white). `max-[20rem]`: at a 20 px browser font on a phone, the address takes a second line, not the page's width.
         action: (

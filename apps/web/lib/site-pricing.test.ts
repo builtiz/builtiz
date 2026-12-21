@@ -3,11 +3,12 @@ import { CLOSED_WORDS, FEATURES, liveNetworks, networksSentence, SITE_PAGES } fr
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
 import {
+  dailyAssistantExample,
   freeNetworks,
+  monthlyPostingExample,
   monthsFree,
   PLAN_ENDS,
   periodAnnouncement,
-  periodNote,
   planColumns,
   planRows,
   PRICING_HREF,
@@ -34,8 +35,6 @@ const prose = [
   ...pricingQuestions().flatMap((one) => [one.q, one.a]),
   ...Object.values(PRICING_WORDS),
   ...xLimitLines(),
-  periodNote('month'),
-  periodNote('year'),
   periodAnnouncement('month'),
   periodAnnouncement('year'),
   pricingAnswer(),
@@ -52,10 +51,10 @@ describe('the pricing page', () => {
 
   it("draws each paid plan's price from the one place prices are kept", () => {
     for (const name of ['builder', 'pro'] as const) {
-      expect(column(name).month).toEqual({ price: `$${PLAN_PRICES_USD[name].month}`, per: 'a month', alt: `Or $${PLAN_PRICES_USD[name].year} a year` });
-      expect(column(name).year).toEqual({ price: `$${PLAN_PRICES_USD[name].year}`, per: 'a year', alt: `$${yearlySaving(name)} less than monthly` });
+      expect(column(name).month).toEqual({ price: `$${PLAN_PRICES_USD[name].month}`, per: 'a month' });
+      expect(column(name).year).toEqual({ price: `$${PLAN_PRICES_USD[name].year}`, per: 'a year' });
     }
-    expect(column('free').month).toEqual({ price: '$0', per: 'No card', alt: null });
+    expect(column('free').month).toEqual({ price: '$0', per: 'No card' });
     expect(column('free').year).toEqual(column('free').month);
   });
 
@@ -118,16 +117,14 @@ describe('the pricing page', () => {
     expect(yearlyLabel({ builder: { month: 29, year: 300 }, pro: { month: 59, year: 590 } })).toBeNull();
   });
 
-  it('says under the table what the other period costs, and what yearly saves', () => {
-    expect(periodNote('month')).toBe(`Yearly prices: Builder $${PLAN_PRICES_USD.builder.year}, Pro $${PLAN_PRICES_USD.pro.year}.`);
-    expect(periodNote('year')).toBe(`One payment a year. Builder costs $${yearlySaving('builder')} less than monthly, Pro $${yearlySaving('pro')} less.`);
+  it('announces the selected prices to screen readers', () => {
     expect(periodAnnouncement('year')).toBe(`Yearly: Builder $${PLAN_PRICES_USD.builder.year} a year, Pro $${PLAN_PRICES_USD.pro.year} a year.`);
     expect(periodAnnouncement('month')).toBe(`Monthly: Builder $${PLAN_PRICES_USD.builder.month} a month, Pro $${PLAN_PRICES_USD.pro.month} a month.`);
   });
 
   it('has no founding-member line while that price is not offered', () => {
     expect(FEATURES.foundingOpen).toBe(false);
-    const table = [...columns.flatMap((one) => [one.label, one.month.alt, one.year.alt]), ...rows.flatMap((one) => [one.name, one.note, ...one.cells.flatMap((each) => [each.value, each.unit])])];
+    const table = [...columns.flatMap((one) => [one.label, one.fit, one.month.price, one.year.price]), ...rows.flatMap((one) => [one.name, one.note, ...one.cells.flatMap((each) => [each.value, each.unit])])];
     expect([...prose, ...table].join(' ')).not.toMatch(/founding/i);
   });
 
@@ -142,7 +139,7 @@ describe('the pricing page', () => {
     expect(pricingNotice({ prelaunch: true, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: CLOSED_WORDS, email: true });
     expect(pricingNotice({ prelaunch: true, emailList: false }).email).toBe(false);
     // Accounts open before plans can be paid for: it no longer says "when Builtiz opens".
-    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: `Start with Free for up to ${PLANS.free.postsPerMonth} posts a month outside X.`, email: false });
+    expect(pricingNotice({ prelaunch: false, emailList: true })).toEqual({ strong: 'Paid plans aren’t available yet.', rest: null, email: false });
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toMatch(/^When plans start, Paddle sells them/);
   });
 
@@ -151,9 +148,10 @@ describe('the pricing page', () => {
   });
 
   it('distinguishes posts per account from plan months, including yearly billing', () => {
-    const counts = pricingQuestions().find((one) => one.q === 'What counts as one post?')!;
-    expect(row('other').note).toBe('One update to 3 accounts counts as 3 posts.');
-    expect(counts.a).toContain(row('other').note);
+    expect(row('other').note).toBeNull();
+    expect(monthlyPostingExample()).toContain('One update to three accounts uses three posts.');
+    expect(dailyAssistantExample()).toContain('One request can cover all three accounts.');
+    expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');
     expect(row('x').note).toBe('Shared across your X accounts.');
     const reset = pricingQuestions().find((one) => one.q === 'When do my limits reset?')!;
     expect(reset.a).toContain('when you create your account');
@@ -164,7 +162,7 @@ describe('the pricing page', () => {
   it('counts a post with links and images once within the X total', () => {
     expect(row('x-links').name).toBe('X posts with links or images');
     expect(row('x-links').note).toContain('A post with both counts once.');
-    expect(xLimitLines().join(' ')).toContain('Posts with links or images share one monthly limit');
+    expect(row('x-links').note).toContain('Included in the X total.');
     expect(xLimitLines().join(' ')).not.toMatch(/charges [^.]*images/i);
     const answer = pricingQuestions().find((one) => one.q === 'What happens at a limit?')!.a;
     expect(answer).toContain('X posts with links or images');
@@ -191,21 +189,19 @@ describe('the pricing page', () => {
   });
 });
 
-describe('the lead', () => {
-  it('states the Free allowance and makes the paid X requirement clear', () => {
-    expect(PRICING_WORDS.lead).toContain(`Free includes ${PLANS.free.postsPerMonth} posts a month.`);
-    expect(PRICING_WORDS.lead).toContain('Paid plans add posting on X');
+describe('supported Free networks', () => {
+  it('lists only available destinations that do not require a paid plan', () => {
     expect(freeNetworks()).toBe(networksSentence(liveNetworks().filter((one) => one.network !== 'x').map(({ name }) => name)));
     expect(freeNetworks()).not.toMatch(/\bX\b|Instagram|YouTube/);
   });
 });
 
 describe("X's first week", () => {
-  it('is said under "How X limits work", with the number the check before Schedule uses', async () => {
+  it('is stated under "How posting limits work", with the number the check before Schedule uses', async () => {
     const { X_FIRST_WEEK } = await import('@builtiz/connectors/rules');
     // "first week" is the sentence's own word for the days.
     expect(X_FIRST_WEEK.days).toBe(7);
-    expect(xLimitLines().at(-1)).toBe(`In its first week on Builtiz, an X account posts at most ${X_FIRST_WEEK.postsPerDay} times a day.`);
+    expect(xLimitLines().at(-1)).toBe(`Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`);
   });
 
   it('names no other count by the day: a plan past its first week has only its month', () => {

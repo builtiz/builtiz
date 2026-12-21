@@ -1,69 +1,85 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
-import { barLinks } from '@/lib/site-map';
+import { footerGroups, type FooterLink } from '@/lib/site-map';
 import { BarLink } from './bar-link';
 import { LaunchButton } from './launch-button';
+import { SiteMark } from './site-mark';
+import { SiteMenu } from './site-menu';
 
-const linkClass = 'inline-flex h-11 items-center rounded-lg px-3 font-medium text-ink-secondary hover:bg-accent hover:text-foreground';
+const groupsByTitle = new Map([
+  ['Networks', '/networks'],
+  ['AI assistants', '/assistants'],
+  ['Free tools', '/tools'],
+]);
+const linkClass = 'inline-flex min-h-11 items-center rounded-lg px-3 font-semibold text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:underline underline-offset-4';
+const destination = 'flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 font-medium text-ink-secondary [overflow-wrap:anywhere] hover:bg-accent hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
 
-/**
- * The bar at the top of every public page (not the app's `TopBar`, whose title is the page's h1). It stays on top
- * while the page scrolls. The mark and name lead home; at the right, from 768 px, the bar's places (`barLinks` in lib/site-map.ts:
- * Networks, AI assistants once one is shown, then the site's own pages), a quiet "Sign in" to the app, and before
- * launch "Email me at launch", which leads to the form on the home page. Once open, "Start free" goes to the app.
- * On a phone, keep Sign in beside the main action. The places go in a row below that scrolls away with the page.
- * The current place is marked `aria-current` at every width (lib/site-bar.ts), and underlined in the row.
- */
-export function SiteBar({ signInHref, launch, startHref }: { signInHref: string; launch: boolean; startHref: string | null }) {
-  const places = barLinks();
+function Destinations({ links }: { links: FooterLink[] }) {
   return (
-    <>
-      <header data-site-bar="" className="sticky top-0 z-20 bg-background">
-        {/* `max-[20rem]`: a phone under 320 px, or a larger browser font (20 px: under 400 px), where the mark and the
-            button would push the page sideways. A rem breakpoint follows the browser's font size; pixels would not. */}
-        <nav aria-label="Builtiz" className="mx-auto flex min-h-16 w-full max-w-site flex-wrap items-center justify-between gap-x-2 px-4 max-[20rem]:gap-x-1 max-[20rem]:px-2 sm:min-h-[4.5rem] sm:gap-x-4 sm:px-6">
-          <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 shrink-0 items-center rounded-md">
-            <BrandMark className="h-6 max-[20rem]:h-4 sm:h-7" />
-          </Link>
-          <ul className="ml-auto flex flex-wrap items-center justify-end gap-1 text-lead">
-            {places.map((place) => (
-              <li key={place.href} className="hidden md:block">
-                <BarLink href={place.href} label={place.label} className={linkClass} />
-              </li>
-            ))}
-            <li>
-              {/* Another host: a plain link, so the browser loads the app, not the site's next page. */}
-              <a href={signInHref} className={`${linkClass} whitespace-nowrap max-sm:px-1.5`}>
-                Sign in
-              </a>
+    <ul>
+      {links.map(({ href, label, mark }) => (
+        <li key={href}>
+          <BarLink directory href={href} label={label} className={destination}>
+            <SiteMark mark={mark} />
+          </BarLink>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function SiteBar({ signInHref, launch, startHref }: {
+  signInHref: string;
+  launch: boolean;
+  startHref: string | null;
+}) {
+  const groups = footerGroups().flatMap((group) => {
+    const path = groupsByTitle.get(group.title);
+    return path ? [{ ...group, path }] : [];
+  });
+
+  return (
+    <header data-site-bar="" className="sticky top-0 z-20 bg-background">
+      <nav aria-label="Builtiz" className="mx-auto flex min-h-16 w-full max-w-site flex-wrap items-center justify-between gap-x-1 px-3 max-[22rem]:px-2 sm:min-h-[4.5rem] sm:px-6">
+        <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 shrink-0 items-center rounded-md">
+          <BrandMark className="h-6 max-[22rem]:h-5 max-[19rem]:h-4 sm:h-7" />
+        </Link>
+        <ul className="ml-auto flex flex-wrap items-center justify-end text-lead">
+          {groups.map(({ title, path, links }) => (
+            <li key={path} className="relative hidden lg:block">
+              <SiteMenu group={{ title, path }}>
+                <Destinations links={links} />
+                {path === '/networks' && (
+                  <p className="mt-2 border-t border-border px-2 pt-3 text-sm text-ink-secondary">
+                    X requires a paid plan. See all networks for previews and availability.
+                  </p>
+                )}
+              </SiteMenu>
             </li>
-            {launch || startHref ? (
-              <li className="ml-1 max-[20rem]:ml-0 sm:ml-2">
-                <LaunchButton startHref={startHref} />
-              </li>
-            ) : null}
-          </ul>
-        </nav>
-      </header>
-      {places.length > 0 ? (
-        // Under the bar, not in it, so it scrolls away while the bar stays. The links never wrap or shrink: when they
-        // do not fit, the row scrolls sideways, with no scroll bar, opening on the place the visitor is in. Its padding
-        // keeps the focus outline inside the row, which clips what overflows it.
-        <nav aria-label="Pages" className="md:hidden">
-          <ul className="mx-auto flex w-full max-w-site gap-1 overflow-x-auto p-1 text-lead [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden">
-            {places.map((place) => (
-              <li key={place.href} className="shrink-0">
-                <BarLink
-                  href={place.href}
-                  label={place.label}
-                  reveal
-                  className={`${linkClass} whitespace-nowrap underline-offset-8 active:bg-accent [&[aria-current]]:text-foreground [&[aria-current]]:underline [&[aria-current]]:decoration-2`}
-                />
-              </li>
-            ))}
-          </ul>
-        </nav>
-      ) : null}
-    </>
+          ))}
+          <li className="hidden lg:block">
+            <BarLink href="/pricing" label="Pricing" className={linkClass} />
+          </li>
+          <li className="lg:hidden">
+            <SiteMenu>
+              <div className="grid grid-cols-2 gap-x-1 gap-y-3">
+                <div className="col-span-2 flex border-b border-border pb-1">
+                  <BarLink href="/" label="Home" className={linkClass} />
+                  <BarLink href="/pricing" label="Pricing" className={linkClass} />
+                </div>
+                {groups.map(({ title, path, links }) => (
+                  <div key={path} className={path === '/tools' ? 'col-span-2' : 'min-w-0'}>
+                    <h2 className="mb-1 px-2 text-title">{title}</h2>
+                    <Destinations links={links} />
+                  </div>
+                ))}
+              </div>
+            </SiteMenu>
+          </li>
+          <li><a href={signInHref} className={`${linkClass} min-w-11 justify-center whitespace-nowrap max-sm:px-1`}>Sign in</a></li>
+          {(launch || startHref) && <li className="sm:ml-2"><LaunchButton startHref={startHref} /></li>}
+        </ul>
+      </nav>
+    </header>
   );
 }

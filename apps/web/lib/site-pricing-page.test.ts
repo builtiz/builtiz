@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EARLY_ACCESS_ID } from './early-access';
-import { planColumns, pricingNotice } from './site-pricing';
+import { dailyAssistantExample, monthlyPostingExample, planColumns, pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, emailListOpen } from './site-claims';
 
 const release = vi.hoisted(() => ({ ready: false }));
@@ -34,16 +34,25 @@ describe('pricing before checkout', () => {
     expect(html).toContain('Paid plans aren’t available yet.');
     expect(html.includes(CLOSED_WORDS)).toBe(prelaunch);
     expect(html).not.toMatch(/upgrade to|plans start at launch/i);
-    expect(html.includes(`href="#${EARLY_ACCESS_ID}"`)).toBe(notice.email);
+    expect(html).not.toContain(`href="#${EARLY_ACCESS_ID}"`);
     expect(html.includes(`id="${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html).not.toMatch(/every feature|checkout|subscribe now|buy now/i);
     expect(html).not.toContain('/settings/plan?');
     expect(html.includes('href="https://app.builtiz.test/create-account"')).toBe(!prelaunch);
-    expect(html).toContain('href="/networks"');
-    expect(html).toContain('href="/assistants"');
     expect(html).toContain('No extra AI fees from Builtiz.');
     expect(html).toContain('href="/refunds"');
     expect(html).toContain('X posts with links or images');
+    expect(html.match(/<table\b/g)).toHaveLength(1);
+    const comparison = html.slice(html.indexOf('<table'), html.indexOf('</table>'));
+    for (const { label, fit, month, year } of planColumns()) {
+      expect(comparison.match(new RegExp(`>${label}<`, 'g'))).toHaveLength(1);
+      expect(comparison).toContain(fit);
+      expect(comparison).toContain(month.price);
+      expect(comparison).toContain(year.price);
+    }
+    expect(html).not.toContain('What counts as one post?');
+    expect(html).toContain(monthlyPostingExample());
+    expect(html).toContain(dailyAssistantExample());
     expect(html).toContain('role="status"');
     expect(html.match(/type="radio"/g)).toHaveLength(2);
     expect(html.match(/scope="col"/g)).toHaveLength(planColumns().length);

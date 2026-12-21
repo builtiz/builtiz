@@ -313,12 +313,12 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'Does Claude see my other drafts?', a: 'Yes. Claude can read drafts and posts in Builtiz while connected. Builtiz doesn’t share your social feeds or messages.' },
       { q: 'Where are my drafts?', a: 'Look for "From Claude" in Approvals in Builtiz.' },
       // 12 Dec 2026, "Permission mode" on "Manual": the box's amber note.
-      { q: 'Why does Claude say "Anthropic hasn\'t reviewed this connector"?', a: 'You added Builtiz as a custom connector. Check that you trust the address and understand the permissions before allowing access.' },
+      { q: 'Why does Claude say "Anthropic hasn\'t reviewed this connector"?', a: 'You added Builtiz as a custom connector. Compare the Server URL with the one in step 1. If it matches, review the permissions before allowing access.' },
     ],
   },
   'claude-code': {
     lead: 'Draft and schedule social posts from your terminal. Ask Claude Code to adapt one update for each network.',
-    before: 'Setup takes two terminal commands and a browser sign-in.',
+    before: 'Setup adds Builtiz to all your projects, then opens your browser for sign-in.',
     // Walked on 11 and 12 Dec 2026 on the founder's Mac, Claude Code 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4):
     // shell commands only, added for every project, steps in words. Each printed line is word for word from the walk
     // (Claude Code's check mark left out); `{address}` stands for the address it printed.
@@ -568,7 +568,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
             alt: 'ChatGPT\'s form "Add custom MCP server", with 4 fields marked in orange. The icon is builtiz-icon.png, Name is Builtiz, Server URL is Builtiz\'s address, and Authentication is "OAuth".',
             takenOn: '2026-12-10',
           },
-          line: 'The icon is optional. To use it, upload the file under "Icon" now. Read the notice. If you agree, tick "I understand and want to continue" and press "Create as a plugin".',
+          line: 'Read the notice. If you agree, tick "I understand and want to continue" and press "Create as a plugin".',
           // A first add, 9 Dec and 10 Dec 2026, the icon seen on the card on 10 Dec; a reinstall skips the card (fixes).
           see: 'A card with Builtiz\'s icon and "Continue to Builtiz".',
         },

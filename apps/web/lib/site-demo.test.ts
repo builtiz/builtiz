@@ -2,7 +2,7 @@ import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 // The connectors' own source, read in the test only: the page itself never loads them.
 import { connectors } from '../../../packages/connectors/src/index.ts';
-import { BUILT_NOT_OPEN, DEMO_BOX_START, DEMO_MOMENTS, DEMO_TEXT_MAX, demoBox, demoBoxFromEarly, demoBoxLink, isOwnText, isSampleText, type DemoBox, type DemoBoxAction, type DemoMoment, demoCountLine, demoFoldLine, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
+import { BUILT_NOT_OPEN, DEMO_BOX_START, DEMO_MOMENTS, DEMO_TEXT_MAX, demoBox, demoBoxFromEarly, demoBoxLink, isOwnText, isSampleText, type DemoBox, type DemoBoxAction, type DemoMoment, demoCountLine, demoFoldLine, demoNetworkFromHash, demoNetworks, demoNote, demoOverview, demoStates, demoSummary, findNetworks, demoWords, overAdvice, LIMITS_SAMPLE_POST, SAMPLE_ACCOUNTS, SAMPLE_POST, SHOWN_PAST_LIMIT, typedEarly } from './site-demo';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 describe('demoNetworks', () => {
@@ -44,7 +44,7 @@ describe('demoNetworks', () => {
 
   it('shows Threads as built, not open yet, counting an emoji as its bytes', () => {
     expect(demoNetworks().find((one) => one.network === 'threads')).toEqual({ network: 'threads', name: 'Threads', soon: true });
-    expect(demoNote('threads', SAMPLE_POST)).toMatchObject({ words: 'Threads · 197 characters left', tone: 'fits' });
+    expect(demoNote('threads', LIMITS_SAMPLE_POST)).toMatchObject({ words: 'Threads · 197 characters left', tone: 'fits' });
     // An emoji weighs more on Threads: the card says why its count drops faster.
     expect(demoNote('threads', 'नमस्ते').note).toBeUndefined();
     expect(demoNote('threads', '👩‍💻')).toMatchObject({ words: 'Threads · 489 characters left', tone: 'fits', note: 'On Threads, an emoji counts as more than 1 character.' });
@@ -57,9 +57,9 @@ describe('demoNetworks', () => {
 
 describe('the sample post', () => {
   it('shows each kind of note: Bluesky cuts it, LinkedIn folds it', () => {
-    expect(demoNote('bluesky', SAMPLE_POST)).toMatchObject({ words: 'Bluesky · 3 characters over', tone: 'over' });
-    expect(demoNote('linkedin', SAMPLE_POST)).toMatchObject({ words: 'LinkedIn · folds after about 210 characters', tone: 'folds' });
-    expect(demoCountLine(SAMPLE_POST)).toBe('303 characters · 1 link');
+    expect(demoNote('bluesky', LIMITS_SAMPLE_POST)).toMatchObject({ words: 'Bluesky · 3 characters over', tone: 'over' });
+    expect(demoNote('linkedin', LIMITS_SAMPLE_POST)).toMatchObject({ words: 'LinkedIn · folds after about 210 characters', tone: 'folds' });
+    expect(demoCountLine(LIMITS_SAMPLE_POST)).toBe('303 characters · 1 link');
   });
 });
 
@@ -99,11 +99,11 @@ describe('words', () => {
 
   it('reads every note in one sentence for screen readers', () => {
     // Each note, then why a count runs ahead of the typing (the sample has a link, so X's note).
-    const overview = demoOverview(demoStates(SAMPLE_POST));
-    expect(demoSummary(SAMPLE_POST)).toBe(
+    const overview = demoOverview(demoStates(LIMITS_SAMPLE_POST));
+    expect(demoSummary(LIMITS_SAMPLE_POST)).toBe(
       `${overview.line} ${overview.over.map((one) => one.note.words.replace(' · ', ': ')).join('. ')}. On X, a link counts as 23 characters.`,
     );
-    expect(demoSummary(SAMPLE_POST)).toContain('Bluesky: 3 characters over');
+    expect(demoSummary(LIMITS_SAMPLE_POST)).toContain('Bluesky: 3 characters over');
   });
 });
 
@@ -157,7 +157,7 @@ describe('demoOverview, the line above the cards (A3)', () => {
     ({ network: 'bluesky' as const, name, soon, note: { words: `${name} · note`, detail: 'note', tone } });
 
   it('says how many networks the sample post is too long for, and shows the first of them', () => {
-    const overview = demoOverview(demoStates(SAMPLE_POST));
+    const overview = demoOverview(demoStates(LIMITS_SAMPLE_POST));
     const total = demoNetworks().length;
     expect(overview.over.length).toBeGreaterThan(0);
     expect(overview.line).toBe(`Too long for ${overview.over.length} of ${total} networks.`);
@@ -220,10 +220,22 @@ describe('a note in two parts', () => {
   });
 });
 
+describe('editor links', () => {
+  it('opens only previews available in this demo', () => {
+    expect(demoNetworkFromHash('#write-threads')).toBe('threads');
+    expect(demoNetworkFromHash('#write-mastodon')).toBe('mastodon');
+    expect(demoNetworkFromHash('#write-youtube')).toBeNull();
+    expect(demoNetworkFromHash('#write')).toBeNull();
+  });
+});
+
 describe('moment chips', () => {
-  it('starts on the release, the sample the page opens with, and holds four moments', () => {
-    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['release', 'fix', 'launch', 'milestone']);
+  it('starts with a photo walk that fits on every preview and offers the long example separately', () => {
+    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone']);
     expect(DEMO_MOMENTS[0]!.text).toBe(SAMPLE_POST);
+    expect(DEMO_MOMENTS[1]).toMatchObject({ label: 'Test limits', text: LIMITS_SAMPLE_POST });
+    expect(demoOverview(demoStates(SAMPLE_POST)).line).toBe('Fits on all 7 networks.');
+    expect(demoStates(SAMPLE_POST).every(({ note }) => note.tone === 'fits')).toBe(true);
   });
 
   it('gives each sample its own answer on the networks', () => {
@@ -233,7 +245,7 @@ describe('moment chips', () => {
     };
     expect(answer('release').line).toBe('Too long for 2 of 7 networks.');
     expect(answer('fix').line).toBe('Too long for 1 of 7 networks.');
-    expect(demoOverview(demoStates(DEMO_MOMENTS[1]!.text)).over.map((one) => one.network)).toEqual(['x']);
+    expect(demoOverview(demoStates(DEMO_MOMENTS.find(({ id }) => id === 'fix')!.text)).over.map((one) => one.network)).toEqual(['x']);
     expect(answer('launch').line).toBe('Fits on all 7 networks.');
     expect(answer('launch').notes).toContain('folds');
     expect(answer('milestone').line).toBe('Fits on all 7 networks.');
@@ -254,7 +266,7 @@ describe('moment chips', () => {
 });
 
 describe('demoBox: the visitor\'s own words are never lost', () => {
-  const [release, fix, launch] = DEMO_MOMENTS as [DemoMoment, DemoMoment, DemoMoment, DemoMoment];
+  const [event, , fix, launch] = DEMO_MOMENTS as [DemoMoment, DemoMoment, DemoMoment, DemoMoment, DemoMoment];
   const heldWords = (box: DemoBox) => box.kept.map((draft) => draft.text);
   const view = (box: DemoBox) => ({ ...box, kept: heldWords(box) });
   const run = (...actions: DemoBoxAction[]) => actions.reduce(demoBox, DEMO_BOX_START);
@@ -308,7 +320,7 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
     const box = run({ type: 'moment', moment: launch }, { type: 'typed', text: 'Edited launch' }, { type: 'putSampleBack' });
     expect(view(box)).toMatchObject({ text: launch.text, kept: ['Edited launch'] });
     const own = run({ type: 'typed', text: 'Mine' }, { type: 'putSampleBack' });
-    expect(view(own)).toMatchObject({ text: release.text, kept: ['Mine'] });
+    expect(view(own)).toMatchObject({ text: event.text, kept: ['Mine'] });
   });
 
   it('holds the same words once', () => {
@@ -320,7 +332,7 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
     const box = run({ type: 'typed', text: '  ' }, { type: 'moment', moment: fix });
     expect(heldWords(box)).toEqual([]);
     expect(demoBoxLink(box)).toBeNull();
-    const typedBack = run({ type: 'typed', text: `${release.text}!` }, { type: 'typed', text: release.text }, { type: 'moment', moment: fix });
+    const typedBack = run({ type: 'typed', text: `${event.text}!` }, { type: 'typed', text: event.text }, { type: 'moment', moment: fix });
     expect(heldWords(typedBack)).toEqual([]);
   });
 

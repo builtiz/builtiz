@@ -59,7 +59,7 @@ describe('network guides', () => {
     vi.spyOn(pricing, 'pricingStatus').mockReturnValue(checkout);
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const intro = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'x' }) })).split('id="steps"')[0]!;
-    expect(intro.includes(pricing.pricingNotice({ prelaunch: false, emailList: false }).strong)).toBe(showNotice);
+    expect(intro.includes(pricing.pricingNotice({ prelaunch: false, emailList: false }).strong)).toBe(checkout === 'before');
     expect(intro.includes('If you already have access to X in Builtiz')).toBe(showNotice);
     expect(intro.includes('href="https://app.builtiz.test/social-accounts"')).toBe(signUps === 'open');
     expect(intro.includes(CLOSED_WORDS)).toBe(signUps !== 'open');
@@ -73,13 +73,16 @@ describe('network guides', () => {
     expect(html.includes('href="https://app.builtiz.test/social-accounts"')).toBe(!page.inReview);
   });
 
-  it.each(networkPages())('shows setup only when $name is available and keeps verification internal', async (page) => {
+  it.each(networkPages())('shows setup only when $name is available and keeps test details internal', async (page) => {
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: page.slug }) }));
     const main = html.split('<article')[1]!;
     const visible = renderedText(main.replace(/<details[^>]*>([\s\S]*?<\/summary>)[\s\S]*?<\/details>/g, '$1'));
     expect(visible).toContain(page.title);
     expect(visible).toContain(page.counts);
+    expect(visible).toContain(page.example.text);
+    expect(main.indexOf('id="example"')).toBeLessThan(main.indexOf('id="steps"'));
+    expect(visible).not.toMatch(/delivery (?:has|have) been tested|delivery is still being tested|we tested/i);
     expect(main).not.toContain(page.checkedOn);
     expect(main).toContain(`href="/site/${page.capture}.webp"`);
     expect(main).toContain('What can Builtiz access?');
@@ -98,7 +101,12 @@ describe('network guides', () => {
       expect(visible).not.toContain(CLOSED_WORDS);
     } else {
       expect(visible).toContain(CLOSED_WORDS);
-      expect(main).toContain('image posts');
+      expect(main).toContain('A post holds up to');
     }
   });
+});
+
+it.each(['mastodon', 'linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
+  const page = networkPages().find((entry) => entry.slug === slug)!;
+  expect(page.example.details).toContain('hasn’t confirmed image posts');
 });

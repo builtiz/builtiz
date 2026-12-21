@@ -1,0 +1,287 @@
+'use client';
+import Link from 'next/link';
+
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { ArrowRight, ArrowLeft, PenLine, MessageCircle } from 'lucide-react';
+import { AssistantLogo } from './assistant-logo';
+import { NetworkIcon } from './network-icon';
+import css from './home-example.module.css';
+
+const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
+const networks = {
+  linkedin: 'LinkedIn',
+  discord: 'Discord',
+  bluesky: 'Bluesky',
+  x: 'X',
+  mastodon: 'Mastodon',
+  telegram: 'Telegram',
+};
+type App = keyof typeof assistants;
+type Net = keyof typeof networks;
+const apps = Object.keys(assistants) as App[];
+const nets = Object.keys(networks) as Net[];
+type Choice = { assistant: App; first: Net; second: Net };
+const initial: Choice = { assistant: 'claude', first: 'linkedin', second: 'discord' };
+// Only a sample selection travels between client routes. No browser storage or visitor text.
+let lastChoice: Choice | null = null;
+const listeners = new Set<() => void>();
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+function useComparison() {
+  return useSyncExternalStore(
+    subscribe,
+    () => lastChoice,
+    () => null,
+  );
+}
+function choose(value: Choice) {
+  lastChoice = value;
+  for (const listener of listeners) listener();
+}
+function selectNet(c: Choice, n: Net): Choice {
+  return n === c.first ? c : { ...c, first: n, second: c.first };
+}
+function mark(n: Net) {
+  return <NetworkIcon network={n} className="size-5 shrink-0" />;
+}
+function logo(id: App) {
+  return <AssistantLogo id={id} size="home" />;
+}
+const sample: Record<Net, [string, string, string]> = {
+  linkedin: [
+    'Maya Chen',
+    'Organizer at City Walks · Personal profile',
+    'Want to meet other photographers in the city? Join our free photo walk this Saturday morning. Meet at the library steps.\n\nFirst time? Bring your phone. No other gear needed.',
+  ],
+  discord: [
+    'Maya',
+    '#photo-walks · City Walks',
+    'Saturday crew 📷 Meet on the library steps this Saturday morning. Bring a friend! It’s free, and a phone is all you need. Who’s coming?',
+  ],
+  bluesky: [
+    'Maya Chen',
+    '@maya.example',
+    'What can you capture in a single block? 📷 Join our free photo walk this Saturday morning. Meet at the library steps. A phone is plenty.',
+  ],
+  x: [
+    'Maya Chen',
+    '@maya_example',
+    'One block. One phone. A fresh look at the city. 📷\n\nFree photo walk this Saturday morning. Meet at the library steps.',
+  ],
+  mastodon: [
+    'Maya Chen',
+    '@maya@photos.example',
+    'Photographers of all levels are welcome on our free walk this Saturday. Meet at the library steps in the morning. Your phone is all you need.\n\n#Photography #PhotoWalk',
+  ],
+  telegram: [
+    'City Walks',
+    'Channel announcement',
+    '📷 Saturday photo walk\n\nMeet on the library steps in the morning. The walk is free. Bring your phone and a friend!',
+  ],
+};
+function ExamplePost({ net }: { net: Net }) {
+  const [who, meta, body] = sample[net];
+  return (
+    <article aria-label={networks[net] + ' sample'} className={css.post} data-network={net}>
+      <div className={css.profile}>
+        <svg aria-hidden="true" width="39" height="39" viewBox="0 0 40 40" className="shrink-0 rounded-full">
+          <rect width="40" height="40" fill="#213b41" />
+          <circle cx="25" cy="13" r="6" fill="#ffb784" />
+          <path fill="#84c6bc" d="M0 37V27l12-12 11 12 7-6 10 9v10H0Z" />
+          <path fill="#d8f7e8" d="M0 40V31l10-6 9 7 6-4 15 9v3Z" />
+        </svg>
+        <div className="min-w-0 flex-1">
+          <strong>{who}</strong>
+          <div className="text-sm text-ink-secondary">{meta}</div>
+        </div>
+        {mark(net)}
+      </div>
+      <p className="mt-2 whitespace-pre-line">{body}</p>
+    </article>
+  );
+}
+interface ExampleProps {
+  headline: string;
+  subline: string;
+  children: ReactNode;
+  networks: string[];
+  assistants: string[];
+  prelaunch: boolean;
+  paidAvailable: boolean;
+}
+
+export function HomeExample({
+  headline,
+  subline,
+  children,
+  networks: available,
+  assistants: shown,
+  prelaunch,
+  paidAvailable,
+}: ExampleProps) {
+  const previous = useComparison() ?? initial;
+  const [writing, setWriting] = useState(false);
+  useEffect(() => {
+    const sync = () => {
+      const hash = window.location.hash;
+      if (['#write', '#write-threads', '#write-mastodon'].includes(hash)) setWriting(true);
+      if (hash === '#example') setWriting(false);
+    };
+    sync();
+    window.addEventListener('pageshow', sync);
+    window.addEventListener('hashchange', sync);
+    return () => {
+      window.removeEventListener('pageshow', sync);
+      window.removeEventListener('hashchange', sync);
+    };
+  }, []);
+  const options = apps.filter((id) => shown.includes(id));
+  const places = nets.filter((id) => available.includes(id));
+  const first = places.includes(previous.first) ? previous.first : places[0];
+  const second =
+    places.includes(previous.second) && previous.second !== first ? previous.second : places.find((n) => n !== first);
+  const assistant = options.includes(previous.assistant) ? previous.assistant : options[0];
+  if (!first || !second || !assistant)
+    return (
+      <>
+        <h1 id="hero">{headline}</h1>
+        {children}
+      </>
+    );
+  const choice = { assistant, first, second };
+  const app = assistants[assistant];
+  const chat = assistant === 'claude' || assistant === 'chatgpt';
+  function switchMode(edit: boolean) {
+    setWriting(edit);
+    const hash = edit ? '#write' : '#example';
+    window.history.replaceState(window.history.state, '', hash);
+  }
+  return (
+    <div id="example" className={css.example}>
+      <div className={css.intro}>
+        <h1 id="hero">{headline}</h1>
+        <p>{subline}</p>
+        <noscript>
+          <p>Enable JavaScript to switch examples or type your own post. You can still read the sample and the guides below.</p>
+        </noscript>
+        <div className={css.modes} role="group" aria-label="Try Builtiz">
+          <button aria-pressed={!writing} onClick={() => switchMode(false)}>
+            <MessageCircle size={17} aria-hidden="true" />
+            Use an AI assistant
+          </button>
+          <button aria-pressed={writing} onClick={() => switchMode(true)}>
+            <PenLine size={17} aria-hidden="true" />
+            Write your own
+          </button>
+        </div>
+      </div>
+      <div className={css.anchor} id="write">
+        <span id="write-mastodon" />
+        <span id="write-threads" />
+      </div>
+      <div hidden={writing}>
+        <div className={css.panels}>
+          <section className={css.pick}>
+            <h2>Ask your assistant</h2>
+            <div className={css.apps} role="group" aria-label="Choose your assistant">
+              {options.map((id) => (
+                <button key={id} aria-pressed={assistant === id} onClick={() => choose({ ...choice, assistant: id })}>
+                  {logo(id)}
+                  {assistants[id]}
+                </button>
+              ))}
+            </div>
+            <div className={css.speech}>
+              <div className="mb-2 text-sm font-semibold text-ink-secondary">Example request for {app}</div>
+              <p>
+                “Use Builtiz to draft a {networks[first]} post and a {networks[second]} post for our free Saturday photo walk.
+                Meet on the library steps in the morning. A phone is all you need. Show me both versions.”
+              </p>
+            </div>
+          </section>
+          <section className={css.compare} aria-labelledby="comparison-title">
+            <h2 id="comparison-title">One invite, two versions</h2>
+            <p className="mt-1 text-sm text-ink-secondary">Compare sample posts for the last two networks you select.</p>
+            <div className={css.nets} role="group" aria-label="Compare networks">
+              {places.map((n) => (
+                <button key={n} aria-pressed={n === first || n === second} onClick={() => choose(selectNet(choice, n))}>
+                  {mark(n)}
+                  {networks[n]}
+                </button>
+              ))}
+            </div>
+            <div aria-live="polite">
+              {[first, second].includes('x') ? (
+                <p className="mb-3 text-body">
+                  Posting to X requires a paid plan. {paidAvailable ? null : 'Paid plans aren’t available yet. '}
+                  <Link href="/pricing" className="font-semibold text-link underline">
+                    See pricing
+                  </Link>
+                </p>
+              ) : null}
+              <ExamplePost net={first} />
+              <ExamplePost net={second} />
+            </div>
+            <div className={css.guides}>
+              {[first, second].map((n) => (
+                <Link key={n} href={'/networks/' + n} onClick={() => choose(choice)}>
+                  {networks[n]} guide <ArrowRight aria-hidden="true" size={15} />
+                </Link>
+              ))}
+            </div>
+          </section>
+          <div className={css.setup}>
+            <p>
+              Use {app} {chat ? 'in your browser' : 'in your terminal'}. Choose “Drafts only” to review and post each version
+              yourself. With scheduling enabled, {app} can post to the accounts you select.
+            </p>
+            <Link className={css.action} href={'/assistants/' + assistant} onClick={() => choose(choice)}>
+              See {app} setup
+              <ArrowRight size={18} aria-hidden="true" />
+            </Link>
+          </div>
+        </div>
+        <p className="mt-4 text-center text-sm text-ink-secondary">
+          Example only. Nothing is saved or posted.{prelaunch ? ' New accounts aren’t open yet.' : ''}
+        </p>
+      </div>
+      <div hidden={!writing}>{children}</div>
+    </div>
+  );
+}
+
+/** One return path. When a guide belongs to the current comparison, keep its paired guide in reach. */
+export function GuideSwitch({ group, id }: { group: 'networks' | 'assistants'; id: string }) {
+  const previous = useComparison();
+  const assistant = group === 'assistants';
+  const related = previous && (assistant ? id === previous.assistant : id === previous.first || id === previous.second);
+  const choice = previous ?? initial;
+  const preview = assistant ? apps.includes(id as App) : nets.includes(id as Net);
+  const label = assistant ? assistants[id as App] : networks[id as Net];
+  const pair = assistant ? '/networks/' + choice.first : '/assistants/' + choice.assistant;
+  return (
+    <nav aria-label="Related guides" className={css.cross}>
+      <Link href={related ? '/#example' : '/' + group}>
+        <ArrowLeft size={16} aria-hidden="true" />
+        {related ? 'Back to comparison' : assistant ? 'AI assistants' : 'All networks'}
+      </Link>
+      {related ? (
+        <Link href={pair}>
+          {assistant ? mark(choice.first) : logo(choice.assistant)}
+          {assistant ? networks[choice.first] : assistants[choice.assistant]} guide
+        </Link>
+      ) : preview ? (
+        <Link
+          href="/#example"
+          onNavigate={() => choose(assistant ? { ...choice, assistant: id as App } : selectNet(choice, id as Net))}
+        >
+          Preview with {label} <ArrowRight size={15} aria-hidden="true" />
+        </Link>
+      ) : null}
+    </nav>
+  );
+}

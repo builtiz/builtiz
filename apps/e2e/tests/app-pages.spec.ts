@@ -135,7 +135,9 @@ test('the public pages show one orange button in view while a visitor moves betw
   await expect.poll(() => orangeInView(page)).toBe(1);
   await expect.poll(() => launch.evaluate((element) => getComputedStyle(element).backgroundColor)).toBe('rgb(255, 79, 0)');
   // Through the networks, then home again with its form in view: still one, never two.
-  await page.getByRole('contentinfo').getByRole('link', { name: 'All networks', exact: true }).click();
+  const banner = page.getByRole('banner');
+  await banner.locator('summary:visible').filter({ hasText: /^Networks$/ }).press('Enter');
+  await banner.getByRole('link', { name: 'All networks', exact: true }).click();
   await expect(page).toHaveURL(/\/networks$/);
   await expect.poll(() => orangeInView(page)).toBe(1);
   // From a page with no main button, the bar's own link leads to the home page's form, in view on arrival: sampled on

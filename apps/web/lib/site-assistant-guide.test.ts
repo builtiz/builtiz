@@ -75,7 +75,7 @@ describe('assistant guides', () => {
       expect(text).toContain(action);
       expect(text.split(setupText)).toHaveLength(2);
       expect(main).toContain(`Connect in ${assistant === 'codex' ? 2 : 3} steps`);
-      const firstStep = main.split('Step 2.')[0]!;
+      const firstStep = main.split('Step 2.')[0]!.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '');
       expect(firstStep.match(/<button/g)).toHaveLength(1);
       expect(firstStep).toMatch(/<button[^>]* disabled=""/);
       if (assistant === 'claude-code' || assistant === 'codex') {
@@ -91,11 +91,12 @@ describe('assistant guides', () => {
       expect(main).toContain('Builtiz can’t see your chat');
       expect(main).toContain('can’t schedule or post');
       expect(main).not.toMatch(/Save a draft in Builtiz that says|id="questions"|Save your first draft|Delete app/);
-      const sections = ['id="connect"', CHOICES[0].label, CHOICES[1].label, 'id="check"', 'Which social accounts do I have connected to Builtiz?', 'id="prompts"', 'id="help"'];
+      const sections = ['id="first-draft-title"', 'id="connect"', CHOICES[0].label, CHOICES[1].label, 'id="check"', 'Which social accounts do I have connected to Builtiz?', 'id="prompts"', 'id="help"'];
       let previous = -1;
       for (const part of sections) {
-        expect(main.indexOf(part), part).toBeGreaterThan(previous);
-        previous = main.indexOf(part);
+        const position = main.indexOf(part, previous + 1);
+        expect(position, part).toBeGreaterThan(previous);
+        previous = position;
       }
       expect(visible).not.toContain('What happens');
       expect(main).toContain('What happens');
@@ -109,8 +110,9 @@ describe('assistant guides', () => {
       }
       if (assistant === 'chatgpt') {
         expect(main).toContain('Show the setup screen');
-        expect(visible).toContain('/brand/builtiz-icon.png');
-        expect(text).toContain('The icon is optional.');
+        expect(visible).not.toContain('/brand/builtiz-icon.png');
+        expect(main).toContain('Optional Builtiz icon');
+        expect(main).toContain('/brand/builtiz-icon.png');
         expect(text).toContain('@Builtiz');
       }
     });
@@ -129,7 +131,9 @@ describe('assistant guides', () => {
       expect(example).toContain('Saturday’s photo walk is on.');
       expect(example).toContain('Launch');
       expect(example).toContain('Upcoming');
-      expect(example).not.toMatch(/<button|<form/);
+      // Enlarge the illustrations without turning any sample into a real post.
+      expect(example.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '')).not.toMatch(/<button|<form/);
+      expect(example).toContain('aria-label="Close screenshot"');
       expect(html).toContain('href="/assistants#draft-example"');
     });
   });
