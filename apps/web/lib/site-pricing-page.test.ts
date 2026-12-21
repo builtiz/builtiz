@@ -4,7 +4,17 @@ import { EARLY_ACCESS_ID } from './early-access';
 import { planColumns, pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, emailListOpen } from './site-claims';
 
+const release = vi.hoisted(() => ({ ready: false }));
+vi.mock('@builtiz/contracts', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@builtiz/contracts')>(),
+  get PAID_CHECKOUT_READY() { return release.ready; },
+}));
+
 beforeEach(() => {
+  release.ready = false;
+  vi.stubEnv('BILLING', 'live');
+  vi.stubEnv('PADDLE_LIVE_CLIENT_TOKEN', 'live_synthetic_token');
+  vi.stubEnv('PADDLE_LIVE_PORTAL_URL', 'https://customer-portal.paddle.com/cpl_' + 'a'.repeat(26));
   vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
   vi.stubEnv('SITE_HOST', 'builtiz.test');
   vi.stubEnv('APP_URL', 'https://app.builtiz.test');
@@ -27,6 +37,8 @@ describe('pricing before checkout', () => {
     expect(html.includes(`href="#${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html.includes(`id="${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html).not.toMatch(/every feature|checkout|subscribe now|buy now/i);
+    expect(html).not.toContain('/settings/plan?');
+    expect(html.includes('href="https://app.builtiz.test/create-account"')).toBe(!prelaunch);
     expect(html).toContain('href="/networks"');
     expect(html).toContain('href="/assistants"');
     expect(html).toContain('No extra AI fees from Builtiz.');
@@ -39,6 +51,56 @@ describe('pricing before checkout', () => {
       expect(html).toContain(column.label);
       expect(html).toContain(column.month.price);
       expect(html).toContain(column.year.price);
+    }
+  });
+});
+
+describe('pricing after the release gate is approved', () => {
+  it.each(['closed', 'first-person'])('keeps acquisition closed with registration %s', async (mode) => {
+    vi.stubEnv('SIGNUPS', mode);
+    release.ready = true;
+    const { default: page } = await import('../app/(site)/site/pricing/page');
+    const html = renderToStaticMarkup(page());
+    expect(html).toContain('Paid plans aren’t available yet.');
+    expect(html).toContain(CLOSED_WORDS);
+    expect(html).not.toContain('/settings/plan?');
+    expect(html).not.toContain('/create-account');
+    expect(html).toContain('When plans start, Paddle sells them');
+  });
+
+  it.each([
+    ['BILLING', 'sandbox'],
+    ['PADDLE_LIVE_CLIENT_TOKEN', 'test_synthetic_token'],
+    ['PADDLE_LIVE_CLIENT_TOKEN', ''],
+    ['PADDLE_LIVE_PORTAL_URL', 'https://sandbox-customer-portal.paddle.com/cpl_' + 'a'.repeat(26)],
+    ['PADDLE_LIVE_PORTAL_URL', ''],
+  ])('keeps acquisition closed when %s is missing or mismatched', async (name, value) => {
+    vi.stubEnv('SIGNUPS', 'open');
+    vi.stubEnv(name, value);
+    release.ready = true;
+    const { default: page } = await import('../app/(site)/site/pricing/page');
+    const html = renderToStaticMarkup(page());
+    expect(html).toContain('Paid plans aren’t available yet.');
+    expect(html).toContain('When plans start, Paddle sells them');
+    expect(html).not.toContain('/settings/plan?');
+    expect(html).toContain('/create-account');
+  });
+
+  it('carries the chosen plan and interval to the app for both radio options', async () => {
+    vi.stubEnv('SIGNUPS', 'open');
+    release.ready = true;
+    const { default: page } = await import('../app/(site)/site/pricing/page');
+    const html = renderToStaticMarkup(page());
+
+    expect(html).not.toContain('Paid plans aren’t available yet.');
+    expect(html).toContain('Paddle sells Builtiz plans and handles payments and tax.');
+    for (const [plan, label] of [['builder', 'Builder'], ['pro', 'Pro']]) {
+      expect(html).toMatch(new RegExp(
+        `<span class="group-has-\\[\\.choice-second:checked\\]/choice:hidden"><a aria-label="Choose ${label}, monthly billing"[^>]*href="https://app.builtiz.test/settings/plan\\?plan=${plan}&amp;interval=month"`,
+      ));
+      expect(html).toMatch(new RegExp(
+        `<span class="hidden group-has-\\[\\.choice-second:checked\\]/choice:inline"><a aria-label="Choose ${label}, yearly billing"[^>]*href="https://app.builtiz.test/settings/plan\\?plan=${plan}&amp;interval=year"`,
+      ));
     }
   });
 });

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   PassExpired,
@@ -316,6 +317,7 @@ export function tiktokConnector(config: TikTokConfig): Connector {
         secrets: tokens.secrets,
         // Builtiz renews the access token; the refresh token has its own end, after which the person signs in again.
         signInEndsAt: tokens.endsAt === null ? null : new Date(tokens.endsAt),
+        verifiedCapabilities: capabilitiesFromScopes(tokens.scopes, { publish: ['video.publish'], read_profile: ['user.info.basic'] }),
       };
     },
 

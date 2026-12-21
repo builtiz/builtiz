@@ -1,6 +1,7 @@
 'use client';
 
 import { readMarks, RULES } from '@builtiz/connectors/rules';
+import { REVIEW_ACCESS_LABELS, reviewAccessPath } from '@builtiz/contracts';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { send } from '@/lib/assistants';
@@ -52,7 +53,7 @@ function ReviewAttachment({ file, index }: { file: ReviewedPost['destinations'][
   );
 }
 
-function DestinationPreview({ destination: d }: { destination: ReviewedPost['destinations'][number] }) {
+function DestinationPreview({ destination: d, assistantId }: { destination: ReviewedPost['destinations'][number]; assistantId: string }) {
   if (!d.network) return <p role="alert" className="rounded-xl border p-4">{d.blockers.join(' ') || 'Account unavailable'}</p>;
   // A feed can fold a long post. The approval screen must always show its entire contents.
   const words = d.text ?? '';
@@ -89,6 +90,15 @@ function DestinationPreview({ destination: d }: { destination: ReviewedPost['des
         </ol>
       ) : null}
       {d.blockers.map((reason, index) => <p key={index} className="mt-2 text-sm text-not-posted-foreground">{reason}</p>)}
+      {d.blockers.length > 0 && d.accessActions?.length ? (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-2">
+          {d.accessActions.map(({ kind }) => (
+            <Link key={kind} href={reviewAccessPath(kind, assistantId, d.socialAccountId)} className="text-sm font-semibold text-link underline">
+              {REVIEW_ACCESS_LABELS[kind]}
+            </Link>
+          ))}
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -136,7 +146,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
         {!review.ready ? <p className="mt-2 font-semibold">Check the draft before posting</p> : null}
         {review.blockers.map((reason, i) => <p key={i} className="text-sm text-not-posted-foreground">{reason}</p>)}
       </header>
-      {review.destinations.map(d => <DestinationPreview key={d.socialAccountId} destination={d} />)}
+      {review.destinations.map(d => <DestinationPreview key={d.socialAccountId} destination={d} assistantId={input.assistant} />)}
       <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
         {edit}
         {review.ready ? <Button disabled={busy} onClick={confirm}>{busy ? 'Confirming…' : review.mode === 'now' ? 'Confirm and post' : 'Confirm schedule'}</Button> : null}

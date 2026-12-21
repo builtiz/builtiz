@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, reviewAccessPath, type ReviewAccessAction, type SocialNetwork } from '@builtiz/contracts';
 import { assistantSocialAccounts, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
 import { assistantPostsToday } from './assistant-posting.js';
@@ -107,9 +107,13 @@ export async function reviewAssistantDraftIn(
     const pictured = images(network, text);
     const chosen = details(network, socialAccountId);
     const blockers: string[] = [];
-    if (!assistant.canPost) blockers.push('This assistant can only write drafts. Schedule the post in Builtiz.');
-    else if (!hasPostingScope) blockers.push('Reconnect Builtiz in this assistant to use its posting permission.');
-    else if (!allowed) blockers.push('This assistant needs permission to post to this account. Check AI assistants in Builtiz Settings.');
+    if (network !== 'tiktok' && !assistant.canPost) blockers.push('This assistant can only write drafts. Schedule the post in Builtiz.');
+    else if (network !== 'tiktok' && !allowed) blockers.push('This assistant needs permission to post to this account. Check AI assistants in Builtiz Settings.');
+    if (!hasPostingScope && network !== 'tiktok') {
+      blockers.push(assistant.canPost && allowed
+        ? 'Reconnect Builtiz in this assistant to use its posting permission.'
+        : 'To post from this assistant, update its access and then reconnect Builtiz in the assistant.');
+    }
     if (place.status !== 'connected') blockers.push('Reconnect this social account in Builtiz before sending the post.');
     if (network === 'tiktok') blockers.push('Schedule this TikTok post in Builtiz, where TikTok asks you to agree to its terms.');
     const wordsProblem = refuseText(text, network, place.textMax, media.length, formatted) ?? refuseCharacters(network, text);
@@ -165,5 +169,19 @@ export async function reviewAssistantDraftIn(
   if (args.publishAt !== undefined) query.set('at', args.publishAt);
   if (args.revision !== undefined) query.set('revision', String(args.revision));
   if (!hasPostingScope) query.set('scope', '0');
-  return { ...data, snapshot, link: `${appUrl}/drafts/${draftId}/review?${query}` };
+  // Navigation is derived from owned rows. Leave the review snapshot about the post and its checks.
+  const reviewedDestinations = destinations.map(destination => {
+    const entry = byId.get(destination.socialAccountId);
+    if (!entry) return destination;
+    const accessActions: ReviewAccessAction[] = [];
+    const addAccess = (kind: ReviewAccessAction['kind']) => {
+      accessActions.push({ kind, link: `${appUrl}${reviewAccessPath(kind, assistant.id, destination.socialAccountId)}` });
+    };
+    if (destination.network !== 'tiktok' && (!assistant.canPost || !entry.allowed)) {
+      addAccess('assistant');
+    }
+    if (entry.place.status !== 'connected') addAccess('social');
+    return accessActions.length ? { ...destination, accessActions } : destination;
+  });
+  return { ...data, destinations: reviewedDestinations, snapshot, link: `${appUrl}/drafts/${draftId}/review?${query}` };
 }

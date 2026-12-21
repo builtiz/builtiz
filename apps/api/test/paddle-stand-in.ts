@@ -27,7 +27,10 @@ export interface StandInSubscription {
 /** A payment as Paddle holds one, read with its adjustments (`include=adjustments`). */
 export interface StandInTransaction {
   id: string;
-  status: 'completed';
+  status: 'completed' | 'paid';
+  customer_id?: string;
+  collection_mode?: 'automatic' | 'manual';
+  items?: Array<{ quantity: number; price: { id: string } }>;
   subscription_id: string | null;
   billing_period: { starts_at: string; ends_at: string } | null;
   details: { totals: { grand_total: string; currency_code: string } };

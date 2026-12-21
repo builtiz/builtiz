@@ -659,7 +659,7 @@ describe('Move to drafts for the whole post', () => {
     moved[1].undo!();
     await answered();
     expect(say).toHaveBeenCalledTimes(1);
-    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(lastSaid()[0]).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Review Plan & billing or move it to drafts.');
   });
 
   it('"Unschedule" says so; with nothing kept, the draft is back in Drafts', async () => {

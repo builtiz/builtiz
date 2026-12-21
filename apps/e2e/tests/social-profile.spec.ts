@@ -78,7 +78,9 @@ test('Discord has one channel link and LinkedIn explains why only a post can ope
   await expect(channel).toHaveAttribute('href', CHANNEL);
   await channel.focus();
   await page.keyboard.press('Tab');
-  await expect(discord.locator('[data-account-menu]')).toBeFocused();
+  await expect(discord.getByRole('button', { name: 'Permissions for Releases' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(discord.getByRole('button', { name: 'More for Releases' })).toBeFocused();
   await expect(row('Team updates').getByRole('link')).toHaveCount(0);
   await expect(row('Team updates')).not.toContainText('Open channel');
 

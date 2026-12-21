@@ -1,4 +1,4 @@
-import { SOCIAL_NETWORKS, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, type ReviewAccessAction, type SocialNetwork } from '@builtiz/contracts';
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type Params = Record<string, string | string[] | undefined>;
@@ -24,6 +24,7 @@ interface Destination {
   media: { id: string; kind: string; alt?: string | null }[];
   youtube: Record<string, unknown> | null;
   blockers: string[];
+  accessActions?: ReviewAccessAction[];
 }
 export interface ReviewedPost {
   draftId: string;
@@ -43,6 +44,8 @@ const nullable = (value: unknown) => value === null || typeof value === 'string'
 function isDestination(v: Destination | null, id: string | undefined) {
   return v && v.socialAccountId === id && (v.network === null || SOCIAL_NETWORKS.includes(v.network)) &&
     nullable(v.name) && nullable(v.handle) && nullable(v.text) && typeof v.formatted === 'boolean' && strings(v.blockers) &&
+    (v.accessActions === undefined || (Array.isArray(v.accessActions) && v.accessActions.every(action =>
+      action && (action.kind === 'assistant' || action.kind === 'social') && typeof action.link === 'string'))) &&
     Array.isArray(v.media) && v.media.every(m => m && typeof m.id === 'string' && uuid.test(m.id) &&
       typeof m.kind === 'string' && (m.alt === undefined || nullable(m.alt))) &&
     (v.youtube === null || (typeof v.youtube === 'object' && !Array.isArray(v.youtube)));

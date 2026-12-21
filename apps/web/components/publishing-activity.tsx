@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { type ReactNode, useMemo } from 'react';
 import type { PostSummary } from '@builtiz/contracts';
 import { activityBuckets, type ActivityInterval, type ActivityMeasure, type ActivityRange } from '../lib/publishing-activity';
 import { Button } from './ui/button';
@@ -12,14 +12,16 @@ export const activityRange = ({ start, end }: ActivityRange) =>
 
 export type PreviousActivity =
   | { state: 'partial' }
+  | { state: 'refused'; message: string }
   | { state: 'idle'; load: () => void }
   | { state: 'loading' }
   | { state: 'failed'; load: () => void }
   | { state: 'ready'; range: ActivityRange; posts: number; deliveries: number };
 
 export function PublishingActivity({
-  range, rows, zone, selection, select, previous, totals, includesToday, measure, interval, setMeasure, setInterval,
+  range, rows, zone, selection, select, previous, totals, includesToday, measure, interval, setMeasure, setInterval, empty,
 }: {
+  empty?: { title: string; detail: string; action: ReactNode };
   range: ActivityRange;
   rows: PostSummary[];
   zone: string;
@@ -43,12 +45,22 @@ export function PublishingActivity({
   const countWords = (count: number) => measure === 'posts' ? `${count} ${count === 1 ? 'post' : 'posts'}` : `${count} delivered`;
   const selected = buckets.find(({ start, end }) => start === selection?.start && end === selection?.end);
   const canCompare = previous.state === 'idle' || previous.state === 'failed';
+  const showComparison = !empty || previous.state === 'ready';
+  const compare = canCompare && <Button variant="ghost" size="sm" onClick={previous.load}>Compare previous period</Button>;
   const delta = previous.state === 'ready' ? totals[measure] - previous[measure] : 0;
   const midpoint = buckets.length > 2 ? buckets[Math.floor(buckets.length / 2)]?.start : undefined;
 
   return (
     <section className="min-w-0 rounded-2xl bg-card p-4 shadow-card md:p-5" aria-label="Posting activity">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      {empty && <div className="flex flex-col items-center gap-3 px-2 py-2 text-center">
+        <h2 className="workspace-title text-lg">{empty.title}</h2>
+        <p className="text-sm text-ink-secondary">{empty.detail}</p>
+        <div className="flex flex-wrap items-center justify-center gap-2">
+          {empty.action}
+          {compare}
+        </div>
+      </div>}
+      {showComparison && <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="workspace-title text-lg">Posting activity</h2>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <NativeSelect className="w-auto" aria-label="Count" value={measure} onChange={(event) => setMeasure(event.target.value as ActivityMeasure)}>
@@ -61,7 +73,7 @@ export function PublishingActivity({
             <option value="day">Daily</option><option value="week">Weekly</option>
           </NativeSelect>}
         </div>
-      </div>
+      </div>}
       {hasActivity && <>
         <div className="mt-4 flex min-w-0 gap-2">
           <div aria-hidden className="relative h-32 w-9 shrink-0 text-right text-xs text-ink-secondary tabular-nums">
@@ -92,17 +104,17 @@ export function PublishingActivity({
           Each bar counts a post once per {interval === 'day' ? 'day' : 'week'} it was delivered. The total counts it once for the whole period.
         </p>}
       </>}
-      {(hasActivity || canCompare) && <div className="mt-3 flex flex-wrap items-center gap-2">
+      {!empty && (hasActivity || canCompare) && <div className="mt-3 flex flex-wrap items-center gap-2">
         {hasActivity && <NativeSelect className="w-full sm:w-52" aria-label={interval === 'day' ? 'Activity day' : 'Activity week'}
           value={selected?.start ?? ''} onChange={(event) => select(buckets.find(({ start }) => start === event.target.value) ?? null)}>
           <option value="">{interval === 'day' ? 'All days' : 'All weeks'}</option>
           {buckets.filter(({ count }) => count > 0).reverse().map((bucket) =>
             <option key={bucket.start} value={bucket.start}>{activityRange(bucket)} · {countWords(bucket.count)}</option>)}
         </NativeSelect>}
-        {canCompare &&
-          <Button variant="ghost" size="sm" onClick={previous.load}>Compare previous period</Button>}
+        {compare}
       </div>}
       <div role="status" className="mt-2 text-sm text-ink-secondary empty:hidden">
+        {previous.state === 'refused' && <p>{previous.message}</p>}
         {previous.state === 'loading' && <p>Loading the previous period…</p>}
         {previous.state === 'failed' && <p>Couldn’t load the previous period.</p>}
         {previous.state === 'ready' && <>

@@ -37,6 +37,9 @@ describe('requests that did not come through the web app proxy', () => {
   it('still answers the health checks, which the host calls directly', async () => {
     await request(app.getHttpServer()).get('/api/healthz').expect(200);
     await request(app.getHttpServer()).get('/api/readyz').expect(200);
+    const publishing = await request(app.getHttpServer()).get('/api/status/publishing');
+    expect([200, 503]).toContain(publishing.status);
+    expect(publishing.body.postingService.mode).toBeDefined();
   });
 
   it('refuses to save a draft without the secret header, and saves nothing', async () => {

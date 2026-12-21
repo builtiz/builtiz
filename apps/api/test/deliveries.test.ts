@@ -102,7 +102,8 @@ it.each([
   [FROM, FROM],
   [TO, FROM],
 ])('refuses invalid or overly wide periods (%s to %s)', async (from, to) => {
-  await owner.agent.get(path(from, to)).expect(400);
+  const refused = await owner.agent.get(path(from, to)).expect(400);
+  expect(refused.body.code).toBe('delivery_dates_invalid');
 });
 
 it('refuses a range above 2,000 deliveries without returning a partial result', async () => {
@@ -117,6 +118,7 @@ it('refuses a range above 2,000 deliveries without returning a partial result', 
     select $1, id, $2, 'bluesky', 'Sample published text', 'posted', $3, $4 from made
   `, [owner.accountId, bluesky, OLD_PUBLISH_TIME, IN_RANGE]);
   const refused = await owner.agent.get(path()).expect(400);
+  expect(refused.body.code).toBe('delivery_limit_exceeded');
   expect(refused.body.message).toMatch(/Choose a shorter period/);
   expect(refused.body.posts).toBeUndefined();
 });

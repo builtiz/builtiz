@@ -94,7 +94,7 @@ try {
       `[delete-account] Deleted accounts that are back: ${tally.found}. Deleted again: ${tally.deleted}. Busy, run again: ${tally.busy}. Refused (no TOKEN_KEYS): ${tally.noTokenKeys}. Refused (PostHog keys missing): ${tally.noAnalyticsKeys}. Plan not ended at the provider: ${tally.planNotEnded}. Refused (video upload open, no storage here): ${tally.noStorage}. Refused (other): ${tally.refused}. Failed: ${tally.failed}.`,
     );
     if (tally.planNotEnded > 0) {
-      console.log(`[delete-account] An account that pays for a plan is deleted only once its plan is ended at Paddle: run this on the API's host (or with ${BILLING_SETTINGS()} set here as there), or cancel the subscription in Paddle's dashboard, then run it again.`);
+      console.log(`[delete-account] An account with billing is deleted after its checkout and plan are resolved at Paddle. Run this on the API's host (or with ${BILLING_SETTINGS()} set here as they are there). Check an unresolved transaction in Paddle, then run it again.`);
     }
     if (!confirm && tally.found > 0) console.log('[delete-account] Dry run: nothing was deleted. Add --confirm to delete them.');
     if (tally.noStorage > 0) console.log('[delete-account] An account with a video upload still open in storage is deleted only where storage is set up (STORAGE_*): run it on the API\'s host.');

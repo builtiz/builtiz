@@ -1,6 +1,6 @@
 import type { SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { comeBackPlace, beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, returnPathOf, signsInOnItsPage, untilWords } from './network-sign-in';
+import { comeBackPlace, beforeLeaving, CONNECT_NOTE, INSTAGRAM_NOTE, privateOnlyNote, connectButtonName, connectedBackWords, DISCORD_BOX, endsSoon, endsSoonBanner, readReturn, refusedBackWords, refusedReturnAction, returnPathOf, returnRepairAccount, signsInOnItsPage, untilWords } from './network-sign-in';
 import { shownName } from './shown-name';
 
 const NOW = Date.parse('2026-11-23T18:00:00Z');
@@ -84,6 +84,12 @@ describe('connecting on the network\'s own page', () => {
   it('comes back to the page the person left, without the parts the trip adds', () => {
     expect(returnPathOf({ pathname: '/calendar', search: '?post=abc&connected=x&again=1' })).toBe('/calendar?post=abc');
     expect(returnPathOf({ pathname: '/social-accounts', search: '' })).toBe('/social-accounts');
+    const reconnect = `network=linkedin&problem=posting_not_allowed&repairAccount=${ID}`;
+    expect(returnPathOf({ pathname: '/social-accounts', search: `?access=${ID}&${reconnect}&connect=1&reconnect=old&ref=source` })).toBe('/social-accounts?ref=source');
+    expect(returnPathOf({ pathname: '/social-accounts', search: `?access=another&${reconnect}&connect=1&reconnect=old&ref=source` })).toBe('/social-accounts?ref=source');
+    expect(returnPathOf({ pathname: '/social-accounts', search: `?access=${ID}&${reconnect}&newConnect=1` })).toBe('/social-accounts');
+    expect(returnPathOf({ pathname: '/social-accounts', search: `?${reconnect}` })).toBe('/social-accounts');
+    expect(returnPathOf({ pathname: '/social-accounts', search: '?connect=1' })).toBe('/social-accounts?connect=1');
   });
 
   it('reads what the address says happened', () => {
@@ -99,6 +105,44 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn('?post=1')).toBeNull();
     expect(readReturn(`?connected=${ID}`)).toBeNull();
     expect(readReturn(`?network=linkedin&connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
+  });
+
+  it('keeps retrying a new connection separate from recovering a verified reconnect', () => {
+    const original = '?network=linkedin&problem=posting_not_allowed';
+    const repair = readReturn(`${original}&repairAccount=${ID}`);
+    if (repair?.kind !== 'refused') throw new Error('Expected a reconnect refusal');
+    expect(repair.repairAccount).toBe(ID);
+    expect(refusedReturnAction(repair)).toBe('account');
+    expect(returnRepairAccount(repair, [linkedin()])).toEqual(linkedin());
+    expect(returnRepairAccount(repair, [linkedin({ state: 'needs_reconnecting' })])?.id).toBe(ID);
+    expect(returnRepairAccount(repair, [linkedin({ state: 'disconnected' })])).toBeUndefined();
+    expect(returnRepairAccount(repair, [linkedin({ network: 'x' })])).toBeUndefined();
+    expect(returnRepairAccount(repair, [linkedin({ id: 'different' })])).toBeUndefined();
+    expect(refusedBackWords('linkedin', 'posting_not_allowed', true).words).toContain('Review your account permissions');
+    expect(refusedReturnAction({ ...repair, problem: 'canceled' })).toBe('none');
+    expect(refusedReturnAction({ ...repair, problem: 'took_too_long' })).toBe('account');
+
+    for (const [search, action] of [
+      [original, 'accounts'],
+      [`${original}&newConnect=1`, 'retry'],
+      ['?network=mastodon&problem=posting_not_allowed&newConnect=1', 'accounts'],
+      [`${original}&newConnect=0`, 'accounts'],
+      [`${original}&newConnect=1&newConnect=1`, 'accounts'],
+      [`${original}&newConnect=1&repairAccount=${ID}`, 'accounts'],
+      [`${original}&newConnect=1&repairAccount=not-an-id`, 'accounts'],
+      [`${original}&newConnect=0&repairAccount=${ID}`, 'accounts'],
+      [`${original}&repairAccount=/settings`, 'accounts'],
+      [`${original}&repairAccount=`, 'accounts'],
+      [`${original}&repairAccount=${ID}&repairAccount=${ID}`, 'accounts'],
+      ['?network=linkedin&problem=took_too_long', 'accounts'],
+      ['?network=linkedin&problem=other_account', 'accounts'],
+      ['?network=linkedin&problem=canceled', 'none'],
+    ] as const) {
+      const refused = readReturn(search);
+      if (refused?.kind !== 'refused') throw new Error('Expected a refusal');
+      expect(refusedReturnAction(refused)).toBe(action);
+    }
+    expect(readReturn('?network=constructor&problem=canceled')).toBeNull();
   });
 
   it('says who was connected and until when, and what happened to posts on hold', () => {
@@ -117,7 +161,7 @@ describe('connecting on the network\'s own page', () => {
   it('says why nothing was connected, in plain words, and when trying again helps', () => {
     expect(refusedBackWords('linkedin', 'canceled')).toEqual({ words: "You canceled on LinkedIn's page. Nothing was connected.", tryAgain: false });
     // X's code lasts 30 seconds and is used once, LinkedIn's longer: no length of time is named.
-    expect(refusedBackWords('x', 'took_too_long')).toEqual({ words: 'That sign-in ran out of time, or was already used. Nothing was connected.', tryAgain: true });
+    expect(refusedBackWords('x', 'took_too_long')).toEqual({ words: 'That sign-in ran out of time, or was already used. Nothing was connected.', tryAgain: false });
     // Neither page lets a person allow less than all of it: the words never ask for a choice the page lacks.
     expect(refusedBackWords('linkedin', 'posting_not_allowed').words).toBe("LinkedIn didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on LinkedIn's page.");
     expect(refusedBackWords('x', 'posting_not_allowed').words).toBe("X didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on X's page.");

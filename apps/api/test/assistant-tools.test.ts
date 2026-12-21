@@ -13,7 +13,7 @@ import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, reviewedConsent, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The MCP server's tools (docs/architecture.md, "AI assistants"), called the way an assistant's server calls them,
@@ -78,7 +78,7 @@ async function connect(person: TestPerson, options: { canPost?: boolean; socialA
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: options.scope ?? 'offline_access drafts posts', resource: TEST_MCP_URL });
   const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
   const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  const allowed = await reviewedConsent(person, 'allow', { request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] });
   const code = new URL(allowed.body.url as string).searchParams.get('code')!;
   const tokens = await server()
     .post('/api/auth/oauth2/token')
@@ -604,7 +604,13 @@ describe('reviewing a draft', () => {
     });
     const fallback = JSON.parse(checked.text.split('\n\n')[1]!);
     expect(fallback).toEqual(checked.data);
-    expect(new URL(checked.data.link).pathname).toBe(`/drafts/${draftId}/review`);
+    const reviewLink = new URL(checked.data.link);
+    const assistantId = reviewLink.searchParams.get('assistant');
+    const repairLink = `${reviewLink.origin}/settings?assistant=${assistantId}&account=${x}#ai-assistants`;
+    expect(reviewLink.pathname).toBe(`/drafts/${draftId}/review`);
+    expect(checked.data.destinations[0].accessActions).toEqual([{ kind: 'assistant', link: repairLink }]);
+    expect(checked.data.destinations[1].accessActions).toBeUndefined();
+    expect(checked.text.split('\n\n')[0]).toContain(repairLink);
     const ready = await tool(token, 'review_draft', { draftId, socialAccountIds: [bluesky] });
     expect(ready.data).toMatchObject({ ready: true, snapshot: expect.any(String) });
     expect(ready.data.snapshot).not.toBe(checked.data.snapshot);
@@ -612,6 +618,67 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('distinguishes drafts-only access from a granted account with a read-only sign-in', async () => {
+    const person = await api.person();
+    const sky = await socialAccount(person);
+    const token = await connect(person, { canPost: false, scope: 'offline_access drafts' });
+    const made = await tool(token, 'create_draft', { text: 'Library news', socialAccountIds: [sky] });
+    const args = { draftId: made.data.draft.id, socialAccountIds: [sky], mode: 'now' };
+    const blocked = await tool(token, 'review_draft', args);
+    const reviewLink = new URL(blocked.data.link);
+    const assistantId = reviewLink.searchParams.get('assistant');
+    expect(blocked.data).toMatchObject({
+      ready: false,
+      destinations: [{
+        blockers: [expect.stringContaining('Schedule the post in Builtiz'), expect.stringMatching(/update its access and then reconnect/i)],
+        accessActions: [{ kind: 'assistant', link: `${reviewLink.origin}/settings?assistant=${assistantId}&account=${sky}#ai-assistants` }],
+      }],
+    });
+    const draftsOnly = await tool(token, 'list_social_accounts');
+    expect(draftsOnly.data).toMatchObject({
+      postingSignInNeedsReconnect: true,
+      socialAccounts: [{
+        mayPost: false,
+        postingBlocker: 'drafts_only',
+        accessActions: blocked.data.destinations[0].accessActions,
+      }],
+    });
+
+    const listed = await person.agent.get('/api/assistants').expect(200);
+    const { name, address, canPost, socialAccountIds } = listed.body.find((assistant: { id: string }) => assistant.id === assistantId);
+    await person.agent.patch(`/api/assistants/${assistantId}/access`).send({
+      expectedAccess: { name, address, canPost, socialAccountIds }, canPost: true, socialAccountIds: [sky],
+    }).expect(200);
+    const granted = await tool(token, 'list_social_accounts');
+    expect(granted.data).toMatchObject({
+      postingSignInNeedsReconnect: true,
+      socialAccounts: [{ mayPost: true, postingBlocker: 'reconnect_assistant' }],
+    });
+    expect(granted.data.socialAccounts[0]).not.toHaveProperty('accessActions');
+    expect(granted.text).toContain('Reconnect Builtiz in this assistant to use its saved posting access.');
+    const reconnect = await tool(token, 'review_draft', args);
+    expect(reconnect.data.ready).toBe(false);
+    expect(reconnect.data.destinations[0].blockers).toEqual(['Reconnect Builtiz in this assistant to use its posting permission.']);
+    expect(reconnect.data.destinations[0].accessActions).toBeUndefined();
+  });
+
+  it('links to reconnect an owned social account and does not link to a foreign account', async () => {
+    const person = await api.person();
+    const sky = await socialAccount(person);
+    const x = await socialAccount(await api.person(), 'another', 'x');
+    const token = await connect(person, { socialAccountIds: [sky] });
+    const made = await tool(token, 'create_draft', { text: 'Read this post', socialAccountIds: [sky] });
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, sky));
+    const review = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds: [sky, x], mode: 'now' });
+    const { origin } = new URL(review.data.link);
+    expect(review.data.destinations[0]).toMatchObject({
+      blockers: [expect.stringMatching(/reconnect/i)],
+      accessActions: [{ kind: 'social', link: `${origin}/social-accounts?access=${sky}` }],
+    });
+    expect(review.data.destinations[1]).toMatchObject({ network: null });
+    expect(review.data.destinations[1].accessActions).toBeUndefined();
   });
 
   it('keeps the exact words in the text fallback and supplies Telegram emphasis only to the card', async () => {
@@ -1631,6 +1698,37 @@ describe('YouTube from an assistant', () => {
 describe("what an assistant is told about the person's time and what only the person can do (T9)", () => {
   const zone = (person: TestPerson, timeZone: string | null) => handle.db.update(accounts).set({ timeZone }).where(eq(accounts.id, person.accountId));
 
+  it('shows direct repair links for owned accounts that need them', async () => {
+    const person = await api.person();
+    const healthy = await socialAccount(person);
+    const stale = await socialAccount(person, 'needs-refresh', 'bluesky', healthy);
+    const notAllowed = await socialAccount(person, 'no-access', 'x', stale);
+    const disconnected = await socialAccount(person, 'disconnected', 'x', notAllowed);
+    const foreign = await socialAccount(await api.person(), 'another', 'x');
+    const token = await connect(person, { socialAccountIds: [healthy, stale] });
+    const [assistant] = await handle.db.select().from(assistants).where(eq(assistants.accountId, person.accountId));
+    await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, stale));
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, disconnected));
+
+    const listed = await tool(token, 'list_social_accounts');
+    expect(listed.isError).toBe(false);
+    expect(listed.data.socialAccounts).toMatchObject([
+      { id: healthy, mayPost: true, needsReconnecting: false },
+      { id: stale, mayPost: true, needsReconnecting: true, accessActions: [
+        { kind: 'social', link: `${api.config.appUrl}/social-accounts?access=${stale}` },
+      ] },
+      { id: notAllowed, mayPost: false, needsReconnecting: false, postingBlocker: 'account_permission', accessActions: [
+        { kind: 'assistant', link: `${api.config.appUrl}/settings?assistant=${assistant!.id}&account=${notAllowed}#ai-assistants` },
+      ] },
+    ]);
+    expect(listed.data.socialAccounts[0]).not.toHaveProperty('accessActions');
+    expect(listed.data.socialAccounts[0]).not.toHaveProperty('postingBlocker');
+    expect(listed.data).not.toHaveProperty('postingSignInNeedsReconnect');
+    expect(listed.text).not.toContain(disconnected);
+    expect(listed.text).not.toContain(foreign);
+    expect(JSON.parse(listed.text.split('\n\n')[1]!)).toEqual(listed.data);
+  });
+
   it("gives the person's time zone where a time is chosen, and says so when none is set instead of guessing", async () => {
     const ada = await api.person();
     const bluesky = await socialAccount(ada);
@@ -1663,22 +1761,28 @@ describe("what an assistant is told about the person's time and what only the pe
     const token = await connect(ada, { socialAccountIds: [bluesky] });
     await zone(ada, 'Asia/Kolkata');
     const own = await ada.agent.post('/api/drafts').send({ text: 'Release day' }).expect(201);
-    const at = '2026-12-20T03:30:00.000Z';
+    // The API requires future times. Kolkata has the same offset on all three dates.
+    const publishDate = inHours(24).slice(0, 10);
+    const proposedDate = inHours(48).slice(0, 10);
+    const scheduledDate = inHours(72).slice(0, 10);
+    const at = `${publishDate}T03:30:00.000Z`;
+    const localAt = `${publishDate}T09:00:00+05:30`;
     await ada.agent.post(`/api/drafts/${own.body.id}/schedule`).send({ revision: 1, publishAt: at, socialAccountIds: [bluesky] }).expect(201);
     const listed = await tool(token, 'list_posts', { view: 'scheduled' });
     expect(listed.data.timeZone).toBe('Asia/Kolkata');
-    expect(listed.data.posts[0]).toMatchObject({ publishAt: at, publishAtLocal: '2026-12-20T09:00:00+05:30' });
+    expect(listed.data.posts[0]).toMatchObject({ publishAt: at, publishAtLocal: localAt });
     const post = await tool(token, 'get_post', { id: listed.data.posts[0].id });
-    expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: '2026-12-20T09:00:00+05:30' } });
+    expect(post.data).toMatchObject({ timeZone: 'Asia/Kolkata', post: { publishAtLocal: localAt } });
     const draft = await tool(token, 'get_draft', { id: own.body.id });
-    expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: '2026-12-20T09:00:00+05:30' })] } });
+    expect(draft.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { posts: [expect.objectContaining({ publishAtLocal: localAt })] } });
     // The answers that make a time say it too: a proposed time, a scheduled one, a draft's last edit.
-    const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: '2026-12-21T09:00:00+05:30' });
-    expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: '2026-12-21T03:30:00.000Z', proposedPublishAtLocal: '2026-12-21T09:00:00+05:30' } });
+    const proposed = await tool(token, 'create_draft', { text: 'Proposed', socialAccountIds: [bluesky], publishAt: `${proposedDate}T09:00:00+05:30` });
+    expect(proposed.data).toMatchObject({ timeZone: 'Asia/Kolkata', draft: { proposedPublishAt: `${proposedDate}T03:30:00.000Z`, proposedPublishAtLocal: `${proposedDate}T09:00:00+05:30` } });
     const fresh = await tool(token, 'get_draft', { id: proposed.data.draft.id });
-    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, socialAccountIds: [bluesky], publishAt: '2026-12-22T09:00:00+05:30' });
+    const scheduledLocalAt = `${scheduledDate}T09:00:00+05:30`;
+    const scheduled = await tool(token, 'schedule_post', { draftId: proposed.data.draft.id, revision: fresh.data.draft.revision, socialAccountIds: [bluesky], publishAt: scheduledLocalAt });
     expect(scheduled.isError, scheduled.text).toBe(false);
-    expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: '2026-12-22T09:00:00+05:30' })] });
+    expect(scheduled.data).toMatchObject({ timeZone: 'Asia/Kolkata', posts: [expect.objectContaining({ publishAtLocal: scheduledLocalAt })] });
     await ada.agent.post('/api/drafts').send({ text: 'Not scheduled' }).expect(201);
     const list = await tool(token, 'list_drafts');
     expect(list.data.timeZone).toBe('Asia/Kolkata');
@@ -1698,6 +1802,9 @@ describe("what an assistant is told about the person's time and what only the pe
     const token = await connect(ada, { socialAccountIds: [bluesky, tiktok!.id] });
     const accounts_ = await tool(token, 'list_social_accounts');
     expect(accounts_.text).toContain('Only the person can schedule a TikTok post, in Builtiz.');
+    const tiktokAccess = accounts_.data.socialAccounts.find((row: { id: string }) => row.id === tiktok!.id);
+    expect(tiktokAccess).toMatchObject({ postingBlocker: 'builtiz_only' });
+    expect(tiktokAccess).not.toHaveProperty('accessActions');
     const made = await tool(token, 'create_draft', { text: 'Launch clip', socialAccountIds: [bluesky, tiktok!.id] });
     expect(made.isError).toBe(false);
     const ONLY = "Only the person can schedule this draft's TikTok post, in Builtiz, where TikTok asks them to agree to its terms. Don't say you will schedule it.";

@@ -1,12 +1,12 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req } from '@nestjs/common';
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider';
 import { ASSISTANT_REQUEST_ENDED, type Assistant, type AssistantRedirect, type AssistantRequest } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { fromNodeHeaders } from 'better-auth/node';
 import { currentAccount, signedIn } from './account.js';
-import { allowAssistant, approveCode, assistantClient, changeAssistant, codeIsWaiting, COMMAND_LINE, connectedAssistant, denyCode, disconnectAssistant, forgetYes, listAssistants, ownSocialAccounts, readUserCode, type AssistantClient } from './assistants.js';
+import { allowAssistant, approveCode, assistantClient, changeAssistant, codeIsWaiting, COMMAND_LINE, denyCode, describeAssistantAccess, disconnectAssistant, listAssistants, readUserCode, type AssistantClient, type ConsentReview } from './assistants.js';
 import { COMMAND_LINE_CLIENT_ID, scopesFor } from './sign-in/assistant-sign-in.js';
-import type { SignIn } from './sign-in/auth.js';
+import { createSignIn, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { emails, type Mailer } from './sign-in/mailer.js';
 import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from './tokens.js';
@@ -71,6 +71,30 @@ function readCode(value: unknown): string {
   return code;
 }
 
+const CONSENT_CHANGED = 'Nothing was connected. Reload this screen or re-enter the command line code and review the current access.';
+type ReviewedAssistantRequest = AssistantRequest & { accountId: string; accessVersion: string };
+
+function readConsentReview(input: Record<string, unknown>, accountId: string, client: Pick<AssistantClient, 'name' | 'address'>): ConsentReview {
+  const expected = input.expectedClient;
+  if (input.expectedAccountId !== accountId || typeof input.expectedVersion !== 'string' || input.expectedVersion.length > 100 ||
+      typeof expected !== 'object' || expected === null || Array.isArray(expected) ||
+      !('name' in expected) || !('address' in expected) || expected.name !== client.name || expected.address !== client.address) {
+    throw new ConflictException(CONSENT_CHANGED);
+  }
+  const version = input.expectedVersion;
+  if (input.expectedAccess === null) return { version, access: null };
+  if (input.expectedAccess === undefined) throw new ConflictException(CONSENT_CHANGED);
+  const snapshot = fields(input.expectedAccess);
+  if (typeof snapshot.id !== 'string' || !UUID.test(snapshot.id) || typeof snapshot.name !== 'string' || typeof snapshot.address !== 'string') {
+    throw new ConflictException(CONSENT_CHANGED);
+  }
+  return { version, access: {
+    id: snapshot.id, name: snapshot.name, address: snapshot.address,
+    canPost: readCanPost(snapshot.canPost, true)!,
+    socialAccountIds: readSocialAccountIds(snapshot.socialAccountIds, true)!,
+  } };
+}
+
 const UNKNOWN_SOCIAL_ACCOUNT = 'One of those social accounts is not connected, so nothing was changed. Choose from your connected social accounts.';
 
 /**
@@ -94,19 +118,20 @@ export class AssistantsController {
 
   /** What the permission screen shows for a request to connect: the app asking, and what it may do today if connected. */
   @Get('allow')
-  async describe(@Req() request: object, @Query('request') query: unknown): Promise<AssistantRequest> {
+  async describe(@Req() request: object, @Query('request') query: unknown): Promise<ReviewedAssistantRequest> {
     const accountId = currentAccount(request);
     const client = await this.clientOf(readRequest(query));
-    const connected = await connectedAssistant(this.db, accountId, client.clientId);
-    return { name: client.name, address: client.address, connected: connected ?? null };
+    return { name: client.name, address: client.address, ...await describeAssistantAccess(this.db, accountId, client.clientId) };
   }
 
-  /**
-   * Allow: the person's yes to the app, given to the sign-in library (which sends the browser back to the assistant
-   * with a one-time code), and what the assistant may do, kept by Builtiz. The library's yes comes first: if keeping
-   * ours then fails, the assistant holds a token that every call refuses, since no live row speaks for it.
-   */
-  @Post('allow')
+  /** Older screens must reload to prove which account and access the person reviewed. */
+  @Post(['allow', 'code'])
+  refuseUnreviewedConsent(): never {
+    throw new ConflictException(CONSENT_CHANGED);
+  }
+
+  /** The browser gets its code only after the reviewed access and the library's consent commit together. */
+  @Post('allow/reviewed')
   @HttpCode(200)
   async allow(@Req() request: object, @Body() body: unknown): Promise<AssistantRedirect> {
     const who = signedIn(request);
@@ -117,26 +142,23 @@ export class AssistantsController {
     // Kept only with posting chosen, the only time the screen shows the box; "Drafts only" leaves the setting as it is.
     const assistantPostEmails = readAssistantPostEmails(input.assistantPostEmails);
     const client = await this.clientOf(query);
-    const notConnected = () =>
-      new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
-    // Everything that can refuse is checked before the library is given the yes: once given, the app's next sign-in
-    // skips this screen.
-    if (!(await ownSocialAccounts(this.db, who.accountId, socialAccountIds))) throw notConnected();
-    // Asked again for more (an assistant already connected): if this fails, the assistant keeps working as it was.
-    const already = Boolean(await connectedAssistant(this.db, who.accountId, client.clientId));
-    const url = await this.consent(request, query, true, canPost);
-    // If Builtiz cannot keep its row now (a social account disconnected this instant, a database failure), the
-    // library's yes is taken back, so the app is asked again rather than given a token every call refuses. An
-    // assistant that was already connected keeps its tokens: only this new yes is forgotten.
-    const undo = () => forgetYes(this.db, who.userId, client.clientId, { keepTokens: already });
-    const allowed = await allowAssistant(this.db, { accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, ...(canPost ? { assistantPostEmails } : {}) }).catch(async (error: unknown) => {
-      await undo().catch(() => undefined);
-      throw error;
+    const review = readConsentReview(input, who.accountId, client);
+    let url = '';
+    const allowed = await allowAssistant(this.db, {
+      accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, review,
+      ...(canPost ? { assistantPostEmails } : {}),
+      claim: async (tx) => {
+        const verified = await this.clientOf(query, tx);
+        if (verified.name !== client.name || verified.address !== client.address) throw new ConflictException(CONSENT_CHANGED);
+        // Make a per-call adapter on the open connection. Holding the access lock never requires a second pool slot.
+        url = await this.consent(request, query, true, canPost, createSignIn({ db: tx, config: this.config, mailer: this.mailer }));
+        return true;
+      },
     });
-    // A code's claim is the only thing that answers "ended", and this Allow gives none; said for the type.
-    if (allowed === 'unknown_social_account' || allowed === 'request_ended') {
-      await undo();
-      throw notConnected();
+    if (allowed === 'access_changed') throw new ConflictException(CONSENT_CHANGED);
+    if (allowed === 'request_ended') throw new BadRequestException(EXPIRED);
+    if (allowed === 'unknown_social_account') {
+      throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
     }
     // A connected assistant allowed to do more is told to the person by email now, since the change applies at once:
     // they may not be the one who made it. A new one is told when its app collects its key (`markConnected`). Not
@@ -162,18 +184,17 @@ export class AssistantsController {
    * if connected. Only a code still waiting is described.
    */
   @Get('code')
-  async describeCode(@Req() request: object, @Query('userCode') typed: unknown): Promise<AssistantRequest> {
+  async describeCode(@Req() request: object, @Query('userCode') typed: unknown): Promise<ReviewedAssistantRequest> {
     const accountId = currentAccount(request);
     if (!(await codeIsWaiting(this.db, readCode(typed)))) throw new BadRequestException(CODE_ENDED);
-    const connected = await connectedAssistant(this.db, accountId, COMMAND_LINE_CLIENT_ID);
-    return { ...COMMAND_LINE, connected: connected ?? null };
+    return { ...COMMAND_LINE, ...await describeAssistantAccess(this.db, accountId, COMMAND_LINE_CLIENT_ID) };
   }
 
   /**
    * Allow, for a terminal's code: the assistant's row and the code's yes in one transaction, so neither is kept
    * without the other. The command line collects its key at its next poll.
    */
-  @Post('code')
+  @Post('code/reviewed')
   @HttpCode(200)
   async allowCode(@Req() request: object, @Body() body: unknown): Promise<{ allowed: true }> {
     const who = signedIn(request);
@@ -189,12 +210,14 @@ export class AssistantsController {
       client,
       canPost,
       socialAccountIds,
+      review: readConsentReview(input, who.accountId, client),
       ...(canPost ? { assistantPostEmails } : {}),
       claim: (tx) => approveCode(tx, code, who.userId, canPost),
     });
     if (allowed === 'unknown_social_account') {
       throw new BadRequestException(`One of those social accounts is not connected, so ${client.name} was not connected. Choose from your connected social accounts.`);
     }
+    if (allowed === 'access_changed') throw new ConflictException(CONSENT_CHANGED);
     if (allowed === 'request_ended') throw new BadRequestException(CODE_ENDED);
     if (this.config.mail) {
       const settingsLink = `${this.config.appUrl}/settings#ai-assistants`;
@@ -218,14 +241,49 @@ export class AssistantsController {
     return { allowed: false };
   }
 
-  /** Changes what a connected assistant may do, from Settings. Its next call follows the change. */
+  /** Saves the access edit only if it still matches what the person reviewed. */
+  @Patch(':id/access')
+  async changeAccess(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Assistant> {
+    return this.saveAccess(request, id, body, true);
+  }
+
+  /** Lets older clients turn off posting. Editing where an assistant can post requires a review. */
   @Patch(':id')
   async change(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<Assistant> {
+    return this.saveAccess(request, id, body, false);
+  }
+
+  private async saveAccess(request: object, id: string, body: unknown, requireReview: boolean): Promise<Assistant> {
     const accountId = currentAccount(request);
     const input = fields(body);
     const canPost = readCanPost(input.canPost, false);
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, false);
-    const changed = await changeAssistant(this.db, accountId, id, { ...(canPost !== undefined ? { canPost } : {}), ...(socialAccountIds ? { socialAccountIds } : {}) });
+    if (requireReview && input.expectedAccess === undefined) {
+      throw new BadRequestException('Review the current assistant before saving. Nothing was changed.');
+    }
+    const before = input.expectedAccess === undefined ? undefined : fields(input.expectedAccess);
+    if (!before && canPost !== false) {
+      throw new ConflictException('Nothing was changed. Reload Settings and review which accounts this assistant may post to.');
+    }
+    // A failed account lookup must never reactivate the old selection.
+    if (canPost === true && !socialAccountIds) {
+      throw new BadRequestException('Nothing changed. Reload the social accounts and choose where this assistant may post.');
+    }
+    if (before && (typeof before.address !== 'string' || typeof before.name !== 'string')) throw new BadRequestException('Review the current assistant before saving.');
+    const changed = await changeAssistant(this.db, accountId, id, {
+      ...(canPost !== undefined ? { canPost } : {}),
+      // An older editor may send a stale account selection alongside a revoke.
+      ...(before && socialAccountIds ? { socialAccountIds } : {}),
+      ...(before ? { expectedAccess: {
+        address: before.address as string,
+        name: before.name as string,
+        canPost: readCanPost(before.canPost, true)!,
+        socialAccountIds: readSocialAccountIds(before.socialAccountIds, true)!,
+      } } : {}),
+    });
+    if (changed === 'access_changed') {
+      throw new ConflictException("This assistant’s access changed while you were reviewing it. Nothing was saved. Review the current accounts and try again.");
+    }
     if (changed === 'unknown_social_account') throw new BadRequestException(UNKNOWN_SOCIAL_ACCOUNT);
     if (!changed) throw new NotFoundException(NOT_FOUND);
     return changed;
@@ -239,12 +297,12 @@ export class AssistantsController {
   }
 
   /** The app a signed request names. A request whose signature or time does not hold is refused in words. */
-  private async clientOf(query: string): Promise<AssistantClient> {
+  private async clientOf(query: string, db = this.db): Promise<AssistantClient> {
     if (!(await verifyOAuthQueryParams(query, this.config.secret).catch(() => false))) throw new BadRequestException(EXPIRED);
     const params = new URLSearchParams(query);
     const clientId = params.get('client_id');
     const redirectUri = params.get('redirect_uri');
-    const client = clientId && redirectUri ? await assistantClient(this.db, clientId, redirectUri) : undefined;
+    const client = clientId && redirectUri ? await assistantClient(db, clientId, redirectUri) : undefined;
     if (client === 'unsafe_return') {
       throw new BadRequestException("Builtiz doesn't send a sign-in to the address this AI assistant gave, so nothing was connected. Its makers can use a web address or one on this computer.");
     }
@@ -256,13 +314,13 @@ export class AssistantsController {
    * Gives the person's answer to the sign-in library, inside the API: its own consent address is closed to browsers.
    * The scopes granted are the ones asked for that the person's choice allows. Answers where the browser goes next.
    */
-  private async consent(request: object, query: string, accept: boolean, canPost: boolean): Promise<string> {
+  private async consent(request: object, query: string, accept: boolean, canPost: boolean, signIn = this.signIn): Promise<string> {
     const asked = new URLSearchParams(query).get('scope')?.split(' ').filter(Boolean);
     const allowed = scopesFor(canPost);
     const scope = (asked ?? allowed).filter((name) => allowed.includes(name)).join(' ');
     const headers = fromNodeHeaders((request as HttpRequest).headers);
     // The library's own type for its plugins' routes is not exported in a form a build can name (auth.ts, `SignIn`).
-    const api = this.signIn.api as unknown as { oauth2Consent(input: unknown): Promise<unknown> };
+    const api = signIn.api as unknown as { oauth2Consent(input: unknown): Promise<unknown> };
     const answer = await api
       .oauth2Consent({ body: { accept, ...(accept ? { scope } : {}), oauth_query: query }, headers })
       .catch(() => {

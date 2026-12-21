@@ -1,7 +1,8 @@
-import { PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
+import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, postMedia, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
+import type { CompletedCheckout, ProviderEnv } from './provider.js';
 import { nothingCanStillPost } from '../late-success.js';
 
 /**
@@ -13,16 +14,27 @@ import { nothingCanStillPost } from '../late-success.js';
  * keeps today's behaviour. The plan is the account's subscription in that world (`subscriptions`), else Free. On the
  * sandbox only, until checkout exists (pull request 4), an id may name the plan it has without one (`<id>=builder`).
  * `live` reads subscriptions only, and an `=plan` is refused at start-up: an address never grants a paid plan there.
- * `live` itself is refused at start-up until checkout exists (`CHECKOUT_READY`).
+ * `live` itself is refused at start-up until the shared checkout release gate opens.
  */
 export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
 
-/**
- * Whether checkout exists (billing pull request 4). Until then `live` is refused at start-up: on live the job binds a
- * new subscription to an account only through a checkout Builtiz's server made, so every paying person would be on Free.
- */
-export const CHECKOUT_READY = false;
+/** One release gate for the API, web checkout and public pricing. */
+export const CHECKOUT_READY = PAID_CHECKOUT_READY;
+
+// A completed transaction may release its reservation only once its own subscription has actually ended.
+// Both the checkout request and the reconciliation worker use the database clock and the same owner check.
+export function endedCheckout(db: Database | TxDatabase, accountId: string, env: ProviderEnv, completed: CompletedCheckout) {
+  return db.select({ id: subscriptions.id }).from(subscriptions).where(and(
+    eq(subscriptions.accountId, accountId),
+    eq(subscriptions.provider, 'paddle'),
+    eq(subscriptions.providerEnv, env),
+    eq(subscriptions.providerSubscriptionId, completed.subscriptionId),
+    eq(subscriptions.providerCustomerId, completed.customerId),
+    eq(subscriptions.status, 'canceled'),
+    sql`${subscriptions.stoppedAt} <= now()`,
+  )).limit(1);
+}
 
 type Reader = Database | TxDatabase;
 
@@ -51,6 +63,8 @@ export interface PlanInForce {
 }
 
 export interface Billing {
+  /** Stop live order starts without disabling plan reads, renewals or event handling. */
+  readonly checkoutPaused?: boolean;
   mode: Exclude<BillingMode, 'off'>;
   /** The plan in force for the account. Null: no plan counts this account (not in `BILLING_ACCOUNTS` on the sandbox). */
   planOf(db: Reader, accountId: string): Promise<PlanInForce | null>;
@@ -80,8 +94,11 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
   }
   // A set-aside event, a lost webhook or a refused key is told to a person only through error reports.
   if (mode === 'live' && !env.SENTRY_DSN?.trim()) throw new Error('BILLING=live needs SENTRY_DSN: billing alarms reach a person only through error reports.');
-  if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
-  return billingFor(mode as 'sandbox' | 'live', listed);
+  if (mode === 'live' && !CHECKOUT_READY) throw new Error('BILLING=live needs checkout enabled in this release. Use off or sandbox.');
+  const billing = billingFor(mode as 'sandbox' | 'live', listed);
+  // A misspelled pause must not allow new purchases or take existing plans offline.
+  const pause = env.BILLING_CHECKOUT_PAUSED?.trim().toLowerCase();
+  return mode === 'live' && pause && pause !== 'off' ? { ...billing, checkoutPaused: true } : billing;
 }
 
 /**

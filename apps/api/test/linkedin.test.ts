@@ -231,6 +231,7 @@ describe('connecting LinkedIn', () => {
     const fresh = new URL(started).searchParams.get('state')!;
     const canceled = await comeBack(person, `/api/social-accounts/linkedin/return?error=user_cancelled_authorize&state=${encodeURIComponent(fresh)}`);
     expect(canceled.searchParams.get('problem')).toBe('canceled');
+    expect(canceled.searchParams.get('newConnect')).toBe('1');
     expect(state).toBeTruthy();
 
     stand.denyPostingOnce();
@@ -239,12 +240,63 @@ describe('connecting LinkedIn', () => {
     expect((await person.agent.get('/api/social-accounts')).body.accounts).toHaveLength(0);
   });
 
+  it('links a refused reconnect back to its verified account without accepting another account from the callback', async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const id = await connectLinkedIn(person);
+    const otherId = await connectLinkedIn(other);
+    stand.denyPostingOnce();
+    const { back } = await startAndAllow(person, { socialAccountId: id, returnPath: `/calendar?week=2026-12-21&repairAccount=${otherId}&connected=${otherId}&again=1&held=1&problem=canceled&network=x&newConnect=1` });
+    const callback = `${back}&repairAccount=${otherId}&newConnect=1`;
+
+    const foreign = await comeBack(other, callback);
+    expect(Object.fromEntries(foreign.searchParams)).toMatchObject({ problem: 'took_too_long' });
+    expect(foreign.searchParams.has('repairAccount')).toBe(false);
+    expect(foreign.searchParams.has('newConnect')).toBe(false);
+
+    const wrongNetwork = await comeBack(person, callback.replace('/linkedin/return', '/x/return'));
+    expect(wrongNetwork.searchParams.get('problem')).toBe('took_too_long');
+    expect(wrongNetwork.searchParams.has('repairAccount')).toBe(false);
+    expect(wrongNetwork.searchParams.has('newConnect')).toBe(false);
+
+    const refused = await comeBack(person, callback);
+    expect(refused.pathname).toBe('/calendar');
+    expect(Object.fromEntries(refused.searchParams)).toEqual({ network: 'linkedin', problem: 'posting_not_allowed', repairAccount: id, week: '2026-12-21' });
+    const replayed = await comeBack(person, callback);
+    expect(replayed.searchParams.get('problem')).toBe('took_too_long');
+    expect(replayed.searchParams.has('repairAccount')).toBe(false);
+    expect(replayed.searchParams.has('newConnect')).toBe(false);
+  });
+
+  it('strips an unverified repair account from an expired reconnect or a new connect', async () => {
+    const person = await api.person();
+    const id = await connectLinkedIn(person);
+    const returnPath = `/calendar?repairAccount=${id}&newConnect=1`;
+    const expired = await startAndAllow(person, { socialAccountId: id, returnPath });
+    await handle.db.update(connectStarts).set({ createdAt: sql`now() - interval '11 minutes'` });
+    const late = await comeBack(person, expired.back);
+    expect(late.searchParams.get('problem')).toBe('took_too_long');
+    expect(late.searchParams.has('repairAccount')).toBe(false);
+    expect(late.searchParams.has('newConnect')).toBe(false);
+
+    stand.denyPostingOnce();
+    const fresh = await startAndAllow(person, { returnPath });
+    const refused = await comeBack(person, fresh.back);
+    expect(refused.searchParams.get('problem')).toBe('posting_not_allowed');
+    expect(refused.searchParams.has('repairAccount')).toBe(false);
+    expect(refused.searchParams.get('newConnect')).toBe('1');
+  });
+
   it('a reconnect signed in as someone else changes nothing', async () => {
     const person = await api.person();
     const id = await connectLinkedIn(person);
     stand.signInAs('sam02');
-    const { back } = await startAndAllow(person, { socialAccountId: id });
-    expect((await comeBack(person, back)).searchParams.get('problem')).toBe('other_account');
+    const { back } = await startAndAllow(person, { socialAccountId: id, returnPath: '/social-accounts?access=old&connect=1&reconnect=other' });
+    const refused = await comeBack(person, back);
+    expect(refused.pathname).toBe('/social-accounts');
+    for (const key of ['access', 'connect', 'reconnect']) expect(refused.searchParams.has(key)).toBe(false);
+    expect(refused.searchParams.get('problem')).toBe('other_account');
+    expect(refused.searchParams.get('repairAccount')).toBe(id);
     const accounts = (await person.agent.get('/api/social-accounts')).body.accounts;
     expect(accounts).toHaveLength(1);
     expect(accounts[0]).toMatchObject({ id, name: 'Maya Chen' });
@@ -507,8 +559,8 @@ describe('a return that fails in an unexpected way', () => {
     const other = await testApp(handle, queue, { networks: broken });
     try {
       const person = await other.person();
-      const { back } = await startAndAllow(person);
-      const answer = expectStatus(await person.agent.get(back), 303);
+      const { back } = await startAndAllow(person, { returnPath: '/social-accounts?newConnect=1' });
+      const answer = expectStatus(await person.agent.get(`${back}&newConnect=1`), 303);
       const landed = new URL(answer.headers.location!);
       expect(landed.pathname).toBe('/social-accounts');
       expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'linkedin', problem: 'network_unreachable' });

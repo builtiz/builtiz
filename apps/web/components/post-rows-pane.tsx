@@ -3,6 +3,8 @@
 import type { Post, SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
+import { deliverySupportHref } from '@/lib/support-message';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { openConnectForm } from '../lib/connect-form';
@@ -160,6 +162,7 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
       });
   };
   const { line, next } = row;
+  const help = deliverySupportHref(post);
   // Said after each button's label, for screen readers: two accounts can offer the same button.
   const whose = <span className="sr-only">{`, ${row.name}`}</span>;
   return (
@@ -217,6 +220,11 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
             </>
           ) : null}
         </div>
+      ) : null}
+      {help ? (
+        <Link href={help} prefetch={false} data-slot="quiet-link" className="inline-flex min-w-0 items-center self-start rounded-sm text-link underline underline-offset-2 pointer-coarse:min-h-11">
+          Contact Builtiz support<span className="sr-only"> about this post on {RULES[post.network].name}{whose}</span>
+        </Link>
       ) : null}
       {row.note ? <p className="text-xs">{row.note}</p> : null}
     </li>

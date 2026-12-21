@@ -4,8 +4,9 @@ import { legalFooter } from '@/lib/legal-links';
  * Under the sign-in card, on a copy with public pages: what Builtiz costs and its rules, whether or not sign-ups are
  * open (lib/legal-links.ts). Each opens in a new tab, so what was typed in the card stays.
  */
-export function SitePages() {
+export function SitePages({ supportEmail }: { supportEmail?: string } = {}) {
   const pages = legalFooter();
+  if (supportEmail) pages.push({ label: 'Support', href: `mailto:${supportEmail}` });
   if (pages.length === 0) return null;
   return (
     <nav aria-label="About Builtiz" className="mt-3">

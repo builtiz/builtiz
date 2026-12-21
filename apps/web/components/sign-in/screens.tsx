@@ -5,6 +5,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { emailListOpen } from '@/lib/site-pages';
 import { legalLinks, type LegalLinks } from '@/lib/legal-links';
 import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
@@ -14,6 +16,22 @@ import { signUpLinkProblem } from '@/lib/sign-up-link-problem';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
 import { afterAccountMade, CANNOT_CREATE, NEVER_CONFIRMED, neverConfirmed, MADE_NOT_KEPT, SIGN_UP_LINK_DEAD, NOT_KEPT, problemOf, returnProblem, signInProblem, SETUP_CODE_GONE, UNREACHABLE } from '@/lib/sign-in-words';
 import { CardLoading, CardMessage, Field, MainButton, NetworkButtons, PasswordInput, quietLink, SignInCard, useSignInOptions } from './pieces';
+
+// Leave the sign-in tab and its assistant return path intact.
+function LaunchListLink({ primary = false }: { primary?: boolean }) {
+  const site = legalLinks();
+  if (!site || !emailListOpen()) return null;
+  const link = (
+    <a href={`${site.pricing}#${EARLY_ACCESS_ID}`} target="_blank" rel="noreferrer" className={primary ? undefined : quietLink}>
+      Email me at launch<span className="sr-only"> (opens in a new tab)</span>
+    </a>
+  );
+  return primary ? (
+    <Button asChild className="min-h-11 w-full">{link}</Button>
+  ) : (
+    <p className="text-center text-body text-ink-secondary">New accounts aren’t open yet. {link}</p>
+  );
+}
 
 const PASSWORD_MIN = 10;
 const PASSWORD_MAX = 128;
@@ -142,6 +160,7 @@ export function SignInScreen() {
           Sign in
         </MainButton>
       </form>
+      {options?.signUps === 'closed' ? <LaunchListLink /> : null}
       {options?.signUps === 'open' ? (
         <p className="text-center text-body text-ink-secondary">
           New to Builtiz?{' '}
@@ -211,9 +230,11 @@ export function CreateAccountScreen() {
     );
   }
   if (options === null || options.signUps === 'closed') {
+    const closed = legalLinks() && emailListOpen() ? 'New accounts aren’t open yet.' : 'Registration is closed.';
     return (
       <SignInCard title="Create your account">
-        <CardMessage tone="problem">{options === null ? UNREACHABLE : 'This copy of Builtiz is not taking new accounts.'}</CardMessage>
+        <CardMessage tone={options === null ? 'problem' : 'note'}>{options === null ? UNREACHABLE : closed}</CardMessage>
+        {options?.signUps === 'closed' ? <LaunchListLink primary /> : null}
         <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
@@ -289,6 +310,7 @@ export function CheckEmailScreen() {
     return (
       <SignInCard title="Sign in">
         <CardMessage tone="problem">{message}</CardMessage>
+        {options?.signUps === 'closed' ? <LaunchListLink primary /> : null}
         <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>

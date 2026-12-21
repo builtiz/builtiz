@@ -103,16 +103,18 @@ export function MessageCard({
   }, [ms, stamp]);
 
   const look = LOOK[tone];
+  // On a phone, give a recovery action its own row so the explanation stays readable.
+  const layout = action && !undo ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1 sm:flex' : 'flex';
   return (
     <div
       ref={card}
       data-message={tone}
-      className={`mx-auto flex w-full max-w-[40rem] items-center gap-2.5 rounded-xl border py-1 pr-1 pl-3 text-body text-foreground shadow-message sm:w-fit sm:py-1.5 sm:pr-1.5 sm:pl-2.5 ${look.card}`}
+      className={`mx-auto ${layout} w-full max-w-[40rem] items-center gap-x-2.5 rounded-xl border py-1 pr-1 pl-3 text-body text-foreground shadow-message sm:w-fit sm:py-1.5 sm:pr-1.5 sm:pl-2.5 ${look.card}`}
     >
       <span className={`flex size-6 flex-none items-center justify-center rounded-full ${look.mark}`}>
         <Mark tone={tone} offline={offline} />
       </span>
-      <span className="min-w-0 flex-1 py-1 font-medium">{words}</span>
+      <span className="min-w-0 flex-1 py-1 font-medium [overflow-wrap:anywhere]">{words}</span>
       {undo ? (
         <Button variant="outline" className="h-11 flex-none bg-card px-3.5 font-semibold sm:h-8 sm:px-2.5" onClick={undo}>
           <Undo2 aria-hidden="true" className="text-ink-secondary" />
@@ -120,11 +122,11 @@ export function MessageCard({
         </Button>
       ) : null}
       {action ? (
-        <Button variant="outline" className="h-11 flex-none bg-card px-3.5 font-semibold sm:h-8 sm:px-2.5" onClick={action.onClick}>
+        <Button variant="outline" className="col-start-2 row-start-2 h-auto min-h-11 max-w-full flex-none justify-self-start whitespace-normal bg-card px-3.5 py-1 font-semibold [overflow-wrap:anywhere] sm:h-8 sm:min-h-0 sm:px-2.5" onClick={action.onClick}>
           {action.label}
         </Button>
       ) : null}
-      <Button variant="ghost" size="icon" aria-label="Hide" className="size-11 flex-none text-ink-secondary hover:bg-foreground/7 sm:size-8" onClick={onHide}>
+      <Button variant="ghost" size="icon" aria-label="Hide" className="col-start-3 row-start-1 size-11 flex-none text-ink-secondary hover:bg-foreground/7 sm:size-8" onClick={onHide}>
         <X aria-hidden="true" />
       </Button>
     </div>

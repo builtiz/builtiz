@@ -7,12 +7,30 @@ import type { LedgerRecord } from './fake-network-server.ts';
 
 export interface PostRow {
   id: string;
+  accountId: string;
   status: string;
   publishAt: Date;
   postedAt: Date | null;
 }
 
+interface DeliveryEvidence {
+  requested: number;
+  committed: ReadonlyMap<string, string>;
+  scheduleFailed: number;
+  settled: boolean;
+  allowFailures: boolean;
+  network: { creates: number; inFlight: number };
+}
+
 export interface CheckResult {
+  requested: number;
+  committed: number;
+  scheduleFailed: number;
+  settled: boolean;
+  allowFailures: boolean;
+  invalidRows: number;
+  invalidReceipts: number;
+  ledgerComplete: boolean;
   posts: number;
   byStatus: Record<string, number>;
   /** Posts the network received more than once. Must be 0. */
@@ -59,14 +77,25 @@ export function summarize(values: number[]): Summary {
   };
 }
 
-export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, graceMs = 60_000): CheckResult {
+export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, evidence: DeliveryEvidence, graceMs = 60_000): CheckResult {
   const byPost = new Map<string, LedgerRecord[]>();
+  const { requested, committed, scheduleFailed, settled, allowFailures, network } = evidence;
+  let invalidReceipts = 0;
   for (const r of ledger) {
+    if (!committed.has(r.postId) || committed.get(r.postId) !== r.accountId) invalidReceipts++;
     const list = byPost.get(r.postId) ?? [];
     list.push(r);
     byPost.set(r.postId, list);
   }
   const result: CheckResult = {
+    requested,
+    committed: committed.size,
+    scheduleFailed,
+    settled,
+    allowFailures,
+    invalidRows: 0,
+    invalidReceipts,
+    ledgerComplete: network.inFlight === 0 && network.creates === ledger.length,
     posts: posts.length,
     byStatus: {},
     sentTwice: 0,
@@ -81,7 +110,10 @@ export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, grace
     lateness: summarize([]),
   };
   const lateness: number[] = [];
+  const seen = new Set<string>();
   for (const post of posts) {
+    if (seen.has(post.id) || !committed.has(post.id) || committed.get(post.id) !== post.accountId) result.invalidRows++;
+    seen.add(post.id);
     result.byStatus[post.status] = (result.byStatus[post.status] ?? 0) + 1;
     const records = byPost.get(post.id) ?? [];
     if (records.length > 1) result.sentTwice += 1;
@@ -113,9 +145,18 @@ export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, grace
   return result;
 }
 
-/** The pass rule every scenario shares: each post went out once or ended failed with nothing sent. */
+/** Verify the complete workload. Only fault runs may finish with unsent failures. */
 export function exactlyOnceHolds(r: CheckResult): boolean {
   return (
+    r.requested > 0 &&
+    r.requested === r.committed &&
+    r.committed === r.posts &&
+    r.scheduleFailed === 0 &&
+    r.settled &&
+    r.ledgerComplete &&
+    r.invalidRows === 0 &&
+    r.invalidReceipts === 0 &&
+    (r.allowFailures || r.failedNotSent === 0) &&
     r.sentTwice === 0 &&
     r.postedButMissing === 0 &&
     r.failedButSent === 0 &&

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   SignInEnded,
@@ -164,6 +165,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         account: { networkAccountId: id, handle: '', name, serverUrl: '', avatarUrl: picture },
         secrets: { accessToken, author: `urn:li:person:${id}` },
         signInEndsAt: new Date(ctx.now().getTime() + seconds * 1000),
+        verifiedCapabilities: capabilitiesFromScopes(scopes, { publish: ['w_member_social'], read_profile: ['profile'] }),
       };
     },
 

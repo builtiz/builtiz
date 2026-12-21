@@ -154,6 +154,12 @@ describe('what leaves the page', () => {
     }
   });
 
+  it.each(['instagram', 'threads', 'tiktok', 'youtube'])('retains public %s campaign sources without user tags', (utm_source) => {
+    const properties = { $pathname: '/', utm_source, utm_medium: 'social', utm_campaign: 'build-in-public' };
+    const tagged = { ...properties, utm_content: MARKER, utm_term: 'visitor-42' };
+    expect(keepOnly({ event: '$pageview', properties: tagged }, PAGES)?.properties).toEqual(properties);
+  });
+
   it('keeps known public campaign labels only in the field they belong to', () => {
     const tags = { utm_source: 'github', utm_medium: 'referral', utm_campaign: 'profile-kit' };
     const properties = { $pathname: '/', ...tags };

@@ -70,12 +70,15 @@ Step 3. NEXT_PUBLIC_SENTRY_DSN on the web app. ONLY when one of these is true:
      which fields Sentry filled from the request itself (browser, operating system, device, location).
      The privacy policy says Sentry sees which browser you use; tell me if it shows more than that.
 
-Step 4. Sentry's uptime monitor on the status check.
-  a. In Sentry, Alerts > Create Alert > Uptime Monitor. URL: https://<api host>/api/status, method GET,
-     every 1 minute (or the shortest the plan allows). The check fails on any answer that is not 2xx,
-     so a 503 from /api/status fails it, which is what we want: it answers 503 when posting has stopped.
-  b. Add an alert rule that emails me when the monitor fails. Ask for my "yes" before saving.
-  c. Report the monitor's first result.
+Step 4. Verify publishing alerts.
+  a. After deployment, check GET https://<api host>/api/status/publishing directly. Require HTTP 200
+     and postingService.mode active. Use the API host. The web app does not proxy this path.
+     Keep /api/status for deployment checks and /api/readyz for host readiness.
+  b. Check current Sentry uptime coverage and recipients first. If needed, prepare a monitor
+     on the publishing path and an email alert. Ask for approval before saving.
+  c. Use an isolated test target to verify failure, delivery to the responder, acknowledgement
+     and recovery. Never pause live publishing to test an alert. During planned maintenance
+     track the expected pause and the deadline to resume. Continue checking other failures.
   Note: Sentry keeps uptime check results in the US and the EU, whatever the organisation's region
   (docs.sentry.io/organization/data-storage-location, "Data Stored in All Locations"). Its uptime docs
   say a check passes, fails or is unknown, and fails when the answer takes longer than its timeout;

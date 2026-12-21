@@ -18,7 +18,7 @@ import { callLimitsOf } from './call-limit.js';
 import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
-import { recordRun, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
+import { HEARTBEAT_SECONDS, recordRun, recordWorkerHeartbeat, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
@@ -268,7 +268,7 @@ async function main(): Promise<void> {
         name: 'billing events not finished',
         route: 'billing',
         run: async () => {
-          const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen);
+          const swept = await sweepBillingEvents(db, queue, reportBillingAlarm, billingSeen, billingDeps.provider);
           if (swept.requeued > 0) console.error(`[worker] billing events queued again after their job did not finish: ${swept.requeued}`);
         },
       },
@@ -339,7 +339,7 @@ async function main(): Promise<void> {
   await startRun(db, SWEEP_STEPS_JOB, SWEEP_SECONDS);
   await queue.startSweeper(() => reportedJob('sweep', sweepOnce, endedByStop));
   // The status check reads this heartbeat to tell that the worker is alive.
-  const stopHeartbeat = startHeartbeat(db);
+  const stopHeartbeat = startHeartbeat(db, HEARTBEAT_SECONDS * 1000, (database) => recordWorkerHeartbeat(database, paused));
   console.log(`[worker] started: ${concurrency} at once${paused ? ', publishing paused' : ''}`);
 
   const shutdown = async (signal: string) => {

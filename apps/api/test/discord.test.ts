@@ -222,6 +222,7 @@ describe('connecting Discord', () => {
     const checks = stand.checks;
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
     expect(listed.accounts[0]).toMatchObject({ id, network: 'discord', handle: '', name: '', state: 'connected', signInEndsAt: null, avatarUrl: null });
+    expect(listed.accounts[0].permissions).toEqual({ posting: 'checked_at_connect', destinationOnly: true, verified: ['publish'], verifiedAt: expect.any(String) });
     expect(stand.sends).toBe(0);
     expect(stand.checks).toBe(checks);
     expect(listed.accounts[0].channelUrl).toBe(`https://discord.com/channels/${releases.guildId}/${releases.channelId}`);
@@ -260,18 +261,21 @@ describe('connecting Discord', () => {
 
     // A reconnect of the same channel makes a new webhook and keeps the name.
     const before = await storedHook(id);
-    // An older connection with no route metadata and no sent post gains its link on reconnect.
-    await handle.db.update(socialAccounts).set({ discordGuildId: null }).where(eq(socialAccounts.id, id));
-    expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).not.toHaveProperty('channelUrl');
+    // An older connection gains its route and permission details on reconnect.
+    await handle.db.update(socialAccounts).set({ discordGuildId: null, permissionReceipt: null }).where(eq(socialAccounts.id, id));
+    const older = (await person.agent.get('/api/social-accounts')).body.accounts[0];
+    expect(older).not.toHaveProperty('channelUrl');
+    expect(older.permissions).toEqual({ posting: 'requested_at_connect', destinationOnly: true });
     const again = await connectDiscord(person, { socialAccountId: id });
     expect(again.landed.searchParams.get('connected')).toBe(id);
     expect((await storedHook(id)).webhookId).not.toBe(before.webhookId);
     expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({
       id, name: '#releases on Acme', channelUrl: `https://discord.com/channels/${releases.guildId}/${releases.channelId}`,
+      permissions: { posting: 'checked_at_connect', verified: ['publish'] },
     });
     await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
     const [disconnected] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
-    expect(disconnected).toMatchObject({ status: 'disconnected', discordGuildId: null });
+    expect(disconnected).toMatchObject({ status: 'disconnected', discordGuildId: null, permissionReceipt: null });
     expect((await person.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
   });
 

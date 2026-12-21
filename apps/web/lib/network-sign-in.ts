@@ -4,12 +4,12 @@
  * (network-sign-in.test.ts); the screens only show what it answers. Every sentence is whole (docs/ui-copy.md).
  */
 
-import type { ConnectProblem, SocialAccount } from '@builtiz/contracts';
+import type { ConnectProblem, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { dayWords } from './schedule-times';
 import { shownName } from './shown-name';
 import { possessive } from './possessive';
-import { cannotPostWords } from './social-accounts';
+import { cannotPostWords, SOCIAL_ACCOUNTS } from './social-accounts';
 
 /** How long before a sign-in ends that Builtiz says so: on the row, in the banner and by email (decided 23 Nov). */
 export const ENDS_SOON_DAYS = 7;
@@ -89,6 +89,12 @@ export function leavingWords(network: PostNetwork): string {
 /** The page to come back to: where the person is now, without the parts this trip itself adds. */
 export function returnPathOf(location: { pathname: string; search: string }): string {
   const params = new URLSearchParams(location.search);
+  const returned = location.pathname === SOCIAL_ACCOUNTS ? readReturn(location.search) : null;
+  if (returned) {
+    params.delete('connect');
+    params.delete('reconnect');
+    params.delete('access');
+  }
   for (const name of RETURN_NAMES) params.delete(name);
   const search = params.toString();
   return `${location.pathname}${search ? `?${search}` : ''}`;
@@ -124,11 +130,14 @@ function namingDraft(path: string, id: string | null): string {
 }
 
 /** The parts of the address the API adds when it sends the person back. */
-export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem'] as const;
+export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem', 'repairAccount', 'newConnect'] as const;
 
 export type Returned =
-  | { kind: 'connected'; network: PostNetwork; accountId: string; scheduledAgain: number; stillOnHold: number }
-  | { kind: 'refused'; network: PostNetwork; problem: ConnectProblem | 'other' };
+  | { kind: 'connected'; network: SocialNetwork; accountId: string; scheduledAgain: number; stillOnHold: number }
+  | { kind: 'refused'; network: SocialNetwork; problem: ConnectProblem | 'other'; repairAccount?: string | null; newConnect?: boolean };
+
+type RefusedReturn = Extract<Returned, { kind: 'refused' }>;
+const ACCOUNT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 /** What the address says happened, when the person just came back from a network's sign-in page. */
 export function readReturn(search: string): Returned | null {
@@ -139,12 +148,19 @@ export function readReturn(search: string): Returned | null {
   };
   const network = params.get('network');
   const connected = params.get('connected');
-  const known = network && network in RULES && network !== 'test' ? (network as PostNetwork) : null;
-  if (connected && known && /^[0-9a-f-]{36}$/i.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
+  const known = network && Object.hasOwn(RULES, network) && network !== 'test' ? (network as SocialNetwork) : null;
+  if (connected && known && ACCOUNT_ID.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
-  if (network && network in RULES && network !== 'test' && problem) {
-    const known: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts', 'already_connected'];
-    return { kind: 'refused', network: network as PostNetwork, problem: (known as string[]).includes(problem) ? (problem as ConnectProblem) : 'other' };
+  if (known && problem) {
+    const problems: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts', 'already_connected'];
+    const repair = params.getAll('repairAccount');
+    const fresh = params.getAll('newConnect');
+    return {
+      kind: 'refused', network: known, problem: (problems as string[]).includes(problem) ? (problem as ConnectProblem) : 'other',
+      // A malformed repair link is still a reconnect hint. Never treat it as a request to connect a new account.
+      ...(repair.length ? { repairAccount: repair.length === 1 && ACCOUNT_ID.test(repair[0]!) ? repair[0]!.toLowerCase() : null } : {}),
+      ...(fresh.length ? { newConnect: fresh.length === 1 && fresh[0] === '1' } : {}),
+    };
   }
   return null;
 }
@@ -174,15 +190,17 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
  * The message after coming back without a connection, and whether "Try again" is worth offering. Not after a
  * reconnect as someone else: a plain Try again would connect that other person as a new account.
  */
-export function refusedBackWords(network: PostNetwork, problem: ConnectProblem | 'other'): { words: string; tryAgain: boolean } {
+export function refusedBackWords(network: PostNetwork, problem: ConnectProblem | 'other', reconnect = false): { words: string; tryAgain: boolean } {
   const name = RULES[network].name;
   switch (problem) {
     case 'canceled':
       return { words: `You canceled on ${possessive(name)} page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
-      return { words: `That sign-in ran out of time, or was already used. Nothing was connected.`, tryAgain: true };
+      return { words: `That sign-in ran out of time, or was already used. Nothing was connected.`, tryAgain: false };
     case 'posting_not_allowed':
-      return { words: `${name} didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on ${possessive(name)} page.`, tryAgain: true };
+      return reconnect
+        ? { words: `${name} didn't give Builtiz permission to post. Nothing was connected. Review your account permissions before reconnecting.`, tryAgain: false }
+        : { words: `${name} didn't give Builtiz permission to post, so nothing was connected. Try again, and allow Builtiz on ${possessive(name)} page.`, tryAgain: true };
     case 'other_account':
       if (RULES[network].place) {
         const place = RULES[network].place;
@@ -201,7 +219,9 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
       if (network === 'youtube') return { words: 'We found more than one YouTube channel. Nothing was connected. Try again and choose one.', tryAgain: true };
       return { words: `You shared more than one ${name} account, so nothing was connected. Try again, and pick one account. Each account is connected on its own.`, tryAgain: true };
     case 'already_connected':
-      return { words: `The ${name} account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`, tryAgain: true };
+      return reconnect
+        ? { words: `The ${name} account you shared is already connected. Nothing was changed. Check which account needs reconnecting.`, tryAgain: false }
+        : { words: `The ${name} account you shared is connected already, so nothing changed. To connect another, pick it on Meta's page.`, tryAgain: true };
     case 'needs_plan':
       return { words: `${name} needs a plan. Nothing was connected.`, tryAgain: false };
     case 'plan_accounts_used':
@@ -209,6 +229,22 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
     default:
       return { words: `Builtiz couldn't reach ${name}. Nothing was connected. Try again in 1 minute.`, tryAgain: true };
   }
+}
+
+/** Choose recovery before offering an action that could start a new connection. */
+export function refusedReturnAction(returned: RefusedReturn): 'none' | 'account' | 'accounts' | 'retry' {
+  if (returned.problem === 'canceled') return 'none';
+  if (returned.repairAccount && returned.newConnect === undefined) return 'account';
+  if (returned.repairAccount !== undefined || returned.newConnect !== true || returned.problem === 'took_too_long' || returned.problem === 'other_account') return 'accounts';
+  if (!refusedBackWords(returned.network, returned.problem).tryAgain) return 'none';
+  return RULES[returned.network].signIn === 'network-page' ? 'retry' : 'accounts';
+}
+
+/** The repair hint can only identify an account on the current owner's list and the network that returned. */
+export function returnRepairAccount(returned: RefusedReturn, accounts: readonly SocialAccount[]): SocialAccount | undefined {
+  return accounts.find(account =>
+    account.id === returned.repairAccount && account.network === returned.network && account.state !== 'disconnected',
+  );
 }
 
 /** True from 7 days before a connected account's sign-in ends. */

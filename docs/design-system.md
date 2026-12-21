@@ -4,6 +4,12 @@ As of 16 Dec 2026. Builtiz should feel like one product. That comes from one rul
 
 The look is "Airy" (decided 19 Nov): a light grey canvas, white cards, one accent for the main action, and soft pastels for state. Three words: fast, calm, honest. The accent is the brand's signal orange (7 Dec, brand direction D, "Ruler + warmth"): the app keeps Airy and takes only the brand's accent; the public pages, the wordmark and link previews carry the rest of the brand. The public pages share the tokens, and carry the wordmark and the brand's type (`apps/web/DESIGN.md`).
 
+## Give people a direct way to fix a problem
+
+When a problem has a known fix, put a specific action beside it. Open the affected account, draft, or setting with the relevant control in view. Preserve unsaved work and offer a way back. If the person needs another service, explain the step there. After they return, check the result before showing success.
+
+For example, **Review posting access** opens that assistant and that social account. **Reconnect** opens the selected network account. Show what access was confirmed and when, and identify any unknown permissions. A link alone must never grant access, change a subscription, or send a post. If the target is gone or belongs to someone else, offer a safe place to choose again.
+
 ## The layers
 
 | Layer | Where | What it is |
@@ -155,6 +161,7 @@ One mark per tone, in messages and in `Notice` alike: "i" grey news, circled "!"
 
 - **One at a time.** A new message takes the place of the one before; nothing stacks. A message that stays until it is closed (a failure, "Update post") is never erased: a newer one shows over it, and it comes back when that one goes. A press that settles the bar (Schedule, Post now) takes away the messages whose Undo it makes stale. The same failure said twice is one message.
 - **Place.** Wide: centred in the bar at the top of the open place (`data-message-anchor`, the open draft's header; else the place's top bar), so it covers neither the name nor the save state, nor the bar at the foot. Under 640 px: full width, 9 px over the composer's bar at the foot (`data-compose-bar`), or 16 px over the bottom; in a sheet or dialog, over its last button. A sheet that opens or closes while a message shows moves it too, so the check before Schedule is never covered. Undo and Hide are 44 px tall there.
+- **Recovery on phones.** When a message offers a single action such as **View permissions**, put it below the explanation under 640 px. Leave room for the account name and keep the close button reachable. Undo keeps its existing place.
 - **Undo** is a bordered button with an arrow; Command+Z or Ctrl+Z presses it (not while typing in a field or the words, nor under a question, a popover or a menu, though it works inside the post's panel and the phone's sheet; the newest Undo wins over the settled bar's), and Tab reaches it at the end of the page. One other button at most ("Write another", "Try again"), then Hide.
 - **The clock stops** while the pointer or the keyboard is on a message, and while the tab is hidden (the card keeps its own clock; sonner's stops only for the pointer).
 - **Read by tone,** through two hidden regions beside the messages (`role="status"` and `role="alert"`); sonner's own list is kept quiet so nothing is heard twice (its `important` flag does not change how it is read).

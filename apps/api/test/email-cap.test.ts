@@ -2,7 +2,7 @@ import type { DbHandle } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { callLimits } from '../src/call-limit.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, type Email } from '../src/sign-in/mailer.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, SupportMailCounterUnavailable, type Email } from '../src/sign-in/mailer.js';
 import { freshDb } from './helpers.js';
 
 let handle: DbHandle;
@@ -30,6 +30,59 @@ function process_(some: { perHour: number; perDay: number; signInPerHour?: numbe
   const mailer = cappedMailer(inner, callLimits(handle.db), caps, (reached) => alarms.push(reached), (line) => lines.push(line), (to, kind) => recipientKey(to, SECRET, kind));
   return { inner, alarms, lines, mailer };
 }
+
+describe('Support uses only part of the general mail budget', () => {
+  const support: Email = { to: 'help@builtiz.test', verifiedReplyTo: 'ada@builtiz.test', subject: 'Builtiz support', text: 'Question' };
+
+  it('shares a ceiling across concurrent API processes and restarts, leaving room for account and security mail', async () => {
+    const first = process_(DEFAULT_EMAIL_CAPS);
+    const second = process_(DEFAULT_EMAIL_CAPS);
+    const burst = await Promise.allSettled(Array.from({ length: 12 }, (_, i) => (i % 2 ? first : second).mailer.send(support)));
+    expect(burst.filter(result => result.status === 'fulfilled')).toHaveLength(6);
+    expect(first.inner.sent.length + second.inner.sent.length).toBe(6);
+    await expect(process_(DEFAULT_EMAIL_CAPS).mailer.send(support)).rejects.toMatchObject({ code: 'EMAIL_CAP_SUPPORT_HOUR' });
+    expect(await counts()).toMatchObject({ 'email-hour': 6, 'email-day': 6 });
+    await handle.db.execute(sql`update call_limits set window_started_at = now() - interval '61 minutes'
+      where key in ('email-support-hour', 'email-hour')`);
+    const restarted = process_(DEFAULT_EMAIL_CAPS);
+    for (let i = 0; i < 4; i++) await restarted.mailer.send(support);
+    await expect(restarted.mailer.send(support)).rejects.toMatchObject({ code: 'EMAIL_CAP_SUPPORT_DAY', cap: 10 });
+    expect(await counts()).toMatchObject({ 'email-hour': 4, 'email-day': 10 });
+    await restarted.mailer.send(email(1));
+    await restarted.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    await restarted.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
+    expect(await counts()).toMatchObject({ 'email-hour': 6, 'email-day': 12, 'email-sign-in-hour': 1, 'email-sign-in-day': 1 });
+    expect(restarted.inner.sent).toHaveLength(7);
+    expect(restarted.lines.join(' ')).not.toContain(support.verifiedReplyTo);
+  });
+
+  it('does not add capacity when the shared budget has already been spent', async () => {
+    const api = process_({ perHour: 5, perDay: 10 });
+    for (let i = 0; i < 5; i++) await api.mailer.send(email(i));
+    await expect(api.mailer.send(support)).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    expect(api.inner.sent).toHaveLength(5);
+  });
+
+  it('protects a small configured budget and rejects conflicting exemptions', async () => {
+    const api = process_({ perHour: 4, perDay: 8 });
+    await expect(api.mailer.send(support)).rejects.toMatchObject({ code: 'EMAIL_CAP_SUPPORT_HOUR', cap: 0 });
+    await expect(api.mailer.send({ ...support, anyoneCanAsk: 'link' })).rejects.toThrow('exemption');
+    await expect(api.mailer.send({ ...support, security: 'password' })).rejects.toThrow('exemption');
+    for (let i = 0; i < 4; i++) await api.mailer.send(email(i));
+    expect(api.inner.sent).toHaveLength(4);
+  });
+
+  it.each(['email-support-hour', 'email-support-day', 'email-hour', 'email-day'])('never sends support if %s cannot be counted', async failing => {
+    const inner = memoryMailer();
+    const limits = callLimits(handle.db);
+    const guarded = cappedMailer(inner, { ...limits, take: async (key, cap, seconds) => {
+      if (key === failing) throw new Error('count unavailable');
+      return limits.take(key, cap, seconds);
+    } }, DEFAULT_EMAIL_CAPS, () => undefined);
+    await expect(guarded.send(support)).rejects.toBeInstanceOf(SupportMailCounterUnavailable);
+    expect(inner.sent).toEqual([]);
+  });
+});
 
 describe('The cap on emails', () => {
   it('sends up to the hour\'s cap, then refuses each email loudly: logged every time, reported once', async () => {

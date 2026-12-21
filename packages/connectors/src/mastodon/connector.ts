@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   PassExpired,
@@ -336,7 +337,9 @@ export function mastodonConnector(config: MastodonConfig): Connector {
       if (exchange.status === 429) throw new ConnectRefused('limited', `token ${said(exchange)}`);
       const token = body(exchange).access_token;
       if (exchange.status !== 200 || typeof token !== 'string' || token.length === 0 || token.length > 2000) throw new ConnectRefused('network_unreachable', `token ${said(exchange)}`);
-      const granted = String(body(exchange).scope ?? MASTODON_SCOPES).split(/\s+/);
+      const scope = body(exchange).scope;
+      const explicitScopes = typeof scope === 'string' ? scope.split(/\s+/) : undefined;
+      const granted = String(scope ?? MASTODON_SCOPES).split(/\s+/);
       if (!granted.includes('write:statuses') && !granted.includes('write')) throw new ConnectRefused('posting_not_allowed', `granted ${oneLine(granted.join(' '))}`);
 
       const me = await reach('verify_credentials', () => whoAmI(ctx, app.serverUrl, token));
@@ -384,6 +387,7 @@ export function mastodonConnector(config: MastodonConfig): Connector {
         },
         secrets: { token },
         signInEndsAt: null,
+        verifiedCapabilities: capabilitiesFromScopes(explicitScopes, { publish: ['write:statuses', 'write'], read_profile: ['read:accounts', 'read'], read_posts: ['read:statuses', 'read'], upload_media: ['write:media', 'write'] }),
         textMax,
       };
     },

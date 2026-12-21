@@ -3,7 +3,7 @@ import { commitOf } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { outageOver, reportOutage } from './error-reports.js';
-import { judge, readSnapshot, type Status } from './status.js';
+import { judge, judgePublishing, readConfirmationCounts, readSnapshot, type ConfirmationCounts, type PublishingStatus, type Status } from './status.js';
 import { DB, STATUS_KEPT_MS } from './tokens.js';
 
 /**
@@ -43,8 +43,10 @@ export function readyReader(db: Database, ms: number, now: () => number = Date.n
 export class HealthController {
   private readonly snapshot: () => Promise<Status>;
   private readonly ready: () => Promise<boolean>;
+  private readonly confirmationCounts: () => Promise<ConfirmationCounts>;
   constructor(@Inject(DB) private readonly db: Database, @Inject(STATUS_KEPT_MS) keptMs: number) {
     this.snapshot = keptFor(keptMs, async () => judge(await readSnapshot(this.db)));
+    this.confirmationCounts = keptFor(keptMs, () => readConfirmationCounts(this.db));
     // Kept where the status answer is (the real API; tests read each time), for its own shorter while.
     this.ready = readyReader(this.db, Math.min(keptMs, READY_KEPT_MS));
   }
@@ -66,14 +68,26 @@ export class HealthController {
    */
   @Get('status')
   async status(): Promise<Status> {
-    let result: Status;
+    return this.checkStatus('status', this.snapshot);
+  }
+
+  /** Monitor publishing separately. Planned pauses must still allow recovery and deployment checks. */
+  @Get('status/publishing')
+  async publishing(): Promise<PublishingStatus> {
+    return this.checkStatus('status/publishing', async () => {
+      const [status, counts] = await Promise.all([this.snapshot(), this.confirmationCounts()]);
+      return judgePublishing(status, counts);
+    });
+  }
+
+  private async checkStatus<T extends Status>(route: 'status' | 'status/publishing', read: () => Promise<T>): Promise<T> {
+    let result: T;
     try {
-      result = await this.snapshot();
-      outageOver('status');
+      result = await read();
+      outageOver(route);
     } catch (error) {
-      // Answered with a 503, so the error filter never sees it: reported here, once per outage (the uptime check
-      // polls it every minute).
-      reportOutage('status', error, { where: 'api', route: 'GET /api/status' });
+      // The error filter does not report an intentional 503. Report once per outage instead.
+      reportOutage(route, error, { where: 'api', route: `GET /api/${route}` });
       throw new ServiceUnavailableException({ status: 'failing', problems: ['The database did not answer.'] });
     }
     if (result.status !== 'ok') throw new ServiceUnavailableException(result);
