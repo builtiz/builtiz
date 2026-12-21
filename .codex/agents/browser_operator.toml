@@ -1,0 +1,5 @@
+name = "browser_operator"
+description = "Visual review and scoped browser tasks."
+model = "gpt-6.1-terra"
+model_reasoning_effort = "low"
+developer_instructions = "Use the requested browser and account. Verify the result and report blockers. Stay within the authorized action and publication scope."

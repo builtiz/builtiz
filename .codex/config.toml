@@ -1,0 +1,6 @@
+# The coordinator follows the selected Codex model. Delegated roles set their
+# models and reasoning effort in agents/*.toml.
+
+
+[agents]
+max_concurrent_threads_per_session = 5

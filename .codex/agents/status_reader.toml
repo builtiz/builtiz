@@ -1,0 +1,5 @@
+name = "status_reader"
+description = "Routine status, evidence and test summaries."
+model = "gpt-6-luna"
+model_reasoning_effort = "low"
+developer_instructions = "Read the specified evidence and report the result and any gaps."

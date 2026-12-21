@@ -1,0 +1,35 @@
+{
+  "skills": {
+    "directory-submissions": {
+      "commit": "52e78c716af775e50b80f72025413872aa0b09b5",
+      "computedHash": "68cd961fea4ec83f873f2d7eff5d3688588974b20b75443273e70ebfd916b3a4",
+      "skillPath": "skills/directory-submissions/SKILL.md",
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
+    },
+    "product-marketing": {
+      "commit": "52e78c716af775e50b80f72025413872aa0b09b5",
+      "computedHash": "c1106720e3d801e9b731110ef22e7b1b055f65a4de32136762683307a74707bc",
+      "skillPath": "skills/product-marketing/SKILL.md",
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
+    },
+    "social-content": {
+      "commit": "40b19f35dbeb989f87fae219f700cbc7af635a61",
+      "computedHash": "eb70c0980f7a0c584c47905afa9301c2fee62cf5a599c2d8edf14da4266782d2",
+      "installMode": "copy",
+      "skillPath": "marketing-skill/skills/social-content/SKILL.md",
+      "source": "alirezarezvani/claude-skills",
+      "sourceType": "github"
+    },
+    "video": {
+      "commit": "52e78c716af775e50b80f72025413872aa0b09b5",
+      "computedHash": "b57cfe02c3223e4cae063161021e9b9643bb9399c3989ee1228cbdfeb3a7d871",
+      "installMode": "copy",
+      "skillPath": "skills/video/SKILL.md",
+      "source": "coreyhaines31/marketingskills",
+      "sourceType": "github"
+    }
+  },
+  "version": 2
+}
