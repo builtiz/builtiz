@@ -5,7 +5,7 @@
  * choice.
  *
  * Kept in this tab's session storage under `builtiz:allow-choices:<account>`, the account that made the choices: only
- * ids and two yes-or-no answers. It is read once, by the account that comes back, and only for the same request;
+ * ids, consent fingerprints and two yes-or-no answers. It is read once by the same account and for the same review;
  * every such key is removed at that read, so nothing of another account stays.
  */
 
@@ -21,9 +21,9 @@ export interface KeptChoices {
 type Storage = Pick<globalThis.Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>;
 
 /** Keeps the choices before the screen sends the person to sign in again. A browser that keeps nothing keeps nothing. */
-export function keepChoices(storage: Storage | null, account: string, request: string, choices: KeptChoices): void {
+export function keepChoices(storage: Storage | null, account: string, requestKey: string, choices: KeptChoices, reviewKey: string): void {
   try {
-    storage?.setItem(`${ALLOW_CHOICES_KEY}${account}`, JSON.stringify({ request, ...choices }));
+    storage?.setItem(`${ALLOW_CHOICES_KEY}${account}`, JSON.stringify({ requestKey, ...choices, reviewKey }));
   } catch {
     // Full, or turned off: the screen starts as usual.
   }
@@ -33,7 +33,7 @@ export function keepChoices(storage: Storage | null, account: string, request: s
  * The choices kept for this request by the account signed in now, with only the social accounts it can still choose
  * (all of them when those could not be read: never lost unseen); `null` when none were. Every kept key goes.
  */
-export function takeChoices(storage: Storage | null, account: string, request: string, usable: readonly string[] | null): KeptChoices | null {
+export function takeChoices(storage: Storage | null, account: string, requestKey: string | null, usable: readonly string[] | null, reviewKey: string | null): KeptChoices | 'stale' | null {
   if (!storage) return null;
   let kept: unknown = null;
   try {
@@ -43,7 +43,11 @@ export function takeChoices(storage: Storage | null, account: string, request: s
     kept = null;
   }
   forgetAll(storage);
-  if (!isKept(kept) || kept.request !== request) return null;
+  if (!isKept(kept)) return null;
+  // Early copies stored an unversioned request. Discard those choices and ask for a fresh review.
+  if (!requestKey || !kept.requestKey) return 'stale';
+  if (kept.requestKey !== requestKey) return null;
+  if (!reviewKey || kept.reviewKey !== reviewKey) return 'stale';
   const socialAccountIds = usable === null ? kept.socialAccountIds : kept.socialAccountIds.filter((id) => usable.includes(id));
   return { canPost: kept.canPost, socialAccountIds, emails: kept.emails };
 }
@@ -53,15 +57,16 @@ export function takeChoices(storage: Storage | null, account: string, request: s
  * account and request (React runs a screen's first load twice in development, and the second read found nothing).
  */
 export function choicesReader(): typeof takeChoices {
-  let taken: { account: string; request: string; choices: KeptChoices } | null = null;
-  return (storage, account, request, usable) => {
-    const now = takeChoices(storage, account, request, usable);
+  let taken: { account: string; requestKey: string | null; reviewKey: string | null; choices: KeptChoices | 'stale' } | null = null;
+  return (storage, account, requestKey, usable, reviewKey) => {
+    const now = takeChoices(storage, account, requestKey, usable, reviewKey);
     if (now) {
-      taken = { account, request, choices: now };
+      taken = { account, requestKey, reviewKey, choices: now };
       return now;
     }
-    if (!taken || taken.account !== account || taken.request !== request) return null;
+    if (!taken || taken.account !== account || taken.requestKey !== requestKey) return null;
     const { choices } = taken;
+    if (!reviewKey || taken.reviewKey !== reviewKey || choices === 'stale') return 'stale';
     return usable === null ? choices : { ...choices, socialAccountIds: choices.socialAccountIds.filter((id) => usable.includes(id)) };
   };
 }
@@ -75,14 +80,24 @@ function forgetAll(storage: Storage): void {
   for (const key of keys) storage.removeItem(key);
 }
 
-function isKept(value: unknown): value is KeptChoices & { request: string } {
+function isKept(value: unknown): value is KeptChoices & { requestKey?: string; reviewKey?: string } {
   if (typeof value !== 'object' || value === null) return false;
   const kept = value as Record<string, unknown>;
   return (
-    typeof kept.request === 'string' &&
+    (typeof kept.requestKey === 'string' || typeof kept.request === 'string') &&
     typeof kept.canPost === 'boolean' &&
     Array.isArray(kept.socialAccountIds) &&
     kept.socialAccountIds.every((id) => typeof id === 'string') &&
     (kept.emails === null || typeof kept.emails === 'boolean')
   );
+}
+
+/** Avoid leaving the signed request or assistant identity in tab storage. */
+export async function consentFingerprint(value: string): Promise<string | null> {
+  try {
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  } catch {
+    return null;
+  }
 }

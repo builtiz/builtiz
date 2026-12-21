@@ -4,6 +4,7 @@ import { authorizeFallback, cappedRange, keptFor, plainMark, CLIENT_HEADER, clie
 import { isPageLoad } from '../../../lib/signed-out';
 import { forwardAssistantCall } from '../../../lib/assistant-forward';
 import { readSiteSettings } from '../../../lib/site-host';
+import { checkoutForPurchase, readWebBilling } from '../../../lib/billing-config';
 
 /**
  * The web app's proxy to the API. Browsers call the web app's own address, so
@@ -87,6 +88,18 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   const headers = new Headers({ accept: request.headers.get('accept') ?? 'application/json' });
   const secret = process.env.PROXY_SECRET;
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
+  // Keep the web app's Paddle environment aligned with the authenticated API's billing environment.
+  if ((request.method === 'GET' && plan.path === '/api/plan') ||
+      (request.method === 'POST' && plan.path === '/api/plan/checkout')) {
+    const billing = readWebBilling(process.env);
+    if (request.method === 'POST' && !checkoutForPurchase(billing)) {
+      return Response.json(
+        { code: 'checkout_not_opened', message: 'No checkout was opened. Try again later or contact support.' },
+        { status: 503, headers: { 'cache-control': 'no-store' } },
+      );
+    }
+    headers.set('x-builtiz-billing-mode', billing?.mode ?? 'off');
+  }
   if (plan.hasBody) headers.set('content-type', 'application/json');
   for (const name of PASSED_ON) {
     const value = request.headers.get(name);
@@ -154,6 +167,11 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
     });
     // The browser is told never to guess a type, and only JSON is passed back: nothing answered here can run as a page.
     const passed = new Headers({ 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+    const reference = upstream.headers.get('x-builtiz-reference');
+    if (upstream.status >= 500 && reference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(reference)) passed.set('x-builtiz-reference', reference);
+    if (plan.path === '/api/support' && upstream.status === 202 && reference && /^sup_[0-9a-f]{32}$/.test(reference)) {
+      passed.set('x-builtiz-reference', reference);
+    }
     const location = upstream.headers.get('location');
     if (location) passed.set('location', location);
     for (const cookie of upstream.headers.getSetCookie()) passed.append('set-cookie', cookie);

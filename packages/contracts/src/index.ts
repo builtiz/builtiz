@@ -4,6 +4,25 @@
  * apart. No code here touches a database or a browser.
  */
 
+export const REVIEW_ACCESS_LABELS = {
+  assistant: 'Manage assistant access',
+  social: 'Reconnect account',
+} as const;
+
+export type ReviewAccessKind = keyof typeof REVIEW_ACCESS_LABELS;
+
+export interface ReviewAccessAction {
+  kind: ReviewAccessKind;
+  link: string;
+}
+
+export function reviewAccessPath(kind: ReviewAccessKind, assistantId: string, socialAccountId: string): string {
+  const account = encodeURIComponent(socialAccountId);
+  return kind === 'assistant'
+    ? `/settings?assistant=${encodeURIComponent(assistantId)}&account=${account}#ai-assistants`
+    : `/social-accounts?access=${account}`;
+}
+
 /** The longest title and text a draft can hold. */
 export const DRAFT_TITLE_MAX = 120;
 export const DRAFT_TEXT_MAX = 10_000;
@@ -439,6 +458,20 @@ export function isMissedHold(problem: unknown): problem is MissedHold {
 export const SOCIAL_ACCOUNT_STATES = ['connected', 'needs_reconnecting', 'disconnected'] as const;
 export type SocialAccountState = (typeof SOCIAL_ACCOUNT_STATES)[number];
 
+export const SOCIAL_VERIFIED_CAPABILITIES = ['publish', 'read_profile', 'read_posts', 'upload_media'] as const;
+export type SocialVerifiedCapability = (typeof SOCIAL_VERIFIED_CAPABILITIES)[number];
+
+export const SOCIAL_POSTING_EVIDENCE = ['checked_at_connect', 'requested_at_connect', 'unavailable'] as const;
+
+/** What the connection flow checked or requested. This is a connection summary, with no live provider probe. */
+export interface SocialAccountPermissions {
+  posting: (typeof SOCIAL_POSTING_EVIDENCE)[number];
+  verified?: SocialVerifiedCapability[];
+  verifiedAt?: string;
+  /** Builtiz selected a specific chat or channel as its publishing destination. */
+  destinationOnly: boolean;
+}
+
 /** A social account as the API answers it. What Builtiz holds to post as the person is never part of an answer. */
 export interface SocialAccount {
   id: string;
@@ -450,6 +483,8 @@ export interface SocialAccount {
   networkAccountId?: string;
   /** A connected Discord channel identified by a delivery receipt. */
   channelUrl?: string;
+  /** The network connection only. Assistant posting access is managed separately. */
+  permissions?: SocialAccountPermissions;
   /** A confirmed LinkedIn or X post or private Telegram message, when available on the account list. */
   recentPostUrl?: string;
   handle: string;
@@ -788,6 +823,14 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     isOneOf(SOCIAL_NETWORKS, value.network) &&
     (value.networkAccountId === undefined || isText(value.networkAccountId)) &&
     (value.channelUrl === undefined || (value.network === 'discord' && isText(value.channelUrl))) &&
+    (value.permissions === undefined || (
+      isRecord(value.permissions) &&
+      isOneOf(SOCIAL_POSTING_EVIDENCE, value.permissions.posting) &&
+      (value.permissions.verified === undefined ||
+        (Array.isArray(value.permissions.verified) && value.permissions.verified.every((one) => isOneOf(SOCIAL_VERIFIED_CAPABILITIES, one)))) &&
+      (value.permissions.verifiedAt === undefined || isText(value.permissions.verifiedAt)) &&
+      typeof value.permissions.destinationOnly === 'boolean'
+    )) &&
     (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin' || value.network === 'x') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&
@@ -1279,6 +1322,9 @@ export const ASSISTANT_REQUEST_ENDED = 'This request ran out of time, or was alr
 
 /** What the permission screen shows: the app asking, and whether it is already connected (allowing again changes it). */
 export interface AssistantRequest {
+  /** The signed-in account and connection revision shown for review. Older servers omit both. */
+  accountId?: string;
+  accessVersion?: string;
   name: string;
   address: string;
   /** The assistant already connected for this app on the account, if any: its choices are the screen's starting point. */
@@ -1286,7 +1332,10 @@ export interface AssistantRequest {
 }
 
 export function isAssistantRequest(value: unknown): value is AssistantRequest {
-  return isRecord(value) && isText(value.name) && isText(value.address) && (value.connected === null || isAssistant(value.connected));
+  return isRecord(value) && isText(value.name) && isText(value.address)
+    && (value.accountId === undefined || isText(value.accountId))
+    && (value.accessVersion === undefined || isText(value.accessVersion))
+    && (value.connected === null || isAssistant(value.connected));
 }
 
 /** The answer to Allow or Not now: where the browser goes next (back to the assistant). */
@@ -1464,9 +1513,49 @@ export function isUndoLinkAnswer(value: unknown): value is UndoLinkAnswer {
   );
 }
 
+/** Release gate for live paid acquisitions and public billing claims. */
+export const PAID_CHECKOUT_READY = false;
+
 /** The plans (decided 2 Dec 2026, the Register's "Pricing (2 Dec, 7)" row). Each country's price lives at the payment provider; the US dollar prices are `PLAN_PRICES_USD`. */
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
+
+/** Accounts outside the sandbox have no plan to disclose and cannot start checkout. */
+export type CheckoutPlanStatus =
+  | { plan: null; checkoutAvailable: false; activeInterval?: never; checkout?: never; subscription?: never }
+  | {
+      plan: PlanName;
+      checkoutAvailable: boolean;
+      activeInterval?: 'month' | 'year';
+      checkout?: CheckoutSelection & (
+        | { state: 'open' | 'restart'; transactionId: string }
+        | { state: 'processing' | 'uncertain'; reference?: string }
+      );
+      subscription?: {
+        status: 'active' | 'past_due' | 'paused';
+        /** When a missed payment stops X posts, evaluated against the same database clock as publishing. */
+        xGrace?: { endsAt: string; expired: boolean };
+        billingInterval: 'month' | 'year';
+        periodEndsAt: string | null;
+        cancelAt: string | null;
+      };
+    };
+
+export interface CheckoutSelection {
+  plan: Exclude<PlanName, 'free'>;
+  billingInterval: 'month' | 'year';
+}
+
+export interface StartCheckoutRequest extends CheckoutSelection {
+  /** The open transaction the customer explicitly chose to replace. Never taken from a URL. */
+  replaceTransactionId?: string;
+  /** Explicitly confirms canceling the payer-attached checkout before starting a new one. */
+  restart?: true;
+}
+
+export interface StartCheckoutResponse {
+  transactionId: string;
+}
 
 /**
  * What a plan allows, the same in every country (2 Dec 2026). Each post to each social account counts, by the post's

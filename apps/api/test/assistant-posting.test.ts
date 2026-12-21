@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistantSocialAccounts, assistants, authOauthClients, drafts, inTransaction, posts, publishAttempts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -10,7 +10,7 @@ import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, h
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, reviewedConsent, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -58,7 +58,7 @@ async function connect(person: TestPerson, options: { canPost?: boolean; socialA
   const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
   const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
   const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-  const allowed = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [], ...(options.assistantPostEmails !== undefined ? { assistantPostEmails: options.assistantPostEmails } : {}) }).expect(200);
+  const allowed = await reviewedConsent(person, 'allow', { request: signed, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [], ...(options.assistantPostEmails !== undefined ? { assistantPostEmails: options.assistantPostEmails } : {}) });
   const code = new URL(allowed.body.url as string).searchParams.get('code')!;
   const tokens = await server()
     .post('/api/auth/oauth2/token')
@@ -260,7 +260,9 @@ describe('schedule_post', () => {
     const draft = await newDraft(claude.token, [allowed, other]);
     const done = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     expect(done.isError).toBe(true);
-    expect(done.text).toBe(`Claude may not post to @ada on Mastodon. Nothing was scheduled. The person can allow it in Builtiz, in Settings, under AI assistants: ${api.config.appUrl}/settings#ai-assistants`);
+    expect(done.text).toContain('Claude may not post to @ada on Mastodon. Nothing was scheduled.');
+    expect(done.text).toContain(`${api.config.appUrl}/settings?assistant=${claude.id}&account=${other}#ai-assistants`);
+    expect(done.text).not.toContain(allowed);
     expect(await livePosts(draft.id)).toHaveLength(0);
   });
 
@@ -313,17 +315,64 @@ describe('schedule_post', () => {
   });
 
   it('"Drafts only" is answered in words', async () => {
-    const { claude, draft } = await ready({ canPost: false });
+    const { claude, draft, social } = await ready({ canPost: false });
     const done = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     expect(done.isError).toBe(true);
-    expect(done.text).toBe(`Claude can only write drafts. Nothing was scheduled. The person can schedule the draft in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(done.text).toContain(`Claude can only write drafts. Nothing was scheduled. The person can schedule the draft in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(done.text).toContain(`${api.config.appUrl}/settings?assistant=${claude.id}&account=${social}#ai-assistants`);
     const unschedule = await tool(claude.token, 'unschedule_post', { id: draft.id });
     expect(unschedule.text).toMatch(/^Claude can only write drafts, so it can't unschedule posts\. Nothing was changed\./);
   });
 
+  it('does not build permission links from unverified destinations in a drafts-only request', async () => {
+    const { claude, draft, social } = await ready({ canPost: false });
+    const foreign = await socialAccount(await api.person(), 'someone.else');
+    const blocked = await tool(claude.token, 'post_now', { ...draft.reviewed, socialAccountIds: [social, foreign] });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.text).not.toContain('settings?');
+    expect(blocked.text).not.toContain(foreign);
+    expect(blocked.text).not.toContain('someone.else');
+    expect(await livePosts(draft.id)).toHaveLength(0);
+  });
+
+  it('offers no draft or permission links for unavailable drafts even with an owned account', async () => {
+    const { claude, draft } = await ready({ canPost: false });
+    const other = await api.person();
+    const [foreign] = await handle.db.insert(drafts).values({ accountId: other.accountId }).returning();
+    await handle.db.update(drafts).set({ deletedAt: new Date() }).where(eq(drafts.id, draft.id));
+    for (const draftId of [foreign!.id, draft.id]) {
+      const result = await tool(claude.token, 'post_now', { ...draft.reviewed, draftId });
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('list_drafts');
+      expect(result.text).not.toContain(api.config.appUrl);
+      expect(result.text).not.toContain(draftId);
+      expect(await livePosts(draftId)).toHaveLength(0);
+    }
+  });
+
+  it('links to the pending post before access settings for drafts-only unscheduling', async () => {
+    const { person, social, claude, draft } = await ready({ canPost: false });
+    await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inHours(3), socialAccountIds: [social] }).expect(201);
+    const [pending] = await livePosts(draft.id);
+    const result = await tool(claude.token, 'unschedule_post', { id: pending!.id });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(`${api.config.appUrl}/drafts/${draft.id}`);
+    expect(result.text).toContain(`${api.config.appUrl}/settings?assistant=${claude.id}&account=${social}#ai-assistants`);
+    expect((await livePosts(draft.id))[0]?.status).toBe('scheduled');
+    const stranger = await connect(await api.person(), { canPost: false });
+    const hidden = await tool(stranger.token, 'unschedule_post', { id: pending!.id });
+    expect(hidden.text).not.toContain(social);
+    expect(hidden.text).not.toContain(draft.id);
+    expect(hidden.text).not.toContain('settings?');
+  });
+
   it('allowed to post in Settings after connecting with "Drafts only": the host is asked for the person\'s yes (step-up)', async () => {
-    const { person, claude, draft } = await ready({ canPost: false });
-    await person.agent.patch(`/api/assistants/${claude.id}`).send({ canPost: true }).expect(200);
+    const { person, social, claude, draft } = await ready({ canPost: false });
+    const listed = await person.agent.get('/api/assistants').expect(200);
+    const { name, address, canPost, socialAccountIds } = listed.body.find((assistant: { id: string }) => assistant.id === claude.id);
+    await person.agent.patch(`/api/assistants/${claude.id}/access`).send({
+      expectedAccess: { name, address, canPost, socialAccountIds }, canPost: true, socialAccountIds: [social],
+    }).expect(200);
     const answer = await rpc(claude.token, 'tools/call', { name: 'schedule_post', arguments: { ...draft.reviewed, publishAt: inHours(3) } });
     expect(answer.status).toBe(403);
     expect(answer.headers['www-authenticate']).toContain('error="insufficient_scope"');
@@ -393,8 +442,18 @@ describe('schedule_post', () => {
     await handle.db.update(socialAccounts).set({ status: 'needs_reconnecting' }).where(eq(socialAccounts.id, social));
     const done = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     expect(done.isError, done.text).toBe(false);
-    expect(done.text).toBe(`Nothing is scheduled to post yet. The post for @ada.test on Bluesky is on hold, because Bluesky needs reconnecting. It posts at its time only if the person reconnects it first: ${api.config.appUrl}/social-accounts`);
-    expect((await livePosts(draft.id))[0]!.status).toBe('on_hold');
+    expect(done.text).toBe(`Nothing is scheduled to post yet. The post for @ada.test on Bluesky is on hold, because Bluesky needs reconnecting. It posts at its time only if the person reconnects it first: ${api.config.appUrl}/social-accounts?access=${social}`);
+    const [held] = await livePosts(draft.id);
+    expect(held!.status).toBe('on_hold');
+    const action = { kind: 'social', link: `${api.config.appUrl}/social-accounts?access=${social}` };
+    const single = await tool(claude.token, 'get_post', { id: held!.id });
+    const page = await tool(claude.token, 'list_posts', { view: 'scheduled' });
+    const saved = await tool(claude.token, 'get_draft', { id: draft.id });
+    for (const post of [single.data.post, page.data.posts[0], saved.data.draft.posts[0]]) {
+      expect(post).toMatchObject({ id: held!.id, problem: 'needs_reconnecting', accessActions: [action] });
+    }
+    await handle.db.update(posts).set({ problem: 'needs_plan' }).where(eq(posts.id, held!.id));
+    expect((await tool(claude.token, 'get_post', { id: held!.id })).data.post).not.toHaveProperty('accessActions');
   });
 });
 
@@ -866,7 +925,7 @@ describe('email notices off (the account\'s setting)', () => {
     const query = new URLSearchParams({ response_type: 'code', client_id: registered.body.client_id, redirect_uri: REDIRECT, code_challenge: 'x'.repeat(43), code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
     const opened = await person.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
-    const refused = await person.agent.post('/api/assistants/allow').send({ request: signed, canPost: true, socialAccountIds: [], assistantPostEmails: 'yes' }).expect(400);
+    const refused = await reviewedConsent(person, 'allow', { request: signed, canPost: true, socialAccountIds: [], assistantPostEmails: 'yes' }, 400);
     expect(refused.body.message).toBe("Builtiz couldn't read the email setting, so nothing was connected. Send `assistantPostEmails` as true or false.");
     expect(await handle.db.select().from(assistants).where(eq(assistants.accountId, person.accountId))).toHaveLength(0);
   });
@@ -972,6 +1031,42 @@ describe('with plans on', () => {
 });
 
 describe('unschedule_post', () => {
+  it('keeps a manually scheduled TikTok post in place even with an older assistant grant', async () => {
+    const person = await api.person();
+    const [tiktok] = await handle.db.insert(socialAccounts).values({
+      accountId: person.accountId, network: 'tiktok', networkAccountId: 'ada-tiktok', handle: 'ada.tiktok',
+    }).returning();
+    const assistant = await connect(person);
+    await handle.db.insert(assistantSocialAccounts).values({ assistantId: assistant.id, socialAccountId: tiktok!.id });
+    const accounts = await tool(assistant.token, 'list_social_accounts', {});
+    expect(accounts.data.socialAccounts).toContainEqual(expect.objectContaining({
+      id: tiktok!.id, mayPost: false, postingBlocker: 'builtiz_only',
+    }));
+    const draft = await newDraft(assistant.token, [tiktok!.id]);
+    const [post] = await handle.db.insert(posts).values({
+      accountId: person.accountId, draftId: draft.id, socialAccountId: tiktok!.id,
+      network: 'tiktok', text: 'A scheduled TikTok', assistantId: assistant.id, publishAt: new Date(inHours(3)), status: 'scheduled',
+    }).returning({ id: posts.id, approvedAt: posts.approvedAt, publishAt: posts.publishAt, version: sql<string>`${posts}.xmin::text` });
+    const answer = await tool(assistant.token, 'unschedule_post', { id: post!.id });
+    expect(answer.isError).toBe(true);
+    expect(answer.text).toContain('Only the person can unschedule a TikTok post, in Builtiz. Nothing was changed.');
+    expect(answer.text).toContain(`${api.config.appUrl}/drafts/${draft.id}`);
+    // An old receipt must not let the assistant undo the TikTok post through the grouped tool either.
+    const [receipt] = await handle.db.insert(assistantActions).values({
+      accountId: person.accountId, draftId: draft.id, assistantId: assistant.id, tool: 'schedule_post',
+      requestHash: 'historical-receipt', outcome: 'scheduled', createdAt: post!.approvedAt,
+      answer: {
+        data: { posts: [{ id: post!.id, publishAt: post!.publishAt.toISOString() }] },
+        destinations: { [post!.id]: tiktok!.id },
+        undoVersions: { [post!.id]: post!.version },
+      },
+    }).returning();
+    const undo = await tool(assistant.token, 'undo_delivery', { submissionId: receipt!.id });
+    expect(undo.isError, undo.text).toBe(false);
+    expect(undo.data).toMatchObject({ undone: [], posts: [{ id: post!.id, state: 'scheduled', canUndo: false }] });
+    expect(await livePosts(draft.id)).toMatchObject([{ id: post!.id, status: 'scheduled' }]);
+  });
+
   it("with plans on, a place an assistant's unschedule or an Undo link frees sends the next post held for the plan back to waiting", async () => {
     // Its own API, with billing on and this person on Free: 15 posts a plan month on networks other than X.
     await api.close();
@@ -1124,6 +1219,8 @@ describe('unschedule_post', () => {
     const onAllowed = all.find((post) => post.socialAccountId === allowed)!;
     const barred = await tool(claude.token, 'unschedule_post', { id: onOther.id });
     expect(barred.text).toMatch(/^Claude may not change posts on @ada on Mastodon\. Nothing was changed\./);
+    expect(barred.text).toContain(`${api.config.appUrl}/drafts/${made.body.id}`);
+    expect(barred.text).toContain(`${api.config.appUrl}/settings?assistant=${claude.id}&account=${other}#ai-assistants`);
     await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, onAllowed.id));
     const late = await tool(claude.token, 'unschedule_post', { id: onAllowed.id });
     expect(late.text).toBe('Builtiz is posting this now. Nothing was changed.');
@@ -1886,7 +1983,13 @@ describe('grouped undo through MCP', () => {
 
   it('respects narrower access and refuses a reordered retry after access returns', async () => {
     const { person, assistant, targets, draft, args, undo, read } = await twoDestinations();
-    const change = (socialAccountIds: string[]) => person.agent.patch(`/api/assistants/${assistant.id}`).send({ socialAccountIds }).expect(200);
+    const change = async (selected: string[]) => {
+      const listed = await person.agent.get('/api/assistants').expect(200);
+      const { name, address, canPost, socialAccountIds } = listed.body.find((one: { id: string }) => one.id === assistant.id);
+      return person.agent.patch(`/api/assistants/${assistant.id}/access`).send({
+        expectedAccess: { name, address, canPost, socialAccountIds }, socialAccountIds: selected,
+      }).expect(200);
+    };
     await change([targets[0]!]);
     expect((await read()).data.posts.filter((post: { canUndo: boolean }) => post.canUndo)).toHaveLength(1);
     expect((await undo()).data.undone).toHaveLength(1);

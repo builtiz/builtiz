@@ -2,16 +2,17 @@
 
 import { assistantPostEmailsOf, type AssistantRequest, type Me, type SocialAccount } from '@builtiz/contracts';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { AllowLimits, EmailBeforePostsBox } from '@/components/assistant-allow';
+import { AllowLimits, ConsentAccountListRetry, EmailBeforePostsBox } from '@/components/assistant-allow';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { allowCode, COMMAND_LINE_CHOICES, denyCode, describeCode, type EmailBox, notAnsweredLine, readCode, shownCode, startingChoice } from '@/lib/assistants';
+import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
+import { allowCode, COMMAND_LINE_CHOICES, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyCode, describeCode, type EmailBox, notAnsweredLine, readCode, reviewAgainChoice, shownCode, startingChoice } from '@/lib/assistants';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { CardLoading, CardMessage, Field, MainButton, SignInCard } from './sign-in/pieces';
 
-type Asking = { code: string; request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string };
+type Asking = { code: string; request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string; account: string | null };
 type Screen = 'loading' | 'enter' | 'unreachable' | Asking | { done: string; allowed: boolean };
 
 const HERE = '/assistants/code';
@@ -32,7 +33,9 @@ export function AssistantCodeScreen() {
   const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
   const [waiting, setWaiting] = useState<'continue' | 'allow' | 'deny' | null>(null);
+  const [loadingAccounts, setLoadingAccounts] = useState(false);
   const card = useRef<HTMLDivElement>(null);
+  const reviewingCode = useRef<string | null>(null);
 
   const start = async () => {
     setScreen('loading');
@@ -65,24 +68,40 @@ export function AssistantCodeScreen() {
     </div>
   );
 
-  const ask = async (event: FormEvent) => {
+  const loadCode = async (code: string) => {
+    const refresh = reviewingCode.current === code;
+    setWaiting('continue');
+    setMessage(null);
+    if (refresh) setScreen('enter');
+    const person = await fetchMe().catch(() => undefined);
+    if (!person) {
+      setWaiting(null);
+      if (person === null) return signIn();
+      return setScreen('unreachable');
+    }
+    setMe(person);
+    const described = await describeCode(code, person.accountId);
+    if (described.kind !== 'ok') {
+      setWaiting(null);
+      if (described.kind === 'signed_out') return signIn();
+      return setMessage(described.kind === 'refused' ? described.message : "Builtiz couldn't check this code right now. Nothing was connected. Try again in 1 minute.");
+    }
+    const socialAccounts = await listSocialAccounts(person.accountId).then((answer) => answer.accounts).catch(() => null);
+    const usable = socialAccounts === null ? null : socialAccounts.filter(canChooseAssistantPostingAccount).map((account) => account.id);
+    setChoice(refresh ? reviewAgainChoice(described.value.connected, usable) : startingChoice(described.value.connected, usable));
+    const read = assistantPostEmailsOf(person);
+    setEmails({ read, ticked: read });
+    if (refresh) setMessage(CONSENT_CHANGED);
+    setScreen({ code, request: described.value, socialAccounts, email: person.user.email, account: person.accountId });
+    setWaiting(null);
+  };
+
+  const ask = (event: FormEvent) => {
     event.preventDefault();
     if (waiting) return;
     const code = readCode(typed);
     if (!code) return setMessage(MISTYPED);
-    setWaiting('continue');
-    setMessage(null);
-    const described = await describeCode(code);
-    setWaiting(null);
-    if (described.kind === 'signed_out') return signIn();
-    if (described.kind === 'refused') return setMessage(described.message);
-    if (described.kind === 'unreachable') return setMessage("Builtiz couldn't check this code right now. Nothing was connected. Try again in 1 minute.");
-    const socialAccounts = await listSocialAccounts().then((answer) => answer.accounts).catch(() => null);
-    const usable = socialAccounts === null ? null : socialAccounts.filter((account) => account.state !== 'disconnected').map((account) => account.id);
-    setChoice(startingChoice(described.value.connected, usable));
-    const read = assistantPostEmailsOf(me);
-    setEmails({ read, ticked: read });
-    setScreen({ code, request: described.value, socialAccounts, email: me?.user.email ?? '' });
+    void loadCode(code);
   };
 
   if (screen === 'loading') return frame('Connect your terminal', <CardLoading />);
@@ -137,14 +156,30 @@ export function AssistantCodeScreen() {
 
   const { code, request } = screen;
   const { name } = request;
+  const review = screen.account ? consentReview(request, screen.account) : null;
+  const submittedChoice = consentChoice(choice, screen.socialAccounts);
+  const retryAccounts = async () => {
+    if (loadingAccounts || !screen.account) return;
+    setLoadingAccounts(true);
+    const accounts = await listSocialAccounts(screen.account).then(answer => answer.accounts).catch(() => null);
+    if (accounts) setScreen(current => current === screen ? { ...screen, socialAccounts: accounts } : current);
+    setLoadingAccounts(false);
+  };
   const answer = async (allow: boolean) => {
-    if (waiting) return;
+    if (waiting || (allow && (!review || !submittedChoice))) return;
     setWaiting(allow ? 'allow' : 'deny');
     setMessage(null);
-    const result = allow ? await allowCode(code, choice, emails) : await denyCode(code);
+    const result = allow && review && submittedChoice ? await allowCode(code, submittedChoice, emails, review) : await denyCode(code);
     setWaiting(null);
     if (result.kind === 'ok') return setScreen({ done: name, allowed: allow });
     if (result.kind === 'signed_out') return signIn();
+    if (allow && result.kind === 'refused' && result.status === 409) {
+      reviewingCode.current = code;
+      return void loadCode(code);
+    }
+    if (allow && result.kind === 'refused' && result.status === 404) {
+      return setScreen({ ...screen, account: null });
+    }
     if (result.kind === 'refused' && result.status === 400 && !/social account/i.test(result.message)) {
       // Past its 10 minutes or already answered: neither button can work any more, so the person starts again.
       setTyped('');
@@ -153,7 +188,7 @@ export function AssistantCodeScreen() {
     }
     setMessage(result.kind === 'refused' ? result.message : notAnsweredLine(allow));
   };
-  const noAccountChosen = choice.canPost && screen.socialAccounts !== null && choice.socialAccountIds.length === 0;
+  const noAccountChosen = submittedChoice?.canPost === true && submittedChoice.socialAccountIds.length === 0;
 
   return frame(
     `Allow ${name} to use Builtiz?`,
@@ -169,10 +204,16 @@ export function AssistantCodeScreen() {
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} choices={COMMAND_LINE_CHOICES} />
+        {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
         <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
         <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} />
-        {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
-        <MainButton type="button" waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
+        {!review ? (
+          <CardMessage tone="problem">
+            {CONSENT_UNAVAILABLE}{' '}
+            <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button>
+          </CardMessage>
+        ) : message ? <CardMessage tone="problem">{message}</CardMessage> : null}
+        <MainButton type="button" disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
           Allow
         </MainButton>
         <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>

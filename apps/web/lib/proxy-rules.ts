@@ -141,6 +141,12 @@ const SIGN_IN_GETS = new Set(['list-accounts', 'verify-email', 'oauth2/authorize
 /** Which API address a call may reach, if any. */
 function route(method: string, path: string[], emailList: boolean): Plan {
   const [area, ...rest] = path;
+  if (area === 'support' && method === 'POST' && rest.length === 0) return { kind: 'forward', path: '/api/support', hasBody: true, search: 'none' };
+  if (area === 'plan') {
+    if (method === 'GET' && rest.length === 0) return { kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' };
+    if (method === 'POST' && rest.length === 1 && rest[0] === 'checkout') return { kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' };
+    return NOT_FOUND;
+  }
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
   if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
   if (area === 'approvals' && rest.length === 1 && rest[0] === 'count') return method === 'GET' ? { kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' } : NOT_FOUND;
@@ -265,25 +271,36 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       if (method !== 'POST' || more.length !== 0) return ASSISTANT_NOT_FOUND;
       return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
     }
+    // Reviewed consent must reach an API that checks the workspace, client and access shown on the screen.
+    if ((id === 'allow' || id === 'code') && more.length === 1 && more[0] === 'reviewed' && method === 'POST') {
+      return { kind: 'forward', path: `/api/assistants/${id}/reviewed`, hasBody: true, search: 'none' };
+    }
+    if ((id === 'allow' || id === 'code') && more.length === 0 && method === 'POST') {
+      return { kind: 'refuse', status: 409, message: 'Nothing changed. Reload this page to review the current permissions and try again.' };
+    }
     // A terminal's code (`builtiz login`): what it is, then Allow, or Not now.
     if (id === 'code') {
       if (more.length === 0 && method === 'GET') return { kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' };
-      if (more.length === 0 && method === 'POST') return { kind: 'forward', path: '/api/assistants/code', hasBody: true, search: 'none' };
       if (more.length === 1 && more[0] === 'deny' && method === 'POST') return { kind: 'forward', path: '/api/assistants/code/deny', hasBody: true, search: 'none' };
       return ASSISTANT_NOT_FOUND;
     }
+    // Settings uses the guarded editor route, separate from older versions of the API.
+    if (id && UUID.test(id) && more.length === 1 && more[0] === 'access' && method === 'PATCH') {
+      return { kind: 'forward', path: `/api/assistants/${id}/access`, hasBody: true, search: 'none' };
+    }
     if (more.length > 0) return ASSISTANT_NOT_FOUND;
-    // Settings > AI assistants: the list, then one assistant by its id (what it may do, or Disconnect).
+    // Settings > AI assistants: list or disconnect an assistant.
     if (id === undefined) return method === 'GET' ? { kind: 'forward', path: '/api/assistants', hasBody: false, search: 'none' } : ASSISTANT_NOT_FOUND;
     // The permission screen: what is asking (with its signed request), then Allow or Not now.
     if (id === 'allow') {
       if (method === 'GET') return { kind: 'forward', path: '/api/assistants/allow', hasBody: false, search: 'assistant-request' };
-      if (method === 'POST') return { kind: 'forward', path: '/api/assistants/allow', hasBody: true, search: 'none' };
       return ASSISTANT_NOT_FOUND;
     }
     if (id === 'deny') return method === 'POST' ? { kind: 'forward', path: '/api/assistants/deny', hasBody: true, search: 'none' } : ASSISTANT_NOT_FOUND;
     if (!UUID.test(id)) return ASSISTANT_NOT_FOUND;
-    if (method === 'PATCH') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
+    // An older tab can include grants that have since been revoked. Never send
+    // that selection to a server which may not know about reviewed edits.
+    if (method === 'PATCH') return { kind: 'refuse', status: 409, message: 'Nothing changed. Reload Settings to review the current permissions and try again.' };
     if (method === 'DELETE') return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: false, search: 'none' };
     return ASSISTANT_NOT_FOUND;
   }
@@ -314,6 +331,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'analytics' && rest.length === 0) {
     if (method === 'GET') return { kind: 'forward', path: '/api/analytics', hasBody: false, search: 'none' };
     return method === 'PATCH' ? { kind: 'forward', path: '/api/analytics', hasBody: true, search: 'none' } : NOT_FOUND;
+  }
+  if (area === 'analytics' && rest.length === 1 && rest[0] === 'checkout') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/analytics/checkout', hasBody: true, search: 'none' } : NOT_FOUND;
   }
   if (area === 'account' && rest.length === 0) {
     return method === 'PATCH' ? { kind: 'forward', path: '/api/account', hasBody: true, search: 'none' } : NOT_FOUND;

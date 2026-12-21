@@ -50,7 +50,7 @@ describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
   it('refuses live until checkout exists, so no paying person is put on Free', () => {
     expect(CHECKOUT_READY).toBe(false);
     const SENTRY_DSN = 'https://key@errors.example/1';
-    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs checkout, which is not built yet. Use off or sandbox.');
+    expect(() => readBilling({ BILLING: 'live', X_POST_CAPS: 'on', SENTRY_DSN })).toThrow('BILLING=live needs checkout enabled in this release. Use off or sandbox.');
     expect(() => readBilling({ BILLING: 'LIVE', X_POST_CAPS: 'on', BILLING_ACCOUNTS: ID, SENTRY_DSN })).toThrow('BILLING=live needs checkout');
   });
 

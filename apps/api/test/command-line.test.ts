@@ -5,7 +5,7 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { forgetSpentTokens, forgetUnallowedClients } from '../src/assistants.js';
 import { COMMAND_LINE_CLIENT_ID } from '../src/sign-in/assistant-sign-in.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, type TestApp, type TestPerson } from './helpers.js';
+import { consentReviewBody, reviewedConsent, forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_MCP_URL, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The command-line tool signs in with a code (`builtiz login`, RFC 8628): it asks for a code, the person compares it on
@@ -72,7 +72,7 @@ const toolCall = (name: string, args: object = {}) => ({ jsonrpc: '2.0', id: 2, 
 /** Signs in a terminal on the person's account: code, Allow, collect. */
 async function signInTerminal(person: TestPerson, options: { canPost?: boolean; socialAccountIds?: string[] } = {}) {
   const code = await startCode();
-  await person.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] }).expect(200);
+  await reviewedConsent(person, 'code', { userCode: code.userCode, canPost: options.canPost ?? true, socialAccountIds: options.socialAccountIds ?? [] });
   const tokens = await collect(code.deviceCode).expect(200);
   return { code, accessToken: tokens.body.access_token as string, refreshToken: tokens.body.refresh_token as string, scope: tokens.body.scope as string };
 }
@@ -135,8 +135,8 @@ describe('allowing a code', () => {
     const pending = await collect(code.deviceCode).expect(400);
     expect(pending.body.error).toBe('authorization_pending');
     const described = await ada.agent.get('/api/assistants/code').query({ userCode: code.userCode }).expect(200);
-    expect(described.body).toEqual({ name: 'Command line', address: 'builtiz login, in a terminal', connected: null });
-    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [bluesky] }).expect(200);
+    expect(described.body).toEqual({ name: 'Command line', address: 'builtiz login, in a terminal', connected: null, accountId: ada.accountId, accessVersion: 'new' });
+    await reviewedConsent(ada, 'code', { userCode: code.userCode, canPost: true, socialAccountIds: [bluesky] });
     await waitOutInterval(code.deviceCode);
     const tokens = await collect(code.deviceCode).expect(200);
     expect(tokens.body.refresh_token).toEqual(expect.any(String));
@@ -162,7 +162,7 @@ describe('allowing a code', () => {
     const code = await startCode();
     const typed = `${code.userCode.slice(0, 4)}-${code.userCode.slice(4)}`.toLowerCase();
     await ada.agent.get('/api/assistants/code').query({ userCode: typed }).expect(200);
-    await ada.agent.post('/api/assistants/code').send({ userCode: typed, canPost: false, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'code', { userCode: typed, canPost: false, socialAccountIds: [] });
     await collect(code.deviceCode).expect(200);
   });
 
@@ -180,7 +180,7 @@ describe('allowing a code', () => {
     const bea = await api.person();
     const beas = await socialAccount(bea, 'bea.test');
     const code = await startCode();
-    const refused = await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [beas] }).expect(400);
+    const refused = await reviewedConsent(ada, 'code', { userCode: code.userCode, canPost: true, socialAccountIds: [beas] }, 400);
     expect(refused.body.message).toMatch(/was not connected/);
     expect(await handle.db.select().from(assistants)).toHaveLength(0);
     const [row] = await handle.db.select().from(authDeviceCodes);
@@ -203,29 +203,31 @@ describe('allowing a code', () => {
     expect(unknown.body.message).toMatch(/Nothing was connected/);
     await ada.agent.get('/api/assistants/code').query({ userCode: '' }).expect(400);
     const code = await startCode();
-    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(200);
+    const reviewed = await consentReviewBody(ada, 'code', { userCode: code.userCode, canPost: true, socialAccountIds: [] });
+    await ada.agent.post('/api/assistants/code/reviewed').send(reviewed).expect(200);
     // Used: neither the same person nor another can allow it again, nor say no to it.
-    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(400);
+    await ada.agent.post('/api/assistants/code/reviewed').send(reviewed).expect(409);
     await bea.agent.get('/api/assistants/code').query({ userCode: code.userCode }).expect(400);
     await bea.agent.post('/api/assistants/code/deny').send({ userCode: code.userCode }).expect(400);
     const late = await startCode();
+    const reviewedLate = await consentReviewBody(ada, 'code', { userCode: late.userCode, canPost: true, socialAccountIds: [] });
     await handle.db.update(authDeviceCodes).set({ expiresAt: sql`now() - interval '1 second'` }).where(eq(authDeviceCodes.userCode, late.userCode));
-    await ada.agent.post('/api/assistants/code').send({ userCode: late.userCode, canPost: true, socialAccountIds: [] }).expect(400);
+    await ada.agent.post('/api/assistants/code/reviewed').send(reviewedLate).expect(400);
     expect(await handle.db.select().from(assistants).where(eq(assistants.accountId, bea.accountId))).toHaveLength(0);
   });
 
   it('needs a signed-in person through the web app', async () => {
     const code = await startCode();
     await api.browser().get('/api/assistants/code').query({ userCode: code.userCode }).expect(401);
-    await api.browser().post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(401);
+    await api.browser().post('/api/assistants/code/reviewed').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(401);
     // A signed-in person's browser sent there by another site, or a call with no origin, is refused: Allow and Not now
     // are changes, and need the web app's own origin.
     const ada = await api.person();
     for (const origin of ['https://evil.example', 'null']) {
-      await ada.agent.post('/api/assistants/code').set('origin', origin).send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
+      await ada.agent.post('/api/assistants/code/reviewed').set('origin', origin).send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
       await ada.agent.post('/api/assistants/code/deny').set('origin', origin).send({ userCode: code.userCode }).expect(403);
     }
-    await ada.agent.post('/api/assistants/code').unset('origin').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
+    await ada.agent.post('/api/assistants/code/reviewed').unset('origin').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(403);
     expect((await handle.db.select().from(authDeviceCodes))[0]!.status).toBe('pending');
     expect(await handle.db.select().from(assistants)).toHaveLength(0);
   });
@@ -234,8 +236,9 @@ describe('allowing a code', () => {
     const ada = await api.person();
     for (let round = 0; round < 5; round++) {
       const code = await startCode();
+      const reviewed = await consentReviewBody(ada, 'code', { userCode: code.userCode, canPost: false, socialAccountIds: [] });
       const [allowed, denied] = await Promise.all([
-        ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] }),
+        ada.agent.post('/api/assistants/code/reviewed').send(reviewed),
         ada.agent.post('/api/assistants/code/deny').send({ userCode: code.userCode }),
       ]);
       expect([allowed.status, denied.status].sort()).toEqual([200, 400]);
@@ -251,7 +254,9 @@ describe('allowing a code', () => {
     const ada = await api.person();
     const bea = await api.person();
     const code = await startCode();
-    const answers = await Promise.all([ada, bea].map((person) => person.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] })));
+    const people = [ada, bea];
+    const reviews = await Promise.all(people.map((person) => consentReviewBody(person, 'code', { userCode: code.userCode, canPost: false, socialAccountIds: [] })));
+    const answers = await Promise.all(people.map((person, index) => person.agent.post('/api/assistants/code/reviewed').send(reviews[index]!)));
     expect(answers.map((answer) => answer.status).sort()).toEqual([200, 400]);
     const winner = answers[0]!.status === 200 ? ada : bea;
     const rows = await handle.db.select().from(assistants);
@@ -273,7 +278,7 @@ describe('allowing a code', () => {
   it('a code is collected only by the command line', async () => {
     const ada = await api.person();
     const code = await startCode();
-    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: false, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'code', { userCode: code.userCode, canPost: false, socialAccountIds: [] });
     const other = await collect(code.deviceCode, 'another-app');
     expect(other.body.access_token).toBeUndefined();
     await waitOutInterval(code.deviceCode);
@@ -340,7 +345,7 @@ describe('after signing in', () => {
   it('a code allowed and then disconnected before the command line collected it gives no key', async () => {
     const ada = await api.person();
     const code = await startCode();
-    await ada.agent.post('/api/assistants/code').send({ userCode: code.userCode, canPost: true, socialAccountIds: [] }).expect(200);
+    await reviewedConsent(ada, 'code', { userCode: code.userCode, canPost: true, socialAccountIds: [] });
     // Not yet collected, the row is not in Settings; a password change disconnects it all the same.
     await ada.agent.post('/api/auth/change-password').send({ currentPassword: 'correct horse battery', newPassword: 'another horse battery' }).expect(200);
     await collect(code.deviceCode).expect(400);

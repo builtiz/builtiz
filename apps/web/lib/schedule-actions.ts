@@ -211,8 +211,8 @@ const EACH_POSTS_IF_COVERED = 'Builtiz posts each at its time if your plan cover
 export function planHoldWhy(post: MaybeHeld, zone: string | null, now: number): string | null {
   if (post.state !== 'on_hold' || post.problem !== 'needs_plan') return null;
   const name = RULES[post.network ?? 'test'].name;
-  // An X post on a plan with no X is on Free: a plan would cover it, as the API's sentence says too.
-  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing was posted. Move it to drafts${post.network === 'x' ? ', or choose a plan' : ''}.`;
+  // With no month to show, X can be on hold because of Free or an overdue payment.
+  if (!post.planUntil) return `Your plan does not cover this ${name} post. Nothing was posted. ${post.network === 'x' ? 'Review Plan & billing or move it to drafts.' : 'Move it to drafts.'}`;
   // Where the caller has no time zone to say a day in (the Undo of Move to drafts), the month is not named by its end.
   const end = zone ? planEnd(post, { zone, now }) : null;
   return `Your plan does not cover this ${name} post in ${end ? `the month ending ${end}` : 'its month'}. ${POSTS_IF_COVERED} You can change its time, or move it to drafts.`;

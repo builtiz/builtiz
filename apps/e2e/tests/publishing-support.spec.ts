@@ -1,0 +1,83 @@
+import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { expect, test } from '@playwright/test';
+import { E2E } from '../ports.mjs';
+import { PERSON } from './person.ts';
+
+function sql(statement: string): string {
+  const database = process.env.E2E_DATABASE_URL ?? '';
+  const url = new URL(database || 'postgres://localhost/invalid');
+  if (!['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) || url.pathname !== `/${E2E.database}`) {
+    throw new Error('Publishing support fixtures require the isolated browser-test database.');
+  }
+  return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', statement]).toString().trim();
+}
+
+for (const manual of [true, false]) {
+  test(`support preserves a post ${manual ? 'that needs confirmation' : 'that Builtiz is checking'}`, async ({ page }) => {
+    const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
+    if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
+    const place = randomUUID(), draft = randomUUID(), post = randomUUID();
+    const draftPath = `/drafts/${draft}`;
+    const supportPath = `/settings/support?topic=publishing&ref=${post}`;
+    const readPost = () => sql(`select row_to_json(p)::text from posts p where id = '${post}'`);
+    sql(`begin;
+      insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+      values ('${place}', '${account}', 'mastodon', 'https://unreachable.invalid#1', 'ada@unreachable.invalid', 'Ada');
+      insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'Publishing support fixture');
+      insert into draft_texts (draft_id, text) values ('${draft}', 'Publishing support fixture');
+      insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${place}');
+      insert into posts (id, account_id, draft_id, text, network, status, problem, publish_at, requeued_at, social_account_id, post_key)
+      values ('${post}', '${account}', '${draft}', 'Publishing support fixture', 'mastodon',
+        'unconfirmed', ${manual ? "'unclear'" : 'null'}, now() - interval '2 hours', now() + interval '1 day', '${place}', gen_random_uuid()::text);
+      commit;`);
+    const original = readPost();
+    const mutations: string[] = [];
+    page.on('request', request => {
+      const path = new URL(request.url()).pathname;
+      if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && /^\/api\/(?:posts|drafts|support)(?:\/|$)/.test(path)) {
+        mutations.push(`${request.method()} ${path}`);
+      }
+    });
+    try {
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.goto(draftPath);
+      const row = page.locator(`[data-post-id="${post}"]`);
+      const state = row.getByText(manual ? 'Needs you' : 'Checking', { exact: true });
+      const confirmation = row.getByRole('button', { name: /It's on Mastodon/ });
+      const support = row.getByRole('link', { name: /Contact Builtiz support/ });
+      await expect(state).toBeVisible();
+      await expect(confirmation).toHaveCount(manual ? 1 : 0);
+      await expect(support).toBeVisible();
+      await expect(support).toHaveAttribute('href', supportPath);
+      await expect(support).not.toHaveAttribute('target', '_blank');
+      const isFocused = () => support.evaluate(link => document.activeElement === link);
+      for (let tab = 0; tab < 80 && !await isFocused(); tab++) await page.keyboard.press('Tab');
+      await expect(support).toBeFocused();
+      await Promise.all([page.waitForURL(supportPath), page.keyboard.press('Enter')]);
+      await expect(page.getByRole('heading', { name: 'Help and feedback' })).toBeVisible();
+      await expect(page.getByLabel('Topic')).toHaveValue('Help');
+      await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(post);
+      await page.goBack();
+      await expect(page).toHaveURL(draftPath);
+      await expect(state).toBeVisible();
+      await expect(confirmation).toHaveCount(manual ? 1 : 0);
+      await expect(support).toHaveAttribute('href', supportPath);
+      expect(mutations).toEqual([]);
+      expect(readPost()).toBe(original);
+    } finally {
+      sql(`begin;
+        delete from posts where id = '${post}';
+        delete from drafts where id = '${draft}';
+        delete from social_accounts where id = '${place}';
+        commit;`);
+    }
+  });
+}
+
+test('a legacy support link still prefills the Billing topic and reference', async ({ page }) => {
+  const reference = randomUUID();
+  await page.goto(`/settings/support?ref=${reference}`);
+  await expect(page.getByLabel('Topic')).toHaveValue('Billing');
+  await expect(page.getByLabel('Reference or other context (optional)')).toHaveValue(reference);
+});

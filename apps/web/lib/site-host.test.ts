@@ -109,8 +109,15 @@ describe('hostPlan on the site host', () => {
     }
   });
 
+  it('keeps Paddle transaction links on the app host', () => {
+    const query = '?_ptxn=txn_00000000000000000000000001';
+    expect(plan('app.builtiz.com', '/pay', query)).toEqual({ kind: 'next', noindex: true });
+    expect(plan('builtiz.com', '/pay', query)).toEqual({ kind: 'not-found' });
+    expect(plan('www.builtiz.com', '/pay', query)).toEqual({ kind: 'not-found' });
+  });
+
   it('sends every known app route to the app, path and query kept', () => {
-    for (const route of APP_ROUTES.filter((name) => !Object.hasOwn(SHARED_ROUTES, name))) {
+    for (const route of APP_ROUTES.filter((name) => name !== 'pay' && !Object.hasOwn(SHARED_ROUTES, name))) {
       expect(plan('builtiz.com', `/${route}`, '?x=1')).toEqual({ kind: 'redirect', url: `https://app.builtiz.com/${route}?x=1` });
     }
     expect(plan('builtiz.com', '/drafts/1d2e')).toEqual({ kind: 'redirect', url: 'https://app.builtiz.com/drafts/1d2e' });
@@ -168,6 +175,35 @@ describe('hostPlan on the site host', () => {
     const result = plan('builtiz.com', '/sign-in//evil.example');
     if (result.kind !== 'redirect') throw new Error('expected a redirect');
     expect(new URL(result.url).host).toBe('app.builtiz.com');
+  });
+});
+
+describe('welcome on the app host', () => {
+  it('serves the welcome at the root of the configured app for a signed-out read', () => {
+    for (const host of ['app.builtiz.com', 'APP.BUILTIZ.COM:443', 'app.builtiz.com.']) {
+      expect(hostPlan({ ...SITE, host, pathname: '/', search: '', signedOutRead: true }))
+        .toEqual({ kind: 'rewrite', path: '/welcome', search: '', noindex: true });
+    }
+  });
+
+  it('keeps the normal host plan for other paths, hosts and authenticated requests', () => {
+    const input = { ...SITE, host: 'app.builtiz.com', pathname: '/', search: '', signedOutRead: true };
+    for (const change of [
+      { signedOutRead: false },
+      { pathname: '/calendar' },
+      { search: '?view=failed' },
+      { search: '?view=scheduled' },
+      { search: '?view=posted' },
+      { pathname: '/assistants/allow' },
+      { pathname: '/api/me' },
+      { pathname: '/pay', search: '?_ptxn=txn_example' },
+      { host: 'preview.example' },
+    ]) {
+      expect(hostPlan({ ...input, ...change })).toEqual({ kind: 'next', noindex: true });
+    }
+    expect(hostPlan({ ...input, siteHost: null, appUrl: null })).toEqual({ kind: 'next', noindex: false });
+    expect(hostPlan({ ...input, siteHost: null })).toEqual({ kind: 'next', noindex: false });
+    expect(hostPlan({ ...input, host: 'builtiz.com' })).toEqual({ kind: 'rewrite', path: '/site', search: '' });
   });
 });
 

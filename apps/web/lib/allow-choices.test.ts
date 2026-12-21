@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ALLOW_CHOICES_KEY, choicesReader, keepChoices, takeChoices } from './allow-choices';
+import { ALLOW_CHOICES_KEY, choicesReader as makeReader, keepChoices as storeChoices, takeChoices as readChoices } from './allow-choices';
 
 function memory() {
   const kept = new Map<string, string>();
@@ -15,8 +15,18 @@ function memory() {
   };
 }
 
-const REQUEST = 'client_id=c&scope=drafts+posts&sig=abc';
+const REQUEST = 'fingerprint-for-request';
 const CHOSEN = { canPost: true, socialAccountIds: ['s2'], emails: false };
+
+const REVIEW = 'access-version-one';
+const keepChoices = (storage: Parameters<typeof storeChoices>[0], account: string, request: string, choices: Parameters<typeof storeChoices>[3]) =>
+  storeChoices(storage, account, request, choices, REVIEW);
+const takeChoices = (storage: Parameters<typeof readChoices>[0], account: string, request: string, usable: readonly string[] | null) =>
+  readChoices(storage, account, request, usable, REVIEW);
+const choicesReader = () => {
+  const read = makeReader();
+  return (...args: Parameters<typeof takeChoices>) => read(...args, REVIEW);
+};
 
 describe('the permission screen\'s choices across a sign-in midway (failure audit, 9 Dec)', () => {
   it('come back for the same request, in the same account, once', () => {
@@ -44,6 +54,17 @@ describe('the permission screen\'s choices across a sign-in midway (failure audi
     expect(takeChoices(storage, 'acc-1', REQUEST, ['s1', 's3'])).toEqual({ canPost: true, socialAccountIds: ['s1'], emails: null });
     keepChoices(storage, 'acc-1', REQUEST, { canPost: true, socialAccountIds: ['s1', 'gone'], emails: true });
     expect(takeChoices(storage, 'acc-1', REQUEST, null)).toEqual({ canPost: true, socialAccountIds: ['s1', 'gone'], emails: true });
+  });
+
+  it('does not restore choices from a stale or unversioned review', () => {
+    const storage = memory();
+    storeChoices(storage, 'acc-1', REQUEST, CHOSEN, 'previous version');
+    const read = makeReader();
+    expect(read(storage, 'acc-1', REQUEST, ['s2'], REVIEW)).toBe('stale');
+    expect(read(storage, 'acc-1', REQUEST, ['s2'], REVIEW)).toBe('stale');
+    storage.setItem(`${ALLOW_CHOICES_KEY}acc-1`, JSON.stringify({ request: REQUEST, ...CHOSEN }));
+    expect(readChoices(storage, 'acc-1', REQUEST, ['s2'], REVIEW)).toBe('stale');
+    expect(storage.kept.size).toBe(0);
   });
 
   it('are left out when what is kept cannot be read, or the browser keeps nothing', () => {

@@ -1,5 +1,6 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import type { Connected, SocialAccount } from '@builtiz/contracts';
 import { useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
@@ -33,6 +34,7 @@ import { connectAndSettle, connectBluesky, ConnectRefused, listSocialAccounts } 
 import { loadSocialAccounts, socialAccountConnected, useSocialAccounts } from '../lib/social-accounts-store';
 import { giveNewTimesNow } from '../lib/social-post-actions';
 import { useTimeZone } from '../lib/time-zone';
+import { socialAccountAccessHref } from '../lib/social-account-access';
 import { say } from '../lib/toasts';
 import { CardMessage, Field, MainButton, PasswordInput } from './sign-in/pieces';
 
@@ -49,6 +51,7 @@ const NEW_TIMES_MS = 30_000;
  * problem shows beside the field it is about, the form stays open and the cursor goes to that field.
  */
 export function ConnectDialog({ asked }: { asked: OpenForm }) {
+  const router = useRouter();
   const social = useSocialAccounts();
   const zone = useTimeZone();
   // Everything this form sends belongs to the account that opened it.
@@ -95,7 +98,27 @@ export function ConnectDialog({ asked }: { asked: OpenForm }) {
     // Posts still need a new time: one press gives each the next open time (lib/missed-posts.ts), for the account
     // this form was opened by, and only to the missed posts of the social account just reconnected (its `stillOnHold`).
     const reconnected = { accountId: result.account.id };
-    say(said.words, said.newTimes ? { tone: 'worked', duration: NEW_TIMES_MS, action: { label: newTimesButton(result.stillOnHold), onClick: () => void giveNewTimesNow(owner, zone.shown, reconnected) } } : { tone: 'worked' });
+    say(
+      said.words,
+      said.newTimes
+        ? {
+            tone: 'worked',
+            duration: NEW_TIMES_MS,
+            action: {
+              label: newTimesButton(result.stillOnHold),
+              onClick: () => void giveNewTimesNow(owner, zone.shown, reconnected),
+            },
+          }
+        : {
+            tone: 'worked',
+            action: {
+              label: 'View permissions',
+              onClick: () => {
+                if (theSession().stillSignedInAs(owner)) router.push(socialAccountAccessHref(result.account.id));
+              },
+            },
+          },
+    );
   };
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {

@@ -281,7 +281,7 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
   }
 
   /** Whether the bot may post in the chat: an admin with "Post messages" in a channel; in a group, any member the group lets send. */
-  async function accessIn(ctx: BaseContext, token: string, chat: Chat, botId: number): Promise<{ mayPost: boolean; status: string }> {
+  async function accessIn(ctx: BaseContext, token: string, chat: Chat, botId: number): Promise<{ mayPost: boolean; postingConfirmed: boolean; status: string }> {
     const member = await result<{ status?: unknown; can_post_messages?: unknown; can_send_messages?: unknown }>(ctx, token, 'getChatMember', { chat_id: chat.id, user_id: botId });
     if (member.answer.status >= 500) throw new ConnectRefused('network_unreachable', detail(member.answer));
     if (member.answer.status === 429) throw limited(member.answer);
@@ -293,7 +293,10 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
       chat.type === 'channel'
         ? status === 'administrator' && member.value?.can_post_messages === true
         : status === 'administrator' || status === 'creator' || (status === 'member' && membersMaySend) || (status === 'restricted' && member.value?.can_send_messages === true);
-    return { mayPost, status };
+    // Keep accepting existing group connections when Telegram omits the default rights, while recording
+    // a confirmation only when it explicitly allows a plain member to send.
+    const postingConfirmed = mayPost && (status !== 'member' || chat.permissions?.can_send_messages === true);
+    return { mayPost, postingConfirmed, status };
   }
 
   return {
@@ -337,7 +340,13 @@ export function telegramConnector(config: TelegramConfig = TELEGRAM_DEFAULTS): C
           // In a group the bot is the sender; in a channel, the channel is.
           senderName: type === 'channel' ? null : botName || null,
         };
-        return { account, secrets: { botToken: token }, signInEndsAt: null, ...(movedFrom ? { movedFrom } : {}) };
+        return {
+          account,
+          verifiedCapabilities: access.postingConfirmed ? ['publish'] : undefined,
+          secrets: { botToken: token },
+          signInEndsAt: null,
+          ...(movedFrom ? { movedFrom } : {}),
+        };
       } catch (error) {
         if (error instanceof HttpFailure) throw new ConnectRefused('network_unreachable', error.message);
         throw error;

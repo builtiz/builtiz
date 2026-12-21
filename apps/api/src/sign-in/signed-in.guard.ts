@@ -17,7 +17,7 @@ export const ACCOUNT_HEADER = 'x-builtiz-account';
 // the route itself, which answers before any guard runs (app.module.ts). Listed so the list says every open route.
 // The free tools (tools.controller.ts): a visitor to the public pages has no account. Each reads only public facts a
 // server states, keeps nothing a visitor typed, and limits lookups per visitor's address.
-export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/sign-in-options', '/api/setup', '/api/early-access', '/api/billing/webhook/paddle', '/api/tools/mastodon-limit', '/api/tools/mastodon-limits']);
+export const OPEN_PATHS = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/status/publishing', '/api/sign-in-options', '/api/setup', '/api/early-access', '/api/billing/webhook/paddle', '/api/tools/mastodon-limit', '/api/tools/mastodon-limits']);
 
 /**
  * Open routes with an id in them. The Undo in the email for an AI assistant's post due within the hour (Post now included) works without sign-in (the
@@ -44,7 +44,7 @@ interface HttpResponse {
 }
 
 /** The host's own checks: never counted, so a busy minute cannot make the host think the API is down. */
-const NEVER_LIMITED = new Set(['/api/healthz', '/api/readyz', '/api/status']);
+const NEVER_LIMITED = new Set(['/api/healthz', '/api/readyz', '/api/status', '/api/status/publishing']);
 
 /**
  * Every route but the open ones needs a signed-in person. The cookie is checked

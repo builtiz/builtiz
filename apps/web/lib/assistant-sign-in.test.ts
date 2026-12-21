@@ -39,6 +39,7 @@ afterEach(() => {
   screen.setup = undefined;
   screen.router.replace.mockClear();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('a signed-out visitor following an assistant link', () => {
@@ -62,10 +63,21 @@ describe('a signed-out visitor following an assistant link', () => {
     expect(check).toContain(`href="${signIn}"`);
   });
 
+  it('only points to a hosted launch form while registration is confirmed closed', () => {
+    vi.stubEnv('BUILTIZ_SITE_URL', 'https://builtiz.test');
+    for (const status of ['open', 'closed', null] as const) {
+      const html = render(SignInScreen, '/sign-in', status);
+      expect(html.includes('href="https://builtiz.test/pricing#early-access"')).toBe(status === 'closed');
+    }
+    vi.stubEnv('BUILTIZ_SITE_URL', '');
+    expect(render(CreateAccountScreen, '/create-account', 'closed')).not.toContain('Email me at launch');
+  });
+
   it('keeps the existing-account path available while signup is closed', () => {
+    vi.stubEnv('BUILTIZ_SITE_URL', '');
     const back = '/sign-in?next=' + encodeURIComponent(allow);
     const html = render(CreateAccountScreen, withNext('/create-account', allow), 'closed');
-    expect(html).toContain('not taking new accounts');
+    expect(html).toContain('Registration is closed.');
     expect(html).not.toContain('<form');
     expect(html).toContain(`href="${back}"`);
     const refused = render(SignInScreen, back + '&error=network_email_unconfirmed', 'closed');

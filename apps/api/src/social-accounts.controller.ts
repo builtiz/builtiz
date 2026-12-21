@@ -1,6 +1,6 @@
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
-import { SOCIAL_NETWORKS, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
+import { SOCIAL_NETWORKS, SOCIAL_VERIFIED_CAPABILITIES, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccountPermissions, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
 import { ConnectRefused as ConnectorRefused, RULES } from '@builtiz/connectors';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, ne } from 'drizzle-orm';
@@ -71,6 +71,19 @@ function refusedAnswer(problem: ConnectProblem, network: SocialNetwork, retryAft
 /** True for a network whose Connect sends the person to its own sign-in page (with or without their address first). */
 const signsInOnItsPage = (network: SocialNetwork) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address';
 
+function permissionsOf({ network, status, permissionReceipt }: SocialAccountRow): SocialAccountPermissions {
+  const destinationOnly = network === 'discord' || network === 'telegram';
+  if (status !== 'connected') return { posting: 'unavailable', destinationOnly };
+  const verified = Array.isArray(permissionReceipt?.capabilities)
+    ? SOCIAL_VERIFIED_CAPABILITIES.filter((one) => permissionReceipt.capabilities.includes(one))
+    : [];
+  return {
+    posting: verified.includes('publish') ? 'checked_at_connect' : 'requested_at_connect',
+    destinationOnly,
+    ...(verified.length ? { verified, verifiedAt: permissionReceipt?.checkedAt } : {}),
+  };
+}
+
 function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
   return {
     id: row.id,
@@ -81,6 +94,7 @@ function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
     senderName: row.senderName,
     avatarUrl: row.avatarUrl,
     state: row.status,
+    permissions: permissionsOf(row),
     problem: row.status === 'needs_reconnecting' ? (row.problem === 'account_cannot_post' ? 'account_cannot_post' : 'needs_reconnecting') : null,
     connectedAt: row.connectedAt.toISOString(),
     signInEndsAt: row.signInEndsAt?.toISOString() ?? null,
@@ -304,6 +318,12 @@ export class SocialAccountsController {
   ): Promise<{ url: string; statusCode: number }> {
     const back = (path: string, params: Record<string, string>) => {
       const url = new URL(path, this.signInConfig.appUrl);
+      // A previous result in the return path belongs to a different attempt.
+      for (const key of ['network', 'connected', 'again', 'held', 'problem', 'repairAccount', 'newConnect']) url.searchParams.delete(key);
+      // A different account's form or permission panel may have been open when this attempt began.
+      if (url.pathname === '/social-accounts') {
+        for (const key of ['access', 'connect', 'reconnect']) url.searchParams.delete(key);
+      }
       for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
       return { url: url.toString(), statusCode: 303 };
     };
@@ -333,7 +353,12 @@ export class SocialAccountsController {
     }
     // Only a return that finished a start counts: a reload of the same address finds no start and is not a new try.
     if (result.kind === 'refused' && finished.startId) reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem, finished.startId);
-    return back(returnPath, { network, problem: result.kind === 'refused' ? result.problem : 'network_unreachable' });
+    return back(returnPath, {
+      network,
+      problem: result.kind === 'refused' ? result.problem : 'network_unreachable',
+      ...(result.kind === 'refused' && finished.repairAccount ? { repairAccount: finished.repairAccount } : {}),
+      ...(result.kind === 'refused' && finished.newConnect ? { newConnect: '1' } : {}),
+    });
   }
 
   /**

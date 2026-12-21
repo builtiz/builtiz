@@ -1,0 +1,40 @@
+import { expect, test } from '@playwright/test';
+import { E2E } from '../ports.mjs';
+
+test.describe('Comparing prices before paid plans open', () => {
+  test.use({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+
+  test('the keyboard switches the displayed prices and the launch form is the next step', async ({ page }) => {
+    await page.goto(`${E2E.siteUrl}/pricing`);
+    await expect(page.getByText('Paid plans aren’t available yet.', { exact: true })).toBeVisible();
+    const plans = page.getByRole('table', { name: 'What each plan costs and includes' });
+    const column = (name: string) => plans.getByRole('columnheader').filter({
+      has: page.getByText(name, { exact: true }),
+    });
+    const price = (name: string, amount: string) => column(name).getByText(amount, { exact: true }).filter({ visible: true });
+    const monthly = page.getByRole('radio', { name: 'Monthly', exact: true });
+    const yearly = page.getByRole('radio', { name: /^Yearly/ });
+
+    await expect(monthly).toBeChecked();
+    await expect(price('Builder', '$29')).toBeVisible();
+    await expect(column('Builder').getByText('a month', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(price('Pro', '$49')).toBeVisible();
+    await expect(column('Pro').getByText('a month', { exact: true }).filter({ visible: true })).toBeVisible();
+
+    await monthly.press('ArrowRight');
+    await expect(yearly).toBeFocused();
+    await expect(yearly).toBeChecked();
+    await expect(price('Free', '$0')).toBeVisible();
+    await expect(column('Free').getByText('No card', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(price('Builder', '$290')).toBeVisible();
+    await expect(column('Builder').getByText('a year', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(price('Pro', '$490')).toBeVisible();
+    await expect(column('Pro').getByText('a year', { exact: true }).filter({ visible: true })).toBeVisible();
+    await expect(plans.getByRole('link')).toHaveCount(0);
+    await expect(plans.getByRole('button')).toHaveCount(0);
+
+    await page.getByRole('link', { name: 'Leave your email' }).click();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/pricing#early-access`);
+    await expect(page.locator('#early-access-email')).toBeInViewport();
+  });
+});

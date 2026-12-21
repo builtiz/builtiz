@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   RenewalDeferred,
@@ -372,6 +373,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
         // which profiles are private, so the end is known at the first renewal, which writes it (see `refresh`). A
         // reconnect of a profile already known to end shows its new end at once.
         signInEndsAt: null,
+        verifiedCapabilities: capabilitiesFromScopes(facts?.scopes, { publish: ['threads_content_publish'], read_profile: ['threads_basic'] }),
         ...(facts?.grantEndsAt ? { possibleSignInEndsAt: new Date(facts.grantEndsAt) } : {}),
       };
     },

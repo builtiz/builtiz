@@ -125,7 +125,7 @@ describe('the words after an action', () => {
     expect(scheduledSentence({ ...held, network: 'bluesky' }, LA, NOW)).toBe(`On hold. ${why.replace('this X post', 'this Bluesky post')}`);
     // No month from the API (a plan with no X): no promise that moving a post helps.
     const { planUntil: _none, ...bare } = held;
-    expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Move it to drafts, or choose a plan.');
+    expect(scheduledSentence(bare, LA, NOW)).toBe('On hold. Your plan does not cover this X post. Nothing was posted. Review Plan & billing or move it to drafts.');
     // The Undo of Move to drafts has no time zone to say the day in.
     expect(planHoldSentence(held, null, NOW)).toBe('On hold. Your plan does not cover this X post in its month. Builtiz posts it at its time if your plan covers it by then. You can change its time, or move it to drafts.');
     // Among several posts, it names itself.

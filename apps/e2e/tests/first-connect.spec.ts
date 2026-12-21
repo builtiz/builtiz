@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './traffic.ts';
 import { E2E } from '../ports.mjs';
 
 /** The run's own database, as scripts/run.mjs names it: never any other. */
@@ -11,7 +11,7 @@ function runDatabase(): string {
 const sql = (text: string): string => execFileSync('psql', ['-X', runDatabase(), '-At', '-v', 'ON_ERROR_STOP=1', '-c', text]).toString().trim();
 
 // The API refuses network stand-ins in production, as these tests run it, so the connect itself is not made here:
-// its return to the draft is tested in apps/web/lib/network-sign-in.test.ts and apps/web/lib/connect-form.test.ts.
+// exercise the return address with fictional accounts and a saved draft.
 test.describe('the first social account, from a new post (T9)', () => {
   test.afterAll(() => {
     sql(`delete from drafts where id in (select draft_id from draft_texts where text = 'My first post with Builtiz.')`);
@@ -41,5 +41,93 @@ test.describe('the first social account, from a new post (T9)', () => {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(page).toHaveURL((address) => address.pathname === draft);
     await expect(page.getByRole('textbox', { name: 'Text' })).toHaveText('My first post with Builtiz.');
+  });
+});
+
+test.describe('returning from a refused reconnect', () => {
+  const original = '9eab8385-0881-4dfd-8779-9acbb822c607';
+  const accounts = ['db19f51d-b9dd-41d6-9cdf-3906c0f03667', original].map((id, index) => ({
+    id, network: 'linkedin', networkAccountId: `fixture-${index}`, handle: '', name: index ? 'Sunday Library' : 'Repair Club',
+    state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
+    avatarUrl: null, connectedAt: '2026-12-19T15:00:00Z', onHold: 0,
+  }));
+
+  test.beforeEach(async ({ page }) => {
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts, turnedOn: true, offered: ['linkedin'], onTestNetwork: 0, counted: [],
+    } }));
+    await page.route('**/api/assistants', route => route.fulfill({ json: [] }));
+  });
+
+  test.afterAll(() => {
+    sql("delete from drafts where id in (select draft_id from draft_texts where text = 'Sunday opening hours.')");
+  });
+
+  test('one click opens the original account and Back returns to the saved draft without a second refusal', async ({ page, traffic }) => {
+    await page.setViewportSize({ width: 375, height: 780 });
+    await page.goto('/drafts/new');
+    const text = page.getByRole('textbox', { name: 'Text' });
+    await text.fill('Sunday opening hours.');
+    await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+    await page.goto(`${draft}?network=linkedin&problem=posting_not_allowed&repairAccount=${original}`);
+    const view = page.getByRole('button', { name: 'View permissions', exact: true });
+    await expect(view).toBeVisible();
+    await expect(page).toHaveURL(draft);
+    await expect(text).toHaveText('Sunday opening hours.');
+    const explanation = page.locator('[data-message=failed]').getByText("Couldn't reconnect Sunday Library. LinkedIn didn't grant posting access.", { exact: true });
+    await expect(explanation).toBeVisible();
+    // Read both boxes in one frame while the notice is sliding into view.
+    const layout = await explanation.evaluate(element => {
+      const text = element.getBoundingClientRect();
+      const action = element.closest('[data-message]')!.querySelector('button')!.getBoundingClientRect();
+      return { width: text.width, gap: action.top - text.bottom };
+    });
+    expect(layout.width).toBeGreaterThan(200);
+    expect(layout.gap).toBeGreaterThanOrEqual(0);
+    const evidence = process.env.BUILTIZ_ACCESS_EVIDENCE;
+    if (evidence) await page.screenshot({ animations: 'disabled', path: `${evidence}/refused-375.png` });
+    await view.click();
+    await expect(page.getByRole('heading', { name: 'Permissions for Sunday Library' })).toBeFocused();
+    await expect(page.getByRole('heading', { name: 'Permissions for Repair Club' })).toHaveCount(0);
+    if (evidence) await page.screenshot({ animations: 'disabled', path: `${evidence}/repair-375.png` });
+    await page.goBack();
+    await expect(page).toHaveURL(draft);
+    await expect(text).toHaveText('Sunday opening hours.');
+    await expect(view).toHaveCount(0);
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
+  });
+
+  test('a callback naming an account on another network goes to the list without starting sign-in', async ({ page, traffic }) => {
+    await page.goto(`/calendar?network=threads&problem=posting_not_allowed&repairAccount=${original}`);
+    await page.getByRole('button', { name: 'View social accounts', exact: true }).click();
+    await expect(page).toHaveURL('/social-accounts');
+    await expect(page.getByRole('button', { name: 'Permissions for Sunday Library' })).toHaveAttribute('aria-expanded', 'false');
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
+  });
+
+  test('an earlier panel cannot steer a refused reconnect to the wrong account', async ({ page, traffic }) => {
+    const other = accounts[0]!.id;
+    await page.goto(`/social-accounts?access=${other}&reconnect=${other}&network=linkedin&problem=other_account&repairAccount=${original}`);
+    const view = page.getByRole('button', { name: 'View permissions', exact: true });
+    await expect(view).toBeVisible();
+    await expect(page).toHaveURL('/social-accounts');
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: 'Permissions for Repair Club' })).toHaveCount(0);
+    await view.click();
+    await expect(page.getByRole('heading', { name: 'Permissions for Sunday Library' })).toBeFocused();
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
+  });
+
+  test('an ambiguous callback cannot offer a fresh sign-in, but a confirmed new connection can', async ({ page, traffic }) => {
+    const landing = '/calendar?network=linkedin&problem=network_unreachable';
+    const retry = page.getByRole('button', { name: 'Try again', exact: true });
+    await page.goto(landing);
+    await expect(page.getByRole('button', { name: 'View social accounts', exact: true })).toBeVisible();
+    await expect(retry).toHaveCount(0);
+    await page.goto(landing + '&newConnect=1');
+    await expect(retry).toBeVisible();
+    await expect(page).toHaveURL(url => !url.searchParams.has('newConnect'));
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
   });
 });

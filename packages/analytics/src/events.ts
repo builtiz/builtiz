@@ -114,6 +114,8 @@ export const EVENTS = {
     duration: z.enum(DURATIONS),
   }),
   assistant_drafts_approved: z.strictObject({ count: z.int().min(1).max(10_000) }),
+  // Browser observations only. A completed checkout still needs a verified subscription.
+  checkout_stage: z.strictObject({ stage: z.enum(['attempted', 'opened', 'closed', 'failed', 'awaiting_confirmation']) }),
   // Revenue (docs/architecture.md, Revenue): from the billing job once the provider's state is written, live only.
   subscription_started: z.strictObject({ plan: paidPlan, billing_interval: billingInterval }),
   subscription_changed: z.strictObject({ from_plan: paidPlan, plan: paidPlan, billing_interval: billingInterval }),

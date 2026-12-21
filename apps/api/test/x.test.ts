@@ -160,6 +160,13 @@ describe('X through the API', () => {
     const listed = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
     expect(listed.accounts).toHaveLength(1);
     expect(listed.accounts[0]).toMatchObject({ network: 'x', handle: 'maya_builds', name: 'Maya Chen', state: 'connected', signInEndsAt: null });
+    expect(listed.accounts[0].permissions).toEqual({
+      posting: 'checked_at_connect',
+      destinationOnly: false,
+      verified: ['publish', 'read_profile', 'read_posts', 'upload_media'],
+      verifiedAt: expect.any(String),
+    });
+    expect(JSON.stringify(listed)).not.toMatch(/tweet\.write|users\.read|offline\.access|media\.write/);
     const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, listed.accounts[0].id));
     const secrets = JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${listed.accounts[0].id}:secrets`)) as Record<string, string>;
     expect(Object.keys(secrets).sort()).toEqual(['accessToken', 'expiresAt', 'refreshToken']);

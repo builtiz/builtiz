@@ -295,6 +295,48 @@
       "when": 1797624212122,
       "tag": "0041_rainy_starfox",
       "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797651578999,
+      "tag": "0042_whole_darkhawk",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797658265521,
+      "tag": "0043_checkout_transactions",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797658409331,
+      "tag": "0044_pending_checkout_environment",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1797667077064,
+      "tag": "0045_perpetual_umar",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1797723900044,
+      "tag": "0046_payment_failure_window",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797757361111,
+      "tag": "0047_aberrant_dreadnoughts",
+      "breakpoints": true
     }
   ]
 }

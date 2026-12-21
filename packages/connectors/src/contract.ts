@@ -587,8 +587,22 @@ export function renewalOf(answer: Secrets | Renewal): { secrets: Secrets; signIn
   return { secrets: renewal.secrets, ...profile };
 }
 
+export type VerifiedCapability = 'publish' | 'read_profile' | 'read_posts' | 'upload_media';
+
+/** Map only allowlisted provider scopes. Missing or unexpected scopes supply no evidence. */
+export function capabilitiesFromScopes(
+  scopes: readonly string[] | undefined,
+  expected: Partial<Record<VerifiedCapability, readonly string[]>>,
+): VerifiedCapability[] {
+  return (Object.keys(expected) as VerifiedCapability[]).filter((capability) =>
+    expected[capability]?.some((scope) => scopes?.includes(scope)),
+  );
+}
+
 /** What a connect answers: the account, the sign-in to store, and when the network will stop accepting it. */
 export interface Connection {
+  /** Only capabilities explicitly confirmed by the provider during this connection. */
+  verifiedCapabilities?: VerifiedCapability[];
   account: NetworkAccount;
   secrets: Secrets;
   /** The Discord server that contains the channel selected at sign-in. */

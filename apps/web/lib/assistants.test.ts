@@ -1,7 +1,7 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHOICES, choicesFor, scheduledByAlike, scheduledByLine } from './assistants';
-import { allowCode, allowRequest, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
+import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
@@ -170,6 +170,17 @@ describe("a Settings row's words", () => {
     expect(unread.problems).toEqual([]);
   });
 
+  it('does not list a legacy TikTok grant as working posting access', () => {
+    const tiktok = { ...account('video'), network: 'tiktok' } as const;
+    const saved = { ...claude, socialAccountIds: ['s1', 'video'] };
+    expect(rowWords(saved, [tiktok, account('s1')], now, LA).reach).toEqual({
+      kind: 'accounts', accounts: [account('s1')],
+    });
+    expect(rowWords(saved, [tiktok], now, LA).reach).toEqual({
+      kind: 'line', words: 'No connected accounts available for assistant posting',
+    });
+  });
+
   it('marks an app on this computer with a laptop', () => {
     expect(rowWords({ ...claude, name: 'Codex', address: ON_THIS_COMPUTER }, accounts, now, LA).mark).toBe('computer');
     // An API a few minutes older than the web app may still send a row whose app has not collected its sign-in: it reads
@@ -178,7 +189,31 @@ describe("a Settings row's words", () => {
   });
 });
 
+const REVIEW: ConsentReview = {
+  expectedAccountId: 'account-1', expectedVersion: '1', expectedClient: { name: 'Example assistant', address: 'example.test' }, expectedAccess: null,
+};
+
 describe('calls', () => {
+  it('only submits posting destinations shown in the current list and strips IDs from Drafts only', () => {
+    const selected = { canPost: true, socialAccountIds: ['retained', 'gone', 'absent', 'video'] };
+    expect(consentChoice(selected, null)).toBeNull();
+    expect(consentChoice(selected, [
+      { id: 'retained', network: 'bluesky', state: 'needs_reconnecting' },
+      { id: 'gone', network: 'bluesky', state: 'disconnected' },
+      { id: 'other', network: 'bluesky', state: 'connected' },
+      { id: 'video', network: 'tiktok', state: 'connected' },
+    ])).toEqual({ canPost: true, socialAccountIds: ['retained'] });
+    expect(consentChoice({ ...selected, canPost: false }, null)).toEqual({ canPost: false, socialAccountIds: [] });
+  });
+
+  it('binds consent to the reviewed workspace and access version', () => {
+    const request = { name: 'Example assistant', address: 'example.test', connected: null, accountId: 'account-1', accessVersion: '1' };
+    expect(consentReview(request, 'account-1')).toEqual(REVIEW);
+    expect(consentReview(request, 'another-account')).toBeNull();
+    expect(consentReview({ ...request, accessVersion: undefined }, 'account-1')).toBeNull();
+    expect(reviewAgainChoice(null, ['previously-allowed'])).toEqual({ canPost: false, socialAccountIds: [] });
+  });
+
   it('sends the signed request as one value, and reads the answer', async () => {
     const fetch = answer(200, { name: 'Claude', address: 'claude.ai', connected: null });
     expect(await describeRequest('a=1&sig=x')).toEqual({ kind: 'ok', value: { name: 'Claude', address: 'claude.ai', connected: null } });
@@ -192,25 +227,26 @@ describe('calls', () => {
 
   it('keeps the API\'s own sentence for a refusal', async () => {
     answer(400, { message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
-    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true })).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+    expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true }, REVIEW)).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
   });
 
   it('sends the email box with Allow only when posting is chosen and the person changed it', async () => {
     const fetch = answer(200, { url: 'https://claude.ai/back' });
-    await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, { read: true, ticked: false });
+    await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, { read: true, ticked: false }, REVIEW);
     // "Drafts only" leaves the setting as it is.
-    await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false });
+    await allowRequest('a=1', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false }, REVIEW);
     // A setting the screen couldn't read is never sent, so Allow can't turn emails back on by mistake.
-    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: null, ticked: null });
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: null, ticked: null }, REVIEW);
     // Left as it was read: never sent, so a change made in another tab or in Settings since stands.
-    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true });
-    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: false, ticked: false });
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true }, REVIEW);
+    await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: false, ticked: false }, REVIEW);
+    expect(fetch.mock.calls.map((call) => call[0])).toEqual(Array(5).fill('/api/assistants/allow/reviewed'));
     const bodies = fetch.mock.calls.map((call) => JSON.parse(String((call[1] as RequestInit).body)));
-    expect(bodies[0]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: ['s1'], assistantPostEmails: false });
-    expect(bodies[1]).toEqual({ request: 'a=1', canPost: false, socialAccountIds: [] });
-    expect(bodies[2]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
-    expect(bodies[3]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
-    expect(bodies[4]).toEqual({ request: 'a=1', canPost: true, socialAccountIds: [] });
+    expect(bodies[0]).toEqual({ ...REVIEW, request: 'a=1', canPost: true, socialAccountIds: ['s1'], assistantPostEmails: false });
+    expect(bodies[1]).toEqual({ ...REVIEW, request: 'a=1', canPost: false, socialAccountIds: [] });
+    expect(bodies[2]).toEqual({ ...REVIEW, request: 'a=1', canPost: true, socialAccountIds: [] });
+    expect(bodies[3]).toEqual({ ...REVIEW, request: 'a=1', canPost: true, socialAccountIds: [] });
+    expect(bodies[4]).toEqual({ ...REVIEW, request: 'a=1', canPost: true, socialAccountIds: [] });
   });
 
   it('saves the switch as the account\'s setting, and reads its answer', async () => {
@@ -296,11 +332,11 @@ describe("a terminal's code (builtiz login)", () => {
       return new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     });
     expect(await describeCode('ABCDEFGH')).toEqual({ kind: 'ok', value: { name: 'Command line', address: 'builtiz login, in a terminal', connected: null } });
-    expect(await allowCode('ABCDEFGH', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false })).toEqual({ kind: 'ok', value: { allowed: true } });
+    expect(await allowCode('ABCDEFGH', { canPost: false, socialAccountIds: [] }, { read: true, ticked: false }, REVIEW)).toEqual({ kind: 'ok', value: { allowed: true } });
     expect(await denyCode('ABCDEFGH')).toEqual({ kind: 'ok', value: { allowed: false } });
-    expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual(['GET /api/assistants/code?userCode=ABCDEFGH', 'POST /api/assistants/code', 'POST /api/assistants/code/deny']);
+    expect(calls.map((call) => `${call.init.method} ${call.url}`)).toEqual(['GET /api/assistants/code?userCode=ABCDEFGH', 'POST /api/assistants/code/reviewed', 'POST /api/assistants/code/deny']);
     // "Drafts only" leaves the account's email setting as it is.
-    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ userCode: 'ABCDEFGH', canPost: false, socialAccountIds: [] });
+    expect(JSON.parse(String(calls[1]!.init.body))).toEqual({ ...REVIEW, userCode: 'ABCDEFGH', canPost: false, socialAccountIds: [] });
     vi.unstubAllGlobals();
   });
 });

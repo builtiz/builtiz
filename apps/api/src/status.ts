@@ -24,7 +24,10 @@ const VIDEO_RETIRED_SECONDS = 86_400;
  */
 const UNREAD_FRESH_SECONDS = 660;
 
+type PublishingMode = 'active' | 'paused' | 'mixed' | 'unknown';
+
 export interface Snapshot {
+  publishingMode?: PublishingMode;
   workerAge: number | null;
   workerFirstAge: number | null;
   sweepAge: number | null;
@@ -53,7 +56,7 @@ export interface Status {
   status: 'ok' | 'failing';
   /** Plain sentences, for a person reading an uptime alert. Empty when all is well. */
   problems: string[];
-  postingService: { lastReportedSecondsAgo: number | null };
+  postingService: { lastReportedSecondsAgo: number | null; mode: PublishingMode };
   cleanUp: { lastRanSecondsAgo: number | null; everyStepLastFinishedSecondsAgo: number | null };
   /** The video worker, where one runs. Null: none has ever reported here. */
   videoService: { lastReportedSecondsAgo: number | null };
@@ -67,6 +70,13 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
   const result = await db.execute(sql`
     select
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'worker') as worker_age,
+      (select case
+         when count(*) = 2 then 'mixed'
+         when max(last_run_at) = (select last_run_at from job_runs where name = 'worker')
+           then case max(name) when 'worker:active' then 'active' else 'paused' end
+         else 'unknown' end
+       from job_runs where name in ('worker:active', 'worker:paused')
+         and last_run_at between now() - make_interval(secs => ${WORKER_SILENT_SECONDS}) and now()) as publishing_mode,
       (select extract(epoch from now() - first_run_at)::float8 from job_runs where name = 'worker') as worker_first_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = 'sweep') as sweep_age,
       (select extract(epoch from now() - last_run_at)::float8 from job_runs where name = ${SWEEP_STEPS_JOB}) as steps_age,
@@ -85,8 +95,11 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select coalesce(json_agg(json_build_object('network', h.network, 'waiting',
          (select count(*)::int from posts p where p.network = h.network and p.status = 'scheduled' and p.problem = 'held_by_builtiz'))
          order by h.network), '[]'::json) from held_networks h) as held`);
-  const row = result.rows[0] as Record<string, number | null> & { held: Snapshot['held'] | string; billing_modes: string[] | string | null };
+  const row = result.rows[0] as Record<string, number | null> & { publishing_mode: PublishingMode; held: Snapshot['held'] | string; billing_modes: string[] | string | null };
   return {
+    // Compare timestamps in Postgres at full precision. A newer heartbeat from an old
+    // worker must not inherit the last reported mode during rollback.
+    publishingMode: row.publishing_mode ?? 'unknown',
     workerAge: row.worker_age ?? null,
     workerFirstAge: row.worker_first_age ?? null,
     sweepAge: row.sweep_age ?? null,
@@ -153,10 +166,131 @@ export function judge(s: Snapshot): Status {
   return {
     status: problems.length ? 'failing' : 'ok',
     problems,
-    postingService: { lastReportedSecondsAgo: whole(s.workerAge) },
+    postingService: { lastReportedSecondsAgo: whole(s.workerAge), mode: s.publishingMode ?? 'unknown' },
     cleanUp: { lastRanSecondsAgo: whole(s.sweepAge), everyStepLastFinishedSecondsAgo: whole(stepsAge) },
     videoService: { lastReportedSecondsAgo: whole(videoAge) },
     posts: { oldestWaitingSecondsLate: whole(s.oldestDueLate) ?? 0, waitingForALaterTry: s.waitingLate ?? 0, postingNow: s.publishing, checking: s.unconfirmed },
     heldNetworks: s.held.map(({ network }) => network),
+  };
+}
+
+/** Counts stop at 100. The monitor only needs to know if an operator has work to do. */
+const CONFIRMATION_MONITOR_COUNT_LIMIT = 100;
+const DELIVERY_CONFIRMATION_HOURS = 2;
+const PAYMENT_CONFIRMATION_HOURS = 2;
+const UNBOUND_CHECKOUT_MINUTES = 5;
+
+export interface ConfirmationCounts {
+  workerBillingModeUnverified: boolean;
+  overdueConfirmations: number;
+  overdueUnboundCheckouts: number;
+  /** Reservations with a completed transaction event still waiting to be processed. */
+  overduePaymentEvents: number;
+}
+
+export interface PublishingStatus extends Status {
+  posts: Status['posts'] & { overdueConfirmations: number };
+  billing: Pick<ConfirmationCounts, 'overdueUnboundCheckouts' | 'overduePaymentEvents'>;
+}
+
+/**
+ * Keep this read out of the deployment check. The worker mode separates live orders from sandbox fixtures.
+ * Without a fresh worker report, use the API mode to keep its reservations visible and alert when billing is on.
+ * Checkout reservations with a provider ID can be ordinary open orders. Require a stored, non-simulated
+ * transaction.completed event before treating one as payment work. A lost event with no saved provider result
+ * cannot be distinguished from an open order here. The worker's provider reconciliation still covers that case.
+ * TikTok may report processing for hours. Its check refreshes requeued_at while the provider asks us to wait.
+ */
+export async function readConfirmationCounts(db: Database): Promise<ConfirmationCounts> {
+  const result = await db.execute<{
+    worker_billing_mode_unverified: boolean;
+    overdue_confirmations: number;
+    overdue_unbound_checkouts: number;
+    overdue_payment_events: number;
+  }>(sql`
+    with billing_mode as (
+      select distinct on (service) split_part(name, ':', 2) as service, split_part(name, ':', 3) as mode
+      from job_runs
+      where (name like 'billing-mode:worker:%' or name like 'billing-mode:api:%')
+        and last_run_at > now() - make_interval(hours => ${MODE_HOURS})
+        and last_run_at <= now()
+      order by service, last_run_at desc, name
+    ), pending as not materialized (
+      select s.account_id, s.provider_env, s.provider_transaction_id, s.created_at
+      from sandbox_checkouts s
+      where s.provider_env = coalesce(
+        (select mode from billing_mode where service = 'worker'),
+        (select mode from billing_mode where service = 'api')
+      )
+    )
+    select
+      (not exists (select 1 from billing_mode where service = 'worker') and
+        exists (select 1 from billing_mode where service = 'api' and mode in ('live', 'sandbox')))
+        as worker_billing_mode_unverified,
+      (select count(*)::int from (
+        select 1 from posts p
+        where p.status = 'unconfirmed' and p.problem is distinct from 'unclear'
+          and p.social_account_id is not null
+          and p.publish_at < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS})
+          and greatest(
+            (select max(coalesce(a.armed_at, a.claimed_at)) from publish_attempts a where a.post_id = p.id),
+            p.restored_at
+          ) < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS})
+          and (p.network <> 'tiktok' or p.requeued_at is null
+            or p.requeued_at < now() - make_interval(hours => ${DELIVERY_CONFIRMATION_HOURS}))
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) checks) as overdue_confirmations,
+      (select count(*)::int from (
+        select 1 from pending
+        where provider_transaction_id is null
+          and created_at < now() - make_interval(mins => ${UNBOUND_CHECKOUT_MINUTES})
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) unbound) as overdue_unbound_checkouts,
+      (select count(*)::int from (
+        select 1 from pending p
+        join checkout_transactions c on c.provider = 'paddle' and c.account_id = p.account_id
+          and c.provider_env = p.provider_env and c.provider_transaction_id = p.provider_transaction_id
+        where not exists (
+          select 1 from subscriptions s where s.account_id = p.account_id
+            and s.provider_env = p.provider_env and s.status <> 'canceled'
+        )
+        and exists (
+          select 1 from billing_events e where e.provider = c.provider and e.provider_env = c.provider_env
+            and e.outcome = 'received' and e.event_type = 'transaction.completed'
+            and e.detail->>'kind' = 'checkout' and e.detail->>'transactionId' = c.provider_transaction_id
+            and (e.detail->>'simulated') is distinct from 'true'
+            and e.received_at < now() - make_interval(hours => ${PAYMENT_CONFIRMATION_HOURS})
+        )
+        limit ${CONFIRMATION_MONITOR_COUNT_LIMIT}
+      ) paid) as overdue_payment_events
+  `);
+  const row = result.rows[0]!;
+  return {
+    workerBillingModeUnverified: row.worker_billing_mode_unverified,
+    overdueConfirmations: row.overdue_confirmations,
+    overdueUnboundCheckouts: row.overdue_unbound_checkouts,
+    overduePaymentEvents: row.overdue_payment_events,
+  };
+}
+
+export function judgePublishing(status: Status, counts: ConfirmationCounts): PublishingStatus {
+  const problems = [...status.problems];
+  const mode = status.postingService.mode;
+  if (mode !== 'active') {
+    problems.push(mode === 'paused' ? 'Posting is paused. Check whether maintenance is still in progress.'
+      : mode === 'mixed' ? 'The posting service reported both active and paused. Check whether an older version is still running.'
+      : 'Builtiz cannot confirm whether posting is active. Check the posting service and its version.');
+  }
+  const { overdueConfirmations, overdueUnboundCheckouts, overduePaymentEvents } = counts;
+  if (counts.workerBillingModeUnverified) problems.push('Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.');
+  if (overdueConfirmations > 0) problems.push('Some posts have waited too long for an automatic delivery check. Check the publishing worker and network responses.');
+  if (overdueUnboundCheckouts > 0) problems.push('Some checkout orders still need to be matched to their provider transactions. Payment has not been confirmed.');
+  if (overduePaymentEvents > 0) problems.push('Some confirmed checkout payments are still waiting for plan activation. Check the billing worker.');
+  return {
+    ...status,
+    status: problems.length ? 'failing' : 'ok',
+    problems,
+    posts: { ...status.posts, overdueConfirmations },
+    billing: { overdueUnboundCheckouts, overduePaymentEvents },
   };
 }

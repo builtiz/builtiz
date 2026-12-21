@@ -21,6 +21,17 @@ const forwarded = (method: string, path: string, more: Partial<Call> = {}) => {
 };
 
 describe('what the proxy passes on', () => {
+  it('only reads the current plan and starts a same-origin checkout through the app', () => {
+    expect(planCall(call('GET', 'plan'))).toEqual({ kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' });
+    expect(planCall(call('POST', 'plan/checkout'))).toEqual({ kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' });
+    expect(forwarded('POST', 'plan')).toBe('refused 404');
+    expect(forwarded('GET', 'plan/checkout')).toBe('refused 404');
+    expect(forwarded('POST', 'plan/checkout/other')).toBe('refused 404');
+    expect(forwarded('POST', 'plan/checkout', { origin: 'https://other.test' })).toBe('refused 403');
+    expect(forwarded('POST', 'plan/checkout', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'plan/checkout', { contentType: 'text/plain' })).toBe('refused 415');
+  });
+
   it('passes on the drafts calls, and nothing else under drafts', () => {
     expect(forwarded('GET', 'drafts')).toBe('/api/drafts');
     expect(forwarded('POST', 'drafts')).toBe('/api/drafts');
@@ -323,6 +334,18 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', 'analytics')).toBe('refused 404');
     expect(forwarded('PATCH', 'analytics/other')).toBe('refused 404');
     expect(forwarded('PATCH', 'analytics', { clientHeader: null })).toBe('refused 403');
+  });
+
+  it('forwards only the same-origin checkout stage POST with the client header and JSON', () => {
+    const path = 'analytics/checkout';
+    expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: '/api/analytics/checkout', hasBody: true, search: 'none' });
+    expect(forwarded('GET', path)).toBe('refused 404');
+    expect(forwarded('PATCH', path)).toBe('refused 404');
+    expect(forwarded('POST', path + '/other')).toBe('refused 404');
+    expect(forwarded('POST', path, { origin: 'https://other.test' })).toBe('refused 403');
+    expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');
+    expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
   });
 
   it('refuses a change to posts or the account without the page header or as a form', () => {
@@ -646,25 +669,40 @@ describe('an AI assistant\'s server calls', () => {
       expect(planCall(call('GET', `assistants/${action}`)).kind).not.toBe('forward');
       expect(planCall(call('POST', `assistants/${action}/extra`)).kind).not.toBe('forward');
     }
-    expect(forwarded('POST', 'assistants/allow')).toBe('/api/assistants/allow');
+    expect(forwarded('POST', 'assistants/allow')).toBe('refused 409');
+    expect(forwarded('POST', 'assistants/allow/reviewed')).toBe('/api/assistants/allow/reviewed');
+    expect(forwarded('GET', 'assistants/allow/reviewed')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/allow/reviewed/extra')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/deny')).toBe('/api/assistants/deny');
-    expect(forwarded('PATCH', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
+    expect(planCall(call('PATCH', `assistants/${ID}/access`))).toEqual({
+      kind: 'forward', path: `/api/assistants/${ID}/access`, hasBody: true, search: 'none',
+    });
+    expect(planCall(call('PATCH', `assistants/${ID}`))).toEqual({
+      kind: 'refuse', status: 409, message: 'Nothing changed. Reload Settings to review the current permissions and try again.',
+    });
+    expect(forwarded('PATCH', 'assistants/not-an-id/access')).toBe('refused 404');
+    expect(forwarded('PATCH', `assistants/${ID}/access/extra`)).toBe('refused 404');
+    expect(forwarded('GET', `assistants/${ID}/access`)).toBe('refused 404');
+    expect(forwarded('PATCH', `assistants/${ID}/access`, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('DELETE', `assistants/${ID}`)).toBe(`/api/assistants/${ID}`);
     expect(forwarded('DELETE', 'assistants/not-an-id')).toBe('refused 404');
     expect(forwarded('POST', 'assistants')).toBe('refused 404');
     expect(forwarded('GET', 'assistants/deny')).toBe('refused 404');
-    expect(forwarded('POST', 'assistants/allow', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'assistants/allow/reviewed', { clientHeader: null })).toBe('refused 403');
     expect(SEARCH_NAMES['assistant-request']).toEqual(['request']);
   });
 
   it("passes on the screen for a terminal's code (builtiz login): what it is, then Allow or Not now", () => {
     expect(planCall(call('GET', 'assistants/code'))).toEqual({ kind: 'forward', path: '/api/assistants/code', hasBody: false, search: 'assistant-code' });
-    expect(forwarded('POST', 'assistants/code')).toBe('/api/assistants/code');
+    expect(forwarded('POST', 'assistants/code')).toBe('refused 409');
+    expect(forwarded('POST', 'assistants/code/reviewed')).toBe('/api/assistants/code/reviewed');
+    expect(forwarded('GET', 'assistants/code/reviewed')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/code/reviewed/extra')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/code/deny')).toBe('/api/assistants/code/deny');
     expect(forwarded('GET', 'assistants/code/deny')).toBe('refused 404');
     expect(forwarded('DELETE', 'assistants/code')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/code/other')).toBe('refused 404');
-    expect(forwarded('POST', 'assistants/code', { clientHeader: null })).toBe('refused 403');
+    expect(forwarded('POST', 'assistants/code/reviewed', { clientHeader: null })).toBe('refused 403');
     expect(SEARCH_NAMES['assistant-code']).toEqual(['userCode']);
   });
 });

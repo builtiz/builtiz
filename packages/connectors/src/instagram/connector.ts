@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   SignInEnded,
@@ -409,6 +410,7 @@ export function instagramConnector(config: InstagramConfig): Connector {
         account: { networkAccountId: igId, handle: username, name, serverUrl: '', avatarUrl: picture },
         secrets: { accessToken, userId: igId, clientBusinessId, issuedAt: String(now), ...(seconds ? { expiresAt: String(now + seconds * 1000) } : {}) },
         signInEndsAt: seconds ? new Date(now + seconds * 1000) : null,
+        verifiedCapabilities: capabilitiesFromScopes(permissions, { publish: ['instagram_content_publish'], read_profile: ['instagram_basic'] }),
       };
     },
 

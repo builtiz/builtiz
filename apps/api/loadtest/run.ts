@@ -4,21 +4,24 @@
  * faults, and checks every post against the network's ledger.
  *
  *   pnpm build
- *   DATABASE_URL=... node loadtest/run.ts <scenario> [--posts 500] [--accounts 100] ...
+ *   LOADTEST_DATABASE_URL=... node loadtest/run.ts <scenario> [--posts 500] [--accounts 100] ...
  *
  * Scenarios: burst, faults, kill, pg-restart, drop, freeze, overlap, soak, all.
  * Results go to loadtest/results/ (not committed). See docs/load-test.md.
  */
 import { spawn, type ChildProcess, execSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync, createWriteStream } from 'node:fs';
+import { appendFileSync, mkdirSync, writeFileSync, createWriteStream } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { accounts, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
-import { createQueue, installQueue, type Queue } from '@builtiz/queue';
+import { accounts, connectionSettings, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
+import { createQueue, installQueue, STOP_TIMEOUT_MS, type Queue } from '@builtiz/queue';
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
+import { loadTarget, processSettings, verifyTarget } from './target.ts';
+import { observeDuring, summarizeObservations, type Burst } from './soak-observations.ts';
+import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
 const apiDir = fileURLToPath(new URL('..', import.meta.url));
 const resultsDir = fileURLToPath(new URL('./results/', import.meta.url));
@@ -54,11 +57,7 @@ const options = {
   port: opt('port', 4100),
 };
 
-const databaseUrl = process.env.DATABASE_URL;
-if (!databaseUrl) {
-  console.error('DATABASE_URL is not set.');
-  process.exit(1);
-}
+const databaseUrl = loadTarget(process.env.LOADTEST_DATABASE_URL, process.env.DATABASE_CA_FILE);
 /**
  * How to restart Postgres for the pg-restart scenario, e.g. "docker compose restart postgres".
  * The operator sets it for their own machine; it runs through a shell on purpose.
@@ -89,7 +88,7 @@ process.once('SIGINT', () => process.exit(130));
 
 function startProcess(name: string, args: string[], env: Record<string, string>, logFile: string): Proc {
   const out = createWriteStream(logFile, { flags: 'a' });
-  const child = spawn(process.execPath, args, { cwd: apiDir, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(process.execPath, args, { cwd: apiDir, env: { ...processSettings(process.env), ...env }, stdio: ['ignore', 'pipe', 'pipe'] });
   // Both streams write to one file, so neither may close it; it closes when the process has.
   child.stdout!.pipe(out, { end: false });
   child.stderr!.pipe(out, { end: false });
@@ -110,17 +109,6 @@ function stop(proc: Proc, signal: NodeJS.Signals): void {
   proc.child.kill(signal);
 }
 
-function rssMb(pid: number | undefined): number | null {
-  if (!pid) return null;
-  try {
-    const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-    const kb = Number(status.match(/VmRSS:\s+(\d+)/)?.[1]);
-    return Number.isFinite(kb) ? Math.round((kb / 1024) * 10) / 10 : null;
-  } catch {
-    return null;
-  }
-}
-
 // ---------- the fake network ----------
 
 class Network {
@@ -129,17 +117,28 @@ class Network {
     this.url = url;
   }
   async get<T>(path: string): Promise<T> {
-    const r = await fetch(new URL(path, this.url));
+    const r = await fetch(new URL(path, this.url), { signal: AbortSignal.timeout(15_000) });
+    if (!r.ok) throw new Error(`Fake network ${path} returned ${r.status}`);
     return (await r.json()) as T;
   }
   async post(path: string, body: unknown): Promise<void> {
-    await fetch(new URL(path, this.url), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const r = await fetch(new URL(path, this.url), {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!r.ok) throw new Error(`Fake network ${path} returned ${r.status}`);
   }
-  ledger() {
-    return this.get<{ records: LedgerRecord[] }>('/ledger').then((r) => r.records);
+  async ledger() {
+    const { records } = await this.get<{ records: LedgerRecord[] }>('/ledger');
+    if (!Array.isArray(records)) throw new Error('Missing fake network ledger');
+    return records;
   }
-  stats() {
-    return this.get<Record<string, unknown> & { inFlight: number }>('/stats');
+  async stats() {
+    const stats = await this.get<Record<string, unknown> & { inFlight: number; creates: number }>('/stats');
+    if (![stats.inFlight, stats.creates].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+      throw new Error('Invalid fake network counts');
+    }
+    return stats;
   }
 }
 
@@ -151,7 +150,6 @@ async function q<T = Record<string, unknown>>(handle: DbHandle, text: string, va
 }
 
 async function sample(handle: DbHandle, runTag: string, workers: Proc[], network: Network) {
-  const at = new Date().toISOString();
   const safe = async <T>(f: () => Promise<T>): Promise<T | null> => {
     try {
       return await f();
@@ -172,12 +170,14 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
   const jobs = await safe(() =>
     q<{ state: string; n: number }>(handle, `select state::text, count(*)::int as n from pgboss.job where name = 'publish-post' group by 1`),
   );
+  const startedAt = Date.now();
   const readyBacklog = await safe(() =>
-    q<{ n: number; oldest: number | null }>(
+    q<{ n: number; oldest: number | null; databaseAt: number }>(
       handle,
-      `select count(*)::int as n, extract(epoch from now() - min(start_after))::float as oldest
+      `select count(*)::int as n, extract(epoch from now() - min(start_after))::float as oldest,
+              extract(epoch from statement_timestamp())::float * 1000 as "databaseAt"
        from pgboss.job where name = 'publish-post' and state in ('created', 'retry') and start_after <= now()`,
-    ).then((r) => r[0]!),
+    ).then((r) => ({ ...r[0]!, startedAt, finishedAt: Date.now() })),
   );
   const postStatus = await safe(() =>
     q<{ status: string; n: number }>(handle, `select status::text, count(*)::int as n from posts where text like $1 group by 1`, [`${runTag}%`]),
@@ -198,8 +198,8 @@ async function sample(handle: DbHandle, runTag: string, workers: Proc[], network
   );
   const net = await safe(() => network.stats());
   return {
-    at,
-    workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, alive: w.exitedAt === undefined, rssMb: w.exitedAt === undefined ? rssMb(w.child.pid) : null })),
+    at: new Date().toISOString(),
+    workers: workers.map((w) => ({ name: w.name, pid: w.child.pid, alive: w.exitedAt === undefined, rssMb: w.exitedAt === undefined ? measureWorkerRssMb(w.child.pid) : null })),
     connections,
     totalConnections,
     jobs,
@@ -229,6 +229,7 @@ async function schedulePosts(
   runTag: string,
   dueTimes: Date[],
   startIndex: number,
+  committed: Map<string, string>,
   concurrency = 8,
 ): Promise<number> {
   let next = 0;
@@ -237,7 +238,7 @@ async function schedulePosts(
   const accountIds = await loadTestAccounts(handle, options.accounts);
   async function one(i: number) {
     try {
-      await inTransaction(handle.db, async ({ db, executor }) => {
+      const created = await inTransaction(handle.db, async ({ db, executor }) => {
         const text = `${runTag} ${startIndex + i}`;
         const accountId = accountIds[(startIndex + i) % accountIds.length]!;
         const [draft] = await db.insert(drafts).values({ accountId }).returning({ id: drafts.id });
@@ -247,7 +248,9 @@ async function schedulePosts(
           .values({ text, publishAt: dueTimes[i]!, accountId, draftId: draft!.id })
           .returning();
         await queue.schedulePublish(post!.id, post!.socialAccountId ?? post!.accountId, post!.publishAt, executor);
+        return { id: post!.id, accountId };
       });
+      committed.set(created.id, created.accountId);
     } catch (error) {
       failed += 1;
       console.error('[run] could not schedule a post', error);
@@ -287,30 +290,38 @@ async function settleLeftovers(handle: DbHandle): Promise<number> {
 }
 
 async function readPosts(handle: DbHandle, runTag: string): Promise<PostRow[]> {
-  const rows = await q<{ id: string; status: string; publish_at: Date; posted_at: Date | null }>(
+  const rows = await q<{ id: string; account_id: string; status: string; publish_at: Date; posted_at: Date | null }>(
     handle,
-    `select id, status::text, publish_at, posted_at from posts where text like $1`,
+    `select id, account_id, status::text, publish_at, posted_at from posts where text like $1`,
     [`${runTag}%`],
   );
-  return rows.map((r) => ({ id: r.id, status: r.status, publishAt: r.publish_at, postedAt: r.posted_at }));
+  return rows.map((r) => ({ id: r.id, accountId: r.account_id, status: r.status, publishAt: r.publish_at, postedAt: r.posted_at }));
 }
 
-const TERMINAL = new Set(['posted', 'failed']);
-
-/** Waits until every post of the run is posted or failed, the network is idle, or the deadline passes. */
-async function settle(handle: DbHandle, runTag: string, network: Network, deadline: number): Promise<number> {
-  for (;;) {
-    let open = -1;
+/** A timeout is inconclusive even if the rows finish before the final read. */
+async function settle(handle: DbHandle, runTag: string, network: Network, deadline: number) {
+  while (Date.now() <= deadline) {
     try {
       const rows = await q<{ n: number }>(handle, `select count(*)::int as n from posts where text like $1 and status not in ('posted', 'failed')`, [`${runTag}%`]);
-      open = rows[0]!.n;
       const stats = await network.stats();
-      if (open === 0 && stats.inFlight === 0) return Date.now();
+      const at = Date.now();
+      if (rows[0]!.n === 0 && stats.inFlight === 0 && at <= deadline) return { at, confirmed: true };
     } catch {
       // the database may be restarting
     }
-    if (Date.now() > deadline) return Date.now();
     await sleep(1_000);
+  }
+  return { at: Date.now(), confirmed: false };
+}
+
+// Capture the final ledger only after workers can no longer add deliveries.
+async function stopWorkers(workers: Proc[]) {
+  for (const w of workers) if (w.exitedAt === undefined && !w.stopRequested) stop(w, 'SIGTERM');
+  // Allow the queue its full drain timeout plus time for telemetry and database cleanup.
+  const deadline = Date.now() + STOP_TIMEOUT_MS + 20_000;
+  while (workers.some((w) => w.exitedAt === undefined)) {
+    if (Date.now() >= deadline) throw new Error('Workers did not stop before the final ledger read');
+    await sleep(100);
   }
 }
 
@@ -384,8 +395,8 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const workers: Proc[] = [];
   let stopping = false;
   let restarts = 0;
-  const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl!) : null;
-  const workerDatabaseUrl = proxy?.url ?? databaseUrl!;
+  const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl) : null;
+  const workerDatabaseUrl = proxy?.url ?? databaseUrl;
   const startWorker = (name: string): Proc => {
     const p = startProcess(name, ['dist/worker.js'], { DATABASE_URL: workerDatabaseUrl, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
     workers.push(p);
@@ -408,8 +419,9 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   // Posts, due across the spread, starting after the lead
   const t0 = Date.now() + options.leadSeconds * 1000;
   const due = Array.from({ length: options.posts }, (_, i) => new Date(t0 + Math.floor(((i + Math.random()) / options.posts) * options.spreadSeconds * 1000)));
+  const committed = new Map<string, string>();
   const scheduleStarted = Date.now();
-  const scheduleFailed = await schedulePosts(base.handle, base.queue, runTag, due, 0);
+  const scheduleFailed = await schedulePosts(base.handle, base.queue, runTag, due, 0, committed);
   log(`scheduled ${options.posts - scheduleFailed} posts in ${((Date.now() - scheduleStarted) / 1000).toFixed(1)} s, due from ${new Date(t0).toISOString()} over ${options.spreadSeconds} s`);
 
   // Samples
@@ -442,17 +454,21 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const lastDue = t0 + options.spreadSeconds * 1000;
   const wait = lastDue - Date.now();
   if (wait > 0) await sleep(wait);
-  const settledAt = await settle(base.handle, runTag, network, lastDue + options.settleSeconds * 1000);
-  log(`settled ${((settledAt - lastDue) / 1000).toFixed(1)} s after the last due time`);
+  const settlement = await settle(base.handle, runTag, network, lastDue + options.settleSeconds * 1000);
+  log(`${settlement.confirmed ? 'settled' : 'timed out'} ${((settlement.at - lastDue) / 1000).toFixed(1)} s after the last due time`);
   await sleep(2_000);
   sampling = false;
   await sampler;
 
+  stopping = true;
+  await stopWorkers(workers);
   const postsRows = await readPosts(base.handle, runTag);
   const ledger = await network.ledger();
-  const runPostIds = new Set(postsRows.map((p) => p.id));
-  const result = check(postsRows, ledger.filter((r) => runPostIds.has(r.postId)), new Date());
   const netStats = await network.stats();
+  const result = check(postsRows, ledger, new Date(), {
+    requested: options.posts, committed, scheduleFailed, settled: settlement.confirmed,
+    allowFailures: plan.name !== 'burst', network: netStats,
+  });
   const workerSummary = workers.map((w) => ({
     name: w.name,
     exitCode: w.exitCode ?? null,
@@ -460,9 +476,6 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
     crashed: w.exitedAt !== undefined && !w.stopRequested,
   }));
 
-  stopping = true;
-  for (const w of workers) if (w.exitedAt === undefined) stop(w, 'SIGTERM');
-  await sleep(1_500);
   stop(networkProc, 'SIGTERM');
   await proxy?.close();
 
@@ -491,10 +504,12 @@ function printReport(name: string, r: CheckResult, ok: boolean, workers: unknown
   const conns = samples.map((s) => s.totalConnections).filter((v): v is number => v !== null);
   const backlog = samples.map((s) => s.readyBacklog?.n).filter((v): v is number => v !== undefined && v !== null);
   console.log(`\n=== ${name} ===`);
-  console.log(`every post settled once: ${ok ? 'yes' : 'NO'} (sent twice: ${r.sentTwice}, still claimed: ${r.stuckPublishing}, never sent: ${r.missed})`);
+  console.log(`delivery integrity: ${ok ? 'yes' : 'NO'} (sent twice: ${r.sentTwice}, still claimed: ${r.stuckPublishing}, never sent: ${r.missed})`);
   console.log(JSON.stringify({ ...r, lateness: undefined }, null, 0));
-  console.log(`lateness (s): ${JSON.stringify(r.lateness)}`);
-  console.log(`worker RSS MB: ${JSON.stringify(summarize(rss))}; connections: max ${Math.max(0, ...conns)}; ready backlog: max ${Math.max(0, ...backlog)}`);
+  console.log(`lateness (s): ${r.lateness.count ? JSON.stringify(r.lateness) : 'unavailable'}`);
+  const memorySummary = rss.length > 0 ? JSON.stringify(summarize(rss)) : 'unavailable (no samples)';
+  const peak = (values: number[]) => values.length ? Math.max(...values) : 'unavailable';
+  console.log(`worker RSS MB: ${memorySummary}; connections: max ${peak(conns)}; ready backlog: max ${peak(backlog)}`);
   console.log(`network: ${JSON.stringify({ requests: net.requests, creates: net.creates, maxInFlight: net.maxInFlight, maxInFlightPerAccount: net.maxInFlightPerAccount })}`);
   console.log(`workers: ${JSON.stringify(workers)}\n`);
 }
@@ -539,7 +554,7 @@ const plans: Record<string, () => ScenarioPlan> = {
         run: async (ctx) => {
           if (!pgRestartCmd) throw new Error('PG_RESTART_CMD is not set');
           const started = Date.now();
-          execSync(pgRestartCmd, { stdio: 'ignore' });
+          execSync(pgRestartCmd, { stdio: 'ignore', env: processSettings(process.env) });
           ctx.log(`Postgres restarted in ${((Date.now() - started) / 1000).toFixed(1)} s`);
         },
       },
@@ -611,86 +626,97 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   const network = new Network(`http://127.0.0.1:${options.port}`);
   await waitForNetwork(network, networkProc);
   await network.post('/config', { latencyMedianMs: options.latencyMedianMs, latencyP99Ms: options.latencyP99Ms });
-  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl!, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
+  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
   await sleep(3_000);
 
   const start = Date.now();
   const end = start + options.soakMinutes * 60_000;
   const samples: Sample[] = [];
+  const committed = new Map<string, string>();
   let index = 0;
   let scheduleFailed = 0;
-  let nextBurst = start + 2 * 60_000;
-  let nextSample = start;
-  // Every 10 s, schedule the posts due in one 10-second window about a minute ahead.
-  for (let windowStart = start + 60_000; windowStart < end; windowStart += 10_000) {
-    const n = Math.round((options.soakPerMinute / 6) * (0.5 + Math.random()));
-    let due = Array.from({ length: n }, () => new Date(windowStart + Math.random() * 10_000));
-    if (windowStart >= nextBurst) {
-      // A slot-time burst: many posts due in the same minute.
-      due = due.concat(Array.from({ length: options.soakBurstPosts }, () => new Date(windowStart + Math.random() * 60_000)));
-      nextBurst += options.soakBurstEveryMinutes * 60_000;
-    }
-    scheduleFailed += await schedulePosts(base.handle, base.queue, runTag, due, index, 4);
-    index += due.length;
-    while (Date.now() < windowStart - 50_000) {
-      if (Date.now() >= nextSample) {
-        const s = await sample(base.handle, runTag, workers, network);
-        samples.push(s);
-        appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
-        nextSample += options.sampleSeconds * 1000;
-      }
-      await sleep(500);
-    }
+  const bursts: Burst[] = [];
+  async function record() {
+    const s = await sample(base.handle, runTag, workers, network);
+    samples.push(s);
+    appendFileSync(`${dir}samples.jsonl`, `${JSON.stringify(s)}\n`);
   }
-  const settledAt = await settle(base.handle, runTag, network, end + 5 * 60_000);
-  samples.push(await sample(base.handle, runTag, workers, network));
+  const settlement = await observeDuring(options.sampleSeconds * 1000, record, async () => {
+    let nextBurst = start + 2 * 60_000;
+    // Schedule one ten-second window about a minute ahead. Sampling continues during inserts and drain.
+    for (let windowStart = start + 60_000; windowStart < end; windowStart += 10_000) {
+      const wait = windowStart - 60_000 - Date.now();
+      if (wait > 0) await sleep(wait);
+      const n = Math.round((options.soakPerMinute / 6) * (0.5 + Math.random()));
+      const due = Array.from({ length: n }, () => new Date(windowStart + Math.random() * 10_000));
+      const burst = windowStart >= nextBurst
+        ? Array.from({ length: options.soakBurstPosts }, () => new Date(windowStart + Math.random() * 60_000))
+        : [];
+      if (windowStart >= nextBurst) nextBurst += options.soakBurstEveryMinutes * 60_000;
+      const batch = due.concat(burst);
+      const failed = await schedulePosts(base.handle, base.queue, runTag, batch, index, committed, 4);
+      scheduleFailed += failed;
+      index += batch.length;
+      if (burst.length) {
+        const lastDue = burst.reduce((max, date) => Math.max(max, date.getTime()), 0);
+        bursts.push({ lastDue, scheduledAt: Date.now(), count: burst.length, failed });
+      }
+    }
+    const remaining = end - Date.now();
+    if (remaining > 0) await sleep(remaining);
+    return settle(base.handle, runTag, network, end + 5 * 60_000);
+  });
+  const observations = summarizeObservations(samples, bursts, start, Date.now());
+  await stopWorkers(workers);
   const postsRows = await readPosts(base.handle, runTag);
-  const ledger = (await network.ledger()).filter((r) => r.postId);
-  const result = check(postsRows, ledger, new Date());
+  const ledger = await network.ledger();
   const netStats = await network.stats();
-  stop(workers[0]!, 'SIGTERM');
-  await sleep(1_500);
+  const result = check(postsRows, ledger, new Date(), {
+    requested: index, committed, scheduleFailed, settled: settlement.confirmed,
+    allowFailures: false, network: netStats,
+  });
   stop(networkProc, 'SIGTERM');
 
-  // Memory slope after a 10-minute warm-up, in MB per hour.
-  const points = samples
-    .map((s) => ({ t: (Date.parse(s.at) - start) / 3_600_000, rss: s.workers[0]?.rssMb ?? null }))
-    .filter((p): p is { t: number; rss: number } => p.rss !== null && p.t > 10 / 60);
-  const n = points.length;
-  const mt = points.reduce((a, p) => a + p.t, 0) / Math.max(1, n);
-  const mr = points.reduce((a, p) => a + p.rss, 0) / Math.max(1, n);
-  const slope = points.reduce((a, p) => a + (p.t - mt) * (p.rss - mr), 0) / Math.max(1e-9, points.reduce((a, p) => a + (p.t - mt) ** 2, 0));
   const report = {
     runId,
     scenario: 'soak',
     options,
-    scheduled: index,
+    scheduled: committed.size,
     scheduleFailed,
-    settledSecondsAfterEnd: (settledAt - end) / 1000,
+    settledSecondsAfterEnd: settlement.confirmed ? (settlement.at - end) / 1000 : null,
     result,
     exactlyOnce: exactlyOnceHolds(result),
-    rssSlopeMbPerHour: Math.round(slope * 10) / 10,
+    observations,
+    ...summarizeSoakMemory(samples, start),
     networkStats: netStats,
     samples,
   };
   writeFileSync(`${dir}report.json`, JSON.stringify(report, null, 2));
   printReport('soak', result, report.exactlyOnce, [{ name: 'worker-1', exitCode: workers[0]!.exitCode ?? null }], netStats, samples);
-  console.log(`rss slope after warm-up: ${report.rssSlopeMbPerHour} MB/hour over ${n} samples; pgboss bytes first/last: ${samples[0]?.pgbossBytes} / ${samples.at(-1)?.pgbossBytes}`);
+  const unverified = observations.bursts.filter((b) => b.drainMs === null).length;
+  console.log(`samples: ${samples.length}, longest gap: ${observations.maxGapMs} ms, backlog observations missing: ${observations.missingBacklog}`);
+  console.log(`bursts: ${bursts.length}, without confirmed drain within two minutes: ${unverified}`);
+  const memorySlope = report.rssSlopeMbPerHour === null ? 'inconclusive' : `${report.rssSlopeMbPerHour} MB/hour`;
+  console.log(`rss slope after warm-up: ${memorySlope} over ${report.rssSamplesAfterWarmup} samples; pgboss bytes first/last: ${samples[0]?.pgbossBytes} / ${samples.at(-1)?.pgbossBytes}`);
   return report;
 }
 
 // ---------- main ----------
 
 async function main() {
-  mkdirSync(resultsDir, { recursive: true });
-  await runMigrations(databaseUrl!);
-  await installQueue(databaseUrl!);
-  const handle = createDb(databaseUrl!, 10);
-  handle.pool.on('error', (error) => console.error('[run] pool error', error.message));
-  // The runner schedules posts the way the API does, so it uses the API's queue role.
-  const queue = await createQueue(databaseUrl!, { role: 'api' });
   const names =
     scenarioArg === 'all' ? ['burst', 'faults', 'kill', 'drop', 'freeze', 'overlap', ...(pgRestartCmd ? ['pg-restart'] : [])] : [scenarioArg];
+  if (names.some((name) => name !== 'soak' && !Object.hasOwn(plans, name))) throw new Error('Unknown load test scenario');
+  if (names.includes('pg-restart') && !pgRestartCmd?.trim()) throw new Error('PG_RESTART_CMD is not set');
+  if (names.includes('freeze') && process.env.DATABASE_CA_FILE) throw new Error('The freeze relay requires a local non-TLS rehearsal');
+  const handle = createDb(databaseUrl, 10, 'builtiz-loadtest');
+  handle.pool.on('error', (error) => console.error('[run] pool error', error.message));
+  await verifyTarget(handle);
+  mkdirSync(resultsDir, { recursive: true });
+  const { connectionString, ssl } = connectionSettings(databaseUrl);
+  await runMigrations(databaseUrl);
+  await installQueue(connectionString, { ssl });
+  const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-loadtest-queue', ssl });
   const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult }> = [];
   for (const name of names) {
     if (name === 'soak') {
@@ -705,8 +731,12 @@ async function main() {
   }
   await queue.stop();
   await handle.pool.end();
-  console.log('\nsummary');
-  for (const s of summary) console.log(`${s.scenario.padEnd(12)} settled once: ${s.exactlyOnce ? 'yes' : 'NO '}  ${JSON.stringify(s.result.byStatus)}  sentTwice=${s.result.sentTwice}  lateness p50/p99/max=${s.result.lateness.p50}/${s.result.lateness.p99}/${s.result.lateness.max}s`);
+  console.log('\nDelivery integrity only. Check health and timing targets separately.');
+  for (const s of summary) {
+    const { lateness, byStatus, sentTwice } = s.result;
+    const timing = lateness.count ? `${lateness.p50}/${lateness.p99}/${lateness.max}s` : 'unavailable';
+    console.log(`${s.scenario.padEnd(12)} delivery integrity: ${s.exactlyOnce ? 'yes' : 'NO '}  ${JSON.stringify(byStatus)}  sentTwice=${sentTwice}  lateness p50/p99/max=${timing}`);
+  }
   process.exit(summary.every((s) => s.exactlyOnce) ? 0 : 1);
 }
 

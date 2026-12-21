@@ -115,7 +115,7 @@ export async function startErrorReports(
  * per-minute limit kept this one back or Sentry's own code refused it, so a caller that says a thing once can say it again later; nothing otherwise
  * (with reports off nothing is to be said again: the caller's own log line is all there is).
  */
-export function reportError(error: unknown, place: ErrorPlace): 'dropped' | undefined {
+export function reportError(error: unknown, place: ErrorPlace, localReference?: string): 'dropped' | undefined {
   if (!sentry) return undefined;
   // At most this many a minute from one place, so a burst (a database outage, a caller sending what fails) cannot
   // spend Sentry's quota. The rest are counted in the log.
@@ -137,7 +137,9 @@ export function reportError(error: unknown, place: ErrorPlace): 'dropped' | unde
     // A fingerprint of its own tells the SDK's check for repeats the two apart; `scrubEvent` then leaves it out, so
     // Sentry groups them as before.
     const id = sentry.captureException(error, place.each ? { tags, fingerprint: [`each-${(eachCount += 1)}`] } : { tags });
-    console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}`);
+    // Join a support reference to this report locally, without adding it to the Sentry payload.
+    const ref = localReference && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(localReference) ? ` reference=${localReference}` : '';
+    console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} sent to Sentry as ${id}${ref}`);
   } catch (failure) {
     // Reporting is never a reason for anything else to fail. It was not sent, so the caller hears `dropped`.
     console.error(`[errors] ${key.trim()}: ${typeOf(error)}${codeLabel(codesOf(error)[0])} not sent to Sentry (${typeOf(failure)})`);

@@ -121,6 +121,7 @@ export function discordConnector(config: DiscordConfig): Connector {
         secrets: { ...secrets },
         discordGuildId: guildId,
         signInEndsAt: null,
+        verifiedCapabilities: ['publish'],
       };
     },
 

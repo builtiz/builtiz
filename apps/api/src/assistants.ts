@@ -363,6 +363,43 @@ export function cleanName(name: string | null | undefined): string {
 
 export type AllowRefusal = 'unknown_social_account';
 
+class ConsentDestinationChanged extends Error {}
+
+type ConsentAccess = Pick<AssistantView, 'id' | 'name' | 'address' | 'canPost' | 'socialAccountIds'>;
+
+export type ConsentReview = {
+  version: string;
+  access: ConsentAccess | null;
+};
+
+/** The latest connection lifecycle for this app, including an uncollected or disconnected one. */
+async function consentVersion(db: Database, accountId: string, clientId: string): Promise<string> {
+  const [latest] = await db
+    .select({ id: assistants.id, connectedAt: assistants.connectedAt, disconnectedAt: assistants.disconnectedAt, revision: sql<string>`"assistants".xmin::text` })
+    .from(assistants)
+    .where(and(eq(assistants.accountId, accountId), eq(assistants.clientId, clientId)))
+    .orderBy(desc(assistants.createdAt), desc(assistants.id))
+    .limit(1);
+  if (!latest) return 'new';
+  const state = latest.disconnectedAt ? 'ended' : latest.connectedAt ? 'active' : 'pending';
+  return state === 'pending' ? `${state}:${latest.id}:${latest.revision}` : `${state}:${latest.id}`;
+}
+
+export async function describeAssistantAccess(db: Database, accountId: string, clientId: string) {
+  const accessVersion = await consentVersion(db, accountId, clientId);
+  const connected = await connectedAssistant(db, accountId, clientId);
+  return { accountId, accessVersion, connected: connected ?? null };
+}
+
+function sameConsentAccess(current: ConsentAccess | undefined, expected: ConsentAccess | null): boolean {
+  if (!current || !expected) return !current && expected === null;
+  const ids = new Set(expected.socialAccountIds);
+  return current.id === expected.id && current.name === expected.name && current.address === expected.address &&
+    current.canPost === expected.canPost && current.socialAccountIds.length === ids.size &&
+    current.socialAccountIds.every((id) => ids.has(id));
+}
+
+
 /**
  * Allows an assistant on an account, or changes what an assistant already allowed may do. One live row per account
  * and app: allowing the same app again updates it, never adds a second. The social accounts must be this account's
@@ -379,14 +416,13 @@ export async function allowAssistant(
     canPost: boolean;
     socialAccountIds: string[];
     assistantPostEmails?: boolean;
-    /** The library's yes given in the same transaction (a terminal's code): false refuses the whole Allow, nothing kept. */
-    claim?: (tx: Database) => Promise<boolean>;
+    review: ConsentReview;
+    /** Both browser consent and device approval write on this transaction. */
+    claim: (tx: Database) => Promise<boolean>;
   },
-): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> {
-  const wanted = [...new Set(input.socialAccountIds)];
-  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended'> => {
-    if (!(await ownSocialAccounts(tx as unknown as Database, input.accountId, wanted))) return 'unknown_social_account';
-    if (input.claim && !(await input.claim(tx as unknown as Database))) return 'request_ended';
+): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> {
+  const selected = [...new Set(input.socialAccountIds)];
+  return inTransaction(db, async ({ db: tx }): Promise<{ id: string; widened: boolean; wasConnected: boolean } | AllowRefusal | 'request_ended' | 'access_changed'> => {
     // Two Allows at the same moment (a double press) meet here: one waits for the other, then updates its row.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`builtiz.assistant:${input.accountId}:${input.client.clientId}`}))`);
     const [live] = await tx
@@ -394,6 +430,16 @@ export async function allowAssistant(
       .from(assistants)
       .where(and(eq(assistants.accountId, input.accountId), eq(assistants.clientId, input.client.clientId), isNull(assistants.disconnectedAt)))
       .for('update');
+    const database = tx as unknown as Database;
+    const version = await consentVersion(database, input.accountId, input.client.clientId);
+    const [current] = live?.connected ? await listAssistants(database, input.accountId, live.id) : [];
+    if (version !== input.review.version || !sameConsentAccess(current, input.review.access)) return 'access_changed';
+    if (!(await ownedDestinations(database, input.accountId, selected))) return 'unknown_social_account';
+    if (!(await input.claim(database))) return 'request_ended';
+    // Recheck after claim as well. A failure must roll back any OAuth consent, code or approval written.
+    const destinations = await ownedDestinations(database, input.accountId, selected);
+    if (!destinations) throw new ConsentDestinationChanged();
+    const wanted = destinations.filter(({ network }) => network !== 'tiktok').map(({ id }) => id);
     // A connected assistant allowed to do more than before (posting, or posting to a social account it could not use),
     // or through another place: told to the person at once. One whose app has not yet connected is told when it does.
     const before = live ? (await tx.select({ id: assistantSocialAccounts.socialAccountId }).from(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, live.id))).map((row) => row.id) : [];
@@ -432,18 +478,21 @@ export async function allowAssistant(
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
     return { id, widened, wasConnected: Boolean(live?.connected) };
+  }).catch((error: unknown) => {
+    if (error instanceof ConsentDestinationChanged) return 'unknown_social_account';
+    throw error;
   });
 }
 
-/** Whether every id is one of the account's social accounts that is connected or waiting to be reconnected. */
-export async function ownSocialAccounts(db: Database, accountId: string, ids: string[]): Promise<boolean> {
-  if (ids.length === 0) return true;
-  if (ids.some((id) => !UUID.test(id))) return false;
-  const found = await db
-    .select({ id: socialAccounts.id })
+/** The selected social accounts, if all belong to this account and can be used or reconnected. */
+async function ownedDestinations(db: Database, accountId: string, ids: string[]) {
+  if (ids.length === 0) return [];
+  if (ids.some((id) => !UUID.test(id))) return undefined;
+  const rows = await db
+    .select({ id: socialAccounts.id, network: socialAccounts.network })
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
-  return found.length === ids.length;
+  return rows.length === ids.length ? rows : undefined;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -499,8 +548,8 @@ export async function changeAssistant(
   db: Database,
   accountId: string,
   id: string,
-  change: { canPost?: boolean; socialAccountIds?: string[] },
-): Promise<AssistantView | AllowRefusal | undefined> {
+  change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'socialAccountIds' | 'address' | 'name'> },
+): Promise<AssistantView | AllowRefusal | 'access_changed' | undefined> {
   if (!UUID.test(id)) return undefined;
   return inTransaction(db, async ({ db: tx }) => {
     const [live] = await tx
@@ -509,11 +558,34 @@ export async function changeAssistant(
       .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)))
       .for('update');
     if (!live) return undefined;
+    // Compare the same visible accounts as Settings after locking the assistant. An older
+    // dialog must never re-grant an account removed by another tab.
+    if (change.expectedAccess) {
+      const [current] = await listAssistants(tx as unknown as Database, accountId, id);
+      const expected = new Set(change.expectedAccess.socialAccountIds);
+      if (!current || current.address !== change.expectedAccess.address || current.name !== change.expectedAccess.name ||
+          current.canPost !== change.expectedAccess.canPost ||
+          current.socialAccountIds.length !== expected.size ||
+          current.socialAccountIds.some((account) => !expected.has(account))) return 'access_changed';
+    }
     if (change.socialAccountIds) {
-      const wanted = [...new Set(change.socialAccountIds)];
-      if (!(await ownSocialAccounts(tx as unknown as Database, accountId, wanted))) return 'unknown_social_account';
-      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
-      if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+      const destinations = await ownedDestinations(tx as unknown as Database, accountId, [...new Set(change.socialAccountIds)]);
+      if (!destinations) return 'unknown_social_account';
+      // The dialog does not list disconnected destinations. Preserve their existing
+      // selection on a posting edit, but never restore them when enabling posting anew.
+      const keepHidden = change.expectedAccess?.canPost && change.canPost !== false;
+      const prior = keepHidden ? change.expectedAccess!.socialAccountIds : [];
+      // Old clients may still include every destination. Keep an existing TikTok selection only on a posting edit.
+      const wanted = destinations.filter(({ id, network }) => network !== 'tiktok' || prior.includes(id)).map(({ id }) => id);
+      const removed = prior.filter((account) => !wanted.includes(account));
+      const added = wanted.filter((account) => !prior.includes(account));
+      if (!keepHidden || removed.length) {
+        await tx.delete(assistantSocialAccounts).where(and(
+          eq(assistantSocialAccounts.assistantId, id),
+          keepHidden ? inArray(assistantSocialAccounts.socialAccountId, removed) : undefined,
+        ));
+      }
+      if (added.length) await tx.insert(assistantSocialAccounts).values(added.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     }
     if (change.canPost !== undefined) await tx.update(assistants).set({ canPost: change.canPost }).where(eq(assistants.id, id));
     const [view] = await listAssistants(tx as unknown as Database, accountId, id);

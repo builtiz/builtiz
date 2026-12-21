@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
+  capabilitiesFromScopes,
   ConnectRefused,
   HttpFailure,
   PassExpired,
@@ -384,6 +385,7 @@ export function youtubeConnector(config: YoutubeConfig): Connector {
         account: { networkAccountId: channel.id, serverUrl: '', ...channelProfile(channel) },
         secrets: { accessToken, refreshToken, expiresAt: String(ctx.now().getTime() + seconds * 1000), ...channelSecrets(channel) },
         signInEndsAt: null,
+        verifiedCapabilities: capabilitiesFromScopes(scopes, { publish: [YOUTUBE_SCOPES[0]], read_profile: [YOUTUBE_SCOPES[1]] }),
       };
     },
 

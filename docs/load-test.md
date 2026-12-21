@@ -58,15 +58,29 @@ Plain Node scripts in `apps/api/loadtest/`, run as TypeScript by Node 22 with no
 
 Faults use only what Postgres and the operating system already have: `kill -9`, `pg_ctl restart` (or `docker compose restart postgres`, through `PG_RESTART_CMD`) and `pg_terminate_backend`.
 
+Use a disposable Postgres instance with a dedicated database named `builtiz_loadtest`. Start with an empty database. The first run marks it for reuse. A restored copy, missing marker or unrelated data can require a fresh database. The runner ignores the app's `DATABASE_URL` and does not load its environment file. Give it a direct URL including a user, host and port, with no query or fragment. The example uses a local fixture. Keep real passwords in the environment.
+
 ```sh
 pnpm build
 cd apps/api
-DATABASE_URL=postgresql://postgres:postgres@localhost:5432/builtiz node loadtest/run.ts burst
-PG_RESTART_CMD="docker compose restart postgres" node loadtest/run.ts all
+createdb -h 127.0.0.1 -p 5432 -U postgres builtiz_loadtest
+export LOADTEST_DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:5432/builtiz_loadtest
+node loadtest/run.ts burst
+node loadtest/run.ts all
 node loadtest/run.ts soak --soak-minutes 120
 ```
 
+Set `PG_RESTART_CMD` only for an isolated server you intend to restart. A restart affects every database on that server. Without this setting, `all` skips the restart. The restart command runs with a limited environment. For a dedicated remote target, supply `DATABASE_CA_FILE` and run scenarios individually. The freeze relay needs local non-TLS Postgres. Never aim a load run at a shared service.
+
 Each run writes `loadtest/results/<run>/report.json` (not committed), with every sample.
+
+The exit code checks delivery integrity. Each run needs a positive workload, a successful commit for every requested post and a confirmed stop to network activity before the deadline. The runner reconciles post IDs and account IDs against every stored row for the run and the entire dedicated network ledger after workers stop. Burst and soak require one delivery per post. Fault scenarios also allow a failed post with no delivery.
+
+The soak records samples independently of scheduling, including the final wait for delivery. Check `observations` in the report for actual times (epoch milliseconds), the longest gap between samples, missing readings and unavailable workers. Worker and queue pool counts sum all states for each application name. A missing label can mean an idle pool with no open connection. Inspect the series before judging a trend.
+
+For each burst, `drainMs` measures when a query first confirmed zero ready jobs after the last burst post fell due. The whole query and the database timestamp must fit inside the next two minutes. A late or incomplete scheduling batch, an absent reading or no qualifying zero leaves this value null. Inspect the samples to distinguish a slow drain from a measurement gap. An empty ready queue can still have active sends.
+
+Check fault injection, sample coverage, timing, memory, connections and backlog against the targets separately. Missing measurements leave that target unverified. A short local run cannot certify the hosted soak.
 
 ## What this test does not prove
 
@@ -81,7 +95,7 @@ Each run writes `loadtest/results/<run>/report.json` (not committed), with every
 
 Open: see `docs/architecture.md`, "Known gaps". The plan: repeat `burst`, `drop`, `overlap` and a 24-hour `soak` on the hosted copy (running since 20 Nov), with the worker on the host and the fake network beside it. What changes:
 
-- **Connections.** The host cannot reach Supabase's direct database address, which is IPv6 only. The worker reaches Postgres through Supabase's session pooler or a paid IPv4 address, and the API through the transaction pooler. The session pooler lends at most 15 connections by default, and a deploy runs two workers at once, so the connection budget is checked against that number.
+- **Connections.** Measure direct worker connections separately from the API transaction pooler. One publishing worker uses up to `PUBLISH_CONCURRENCY + 2` application connections (12 by default) and four queue connections. Include the video worker's two application and four queue connections, migration jobs and concurrent instances during deploys. Verify actual database limits and pooler settings on the isolated target before running.
 - **Deploys.** The host starts the new worker, sends the old one SIGTERM about 60 seconds later and kills it after `maxShutdownDelaySeconds` (90 in `render.yaml`).
 - **Faults.** There is no `kill -9` on the host; a restart from its dashboard sends SIGTERM. A database restart comes from the Supabase dashboard; dropped connections from `pg_terminate_backend`.
 - **Speed.** Every query crosses the network between the host and the database, about 1 to 2 ms in one region, and the worker has half a CPU.

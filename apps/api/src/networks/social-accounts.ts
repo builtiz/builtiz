@@ -1,4 +1,4 @@
-import { MISSED_HOLD_PROBLEMS } from '@builtiz/contracts';
+import { MISSED_HOLD_PROBLEMS, SOCIAL_VERIFIED_CAPABILITIES } from '@builtiz/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
 import type { Storage } from '../media/storage.js';
@@ -174,6 +174,11 @@ export async function connect(
 /** Internal, never shown: a post's check could not read its account (no sign-in). A reconnect reads it again. */
 export const UNREADABLE = 'The account could not be read: it has no sign-in.';
 
+function permissionReceiptOf(connection: Connection) {
+  const capabilities = SOCIAL_VERIFIED_CAPABILITIES.filter((one) => connection.verifiedCapabilities?.includes(one));
+  return capabilities.length > 0 ? sql`jsonb_build_object('checkedAt', now(), 'capabilities', ${JSON.stringify(capabilities)}::jsonb)` : null;
+}
+
 async function keepOtherSignIn(db: Database, networks: Networks, accountId: string, network: Network, connection: Connection): Promise<void> {
   const { keys } = networks;
   const connector = networks.connectors[network];
@@ -198,6 +203,7 @@ async function keepOtherSignIn(db: Database, networks: Networks, accountId: stri
       .update(socialAccountSecrets)
       .set({ secrets: await sealSignIn(tx, keys, JSON.stringify(connection.secrets), other.id), renewedAt: sql`now()` })
       .where(eq(socialAccountSecrets.socialAccountId, other.id));
+    await tx.update(socialAccounts).set({ permissionReceipt: permissionReceiptOf(connection) }).where(eq(socialAccounts.id, other.id));
     return true;
   });
   // Kept nowhere: ended at the network, so Builtiz holds no sign-in nobody chose.
@@ -271,7 +277,7 @@ export async function saveConnection(
             and (posts.status in ('publishing', 'unconfirmed') or (posts.status = 'on_hold' and posts.problem is distinct from 'needs_plan'))
             and not exists (select 1 from posts other where other.draft_id = posts.draft_id and other.social_account_id = ${taken.id} and other.status <> 'canceled')`);
         // A forgotten account's code is freed for the account that stays, so its own Disconnect keeps the real code.
-        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, disconnectedAt: sql`now()`, ...(forgotten ? { networkAccountId: `${FORGOTTEN}${randomUUID()}` } : {}) }).where(eq(socialAccounts.id, old.id));
+        await tx.update(socialAccounts).set({ status: 'disconnected', problem: null, permissionReceipt: null, disconnectedAt: sql`now()`, ...(forgotten ? { networkAccountId: `${FORGOTTEN}${randomUUID()}` } : {}) }).where(eq(socialAccounts.id, old.id));
         // Its sign-in is deleted and not ended at the network: the person just signed in to the same account there, and
         // on Google one revoke ends every token of that grant, the new connection's too.
         await tx.delete(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, old.id));
@@ -297,6 +303,7 @@ export async function saveConnection(
       disconnectedAt: null,
       signInEndsAt,
       signInReminder: null,
+      permissionReceipt: permissionReceiptOf(connection),
       textMax,
       profileReadAt: sql`now()`,
     };
@@ -418,7 +425,7 @@ export async function disconnect(db: Database, networks: Networks, accountId: st
   const result = await inTransaction(db, async ({ db: tx }) => {
     const [row] = await tx
       .update(socialAccounts)
-      .set({ status: 'disconnected', problem: null, discordGuildId: null, disconnectedAt: sql`now()` })
+      .set({ status: 'disconnected', problem: null, permissionReceipt: null, discordGuildId: null, disconnectedAt: sql`now()` })
       .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), ne(socialAccounts.status, 'disconnected')))
       .returning();
     if (!row) return undefined;
@@ -659,7 +666,7 @@ export async function markNeedsReconnecting(
     }
     const [row] = await tx
       .update(socialAccounts)
-      .set({ status: 'needs_reconnecting', problem: why ?? problem })
+      .set({ status: 'needs_reconnecting', problem: why ?? problem, permissionReceipt: null })
       .where(and(eq(socialAccounts.id, socialAccountId), eq(socialAccounts.status, 'connected'), onlyIfLapsed ? lte(socialAccounts.signInEndsAt, sql`now()`) : undefined))
       .returning({ id: socialAccounts.id, accountId: socialAccounts.accountId, network: socialAccounts.network, at: sql<Date>`now()` });
     if (!row) return 'already' as const;

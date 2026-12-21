@@ -193,10 +193,19 @@ export async function finishConnect(
   network: Network,
   query: ReturnQuery,
   returnTo: string,
-): Promise<{ result: ConnectResult; returnPath: string; startId?: string }> {
+): Promise<{ result: ConnectResult; returnPath: string; startId?: string; repairAccount?: string; newConnect?: true }> {
   // The start this return finishes, once found: it names a refusal for analytics, so a reload is not a second try.
   let startId: string | undefined;
-  const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => ({ result: { kind: 'refused' as const, problem }, returnPath, ...(startId ? { startId } : {}) });
+  // Null is a verified new connection. Undefined means the start has not been verified.
+  let repairAccount: string | null | undefined;
+  const finished = (result: ConnectResult, returnPath = DEFAULT_RETURN) => ({
+    result,
+    returnPath,
+    ...(startId ? { startId } : {}),
+    ...(result.kind === 'refused' && repairAccount ? { repairAccount } : {}),
+    ...(result.kind === 'refused' && repairAccount === null ? { newConnect: true as const } : {}),
+  });
+  const refused = (problem: ConnectRefused['problem'], returnPath = DEFAULT_RETURN) => finished({ kind: 'refused', problem }, returnPath);
   if (!networks.keys) return { result: { kind: 'turned_off' }, returnPath: DEFAULT_RETURN };
   if (typeof query.state !== 'string' || query.state.length < 20 || query.state.length > 200) return refused('took_too_long');
   // Used once: the row is taken away as it is read, so a second return with the same state finds nothing. A state
@@ -216,6 +225,8 @@ export async function finishConnect(
   startId = start.stateHash;
   const back = start.returnPath;
   if (!start.fresh) return refused('took_too_long', back);
+  // A fresh, single-use start was scoped to this owner and network when the account was selected.
+  repairAccount = start.socialAccountId;
   if (query.error) {
     console.log(`[social-accounts] ${network} sign-in not finished: ${query.error.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}`);
     return refused(CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed', back);
@@ -262,9 +273,9 @@ export async function finishConnect(
   try {
     let reconnecting;
     if (start.socialAccountId) {
-      [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId)));
+      [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     }
-    return { result: await saveConnection(db, queue, networks, accountId, network, connection, reconnecting), returnPath: back };
+    return finished(await saveConnection(db, queue, networks, accountId, network, connection, reconnecting), back);
   } catch (error) {
     // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
     if (connector.rules.newSignInEachConnect) {
