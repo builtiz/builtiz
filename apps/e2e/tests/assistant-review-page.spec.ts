@@ -75,6 +75,11 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     if (mode === 'expired') {
       await expect(confirm).toHaveCount(0);
       const again = page.getByRole('button', { name: 'Review again' });
+      for (const recoveryWidth of [375, 1280]) {
+        await page.setViewportSize({ width: recoveryWidth, height: 960 });
+        await expect(again).toBeVisible();
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(recoveryWidth);
+      }
       await again.focus();
       await page.keyboard.press('Enter');
       await expect(page.getByRole('button', { name: 'Confirm and post' })).toBeVisible();
