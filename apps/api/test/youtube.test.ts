@@ -174,14 +174,14 @@ describe('YouTube posting, exactly once', () => {
   });
 
   it('keeps a private video private through the complete upload', async () => {
-    const { id, sha256 } = await videoPost(300_000, { ...DETAILS, visibility: 'private' });
+    const { id, sha256 } = await videoPost(300_000, { ...DETAILS, visibility: 'private', madeForKids: true });
     expect(await publishPost(deps, id)).toBe('posted');
     expect(await row(id)).toMatchObject({ status: 'posted', problem: null });
     expect(yt.videos).toHaveLength(1);
     expect(yt.videos[0]).toMatchObject({
       title: 'Shipping day',
       privacyStatus: 'private',
-      madeForKids: false,
+      madeForKids: true,
       sha256,
     });
     await noSessionShown(id);
