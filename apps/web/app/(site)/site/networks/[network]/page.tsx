@@ -1,4 +1,4 @@
-import { GuideSwitch } from '@/components/site/home-example';
+import { GuideDraftExampleLink, GuideSwitch } from '@/components/site/home-example';
 import type { Metadata } from 'next';
 import { ChevronDown } from 'lucide-react';
 import { countText } from '@builtiz/connectors/rules';
@@ -9,6 +9,9 @@ import styles from '@/components/site/draft-example.module.css';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/site/network-icon';
+import { serverAddress } from '@/lib/assistants';
+import { assistantHref, shownAssistants } from '@/lib/site-assistants';
+import { firstDraftNetworks } from '../../assistants/first-draft-preview';
 import { ClosedLine } from '@/components/site/closed-line';
 import { Bullets, H2_REFERENCE as H2, LEAD } from '@/components/site/site-pieces';
 import { phaseFrom, reviewLabel } from '@/lib/site-claims';
@@ -43,6 +46,11 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   const xNotice = page.slug === 'x' && pricingStatus() === 'before'
     ? pricingNotice({ prelaunch: false, emailList: false }).strong
     : null;
+  const draftNetworks = firstDraftNetworks();
+  const [firstGuide, ...otherGuides] = (page.slug === draftNetworks?.bluesky.slug || page.slug === draftNetworks?.discord.slug)
+    && serverAddress(appUrl ?? '').startsWith('http')
+    ? shownAssistants().map(({ id, name }) => ({ id, name, href: assistantHref({ id }) }))
+    : [];
   const exampleCount = page.slug === 'bluesky' ? countText('bluesky', page.example.text) : null;
   const setup = (
     <div className="grid items-stretch lg:grid-cols-[1.5fr_1fr]">
@@ -66,7 +74,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(networkPageStructuredData(siteOrigin(siteHost), page)) }} /> : null}
       <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
-        <GuideSwitch group="networks" id={page.slug} />
+        <GuideSwitch group="networks" id={page.slug} linksInExample={firstGuide ? [firstGuide.href, ...otherGuides.map(({ href }) => href)] : []} />
         <header className="grid items-start gap-5 rounded-3xl bg-muted p-5 sm:gap-7 sm:p-8 lg:grid-cols-2">
           <div>
             {page.inReview ? <p className="mb-2 text-lead font-semibold text-ink-secondary">{reviewLabel(page.slug)} Only Builtiz test accounts can connect.</p> : null}
@@ -87,6 +95,11 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             <blockquote className="mt-3 text-lead leading-6">{page.example.text}</blockquote>
             {page.example.details ? <p className="mt-2 text-body font-semibold text-ink-secondary">{page.example.details}</p> : null}
             {page.slug === 'x' ? <p className="mt-2 text-body"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
+            {firstGuide ? (
+              <figcaption className="mt-2 text-body">
+                <GuideDraftExampleLink network={page.slug} guides={[firstGuide, ...otherGuides]} />
+              </figcaption>
+            ) : null}
           </figure>
         </header>
 
