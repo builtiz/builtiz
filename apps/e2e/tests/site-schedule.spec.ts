@@ -1,6 +1,47 @@
 import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
+for (const width of [375, 1280]) {
+  test(`Home waits to load the number font until Write opens at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(E2E.siteUrl);
+
+    const plexUrls = await page.evaluate(() => {
+      const urls: string[] = [];
+      for (const sheet of Array.from(document.styleSheets)) {
+        for (const rule of Array.from(sheet.cssRules)) {
+          if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+          const face = rule as CSSFontFaceRule;
+          if (!face.style.getPropertyValue('font-family').includes('IBM Plex Mono')) continue;
+          const src = face.style.getPropertyValue('src');
+          for (const match of src.matchAll(/url\\(["']?([^"')]+)["']?\\)/g)) {
+            urls.push(new URL(match[1]!, sheet.href ?? document.baseURI).href);
+          }
+        }
+      }
+      return urls;
+    });
+    expect(plexUrls.length).toBeGreaterThan(0);
+    const loaded = () => page.evaluate(
+      (urls) => performance.getEntriesByType('resource').some(({ name }) => urls.includes(name)),
+      plexUrls,
+    );
+    expect(await loaded()).toBe(false);
+
+    const write = page.getByRole('button', { name: 'Write your own', exact: true });
+    await write.focus();
+    await write.press('Enter');
+    const words = page.getByLabel('Type your own post');
+    await words.focus();
+    await words.pressSequentially('Typed while the number font loads');
+    await expect(words).toHaveValue('Typed while the number font loads');
+    await page.evaluate(() => document.fonts.load('400 13px "IBM Plex Mono"', '123'));
+    await expect(page.locator('#demo-count')).toHaveCSS('font-family', /IBM Plex Mono/);
+    expect(await loaded()).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
+
 for (const width of [320, 375, 390, 1280]) {
   test(`Home previews three versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
     const errors = watchErrors(page);
