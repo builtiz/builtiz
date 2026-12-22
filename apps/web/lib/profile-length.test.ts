@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { bioFor, promptFor } from './profile-copy';
-import { lengthNote } from './profile-length';
+import { fitsSuggestion, lengthNote } from './profile-length';
 import { BIO_DESTINATIONS, type BioDestination } from './site-bio-destinations';
 
 const forId = (id: BioDestination['id']) => BIO_DESTINATIONS.find(d => d.id === id)!;
@@ -15,6 +15,17 @@ describe('profile writing and field limits', () => {
     expect(lengthNote('bluesky', '👩🏽‍💻')).toContain('1 / 256');
     expect(lengthNote('bluesky', '👩🏽‍💻'.repeat(200))).toContain('bytes');
     expect(lengthNote('bluesky', 'a'.repeat(257))).toContain('over');
+  });
+  it('accepts Bluesky text at 2,560 UTF-8 bytes and rejects one byte more', () => {
+    const atLimit = `${'👩🏽‍💻'.repeat(169)}Café news 日本 today!`;
+    const overLimit = `${atLimit}?`;
+
+    expect(new TextEncoder().encode(atLimit)).toHaveLength(2560);
+    expect(new TextEncoder().encode(overLimit)).toHaveLength(2561);
+    expect(fitsSuggestion(forId('bluesky'), atLimit)).toBe(true);
+    expect(fitsSuggestion(forId('bluesky'), overLimit)).toBe(false);
+    expect(lengthNote('bluesky', atLimit)).not.toContain('over');
+    expect(lengthNote('bluesky', overLimit)).toContain('over');
   });
   it('does not give the same hard limit to different servers, channel kinds or unconfirmed accounts', () => {
     expect(lengthNote('mastodon', 'a'.repeat(501))).toContain('where you joined Mastodon');
