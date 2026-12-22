@@ -117,8 +117,8 @@ function reviewAddress(input: ReviewRequest) {
     assistant: input.assistant,
     mode: input.mode,
     snapshot: input.snapshot,
-    revision: String(input.revision),
   });
+  if (input.revision !== undefined) params.set('revision', String(input.revision));
   for (const id of input.socialAccountIds) params.append('destination', id);
   if (input.scope) params.set('scope', input.scope);
   if (input.publishAt) params.set('at', input.publishAt);
@@ -129,18 +129,31 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const [review, setReview] = useState<ReviewedPost>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [canReviewAgain, setCanReviewAgain] = useState(false);
   const [currentInput, setCurrentInput] = useState(input);
   const lock = useRef(false);
+  const focusAfterRefresh = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     let active = true;
     setCurrentInput(input);
     void send('POST', 'assistants/review', (v): v is ReviewedPost => matchesReview(v, input), input).then(result => {
       if (!active) return;
-      if (result.kind === 'ok') setReview(result.value);
-      else setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
+      if (result.kind === 'ok') {
+        setReview(result.value);
+        setCanReviewAgain(false);
+      } else {
+        setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
+        setCanReviewAgain(true);
+      }
     });
     return () => { active = false; };
   }, [input]);
+  useEffect(() => {
+    if (!review || !focusAfterRefresh.current) return;
+    focusAfterRefresh.current = false;
+    heading.current?.focus();
+  }, [review]);
   async function confirm() {
     if (lock.current || !review?.ready || !review.confirmation) return;
     lock.current = true;
@@ -148,6 +161,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     const result = await send('POST', 'assistants/confirm-review', isReceipt, { ...currentInput, snapshot: review.confirmation });
     setNotice(result.kind === 'ok' ? result.value.sentence : result.kind === 'refused' ? result.message :
       'Builtiz lost the reply. Check the draft or Calendar before you try again.');
+    setCanReviewAgain(result.kind === 'refused');
     setReview(undefined);
     setBusy(false);
   }
@@ -159,9 +173,11 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     if (result.kind === 'ok') {
       const next = { ...currentInput, snapshot: result.value.snapshot, revision: result.value.revision };
       lock.current = false;
+      focusAfterRefresh.current = true;
       setCurrentInput(next);
       setReview(result.value);
-      setNotice('');
+      setNotice('Review updated. Check the latest version before confirming.');
+      setCanReviewAgain(false);
       window.history.replaceState(null, '', reviewAddress(next));
     } else {
       setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
@@ -174,7 +190,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
       <p role="status" className="[overflow-wrap:anywhere]">{notice || 'Checking the draft and accounts…'}</p>
       {notice ? (
         <div className="flex flex-wrap items-center gap-4">
-          <Button disabled={busy} onClick={reviewAgain}>{busy ? 'Checking…' : 'Review again'}</Button>
+          {canReviewAgain ? <Button disabled={busy} onClick={reviewAgain}>{busy ? 'Checking…' : 'Review again'}</Button> : null}
           {edit}
           <Link className="text-sm font-semibold text-link underline" href="/calendar">View Calendar</Link>
         </div>
@@ -184,8 +200,9 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const count = review.destinations.length;
   return (
     <article className="flex max-w-column flex-col gap-4 rounded-2xl bg-card p-4 shadow-card sm:p-6">
+      {notice ? <p role="status" className="[overflow-wrap:anywhere]">{notice}</p> : null}
       <header className="flex flex-col gap-1">
-        <h2 className="text-lg font-semibold [overflow-wrap:anywhere]">{review.title || 'Untitled post'}</h2>
+        <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold [overflow-wrap:anywhere]">{review.title || 'Untitled post'}</h2>
         <p className="text-sm text-ink-secondary">{count} {count === 1 ? 'account' : 'accounts'} · {when(review)}</p>
         {!review.ready ? <p className="mt-2 font-semibold">Check the draft before posting</p> : null}
         {review.blockers.map((reason, i) => <p key={i} className="text-sm text-not-posted-foreground">{reason}</p>)}
