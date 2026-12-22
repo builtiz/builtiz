@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { reviewRequest, matchesReview } from './review-request';
+import { matchesFreshReview, matchesReview, reviewRequest } from './review-request';
 
 const draftId = '00000000-0000-4000-9000-000000000001';
 const assistant = '00000000-0000-4000-9000-000000000002';
@@ -19,6 +19,15 @@ describe('a review opened from an assistant', () => {
       expect(reviewRequest(draftId, { ...params, ...change })).toBeNull();
     }
   });
+  it('accepts a newly checked revision only for the read-only recovery path', () => {
+    const request = reviewRequest(draftId, { ...params, revision: '3' })!;
+    const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky' as const, name: null, handle: 'team', media: [], text: 'Latest words', formatted: false, blockers: [], youtube: null }));
+    const fresh = { draftId, mode: 'now' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt: null, revision: 4, snapshot: 'b'.repeat(43), confirmation: 'fresh-signed', destinations, blockers: [] };
+    expect(matchesReview(fresh, request)).toBe(false);
+    expect(matchesFreshReview(fresh, request)).toBe(true);
+    expect(matchesFreshReview({ ...fresh, destinations: destinations.slice(1) }, request)).toBe(false);
+  });
+
   it('cannot show confirmation for a missing, changed or blocked account', () => {
     const request = reviewRequest(draftId, params)!;
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky', name: null, handle: 'team', media: [], text: 'Hello', formatted: false, blockers: [], youtube: null }));
