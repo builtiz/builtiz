@@ -71,9 +71,15 @@ for (const width of [375, 1280]) {
 
     await expect.poll(loaded).toBe(true);
     await expect.poll(() => page.evaluate(
-      ({ primaryFamily }) => document.fonts.check(`400 13px "${primaryFamily}"`, '123'),
+      ({ primaryFamily }) => {
+        const statuses: string[] = [];
+        document.fonts.forEach((face) => {
+          if (face.family.replace(/["']/g, '') === primaryFamily) statuses.push(face.status);
+        });
+        return statuses;
+      },
       font,
-    )).toBe(true);
+    )).toContain('loaded');
     expect(await page.locator('#demo-count').evaluate(
       (count) => getComputedStyle(count).fontFamily,
     )).toContain(font.primaryFamily);
