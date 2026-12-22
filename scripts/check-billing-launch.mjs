@@ -174,6 +174,7 @@ export async function inspectHostedRegistration({ readBilling }, declarations) {
   } catch {
     return [`This release refuses ${billingMode} billing startup. Keep hosted signups closed until the selected mode passes its checks.`];
   }
+  // In Free-only mode this fixture represents an account the signup flow already enrolled.
   const newAccount = freeOnly ? {
     select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ createdAt: new Date('2026-01-01T00:00:00Z') }] }) }) }),
   } : emptyAccount;
@@ -200,7 +201,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const blockers = await inspectHostedRegistration(await loadSources(), declarations);
         for (const blocker of blockers) console.log('Blocked:', blocker);
         if (blockers.length) process.exitCode = 1;
-        else console.log('Declared settings pass the local registration check only. Verify the serving configuration and test a new account before opening signups. Run the separate checkout check before enabling payments.');
+        else console.log('Declared settings pass the local registration check with a simulated account. This check does not verify enrollment in a database. Before opening signups, verify the serving configuration and rehearse creating an account and applying its limits. Run the separate checkout check before enabling payments.');
       }
     } else if (process.argv.length === 2) {
       const { blockers, warnings } = await inspectLaunch(await loadSources());

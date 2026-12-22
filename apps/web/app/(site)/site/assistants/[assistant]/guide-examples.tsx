@@ -69,7 +69,7 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
       id: 'upcoming', label: 'Upcoming', icon: CalendarDays,
       prompt: 'What posts do I have scheduled for the rest of the week?',
       result: calendar,
-      note: 'The purple dots in Calendar mark upcoming posts. Green dots show what’s already been posted.',
+      note: `Four posts are scheduled this week. Thursday at 5:30 PM, Friday at 9:05 AM and ${sampleTime}, and Saturday at 11 AM.`,
       visibility: 'group-has-[[value=upcoming]:checked]:visible group-has-[[value=upcoming]:checked]:block',
     });
   }

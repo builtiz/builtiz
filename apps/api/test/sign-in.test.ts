@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { announceFirstPersonCode } from '../src/sign-in/auth.js';
-import { markBillingMode } from '../src/billing/billing-agree.js';
+import { hostedSignupsHavePlan, markBillingMode } from '../src/billing/billing-agree.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
 
@@ -508,4 +508,25 @@ it('requires a current matching worker before opening hosted signup links or cre
   await markBillingMode(handle.db, 'worker', 'free');
   await api.browser().post(`${signup}/finish`).send({ token, password: TEST_PASSWORD }).expect(200);
   expect(await people()).toHaveLength(1);
+});
+
+it('keeps the hosted plan gate for different spellings of the same hostname', async () => {
+  await markBillingMode(handle.db, 'worker', 'off');
+  const hostedUrls = [
+    'https://APP.BUILTIZ.COM:443/',
+    'https://app.builtiz.com.',
+    'http://app.builtiz.com',
+    'https://app.builtiz.com:8443',
+  ];
+  for (const url of hostedUrls) {
+    expect(await hostedSignupsHavePlan(handle.db, url, 'off'), url).toBe(false);
+    expect(await hostedSignupsHavePlan(handle.db, url, 'free'), url).toBe(false);
+  }
+  expect(await hostedSignupsHavePlan(handle.db, 'https://self-hosted.example.com', 'off')).toBe(true);
+  expect(await hostedSignupsHavePlan(handle.db, 'invalid', 'off')).toBe(false);
+
+  await markBillingMode(handle.db, 'worker', 'free');
+  for (const url of hostedUrls) {
+    expect(await hostedSignupsHavePlan(handle.db, url, 'free'), url).toBe(true);
+  }
 });

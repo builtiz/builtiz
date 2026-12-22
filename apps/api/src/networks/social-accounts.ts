@@ -310,9 +310,18 @@ export async function saveConnection(
     };
     // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
     const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
+    // The transaction may have started before another chat became visible. Serialize new Telegram
+    // connections per owner and append even on a millisecond tie. Reconnects keep their original place.
+    if (network === 'telegram') {
+      await tx.execute(sql`select pg_advisory_xact_lock(117, hashtext(${accountId}))`);
+    }
+    const createdAt = network === 'telegram' ? sql`greatest(clock_timestamp(), (
+      select max(created_at) + interval '1 millisecond' from social_accounts
+      where account_id = ${accountId} and network = 'telegram'
+    ))` : sql`now()`;
     const [row] = await tx
       .insert(socialAccounts)
-      .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
+      .values({ accountId, network, networkAccountId: account.networkAccountId, createdAt, ...values })
       .onConflictDoUpdate({
         target: [socialAccounts.accountId, socialAccounts.network, socialAccounts.networkAccountId],
         // "Connected since" starts again only when the account was disconnected in between.

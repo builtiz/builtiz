@@ -15,6 +15,9 @@ export { looksLikeBotToken };
 
 /** Where a person makes a bot: BotFather, Telegram's own bot for making bots. Opens in a new tab. */
 export const BOTFATHER_ADDRESS = 'https://t.me/BotFather';
+export const TELEGRAM_WEB_ADDRESS = 'https://web.telegram.org/a/';
+
+const privateChatNumber = 'Open the private chat in Telegram Web A and copy the number after # exactly, including the minus sign.';
 
 // ---------------------------------------------------------------------------------------------------------
 // The words of the form
@@ -39,7 +42,8 @@ export const TELEGRAM_WORDS = {
   chatsLabel: 'Channel or group',
   chatLabel: 'Channel or group',
   chatExample: '@my_channel',
-  chatHint: "Its @name or t.me address. For a private chat, use its number. Open it in Telegram Web and copy the number after # in the address. If it starts with a minus but not -100, put 100 after the minus.",
+  chatHint: `Use its @name or t.me address. ${privateChatNumber}`,
+  matchingChatHint: `These private chats have matching names. ${privateChatNumber}`,
   typeInstead: 'Type its @name or number instead',
   chooseInstead: 'Choose from the list',
   noneFound: 'Builtiz found no channel or group for this bot. Telegram shows only what happened in the last day.',
@@ -90,7 +94,7 @@ export function chatToSend(chat: Pick<TelegramChat, 'id' | 'username'>): string 
 /**
  * Whether the form shows the typing box after Find answered: when it found no distinct options. A usable list opens on the
  * list, even when the person was typing before (an earlier Find found none, or they chose to type), since choosing is
- * one press. What they typed is kept for "Type its @name or number instead".
+ * one press.
  */
 export function typesAfterFind(found: number): boolean {
   return found === 0;

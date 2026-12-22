@@ -6,13 +6,17 @@ export function telegramChatTitle(row: Pick<SocialAccountRow, 'name' | 'networkA
 }
 
 // Compare every destination the owner has connected, including historical rows still shown in results.
-// Number a chat by its place among all the owner’s Telegram connections. Renaming a different chat does not reassign its number.
+// Disconnect keeps the row. Only deleting the owner removes it. saveConnection appends new chats
+// in order even for concurrent connections. Never expose a Telegram number as a display label.
 // Reserve the suffix for these numbers even when a provider chat already uses one as literal text.
 const chatName = (alias: 'social_accounts' | 'peer') => {
   const row = sql.identifier(alias);
   return sql`coalesce(${row}.telegram_label, nullif(nullif(${row}.name, ''), ${row}.network_account_id), 'Telegram chat')`;
 };
-const normalized = (alias: 'social_accounts' | 'peer') => sql`lower(trim(regexp_replace(${chatName(alias)}, '[[:space:]]+', ' ', 'g')))`;
+// Match the picker’s NFC and ECMAScript whitespace rules even on a database with the C locale.
+const whitespace = '[\u0009-\u000d \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+';
+const normalized = (alias: 'social_accounts' | 'peer') =>
+  sql`lower(trim(regexp_replace(normalize(${chatName(alias)}, NFC), ${whitespace}, ' ', 'g')))`;
 
 export const destinationDisplayName = sql<string>`
   case when social_accounts.network = 'telegram' and social_accounts.handle = '' then

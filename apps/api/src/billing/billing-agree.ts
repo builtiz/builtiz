@@ -61,9 +61,11 @@ export function billingDisagreement(seen: Partial<Record<BillingService, string>
 
 /** New hosted signups need a publishing worker that recently reported the same plan policy. */
 export async function hostedSignupsHavePlan(db: Database, appUrl: string, mode: BillingMode): Promise<boolean> {
-  if (appUrl !== 'https://app.builtiz.com') return true;
-  if (mode !== 'free' && mode !== 'live') return false;
   try {
+    // The plan gate follows the hosted DNS name even if the configured scheme or port changes.
+    const hostname = new URL(appUrl).hostname.replace(/\.$/, '');
+    if (hostname !== 'app.builtiz.com') return true;
+    if (mode !== 'free' && mode !== 'live') return false;
     const seen = await billingModesSeen(db, 10);
     return seen.worker === mode;
   } catch {

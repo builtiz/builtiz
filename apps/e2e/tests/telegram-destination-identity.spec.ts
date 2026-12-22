@@ -100,6 +100,9 @@ test('the Telegram picker asks for an exact destination when private chats look 
   const dialog = page.getByRole('dialog', { name: 'Connect Telegram' });
   const token = ['7000000001', 'AAHfakeTestTokenNotRealX'.padEnd(35, 'x')].join(':');
   await dialog.getByLabel('Bot token', { exact: true }).fill(token);
+  await dialog.getByRole('button', { name: 'Type its @name or number instead' }).click();
+  const exact = dialog.getByRole('textbox', { name: 'Channel or group', exact: true });
+  await exact.fill(eastChat);
   await dialog.getByRole('button', { name: 'Find my channels' }).click();
   await expect(dialog.getByText(/These private chats have matching names/)).toBeVisible();
   await expect(dialog.getByRole('radio')).toHaveCount(0);
@@ -107,8 +110,9 @@ test('the Telegram picker asks for an exact destination when private chats look 
   await expect(dialog).not.toContainText(westChat);
   await expect(dialog.getByRole('button', { name: 'Choose from the list' })).toHaveCount(0);
   expect(sent).toEqual([]);
-  const exact = dialog.getByRole('textbox', { name: 'Channel or group', exact: true });
   await expect(exact).toBeFocused();
+  await expect(exact).toHaveValue('');
+  await expect(dialog.getByRole('link', { name: 'Open Telegram Web A' })).toHaveAttribute('href', 'https://web.telegram.org/a/');
   await exact.fill(westChat);
   await dialog.getByRole('button', { name: 'Connect', exact: true }).click();
   await expect(dialog).toHaveCount(0);
