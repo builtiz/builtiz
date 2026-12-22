@@ -6,38 +6,74 @@ for (const width of [375, 1280]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl);
 
-    const plexUrls = await page.evaluate(() => {
+    const font = await page.evaluate(() => {
+      const family = getComputedStyle(document.documentElement)
+        .getPropertyValue('--font-plex-mono')
+        .trim();
+      const primaryFamily = family.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
       const urls: string[] = [];
       for (const sheet of Array.from(document.styleSheets)) {
         for (const rule of Array.from(sheet.cssRules)) {
           if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
           const face = rule as CSSFontFaceRule;
-          if (!face.style.getPropertyValue('font-family').includes('IBM Plex Mono')) continue;
+          const faceFamily = face.style.getPropertyValue('font-family').replace(/["']/g, '');
+          if (faceFamily !== primaryFamily) continue;
           const src = face.style.getPropertyValue('src');
-          for (const match of src.matchAll(/url\\(["']?([^"')]+)["']?\\)/g)) {
+          for (const match of src.matchAll(/url\(["']?([^"')]+)["']?\)/g)) {
             urls.push(new URL(match[1]!, sheet.href ?? document.baseURI).href);
           }
         }
       }
-      return urls;
+      return { family, primaryFamily, urls };
     });
-    expect(plexUrls.length).toBeGreaterThan(0);
+    expect(font.family).toMatch(/IBM[ _]Plex[ _]Mono/);
+    expect(font.urls.length).toBeGreaterThan(0);
     const loaded = () => page.evaluate(
       (urls) => performance.getEntriesByType('resource').some(({ name }) => urls.includes(name)),
-      plexUrls,
+      font.urls,
     );
+    await expect(page.locator('[data-numbers]:visible')).toHaveCount(0);
     expect(await loaded()).toBe(false);
 
+    let fontRequestStarted = false;
+    let releaseFont!: () => void;
+    const fontGate = new Promise<void>((resolve) => {
+      releaseFont = resolve;
+    });
+    await page.route(
+      (url) => font.urls.includes(url.href),
+      async (route) => {
+        fontRequestStarted = true;
+        await fontGate;
+        await route.continue();
+      },
+    );
+
     const write = page.getByRole('button', { name: 'Write your own', exact: true });
-    await write.focus();
-    await write.press('Enter');
     const words = page.getByLabel('Type your own post');
-    await words.focus();
-    await words.pressSequentially('Typed while the number font loads');
+    try {
+      await write.focus();
+      await write.press('Enter');
+      await expect(page.locator('#demo-count')).toBeVisible();
+      await expect.poll(() => fontRequestStarted).toBe(true);
+      await words.focus();
+      await words.press('ControlOrMeta+A');
+      await words.pressSequentially('Typed while the number font loads');
+      await expect(words).toHaveValue('Typed while the number font loads');
+    } finally {
+      releaseFont();
+    }
+    await page.unrouteAll({ behavior: 'wait' });
+
+    await expect.poll(loaded).toBe(true);
+    await page.evaluate(
+      ({ family }) => document.fonts.load(`400 13px ${family}`, '123'),
+      font,
+    );
+    expect(await page.locator('#demo-count').evaluate(
+      (count) => getComputedStyle(count).fontFamily,
+    )).toContain(font.primaryFamily);
     await expect(words).toHaveValue('Typed while the number font loads');
-    await page.evaluate(() => document.fonts.load('400 13px "IBM Plex Mono"', '123'));
-    await expect(page.locator('#demo-count')).toHaveCSS('font-family', /IBM Plex Mono/);
-    expect(await loaded()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
