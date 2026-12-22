@@ -46,8 +46,9 @@ for (const width of [375, 1280]) {
       (url) => font.urls.includes(url.href),
       async (route) => {
         fontRequestStarted = true;
+        const response = await route.fetch();
         await fontGate;
-        await route.continue();
+        await route.fulfill({ response });
       },
     );
 
@@ -69,10 +70,10 @@ for (const width of [375, 1280]) {
     await page.unrouteAll({ behavior: 'wait' });
 
     await expect.poll(loaded).toBe(true);
-    await page.evaluate(
-      ({ family }) => document.fonts.load(`400 13px ${family}`, '123'),
+    await expect.poll(() => page.evaluate(
+      ({ primaryFamily }) => document.fonts.check(`400 13px "${primaryFamily}"`, '123'),
       font,
-    );
+    )).toBe(true);
     expect(await page.locator('#demo-count').evaluate(
       (count) => getComputedStyle(count).fontFamily,
     )).toContain(font.primaryFamily);
