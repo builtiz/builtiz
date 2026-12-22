@@ -5,11 +5,10 @@
  * Nothing typed is sent or kept.
  */
 
-import { overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
+import { linksOver, overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
-import type { ScheduleNetwork } from './site-demo-schedule';
 
 /** The first sample fits on every network in the editor. */
 export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
@@ -87,6 +86,7 @@ export interface DemoNote {
   /** The words after the network's name: "3 characters over". */
   detail: string;
   tone: NoteTone;
+  linksOver?: number;
   /** Why the count drops faster than the typing (an emoji on Threads), said under the card. */
   note?: string;
 }
@@ -102,8 +102,14 @@ const characters = (count: number) => `${number(count)} ${count === 1 ? 'charact
 export function demoNote(network: Network, text: string): DemoNote {
   const name = RULES[network].name;
   const over = overLimit(network, text);
+  const extraLinks = linksOver(network, text);
   const why = countNoteOf(network, text);
   const reason = why ? { note: why } : {};
+  if (extraLinks > 0) {
+    const linkCount = `${number(extraLinks)} ${extraLinks === 1 ? 'link' : 'links'}`;
+    const detail = over > 0 ? `${linkCount} over, ${characters(over)} over` : `${linkCount} over`;
+    return { words: `${name} · ${detail}`, detail, tone: 'over', linksOver: extraLinks, ...reason };
+  }
   if (over > 0) return { words: `${name} · ${characters(over)} over`, detail: `${characters(over)} over`, tone: 'over', ...reason };
   if (previewOf(network, text).folded) return { words: `${name} · folds after about ${characters(LINKEDIN_FOLD)}`, detail: `folds after about ${characters(LINKEDIN_FOLD)}`, tone: 'folds', ...reason };
   const left = characters(RULES[network].text.max - countText(network, text));
@@ -142,7 +148,11 @@ export function typedEarly(live: string | null | undefined, server: string): str
 }
 
 /** One sentence under an over card: what to do about it in Builtiz. */
-export function overAdvice(network: Network): string {
+export function overAdvice(network: Network, note?: DemoNote): string {
+  if (note?.linksOver) {
+    const count = note.linksOver;
+    return `Remove ${count} ${count === 1 ? 'link' : 'links'} from the ${RULES[network].name} version.`;
+  }
   return `In Builtiz you can give ${RULES[network].name} its own, shorter words.`;
 }
 
@@ -219,7 +229,7 @@ export function demoOverview(states: DemoState[]): DemoOverview {
     .sort((a, b) => TONE_ORDER[a.one.note.tone] - TONE_ORDER[b.one.note.tone] || Number(a.one.soon) - Number(b.one.soon) || a.index - b.index)
     .map(({ one }) => one);
   const line =
-    over.length === 0 ? (total === 1 ? 'Fits on the 1 network.' : `Fits on all ${total} networks.`) : `Too long for ${over.length} of ${networksCount(total)}.`;
+    over.length === 0 ? (total === 1 ? 'Fits on the 1 network.' : `Fits on all ${total} networks.`) : `${over.some((one) => one.note.linksOver) ? 'Over a limit on' : 'Too long for'} ${over.length} of ${networksCount(total)}.`;
   return {
     line,
     over,
@@ -288,7 +298,7 @@ export function isSampleText(text: string): boolean {
 }
 
 /** A reset follows the shared words while keeping the previous version available to undo. */
-export type DemoVersions = Partial<Record<ScheduleNetwork, string | { previous: string }>>;
+export type DemoVersions = Partial<Record<Network, string | { previous: string }>>;
 export const NO_VERSIONS: DemoVersions = {};
 
 interface DemoDraft {

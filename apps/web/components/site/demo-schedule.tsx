@@ -3,7 +3,8 @@ import { ArrowRight, CalendarClock } from 'lucide-react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import { DEMO_TEXT_MAX, demoTextLimitNotice } from '@/lib/site-demo';
-import { SAMPLE_TIMES, type ScheduleNetwork, type SchedulePost } from '@/lib/site-demo-schedule';
+import type { Network } from '@builtiz/connectors/rules';
+import { SAMPLE_TIMES, type SchedulePost } from '@/lib/site-demo-schedule';
 
 type Props = {
   posts: SchedulePost[];
@@ -12,12 +13,12 @@ type Props = {
   onTime: (time: string) => void;
   reviewing: boolean;
   onReview: (reviewing: boolean) => void;
-  onChoose: (network: ScheduleNetwork) => void;
-  onChange: (network: ScheduleNetwork, text: string | null, typed: boolean) => void;
+  onChoose: (network: Network) => void;
+  onChange: (network: Network, text: string | null, typed: boolean) => void;
 };
 
 export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange }: Props) {
-  const [editing, setEditing] = useState<ScheduleNetwork | null>(null);
+  const [editing, setEditing] = useState<Network | null>(null);
   const title = useRef<HTMLHeadingElement>(null);
   // Focus on opening and explicit review steps before a quick Edit press can move the cursor.
   // Changing the shared words can also end review and must leave the keyboard in that field.
@@ -38,7 +39,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
     <section id="demo-schedule" aria-labelledby="schedule-title" className="col-span-full min-w-0 rounded-panel bg-card px-4 py-5 shadow-card ring-1 ring-input-edge/30 sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
         <h2 id="schedule-title" ref={title} tabIndex={-1} className="scroll-mt-8 text-step font-bold sm:text-statement">
-          {reviewing ? 'Your three posts' : 'Schedule preview'}
+          {reviewing ? 'Your posts' : 'Schedule preview'}
         </h2>
         <button type="button" onClick={onClose} className="min-h-11 rounded-sm px-2 text-body font-semibold text-link underline underline-offset-4">Close preview</button>
       </div>
@@ -48,9 +49,9 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           <p className="mt-1 text-body text-ink-secondary">Preview only. Nothing was scheduled.</p>
         </>
       ) : (
-        <p className="mt-1 text-lead text-ink-secondary">Choose one time for these three posts. You can edit any of them.</p>
+        <p className="mt-1 text-lead text-ink-secondary">Choose a time for the selected networks. You can edit each post.</p>
       )}
-      <ul className="mt-5 grid divide-y border-y lg:grid-cols-3 lg:divide-x lg:divide-y-0">
+      <ul className="mt-5 grid divide-y border-y lg:grid-flow-col lg:auto-cols-fr lg:divide-x lg:divide-y-0">
         {posts.map(({ network, name, text, previous, own, sample, note, problem }) => {
           const active = !reviewing && editing === network;
           const blank = !text.trim();

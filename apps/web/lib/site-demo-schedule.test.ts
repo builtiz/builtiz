@@ -6,7 +6,7 @@ import { RULES } from '@builtiz/connectors/rules';
 import { liveNetworkNames } from './site-claims';
 import { siteMap } from './site-map';
 import { demoBox, demoNetworks, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
-import { SCHEDULE_NETWORKS, changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
+import { SCHEDULE_NETWORKS, canPreviewSchedule, changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
 
 it('shows the live phone summary before the shared box, with one announcement', () => {
   const markup = renderToStaticMarkup(createElement(Demo, { intro: null }));
@@ -146,4 +146,25 @@ it('restores each draft that had the same shared words and different network ver
   expect(schedulePosts(oldest.text, oldest.versions)[2]?.text).toBe('First Discord');
   const again = demoBox(oldest, restore);
   expect(schedulePosts(again.text, again.versions)[2]?.text).toBe('Second Discord');
+});
+
+
+it('uses only the selected schedule destinations and retains each network edit', () => {
+  const shared = 'Public invitation at 9 AM';
+  const crew = 'Crew setup at 8:45 AM';
+  const versions = changeVersion(NO_VERSIONS, 'telegram', crew);
+  const selected = schedulePosts(shared, versions, ['telegram', 'bluesky']);
+  expect(selected.map(({ network, text }) => [network, text])).toEqual([
+    ['telegram', crew],
+    ['bluesky', shared],
+  ]);
+  expect(schedulePosts(shared, versions, ['mastodon', 'bluesky']).map(({ text }) => text)).toEqual([shared, shared]);
+  expect(schedulePosts(shared, versions, ['bluesky', 'telegram'])[1]?.text).toBe(crew);
+});
+
+
+it('checks the selected pair for schedule availability', () => {
+  expect(canPreviewSchedule(['mastodon', 'linkedin'])).toBe(true);
+  expect(canPreviewSchedule(['threads', 'linkedin'])).toBe(false);
+  expect(canPreviewSchedule([])).toBe(false);
 });
