@@ -14,7 +14,7 @@ import { CHOICES } from '@/lib/assistants';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, type AssistantPage, type ConnectStep } from '@/lib/site-assistant-pages';
 import { type Assistant } from '@/lib/site-assistants';
 import { GuideImage } from '@/components/site/guide-image';
-import { FirstDraftPreview } from '../first-draft-preview';
+import { FirstDraftPreview, firstDraftNetworks } from '../first-draft-preview';
 import { GuideExamples } from './guide-examples';
 import { ALLOW_PICTURES } from './pictures';
 
@@ -53,10 +53,11 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
   const { id, name } = assistant;
   const { steps, guide, tryIt } = connect;
   const existingConnection = guide.shortcut;
+  const draftNetworks = firstDraftNetworks();
   const permissionScreen = steps.some((step) => step.kind === 'allow') && ALLOW_PICTURES[id];
   return (
     <article className="mx-auto max-w-[66rem] pt-4 pb-16 [overflow-wrap:anywhere] sm:pt-6 sm:pb-24">
-      <GuideSwitch group="assistants" id={id} />
+      <GuideSwitch group="assistants" id={id} linksInExample={draftNetworks ? [draftNetworks.bluesky.href, draftNetworks.discord.href] : []} />
       <GuideIntro source={<AssistantLogo id={id} size="directory" />}>
         <h1 className="text-hero-phone text-balance sm:text-hero">{heading}</h1>
         <p className={`mt-2 ${LEAD}`}>{page.lead}</p>
@@ -64,7 +65,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
         <ClosedLine />
         {existingConnection ? <p className="mt-2 text-body"><TextLink href="#check">Check your connection first</TextLink></p> : null}
       </GuideIntro>
-      <FirstDraftPreview />
+      <FirstDraftPreview linkToGuides />
       <div className="mt-4 rounded-2xl border border-input-edge/40 px-4 py-3 text-lead leading-6">
         <p><strong>Drafts only</strong> lets you schedule and post each draft yourself.</p>
         <p className="mt-1"><strong>Allow scheduling</strong> lets {name} post to the accounts you select. Builtiz can’t see what you agreed to in chat.</p>

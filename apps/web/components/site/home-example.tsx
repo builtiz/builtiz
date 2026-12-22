@@ -5,6 +5,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle } from 'lucide-react';
 import { AssistantLogo } from './assistant-logo';
 import { NetworkIcon } from './network-icon';
+import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';
 
 const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
@@ -254,8 +255,25 @@ export function HomeExample({
   );
 }
 
+type GuideTarget = { id: string; name: string; href: string };
+
+export function GuideDraftExampleLink({ network, guides }: { network: string; guides: [GuideTarget, ...GuideTarget[]] }) {
+  const previous = useComparison();
+  const selected = previous && (previous.first === network || previous.second === network)
+    ? guides.find(({ id }) => id === previous.assistant)
+    : undefined;
+  const guide = selected ?? guides[0];
+  return (
+    <Link href={`${guide.href}#first-draft-title`} className={`inline-flex items-center pointer-coarse:min-h-11 ${TEXT_LINK}`}>
+      See a draft example in {guide.name}
+    </Link>
+  );
+}
+
 /** One return path. When a guide belongs to the current comparison, keep its paired guide in reach. */
-export function GuideSwitch({ group, id }: { group: 'networks' | 'assistants'; id: string }) {
+export function GuideSwitch({ group, id, linksInExample = [] }: {
+  group: 'networks' | 'assistants'; id: string; linksInExample?: string[];
+}) {
   const previous = useComparison();
   const assistant = group === 'assistants';
   const related = previous && (assistant ? id === previous.assistant : id === previous.first || id === previous.second);
@@ -269,12 +287,13 @@ export function GuideSwitch({ group, id }: { group: 'networks' | 'assistants'; i
         <ArrowLeft size={16} aria-hidden="true" />
         {related ? 'Back to comparison' : assistant ? 'AI assistants' : 'All networks'}
       </Link>
-      {related ? (
+      {related && !linksInExample.includes(pair) ? (
         <Link href={pair}>
           {assistant ? mark(choice.first) : logo(choice.assistant)}
           {assistant ? networks[choice.first] : assistants[choice.assistant]} guide
         </Link>
-      ) : preview ? (
+      ) : null}
+      {!related && preview ? (
         <Link
           href="/#example"
           onNavigate={() => choose(assistant ? { ...choice, assistant: id as App } : selectNet(choice, id as Net))}
