@@ -17,7 +17,6 @@ import {
   pricingQuestions,
   pricingStatus,
   PRICING_WORDS,
-  xLimitLines,
   yearlySaving,
   yearlyLabel,
 } from './site-pricing';
@@ -34,7 +33,6 @@ const cell = (id: ReturnType<typeof planRows>[number]['id'], name: (typeof PLAN_
 const prose = [
   ...pricingQuestions().flatMap((one) => [one.q, one.a]),
   ...Object.values(PRICING_WORDS),
-  ...xLimitLines(),
   periodAnnouncement('month'),
   periodAnnouncement('year'),
   pricingAnswer(),
@@ -163,7 +161,7 @@ describe('the pricing page', () => {
     expect(row('x-links').name).toBe('X posts with links or images');
     expect(row('x-links').note).toContain('A post with both counts once.');
     expect(row('x-links').note).toContain('Included in the X total.');
-    expect(xLimitLines().join(' ')).not.toMatch(/charges [^.]*images/i);
+    expect(PRICING_WORDS.xFirstWeek).not.toMatch(/charges [^.]*images/i);
     const answer = pricingQuestions().find((one) => one.q === 'What happens at a limit?')!.a;
     expect(answer).toContain('X posts with links or images');
     expect(answer).toContain('may still have room for plain text');
@@ -201,11 +199,11 @@ describe("X's first week", () => {
     const { X_FIRST_WEEK } = await import('@builtiz/connectors/rules');
     // "first week" is the sentence's own word for the days.
     expect(X_FIRST_WEEK.days).toBe(7);
-    expect(xLimitLines().at(-1)).toBe(`Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`);
+    expect(PRICING_WORDS.xFirstWeek).toBe(`Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`);
   });
 
   it('names no other count by the day: a plan past its first week has only its month', () => {
-    const words = [...xLimitLines(), ...pricingQuestions().map((one) => one.a)].join(' ');
+    const words = [PRICING_WORDS.xFirstWeek, ...pricingQuestions().map((one) => one.a)].join(' ');
     expect(words.match(/a day/g)).toHaveLength(1);
   });
 });

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide.
+
 - **Local registration and scheduling.** New accounts can have Free limits while checkout stays closed. The hosted app checks worker agreement before signup. Changing a scheduled time preserves the saved occurrence across a clock change. Duplicate private Telegram chats have distinct labels in account choices, assistant permissions and review.
 
 - **Local public walkthrough.** Visitors can compare two versions of an update, open assistant and network guides, return to their choices and try scheduling locally. Writing and scheduling keep the selected pair and per-network edits. A preview-only network keeps the rehearsal in preview mode. Desktop menus open on hover or click. Phones use one Menu. Guide screenshots enlarge in place. Pricing shows one comparison table and a worked example. Review the public pages before release. Registration and billing are unchanged.

@@ -176,6 +176,7 @@ export function pricingNotice({ prelaunch, emailList }: { prelaunch: boolean; em
 /** Shared wording for pricing, from the comparison through the launch form. */
 export const PRICING_WORDS = {
   h1: 'Plans and pricing',
+  xFirstWeek: `Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`,
   currency: 'Prices in US dollars.',
   tax: 'Plus tax where it applies.',
   yearlyOnce: 'Billed once a year.',
@@ -199,14 +200,6 @@ export function pricingAnswer(status = pricingStatus()): string {
   const from = Math.min(...PAID.map((plan) => PLAN_PRICES_USD[plan].month));
   const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at ${dollars(from)} a month.`;
   return status === 'before' ? `${answer} ${pricingNotice({ prelaunch: false, emailList: false }).strong}` : answer;
-}
-
-/** Why X is counted apart, in plain words, under the table. */
-export function xLimitLines(): string[] {
-  return [
-    // The one count by the day a plan has (decided 11 Dec 2026): the check before Schedule reads the same number.
-    `Up to ${X_FIRST_WEEK.postsPerDay} posts a day per account in its first week on Builtiz.`,
-  ];
 }
 
 /** The terms say the same in "Paying for Builtiz". */
