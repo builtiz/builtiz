@@ -4,10 +4,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MASTODON_LOOKUP_MAX, mastodonHost, type ListedMastodonServer, type MastodonLimit } from '@builtiz/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { blueskyComparisonCount, mastodonComparisonCount } from '@/lib/mastodon-comparison';
 import { TextLink } from './text-link';
-import { dayWords, hashOf, lookUpMastodon, lookupLine, MASTODON_TOOL_WORDS as WORDS, POST_CHECK_MAX, postCheck, serverInHash, type LookupState } from '@/lib/site-tools';
+import { dayWords, hashOf, lookUpMastodon, lookupLine, MASTODON_TOOL_WORDS as WORDS, POST_CHECK_MAX, serverInHash, type LookupState } from '@/lib/site-tools';
 
 const FIELD_ID = 'mastodon-server';
+const BLUESKY_PANEL_ID = 'bluesky-comparison';
+const POST_BOX = 'mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border bg-card px-4 py-2 text-title leading-7 [field-sizing:content] placeholder:text-muted-foreground';
 
 /**
  * The result drawn under the field: a server's limit, and how Builtiz knows it. `own` is false for the example the
@@ -34,6 +37,10 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   // "Check a post": a plain box, drawn by the server and never filled from code, so words typed before the code loads stay.
   const postBox = useRef<HTMLTextAreaElement>(null);
   const [post, setPost] = useState('');
+  const [blueskyPost, setBlueskyPost] = useState<string | null>(null);
+  const [comparing, setComparing] = useState(false);
+  const blueskyBox = useRef<HTMLTextAreaElement>(null);
+  const [lastRead, setLastRead] = useState<MastodonLimit | null>(null);
   // One lookup at a time, even for two presses in the same moment. A shared lookup (a `#server=` link opened on the
   // page) takes over from one that runs, so the field and the answer never name two servers.
   const busy = useRef(false);
@@ -57,6 +64,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     // `null` as the history state: Next.js copies its own in and learns the new address (it skips a state that is already its own).
     if (found.kind === 'found') {
       setShown({ limit: found.limit, own: true });
+      setLastRead(found.limit.stated ? found.limit : null);
       // The address now names the server, after the `#`: shared, it opens on the same lookup.
       window.history.replaceState(null, '', hashOf(found.limit.server));
     } else {
@@ -102,7 +110,17 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
 
   const line = lookupLine(state);
   const looking = state.kind === 'looking';
-  const checked = postCheck(post, shown?.own ? shown.limit : null);
+  const { check: checked, previous } = mastodonComparisonCount(post, shown?.own ? shown.limit : null, lastRead, state.kind);
+  const blueskyChecked = comparing && blueskyPost !== null ? blueskyComparisonCount(blueskyPost) : null;
+
+  useEffect(() => {
+    if (comparing) blueskyBox.current?.focus();
+  }, [comparing]);
+
+  const toggleCompare = () => {
+    if (!comparing) setBlueskyPost((draft) => draft ?? post);
+    setComparing(!comparing);
+  };
 
   return (
     <div className="self-start rounded-panel bg-card p-5 shadow-card sm:p-6">
@@ -182,15 +200,45 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           autoComplete="off"
           maxLength={POST_CHECK_MAX}
           placeholder={WORDS.checkPlaceholder}
-          aria-describedby={checked ? 'mastodon-post-hint mastodon-post-count' : 'mastodon-post-hint'}
+          aria-describedby="mastodon-post-hint mastodon-post-count"
           onInput={(event) => setPost(event.currentTarget.value)}
-          className={`mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border bg-card px-4 py-2 text-title leading-7 [field-sizing:content] placeholder:text-muted-foreground ${checked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
+          className={`${POST_BOX} ${checked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
         />
-        {checked ? (
-          <p id="mastodon-post-count" className={`mt-2 text-body font-medium ${checked.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
-            {checked.words}
+        <p id="mastodon-post-count" aria-live="polite" className={`[overflow-wrap:anywhere] text-body font-medium ${checked ? 'mt-2' : ''} ${checked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
+          {checked?.words}
+          {checked && previous ? ' This uses the last limit Builtiz read for Mastodon.' : null}
+        </p>
+        {(post.trim() !== '' || blueskyPost !== null) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="hero"
+            className="mt-4"
+            aria-expanded={comparing}
+            aria-controls={BLUESKY_PANEL_ID}
+            onClick={toggleCompare}
+          >
+            {comparing ? 'Hide Bluesky version' : 'Compare with Bluesky'}
+          </Button>
+        )}
+        <div id={BLUESKY_PANEL_ID} hidden={!comparing} className="mt-5 border-t border-input-edge/30 pt-5">
+          <label htmlFor="bluesky-post" className="text-lead font-semibold">Bluesky version</label>
+          <p id="bluesky-post-hint" className="mt-1 text-body text-muted-foreground">Edit this version on its own.</p>
+          <textarea
+            ref={blueskyBox}
+            id="bluesky-post"
+            rows={4}
+            autoComplete="off"
+            maxLength={POST_CHECK_MAX}
+            value={blueskyPost ?? ''}
+            aria-describedby="bluesky-post-hint bluesky-post-count"
+            onChange={(event) => setBlueskyPost(event.currentTarget.value)}
+            className={`${POST_BOX} ${blueskyChecked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
+          />
+          <p id="bluesky-post-count" aria-live="polite" className={`mt-2 text-body font-medium ${blueskyChecked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
+            {blueskyChecked?.words}
           </p>
-        ) : null}
+        </div>
       </div>
     </div>
   );
