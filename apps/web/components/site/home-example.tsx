@@ -1,5 +1,6 @@
 'use client';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle } from 'lucide-react';
@@ -260,13 +261,12 @@ type GuideTarget = { id: string; name: string; href: string };
 export function GuideDraftExampleLink({
   network,
   guides,
-  originatingAssistant,
 }: {
   network: string;
   guides: [GuideTarget, ...GuideTarget[]];
-  originatingAssistant?: string;
 }) {
   const previous = useComparison();
+  const originatingAssistant = useSearchParams().get('assistant');
   const fromOrigin = originatingAssistant
     ? guides.find(({ id }) => id === originatingAssistant)
     : undefined;

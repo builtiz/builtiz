@@ -7,6 +7,7 @@ import { HelpRow } from '@/components/site/guide-help';
 import { TextLink } from '@/components/site/text-link';
 import styles from '@/components/site/draft-example.module.css';
 import Link from 'next/link';
+import { Suspense } from 'react';
 import { notFound } from 'next/navigation';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { serverAddress } from '@/lib/assistants';
@@ -36,13 +37,8 @@ export async function generateMetadata({ params }: { params: Promise<{ network: 
 
 const { siteHost, appUrl } = readSiteSettings(process.env);
 
-export default async function NetworkPage({ params, searchParams }: {
-  params: Promise<{ network: string }>;
-  searchParams?: Promise<{ assistant?: string | string[] }>;
-}) {
+export default async function NetworkPage({ params }: { params: Promise<{ network: string }> }) {
   const page = networkPage((await params).network);
-  const requestedAssistant = (await searchParams)?.assistant;
-  const originatingAssistant = typeof requestedAssistant === 'string' ? requestedAssistant : undefined;
   if (!page) notFound();
   const picture = NETWORK_PICTURES[page.capture];
   if (!picture) throw new Error(`No picture for the capture "${page.capture}": import it in pictures.ts.`);
@@ -102,7 +98,9 @@ export default async function NetworkPage({ params, searchParams }: {
             {page.slug === 'x' ? <p className="mt-2 text-body"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
             {firstGuide ? (
               <figcaption className="mt-2 text-body">
-                <GuideDraftExampleLink network={page.slug} guides={[firstGuide, ...otherGuides]} originatingAssistant={originatingAssistant} />
+                <Suspense fallback={null}>
+                  <GuideDraftExampleLink network={page.slug} guides={[firstGuide, ...otherGuides]} />
+                </Suspense>
               </figcaption>
             ) : null}
           </figure>

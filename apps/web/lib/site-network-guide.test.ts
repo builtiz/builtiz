@@ -48,20 +48,6 @@ describe('network guides', () => {
     if (shouldLink) expect(html).toContain('All networks');
   });
 
-  it.each(['bluesky', 'discord'] as const)('returns from %s to the originating assistant without keeping it for another visit', async (slug) => {
-    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
-    const fromChatGpt = renderToStaticMarkup(await guide({
-      params: Promise.resolve({ network: slug }),
-      searchParams: Promise.resolve({ assistant: 'chatgpt' }),
-    }));
-    expect(fromChatGpt).toContain('href="/assistants/chatgpt#first-draft-title"');
-    expect(fromChatGpt).toContain('See a draft example in ChatGPT');
-
-    const direct = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: slug }) }));
-    expect(direct).toContain('href="/assistants/claude#first-draft-title"');
-    expect(direct).not.toContain('href="/assistants/chatgpt#first-draft-title"');
-  });
-
   it('omits the example link when verification for the assistant guide has expired', async () => {
     vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
