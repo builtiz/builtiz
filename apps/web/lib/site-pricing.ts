@@ -59,11 +59,11 @@ const PLAN_FIT: Record<PlanName, string> = {
 };
 
 export function monthlyPostingExample(): string {
-  return 'One update to three accounts uses three posts.';
+  return 'One update sent to three accounts uses three deliveries.';
 }
 
 export function dailyAssistantExample(): string {
-  return `All assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests a day. One request can cover all three accounts.`;
+  return `All your assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests per day. Each confirmed request counts once, even when it includes several accounts. Drafting and editing do not count. Unscheduling does not give the request back.`;
 }
 
 /** Whole dollars, as the table draws them. */
@@ -121,9 +121,9 @@ export function planRows(): PlanRow[] {
   return [
     {
       id: 'other',
-      name: 'Posts on all networks except X',
+      name: 'Account deliveries on all networks except X',
       note: null,
-      cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on posts' } : { value: String(limits.postsPerMonth), unit: 'posts a month' })),
+      cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on account deliveries' } : { value: String(limits.postsPerMonth), unit: 'account deliveries each plan month' })),
     },
     {
       id: 'accounts',
@@ -198,7 +198,7 @@ export function planNames(): string {
 /** The home page's answer to "What does Builtiz cost?", from the same prices as the table. */
 export function pricingAnswer(status = pricingStatus()): string {
   const from = Math.min(...PAID.map((plan) => PLAN_PRICES_USD[plan].month));
-  const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at ${dollars(from)} a month.`;
+  const answer = `Free includes ${PLANS.free.postsPerMonth} account deliveries each plan month. No card required. Posting on X requires a paid plan, starting at ${dollars(from)} a month.`;
   return status === 'before' ? `${answer} ${pricingNotice({ prelaunch: false, emailList: false }).strong}` : answer;
 }
 
@@ -206,7 +206,7 @@ export function pricingAnswer(status = pricingStatus()): string {
 const RENEWS = 'A plan renews each month or each year until you cancel.';
 
 /** What the terms say happens to scheduled posts when a plan ends (decided 11 Dec 2026), the cancel answer's rule. */
-export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and your month on Free starts then. Posts to X, and posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
+export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and your month on Free starts then. Posts to X, and account deliveries past ${PLANS.free.postsPerMonth} each plan month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
 
 /** Only name supported destinations. X requires a paid plan. */
 export function freeNetworks(): string {
@@ -222,7 +222,7 @@ export function pricingQuestions(status = pricingStatus()): { q: string; a: stri
     },
     {
       q: 'What happens when I cancel?',
-      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still send ${PLANS.free.postsPerMonth} posts a month outside X. Builtiz puts X posts and any posts over the free limit on hold.`,
+      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still make ${PLANS.free.postsPerMonth} account deliveries each plan month outside X. Builtiz puts X posts and any posts over the free limit on hold.`,
     },
     {
       q: 'Who takes the payment?',

@@ -9,6 +9,7 @@
 import { ADDRESS, withAddress } from './assistant-step';
 import { assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
+import { dailyAssistantExample } from './site-pricing';
 
 /**
  * One step as the page draws it once its assistant was walked again in this form (Register 10 Dec, 9): a short title,
@@ -168,7 +169,7 @@ export const ASSISTANT_CAN = [
   'Your assistant can read your drafts, posts and connected social accounts in Builtiz.',
   'It can create drafts and edit existing ones. Review new drafts in Approvals.',
   'With scheduling enabled, it can post, schedule or cancel posts for the accounts you choose. Builtiz tells it to ask first but can’t see your chat.',
-  'All your assistants together post at most 10 times a day. You can undo anything an assistant schedules before it posts.',
+  `${dailyAssistantExample()} You can undo anything an assistant schedules before it posts.`,
 ] as const;
 
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */

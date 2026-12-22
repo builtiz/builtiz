@@ -6,6 +6,7 @@ import { ACCOUNT_WORDS, accountLine, approvalsHref, ASSISTANT_CAN, ASSISTANT_PAG
 import captureList from './site-captures.json';
 import { ADDRESS, ASSISTANTS, ASSISTANTS_HREF, ASSISTANTS_WORDS, assistantHref, isShown, pickerChoices, shownAssistants, stepWith, TEST_DUE_DAYS, TEST_GOOD_DAYS, testDue, type Assistant } from './site-assistants';
 import { closedLine } from './site-claims';
+import { dailyAssistantExample } from './site-pricing';
 import { sitemapXml } from './site-crawl';
 import { footerGroups, siteMap } from './site-map';
 import { SHARED_ROUTES } from './site-host';
@@ -281,6 +282,8 @@ describe('what every assistant needs before it can be shown', () => {
     // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
     const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
+    expect(ASSISTANT_CAN[3]).toBe(`${dailyAssistantExample()} You can undo anything an assistant schedules before it posts.`);
+    expect(ASSISTANT_CAN.join(' ')).not.toContain('post at most 10 times a day');
     const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ...Object.values(ASSISTANTS_WORDS.example), ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
     const texts: [string, string][] = shared.map((text) => ['shared', text]);
     for (const assistant of ASSISTANTS) {

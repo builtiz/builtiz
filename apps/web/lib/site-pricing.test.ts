@@ -73,7 +73,7 @@ describe('the pricing page', () => {
   it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
     expect(cancel).toContain('Then a new month on Free begins.');
-    expect(cancel).toContain(`${PLANS.free.postsPerMonth} posts a month outside X`);
+    expect(cancel).toContain(`${PLANS.free.postsPerMonth} account deliveries each plan month outside X`);
     expect(cancel).toContain('Builtiz puts X posts and any posts over the free limit on hold.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
@@ -86,12 +86,12 @@ describe('the pricing page', () => {
   });
 
   it('says the limits the API enforces', () => {
-    expect(cell('other', 'free')).toEqual({ value: String(PLANS.free.postsPerMonth), unit: 'posts a month' });
+    expect(cell('other', 'free')).toEqual({ value: String(PLANS.free.postsPerMonth), unit: 'account deliveries each plan month' });
     expect(cell('x', 'free')).toEqual({ value: 'No X', unit: 'on Free', none: true });
     expect(cell('x-links', 'free')).toEqual({ value: 'None', unit: 'on Free', none: true });
     for (const name of ['builder', 'pro'] as const) {
       expect(PLANS[name].postsPerMonth).toBeNull();
-      expect(cell('other', name)).toEqual({ value: 'No limit', unit: 'on posts' });
+      expect(cell('other', name)).toEqual({ value: 'No limit', unit: 'on account deliveries' });
       expect(cell('x', name)).toEqual({ value: String(PLANS[name].xPostsPerMonth), unit: 'posts a month' });
       expect(cell('x-links', name)).toEqual({ value: String(PLANS[name].xLinkPostsPerMonth), unit: `of the ${PLANS[name].xPostsPerMonth}` });
     }
@@ -147,8 +147,10 @@ describe('the pricing page', () => {
 
   it('distinguishes posts per account from plan months, including yearly billing', () => {
     expect(row('other').note).toBeNull();
-    expect(monthlyPostingExample()).toContain('One update to three accounts uses three posts.');
-    expect(dailyAssistantExample()).toContain('One request can cover all three accounts.');
+    expect(monthlyPostingExample()).toBe('One update sent to three accounts uses three deliveries.');
+    expect(dailyAssistantExample()).toContain('Each confirmed request counts once, even when it includes several accounts.');
+    expect(dailyAssistantExample()).toContain('Drafting and editing do not count.');
+    expect(dailyAssistantExample()).toContain('Unscheduling does not give the request back.');
     expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');
     expect(row('x').note).toBe('Shared across your X accounts.');
     const reset = pricingQuestions().find((one) => one.q === 'When do my limits reset?')!;
@@ -168,7 +170,7 @@ describe('the pricing page', () => {
   });
 
   it('keeps the home price and the availability of X posting in sync with Pricing', () => {
-    const answer = `Free includes ${PLANS.free.postsPerMonth} posts a month. No card required. Posting on X requires a paid plan, starting at $${PLAN_PRICES_USD.builder.month} a month.`;
+    const answer = `Free includes ${PLANS.free.postsPerMonth} account deliveries each plan month. No card required. Posting on X requires a paid plan, starting at $${PLAN_PRICES_USD.builder.month} a month.`;
     expect(pricingAnswer('open')).toBe(answer);
     expect(pricingAnswer('before')).toBe(`${answer} Paid plans aren’t available yet.`);
     expect(pricingAnswer()).toBe(FEATURES.billing ? answer : `${answer} Paid plans aren’t available yet.`);
