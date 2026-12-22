@@ -38,9 +38,22 @@ test('a direct assistant visit returns from either sample with the keyboard and 
     await expect(page).toHaveURL(`${E2E.siteUrl}/assistants/chatgpt#first-draft-title`);
   }
 
-  await page.goto(`${E2E.siteUrl}/networks/bluesky`);
+  await page.getByRole('region', { name: 'One draft, two versions' })
+    .getByRole('link', { name: 'Bluesky', exact: true }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/networks/bluesky?assistant=chatgpt`);
+  await expect(page.getByRole('link', { name: 'See a draft example in ChatGPT' })).toBeVisible();
+
+  await page.getByRole('navigation', { name: 'Related guides' })
+    .getByRole('link', { name: 'All networks' }).click();
+  await page.locator('a[href="/networks/bluesky"]').first().click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/networks/bluesky`);
   await expect(page.getByRole('link', { name: 'See a draft example in Claude' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'See a draft example in ChatGPT' })).toHaveCount(0);
+
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/networks/bluesky?assistant=chatgpt`);
+  await expect(page.getByRole('link', { name: 'See a draft example in ChatGPT' })).toBeVisible();
 });
 
 test.describe('guide links on touch screens', () => {

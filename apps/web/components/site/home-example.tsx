@@ -39,6 +39,13 @@ function useComparison() {
     () => null,
   );
 }
+function subscribeToUrl(listener: () => void) {
+  window.addEventListener('popstate', listener);
+  return () => window.removeEventListener('popstate', listener);
+}
+function assistantFromUrl() {
+  return new URLSearchParams(window.location.search).get('assistant');
+}
 function choose(value: Choice) {
   lastChoice = value;
   for (const listener of listeners) listener();
@@ -265,11 +272,7 @@ export function GuideDraftExampleLink({
   guides: [GuideTarget, ...GuideTarget[]];
 }) {
   const previous = useComparison();
-  const [originatingAssistant, setOriginatingAssistant] = useState<string | null>(null);
-  useEffect(() => {
-    const requested = new URLSearchParams(window.location.search).get('assistant');
-    setOriginatingAssistant((current) => current === requested ? current : requested);
-  });
+  const originatingAssistant = useSyncExternalStore(subscribeToUrl, assistantFromUrl, () => null);
   const fromOrigin = originatingAssistant
     ? guides.find(({ id }) => id === originatingAssistant)
     : undefined;
