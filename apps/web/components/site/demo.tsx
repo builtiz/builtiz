@@ -94,6 +94,13 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const networks = demoNetworks();
   // Keep the current card until the comparison changes. Begin with its first network.
   const [selection, setSelection] = useState<{ pairKey: string; network: Network } | null>(null);
+  const previousPair = useRef(pairKey);
+  useEffect(() => {
+    if (previousPair.current === pairKey) return;
+    previousPair.current = pairKey;
+    setSelection(null);
+    setScheduledPair(null);
+  }, [pairKey]);
   const chosen = selection?.pairKey === pairKey ? selection.network : null;
   const setChosen = (network: Network | null) => setSelection(network ? { pairKey, network } : null);
   const [open, setOpen] = useState(false);
@@ -214,7 +221,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (action.type !== 'typed' && box.current) box.current.value = next.text;
     if (action.type === 'typed') countTyped();
     changed.current = true;
-    setChosen(null);
     setReviewing(false);
     setBoxState(next);
     flow();

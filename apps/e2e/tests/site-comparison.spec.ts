@@ -29,6 +29,8 @@ for (const width of [320, 1280]) {
     await expect(example.locator('[data-network="bluesky"]:visible')).toBeVisible();
     const field = page.getByLabel('Type your own post');
     await field.fill('Bring your phone for the photo walk.');
+    await expect(previews.getByRole('button', { name: 'Bluesky', pressed: true })).toBeVisible();
+    await expect(example.locator('[data-network="bluesky"]:visible')).toContainText('Bring your phone for the photo walk.');
     await example.getByRole('button', { name: 'Try a schedule' }).click();
     const schedule = example.locator('#demo-schedule');
     await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Telegram', 'Bluesky']);
@@ -47,8 +49,9 @@ for (const width of [320, 1280]) {
     await pick('Use an AI assistant');
     await pick('Discord');
     await pick('Write your own');
-    await expect(previews.getByRole('button', { name: 'Discord' })).toBeVisible();
-    await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+    await expect(previews.getByRole('button', { name: 'Discord', pressed: true })).toBeVisible();
+    await expect(previews.getByRole('button', { name: 'Telegram', pressed: false })).toBeVisible();
+    await expect(example.locator('[data-network="discord"]:visible')).toBeVisible();
     await expect(schedule).toBeHidden();
     await example.getByRole('button', { name: 'Try a schedule' }).click();
     await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Discord', 'Telegram']);
