@@ -64,7 +64,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
   const { text, versions } = boxState;
   const destinations = useContext(DemoDestinations);
-  const pairKey = destinations?.join(',') ?? '';
+  // Pair identity ignores order: choosing the same two destinations in the other order keeps the open preview.
+  const pairKey = destinations ? [...destinations].sort().join(',') : '';
   const [scheduledPair, setScheduledPair] = useState<string | null>(null);
   const canSchedule = canPreviewSchedule(destinations ?? undefined);
   const scheduling = canSchedule && scheduledPair === pairKey;
