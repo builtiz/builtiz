@@ -26,8 +26,8 @@ describe('public use-case examples', () => {
   it('uses the requested photo-walk audiences and local times', () => {
     const example = PUBLIC_USE_CASE_EXAMPLES[0];
     expect(example.versions.map(({ network, intendedAudience, purpose, publishAt }) => ({ network, intendedAudience, purpose, publishAt }))).toEqual([
-      { network: 'linkedin', intendedAudience: 'Local photographers', purpose: 'public-post', publishAt: { weekday: 'Friday', localTime: '09:00', timeZone: 'account' } },
-      { network: 'discord', intendedAudience: 'Photo walk hosts', purpose: 'audience-note', publishAt: { weekday: 'Friday', localTime: '08:45', timeZone: 'account' } },
+      { network: 'linkedin', intendedAudience: 'Public photo-walk guests', purpose: 'public-post', publishAt: { weekday: 'Friday', localTime: '09:00', timeZone: 'account' } },
+      { network: 'discord', intendedAudience: 'Private photo-walk crew', purpose: 'audience-note', publishAt: { weekday: 'Friday', localTime: '08:45', timeZone: 'account' } },
     ]);
   });
 
@@ -52,6 +52,7 @@ describe('public use-case examples', () => {
     const versions = PUBLIC_USE_CASE_EXAMPLES[2].versions;
     expect(versions.map(({ network }) => network)).toEqual(['bluesky', 'linkedin']);
     expect(versions.every(({ purpose }) => purpose === 'public-post')).toBe(true);
+    expect(versions.map(({ intendedAudience }) => intendedAudience)).toEqual(['Daily riders', 'Transit planners']);
     expect(versions[0].text.length).toBeLessThan(versions[1].text.length);
   });
 
