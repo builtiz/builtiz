@@ -30,7 +30,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       for (const [network, handle, text] of [
         ['linkedin', '', 'We just added side-by-side post comparisons. Choose two posts from the same account to see what got people talking.'],
         ['mastodon', 'studio@example.social', 'Our new comparison view keeps replies, favourites and boosts separate. What would you compare first?'],
-        ['threads', 'sample.studio', 'Two posts. One audience. Which one started a conversation? You can compare them in Builtiz now.'],
+        ['x', 'maya_builds', 'X update: compare two saved versions without changing the other accounts.'],
       ] as const) {
         review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
       }
@@ -52,8 +52,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     });
     await page.route('**/api/assistants/confirm-review', async route => {
       submissions.push(route.request().postDataJSON());
-      await route.fulfill(mode === 'expired' ? { status: 409, json: { message: 'This review has expired.' } } :
-        { json: { sentence: 'Scheduled for five accounts.' } });
+      await route.fulfill(mode === 'expired' && submissions.length === 1
+        ? { status: 409, json: { message: 'This review has expired.' } }
+        : { json: { sentence: 'Scheduled for five accounts.' } });
     });
     await page.goto('/drafts/' + draftId + '/review?' + params);
     for (const d of review.destinations) await expect(page.getByText(d.text, { exact: true }).first()).toBeVisible();
@@ -92,6 +93,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       await freshConfirm.click();
       await expect.poll(() => submissions.length).toBe(2);
       expect(submissions[1]).toEqual({ ...input, revision: 4, snapshot: 'fresh-signed-review' });
+      await expect(page.getByText('Scheduled for five accounts.')).toBeVisible();
+      await expect(freshConfirm).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Review again' })).toHaveCount(0);
     } else {
       await expect(confirm).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Review again' })).toHaveCount(0);
