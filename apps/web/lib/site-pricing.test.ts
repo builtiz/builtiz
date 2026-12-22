@@ -74,16 +74,16 @@ describe('the pricing page', () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
     expect(cancel).toContain('Then a new month on Free begins.');
     expect(cancel).toContain(`${PLANS.free.postsPerMonth} account deliveries each plan month outside X`);
-    expect(cancel).toContain('Builtiz puts X posts and any posts over the free limit on hold.');
+    expect(cancel).toContain('Builtiz puts X posts and any account deliveries over the Free limit on hold.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
     expect(PLAN_ENDS).toContain('Account deliveries made while you had the plan do not count');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
-    expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
+    expect(PLAN_ENDS).toContain(`account deliveries past ${PLANS.free.postsPerMonth} each plan month on other networks, wait for a plan.`);
     // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
     expect(PLAN_ENDS).toContain("Choose one before a post's time, and it posts then.");
     // Decided 11 Dec: Free starts when the plan ends.
-    expect(PLAN_ENDS).toContain(`Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}.`);
+    expect(PLAN_ENDS).toContain(`Account deliveries made while you had the plan do not count toward those ${PLANS.free.postsPerMonth}.`);
   });
 
   it('says the limits the API enforces', () => {
