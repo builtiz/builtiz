@@ -74,6 +74,13 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
     await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
     expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
+
+    await page.getByRole('button', { name: 'Review again' }).click();
+    await expect(page.getByRole('heading', { name: 'Later title' })).toBeFocused();
+    await expect(page.getByText('This draft already has a post for this account. Check its status in Builtiz.').first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
+    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
   } finally {
     sql(`begin;
       delete from pgboss.job where name = 'publish-post' and data->>'postId' in (select id::text from posts where draft_id = '${draft}');
