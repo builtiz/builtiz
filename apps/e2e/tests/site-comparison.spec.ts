@@ -22,11 +22,37 @@ for (const width of [320, 1280]) {
     await expect(example.getByRole('button', { name: 'ChatGPT', pressed: true })).toBeVisible();
 
     await pick('Write your own');
+    const previews = example.getByRole('group', { name: 'Selected network previews' });
+    await expect(previews.getByRole('button', { name: 'Telegram', pressed: true })).toBeVisible();
+    await expect(previews.getByRole('button', { name: 'Bluesky' })).toBeVisible();
+    await previews.getByRole('button', { name: 'Bluesky' }).click();
+    await expect(example.locator('[data-network="bluesky"]:visible')).toBeVisible();
     const field = page.getByLabel('Type your own post');
     await field.fill('Bring your phone for the photo walk.');
+    await example.getByRole('button', { name: 'Try a schedule' }).click();
+    const schedule = example.locator('#demo-schedule');
+    await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Telegram', 'Bluesky']);
+    await schedule.getByRole('button', { name: 'Edit Telegram post' }).click();
+    await schedule.getByRole('textbox', { name: 'Telegram post' }).fill('Crew setup starts at 8:45.');
+    await schedule.getByRole('textbox', { name: 'Telegram post' }).press('Escape');
+    await schedule.getByRole('button', { name: 'Close preview' }).click();
+    await expect(example.locator('[data-network="telegram"]:visible')).toContainText('Crew setup starts at 8:45.');
     await pick('Use an AI assistant');
     await pick('Write your own');
     await expect(field).toHaveValue('Bring your phone for the photo walk.');
+    await example.getByRole('button', { name: 'Try a schedule' }).click();
+    await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Telegram', 'Bluesky']);
+    await expect(schedule.getByText('Crew setup starts at 8:45.', { exact: true })).toHaveCount(1);
+    await expect(schedule.getByText('Bring your phone for the photo walk.', { exact: true })).toHaveCount(1);
+    await pick('Use an AI assistant');
+    await pick('Discord');
+    await pick('Write your own');
+    await expect(previews.getByRole('button', { name: 'Discord' })).toBeVisible();
+    await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+    await expect(schedule).toBeHidden();
+    await example.getByRole('button', { name: 'Try a schedule' }).click();
+    await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Discord', 'Telegram']);
+    await expect(schedule.getByText('Crew setup starts at 8:45.', { exact: true })).toHaveCount(1);
   });
 }
 
@@ -54,4 +80,42 @@ test('the comparison follows visual order when tabbing on mobile', async ({ page
   expect(assistantBox).not.toBeNull();
   expect(networkBox).not.toBeNull();
   expect(assistantBox!.y).toBeLessThan(networkBox!.y);
+});
+
+
+test('the Mastodon tool keeps the selected pair and edits through mode changes', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 840 });
+  await page.goto(E2E.siteUrl + '/#write-mastodon');
+  const previews = page.getByRole('group', { name: 'Selected network previews' });
+  await expect(previews.getByRole('button', { name: 'Mastodon', pressed: true })).toBeVisible();
+  await expect(page.locator('[data-network="mastodon"]:visible')).toBeVisible();
+  await page.getByRole('button', { name: 'Try a schedule' }).click();
+  const schedule = page.locator('#demo-schedule');
+  await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Mastodon', 'LinkedIn']);
+  await schedule.getByRole('button', { name: 'Edit Mastodon post' }).click();
+  const edit = schedule.getByRole('textbox', { name: 'Mastodon post' });
+  await edit.fill('Mastodon walk update');
+  await page.getByRole('button', { name: 'Write your own' }).click();
+  await expect(edit).toHaveValue('Mastodon walk update');
+  await page.getByRole('button', { name: 'Use an AI assistant' }).click();
+  await expect(page.getByRole('article', { name: 'Mastodon sample' })).toBeVisible();
+  await page.getByRole('button', { name: 'Write your own' }).click();
+  await expect(edit).toHaveValue('Mastodon walk update');
+  await expect(schedule.getByRole('heading', { level: 3 })).toHaveText(['Mastodon', 'LinkedIn']);
+});
+
+test('Threads shows its preview and limits without offering a schedule', async ({ page }) => {
+  await page.goto(E2E.siteUrl + '/#write-threads');
+  const previews = page.getByRole('group', { name: 'Selected network previews' });
+  await expect(previews.getByRole('button', { name: 'Threads', pressed: true })).toBeVisible();
+  const field = page.getByLabel('Type your own post');
+  await field.fill(Array.from({ length: 6 }, (_, n) => `https://example.org/${n}`).join(' '));
+  const threads = page.locator('[data-network="threads"]:visible');
+  await expect(threads).toContainText('Preview only');
+  await expect(threads).toContainText('1 link over');
+  await expect(threads).toContainText('Remove 1 link from the Threads version.');
+  await expect(page.getByText(/^Over a limit on 1 of \d+ networks\.$/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Review schedule' })).toHaveCount(0);
+  await expect(page.getByText('Scheduling is unavailable for this pair.', { exact: false })).toBeVisible();
 });

@@ -6,6 +6,8 @@ import { ArrowRight, ArrowLeft, PenLine, MessageCircle } from 'lucide-react';
 import { AssistantLogo } from './assistant-logo';
 import { NetworkIcon } from './network-icon';
 import css from './home-example.module.css';
+import { DemoDestinations } from './demo-destinations';
+import { demoNetworkFromHash } from '@/lib/site-demo';
 
 const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
 const networks = {
@@ -125,9 +127,12 @@ export function HomeExample({
 }: ExampleProps) {
   const previous = useComparison() ?? initial;
   const [writing, setWriting] = useState(false);
+  const [linkedNetwork, setLinkedNetwork] = useState<ReturnType<typeof demoNetworkFromHash>>(null);
   useEffect(() => {
     const sync = () => {
       const hash = window.location.hash;
+      const network = demoNetworkFromHash(hash);
+      if (network) setLinkedNetwork(network);
       if (['#write', '#write-threads', '#write-mastodon'].includes(hash)) setWriting(true);
       if (hash === '#example') setWriting(false);
     };
@@ -141,9 +146,12 @@ export function HomeExample({
   }, []);
   const options = apps.filter((id) => shown.includes(id));
   const places = nets.filter((id) => available.includes(id));
-  const first = places.includes(previous.first) ? previous.first : places[0];
-  const second =
-    places.includes(previous.second) && previous.second !== first ? previous.second : places.find((n) => n !== first);
+  const defaultFirst = places.includes(previous.first) ? previous.first : places[0];
+  const first = places.find((network) => network === linkedNetwork) ?? defaultFirst;
+  const preferredSecond = first !== defaultFirst ? defaultFirst : previous.second;
+  const second = preferredSecond && places.includes(preferredSecond) && preferredSecond !== first
+    ? preferredSecond
+    : places.find((n) => n !== first);
   const assistant = options.includes(previous.assistant) ? previous.assistant : options[0];
   if (!first || !second || !assistant)
     return (
@@ -153,9 +161,12 @@ export function HomeExample({
       </>
     );
   const choice = { assistant, first, second };
+  const editorFirst = linkedNetwork ?? first;
+  const editorSecond = editorFirst === first ? second : first;
   const app = assistants[assistant];
   const chat = assistant === 'claude' || assistant === 'chatgpt';
   function switchMode(edit: boolean) {
+    if (writing === edit) return;
     setWriting(edit);
     const hash = edit ? '#write' : '#example';
     window.history.replaceState(window.history.state, '', hash);
@@ -208,7 +219,10 @@ export function HomeExample({
             <p className="mt-1 text-sm text-ink-secondary">Compare sample posts for the last two networks you select.</p>
             <div className={css.nets} role="group" aria-label="Compare networks">
               {places.map((n) => (
-                <button key={n} aria-pressed={n === first || n === second} onClick={() => choose(selectNet(choice, n))}>
+                <button key={n} aria-pressed={n === first || n === second} onClick={() => {
+                  setLinkedNetwork(null);
+                  choose(selectNet(choice, n));
+                }}>
                   {mark(n)}
                   {networks[n]}
                 </button>
@@ -249,7 +263,15 @@ export function HomeExample({
           Example only. Nothing is saved or posted.{prelaunch ? ' New accounts aren’t open yet.' : ''}
         </p>
       </div>
-      <div hidden={!writing}>{children}</div>
+      <div hidden={!writing}>
+        {[editorFirst, editorSecond].includes('x') && (
+          <p className="mb-4 text-body">
+            Posting to X requires a paid plan. {paidAvailable ? null : 'Paid plans aren’t available yet. '}
+            <Link href="/pricing" className="font-semibold text-link underline">See pricing</Link>
+          </p>
+        )}
+        <DemoDestinations.Provider value={[editorFirst, editorSecond]}>{children}</DemoDestinations.Provider>
+      </div>
     </div>
   );
 }
