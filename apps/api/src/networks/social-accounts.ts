@@ -242,6 +242,10 @@ export async function saveConnection(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...[connection.movedFrom ?? forgottenBefore].filter((id): id is string => id !== undefined)])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // Take the owner's Telegram lock before any moved chat or plan locks, including on a reconnect.
+    if (network === 'telegram') {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('telegram-connect'), hashtext(${accountId}))`);
+    }
     // The account kept under its raw ID and the account's forgotten ones, locked: a Disconnect or the sweep coding the
     // raw ID meanwhile is waited for, and the row is then found by its code, never made twice.
     const forgotten = forgets ? await findForgotten(tx, keys, accountId, network, account.networkAccountId, true) : undefined;
@@ -312,9 +316,6 @@ export async function saveConnection(
     const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
     // The transaction may have started before another chat became visible. Serialize new Telegram
     // connections per owner and append even on a millisecond tie. Reconnects keep their original place.
-    if (network === 'telegram') {
-      await tx.execute(sql`select pg_advisory_xact_lock(117, hashtext(${accountId}))`);
-    }
     const createdAt = network === 'telegram' ? sql`greatest(clock_timestamp(), (
       select max(created_at) + interval '1 millisecond' from social_accounts
       where account_id = ${accountId} and network = 'telegram'
