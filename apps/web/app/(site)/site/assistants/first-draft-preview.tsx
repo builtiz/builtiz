@@ -3,7 +3,6 @@ import { TEXT_LINK } from '@/components/site/text-link';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { networkPage } from '@/lib/site-networks';
-import type { Assistant } from '@/lib/site-assistants';
 
 export function firstDraftNetworks() {
   const bluesky = networkPage('bluesky');
@@ -27,7 +26,7 @@ function NetworkHeading({ href, label, mark }: { href?: string; label: string; m
 export function FirstDraftPreview({
   linkToGuides = false,
   assistant,
-}: { linkToGuides?: boolean; assistant?: Assistant } = {}) {
+}: { linkToGuides?: boolean; assistant?: string } = {}) {
   const networks = firstDraftNetworks();
   if (!networks) return null;
   const guideHref = (href: string) => linkToGuides
