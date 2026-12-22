@@ -45,7 +45,8 @@ test('a direct assistant visit returns from either sample with the keyboard and 
 
   await page.getByRole('navigation', { name: 'Related guides' })
     .getByRole('link', { name: 'All networks' }).click();
-  await page.locator('a[href="/networks/bluesky"]').first().click();
+  await page.getByRole('region', { name: 'Included on Free' })
+    .locator('a[href="/networks/bluesky"]').click();
   await expect(page).toHaveURL(`${E2E.siteUrl}/networks/bluesky`);
   await expect(page.getByRole('link', { name: 'See a draft example in Claude' })).toBeVisible();
   await expect(page.getByRole('link', { name: 'See a draft example in ChatGPT' })).toHaveCount(0);
