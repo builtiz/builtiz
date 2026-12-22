@@ -7,7 +7,9 @@ for (const width of [375, 1280]) {
     await page.goto(E2E.siteUrl);
 
     const font = await page.evaluate(() => {
-      const family = getComputedStyle(document.documentElement)
+      const count = document.querySelector<HTMLElement>('#demo-count');
+      if (!count) throw new Error('Number count is missing');
+      const family = getComputedStyle(count)
         .getPropertyValue('--font-plex-mono')
         .trim();
       const primaryFamily = family.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
@@ -57,6 +59,7 @@ for (const width of [375, 1280]) {
       await expect(page.locator('#demo-count')).toBeVisible();
       await expect.poll(() => fontRequestStarted).toBe(true);
       await words.focus();
+      await expect(words).toBeFocused();
       await words.press('ControlOrMeta+A');
       await words.pressSequentially('Typed while the number font loads');
       await expect(words).toHaveValue('Typed while the number font loads');
@@ -74,6 +77,7 @@ for (const width of [375, 1280]) {
       (count) => getComputedStyle(count).fontFamily,
     )).toContain(font.primaryFamily);
     await expect(words).toHaveValue('Typed while the number font loads');
+    await expect(words).toBeFocused();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 }
