@@ -132,6 +132,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const [canReviewAgain, setCanReviewAgain] = useState(false);
   const [currentInput, setCurrentInput] = useState(input);
   const lock = useRef(false);
+  const reviewLock = useRef(false);
   const focusAfterRefresh = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -166,7 +167,8 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     setBusy(false);
   }
   async function reviewAgain() {
-    if (busy) return;
+    if (reviewLock.current) return;
+    reviewLock.current = true;
     setBusy(true);
     const { snapshot: _snapshot, revision: _revision, ...fresh } = currentInput;
     const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, currentInput), fresh);
@@ -183,6 +185,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
       setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
     }
     setBusy(false);
+    reviewLock.current = false;
   }
   const edit = <Link className="text-sm font-semibold text-link underline" href={`/drafts/${input.draftId}`}>Open draft</Link>;
   if (!review) return (
