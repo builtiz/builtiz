@@ -8,13 +8,16 @@
  * name). Every other screen says "Telegram account"; a sentence shown outside the form lives in its screen's file.
  */
 import { waitWords, type SocialAccount, type TelegramChat } from '@builtiz/contracts';
-import { looksLikeBotToken, readChat as readTypedChat } from '@builtiz/connectors/telegram-chat';
+import { looksLikeBotToken, readChat as readTypedChat, TELEGRAM_HIDDEN_MARKS } from '@builtiz/connectors/telegram-chat';
 import { cannotPostWords, NOT_TURNED_ON, type FormKind, type FormProblem } from './social-accounts';
 
 export { looksLikeBotToken };
 
 /** Where a person makes a bot: BotFather, Telegram's own bot for making bots. Opens in a new tab. */
 export const BOTFATHER_ADDRESS = 'https://t.me/BotFather';
+export const TELEGRAM_WEB_ADDRESS = 'https://web.telegram.org/a/';
+
+const privateChatNumber = 'Open the private chat in Telegram Web A and copy the number after # exactly, including the minus sign.';
 
 // ---------------------------------------------------------------------------------------------------------
 // The words of the form
@@ -39,7 +42,8 @@ export const TELEGRAM_WORDS = {
   chatsLabel: 'Channel or group',
   chatLabel: 'Channel or group',
   chatExample: '@my_channel',
-  chatHint: "Its @name or t.me address. For a private channel, its number: open it in Telegram Web and copy the number after # in the address. If it starts with a minus but not -100, put 100 after the minus.",
+  chatHint: `Use its @name or t.me address. ${privateChatNumber}`,
+  matchingChatHint: `These private chats have matching names. ${privateChatNumber}`,
   typeInstead: 'Type its @name or number instead',
   chooseInstead: 'Choose from the list',
   noneFound: 'Builtiz found no channel or group for this bot. Telegram shows only what happened in the last day.',
@@ -69,15 +73,29 @@ export function chatLine(chat: Pick<TelegramChat, 'username' | 'kind'>): string 
 // What the form sends
 // ---------------------------------------------------------------------------------------------------------
 
+/** Private chats with identical picker labels need an exact destination from the person. */
+export function ambiguousTelegramChats(chats: readonly TelegramChat[]): Set<string> {
+  const hiddenMarks = new RegExp(TELEGRAM_HIDDEN_MARKS, 'gu');
+  const idsByLabel = new Map<string, string[]>();
+  for (const chat of chats) {
+    if (chat.username) continue;
+    const label = `${chat.kind}:${chat.title.replace(hiddenMarks, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+    const ids = idsByLabel.get(label);
+    if (ids) ids.push(chat.id);
+    else idsByLabel.set(label, [chat.id]);
+  }
+  return new Set([...idsByLabel.values()].filter(ids => ids.length > 1).flat());
+}
+
 /** A listed chat as the API reads it: a public one by its @name, a private one by its id. */
 export function chatToSend(chat: Pick<TelegramChat, 'id' | 'username'>): string {
   return chat.username ? `@${chat.username}` : chat.id;
 }
 
 /**
- * Whether the form shows the typing box after Find answered: only when it found nothing. A list found opens on the
+ * Whether the form shows the typing box after Find answered: when it found no distinct options. A usable list opens on the
  * list, even when the person was typing before (an earlier Find found none, or they chose to type), since choosing is
- * one press. What they typed is kept for "Type its @name or number instead".
+ * one press.
  */
 export function typesAfterFind(found: number): boolean {
   return found === 0;

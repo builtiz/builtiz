@@ -175,6 +175,16 @@ describe('dropping a post', () => {
     expect(planMove(before, { kind: 'day', date: '2026-11-02' }, LA, at('2026-10-29', '10:00'))).toEqual({ kind: 'move', at: at('2026-11-02', '09:15') });
   });
 
+  it('does not reinterpret a repeated saved time or guess on a clock-change day', () => {
+    const now = Date.parse('2026-10-30T18:00:00Z');
+    const late = post('late', Date.parse('2026-11-01T09:30:00Z'));
+    expect(planMove(late, { kind: 'day', date: '2026-11-01' }, LA, now)).toMatchObject({ kind: 'refuse', message: expect.stringContaining('already on that day') });
+    const beforeFold = post('before', at('2026-10-31', '01:30'));
+    expect(planMove(beforeFold, { kind: 'day', date: '2026-11-01' }, LA, now)).toMatchObject({ kind: 'refuse', message: expect.stringContaining('Open Change time') });
+    const beforeGap = post('before', at('2027-03-13', '02:30'));
+    expect(planMove(beforeGap, { kind: 'day', date: '2027-03-14' }, LA, now)).toMatchObject({ kind: 'refuse', message: expect.stringContaining('Open Change time') });
+  });
+
   it('sends nothing for the same moment or for a post that cannot move', () => {
     expect(planMove(scheduled, { kind: 'time', at: at('2026-11-24', '09:15') }, LA, now)).toEqual({ kind: 'none' });
     // On its own day it says so, and what to do instead.

@@ -26,6 +26,7 @@ import {
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
 import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { destinationDisplayName } from './destination-name.js';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
@@ -241,6 +242,10 @@ export async function saveConnection(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...[connection.movedFrom ?? forgottenBefore].filter((id): id is string => id !== undefined)])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // Take the owner's Telegram lock before any moved chat or plan locks, including on a reconnect.
+    if (network === 'telegram') {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtext('telegram-connect'), hashtext(${accountId}))`);
+    }
     // The account kept under its raw ID and the account's forgotten ones, locked: a Disconnect or the sweep coding the
     // raw ID meanwhile is waited for, and the row is then found by its code, never made twice.
     const forgotten = forgets ? await findForgotten(tx, keys, accountId, network, account.networkAccountId, true) : undefined;
@@ -309,9 +314,15 @@ export async function saveConnection(
     };
     // An account whose sign-in was found to end (a private Threads profile) keeps an end, the new one; otherwise as said.
     const possible = signInEndsAt === null && connection.possibleSignInEndsAt ? connection.possibleSignInEndsAt.toISOString() : null;
+    // The transaction may have started before another chat became visible. Serialize new Telegram
+    // connections per owner and append even on a millisecond tie. Reconnects keep their original place.
+    const createdAt = network === 'telegram' ? sql`greatest(clock_timestamp(), (
+      select max(created_at) + interval '1 millisecond' from social_accounts
+      where account_id = ${accountId} and network = 'telegram'
+    ))` : sql`now()`;
     const [row] = await tx
       .insert(socialAccounts)
-      .values({ accountId, network, networkAccountId: account.networkAccountId, ...values })
+      .values({ accountId, network, networkAccountId: account.networkAccountId, createdAt, ...values })
       .onConflictDoUpdate({
         target: [socialAccounts.accountId, socialAccounts.network, socialAccounts.networkAccountId],
         // "Connected since" starts again only when the account was disconnected in between.
@@ -408,11 +419,14 @@ export const ACCOUNT_NAME_MAX = 60;
  */
 export async function nameAccount(db: Database, networks: Networks, accountId: string, id: string, name: string): Promise<SocialAccountRow | undefined> {
   const named = (Object.keys(networks.connectors) as Network[]).filter((network) => networks.connectors[network].rules.namedByPerson);
-  if (named.length === 0) return undefined;
+  const privateTelegram = and(eq(socialAccounts.network, 'telegram'), eq(socialAccounts.handle, ''), ne(socialAccounts.status, 'disconnected'));
   const [row] = await db
     .update(socialAccounts)
-    .set({ name })
-    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), inArray(socialAccounts.network, named)))
+    .set({
+      name: sql`case when ${socialAccounts.network} = 'telegram' then ${socialAccounts.name} else ${name} end`,
+      telegramLabel: sql`case when ${socialAccounts.network} = 'telegram' then ${name} else ${socialAccounts.telegramLabel} end`,
+    })
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), or(inArray(socialAccounts.network, named), privateTelegram)))
     .returning();
   return row;
 }
@@ -1158,6 +1172,7 @@ export async function forgetOldProfiles(db: Database, networks: Networks): Promi
 
 export interface ListedAccount {
   row: SocialAccountRow;
+  displayName: string;
   onHold: number;
   channelUrl?: string;
   recentPostUrl?: string;
@@ -1233,7 +1248,7 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
         and recent.url is not null and recent.external_id is not null
     ) end`;
   const rows = await db
-    .select({ row: socialAccounts, onHold, receipts })
+    .select({ row: socialAccounts, displayName: destinationDisplayName, onHold, receipts })
     .from(socialAccounts)
     .where(eq(socialAccounts.accountId, accountId))
     .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id));
@@ -1244,7 +1259,7 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
   return {
     accounts: rows
       .filter(({ row, onHold: held }) => row.status !== 'disconnected' || held > 0)
-      .map(({ row, onHold, receipts }) => ({ row, onHold, ...accountLinks(row, receipts) })),
+      .map(({ row, displayName, onHold, receipts }) => ({ row, displayName, onHold, ...accountLinks(row, receipts) })),
     onTestNetwork: waiting?.total ?? 0,
   };
 }

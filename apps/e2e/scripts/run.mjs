@@ -199,8 +199,7 @@ await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {
   SUPPORT_IN_APP: 'on',
-  PADDLE_SANDBOX_CLIENT_TOKEN: 'test_builtiz_checkout',
-  PADDLE_SANDBOX_PORTAL_URL: 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26),
+  BILLING: 'off',
   SITE_HOST: E2E.siteHost,
   APP_URL: E2E.appUrl,
   API_URL: E2E.apiUrl,
@@ -216,6 +215,7 @@ const built = readFileSync(join(web, '.next', 'BUILD_ID'), 'utf8').trim();
 console.log(`[e2e] web build ${built}`);
 // Waited for, so a stale server already on the port cannot answer in its place.
 await start('web', next, ['start', '--port', String(E2E.webPort)], { cwd: web, env: webEnv, ready: /Ready in/ });
+const firstWeb = children.at(-1);
 await waitFor(`${E2E.appUrl}/sign-in`);
 
 // 4. The tests, with plans off, as the hosted copy runs today.
@@ -245,6 +245,16 @@ if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The tests with plans on n
 const stopped = new Promise((resolve) => firstApi.once('exit', resolve));
 firstApi.kill('SIGTERM');
 await stopped;
+// Reuse the production build, serving the sandbox configuration only for the billing project.
+const webStopped = new Promise((resolve) => firstWeb.once('exit', resolve));
+firstWeb.kill('SIGTERM');
+await webStopped;
+const sandboxWeb = {
+  ...webEnv,
+  BILLING: 'sandbox',
+  PADDLE_SANDBOX_CLIENT_TOKEN: 'test_builtiz_checkout',
+  PADDLE_SANDBOX_PORTAL_URL: 'https://sandbox-customer-portal.paddle.com/cpl_' + 'e'.repeat(26),
+};
 // Start a loopback payment provider stand-in with fictional settings. The worker retains its original plans-off
 // settings, and the browser project intercepts the Paddle.js script, so there are no calls to Paddle.
 const madeUp = (length) => randomBytes(length).toString('hex').slice(0, length);
@@ -272,5 +282,6 @@ await startApi({
   PADDLE_WEBHOOK_SECRETS: madeUp(40),
   ...prices,
 });
+await start('web', next, ['start', '--port', String(E2E.webPort)], { cwd: web, env: sandboxWeb, ready: /Ready in/ });
 await waitFor(`${E2E.appUrl}/sign-in`);
 process.exit(await tests(['--project=billing'], { E2E_BILLING: '1', E2E_PADDLE_FIXTURE: paddleFixture }));

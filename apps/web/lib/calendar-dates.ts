@@ -10,7 +10,7 @@
 
 import type { PostSummary } from '@builtiz/contracts';
 import { AHEAD_MS, DEFAULT_TIMES, LOOK_DAYS, nextFreeTime, TAKEN_WITHIN_MS } from './next-free-time';
-import { addDays, canChangeTime, fromLocal, refuseTime, toLocal } from './schedule-times';
+import { addDays, canChangeTime, fromLocal, readScheduleTime, refuseTime, toLocal } from './schedule-times';
 
 export const CALENDAR_VIEWS = ['day', 'week', 'month'] as const;
 export type CalendarView = (typeof CALENDAR_VIEWS)[number];
@@ -236,7 +236,9 @@ export type Drop = { kind: 'day'; date: string } | { kind: 'time'; at: number };
  */
 export function dropTime(publishAt: number, drop: Drop, zone: string): number | null {
   if (drop.kind === 'time') return drop.at;
-  return fromLocal({ date: drop.date, time: toLocal(publishAt, zone).time }, zone);
+  const local = toLocal(publishAt, zone);
+  if (drop.date === local.date) return publishAt;
+  return readScheduleTime({ date: drop.date, time: local.time }, zone).at;
 }
 
 /**
@@ -248,7 +250,8 @@ export function planMove(post: Pick<PostSummary, 'state' | 'publishAt'> & Partia
   const at = dropTime(Date.parse(post.publishAt), drop, zone);
   // Dropped on its own day it keeps its time: said, so the drag does not end in silence.
   if (at === Date.parse(post.publishAt) && drop.kind === 'day') return { kind: 'refuse', message: SAME_DAY };
-  if (at === null || at === Date.parse(post.publishAt)) return { kind: 'none' };
+  if (at === null) return { kind: 'refuse', message: 'That clock time repeats or is skipped on this day. Open Change time to choose a time.' };
+  if (at === Date.parse(post.publishAt)) return { kind: 'none' };
   const refusal = refuseTime(at, now);
   return refusal ? { kind: 'refuse', message: refusal } : { kind: 'move', at };
 }

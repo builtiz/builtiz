@@ -1,3 +1,4 @@
+import { destinationDisplayName } from './networks/destination-name.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { RULES, youtubeDetailsProblem, youtubeDetailsSentence } from '@builtiz/connectors/rules';
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, POST_PROBLEMS, reviewAccessPath, type Draft, type Post, type ScheduleLeftOut, type UndoLinkAnswer } from '@builtiz/contracts';
@@ -143,7 +144,8 @@ function placeName(network: string, handle: string | null | undefined, given?: s
   if (handle) return `@${handle} on ${name}`;
   const place = network === 'test' || network === 'fake' ? undefined : RULES[network as keyof typeof RULES].place;
   // In an email, a typed name is written only when it is safe there (never a link): else "a Discord channel".
-  const shown = inEmail ? placeNameForEmail(given ?? undefined) : given?.trim();
+  const shown = inEmail ? placeNameForEmail(given ?? undefined) : given?.replace(/\s+/g, ' ').trim();
+  if (network === 'telegram' && !inEmail && shown) return `${shown} on Telegram`;
   if (place) return shown ? `${shown} on ${name}` : `a ${name} ${place}`;
   return name;
 }
@@ -170,7 +172,7 @@ const settingsLink = (appUrl: string) => `${appUrl}/settings#ai-assistants`;
 // contain stale or foreign IDs. Neither a draft ID nor the tool input proves ownership.
 async function accessDestinations(db: Database | TxDatabase, assistant: LiveAssistant, ids: string[]) {
   return db
-    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: socialAccounts.name, allowed: assistantSocialAccounts.socialAccountId })
+    .select({ id: socialAccounts.id, network: socialAccounts.network, handle: socialAccounts.handle, name: destinationDisplayName, allowed: assistantSocialAccounts.socialAccountId })
     .from(socialAccounts)
     .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
     .where(and(eq(socialAccounts.accountId, assistant.accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')));
@@ -686,7 +688,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     sentence: parts.join(' '),
     data: {
       submissionId,
-      posts: written.map((post) => ({ id: post.id, ...(post.state === 'scheduled' ? { undoUntil: post.publishAt } : {}), state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null })),
+      posts: written.map((post) => ({ id: post.id, ...(post.state === 'scheduled' ? { undoUntil: post.publishAt } : {}), state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null, ...(post.network === 'telegram' && !post.socialAccount?.handle ? { accountName: post.socialAccount?.name ?? null } : {}) })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
       ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,

@@ -198,6 +198,40 @@ describe('connecting Telegram through the API', () => {
     expect((await person.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400)).body.problem).toBe('bot_in_use');
   });
 
+  it('appends concurrent private chats after existing names even if the clock went back', async () => {
+    const person = await api.person();
+    const [prior] = await handle.db.insert(socialAccounts).values({
+      accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000001',
+      handle: '', name: 'Café team', createdAt: sql`now() + interval '1 minute'`,
+    }).returning();
+    const connect = (title: string) => {
+      const chat = stand.addChat({ type: 'supergroup', title, username: null });
+      stand.addAdmin(bot, chat);
+      return person.agent.post('/api/social-accounts/telegram').send({ handle: String(chat.id), botToken: bot.token }).expect(200);
+    };
+    await Promise.all([connect('Cafe\u0301 team'), connect('Café\u00a0te\u200baｍ\u2060')]);
+    const rows = await handle.db.select().from(socialAccounts)
+      .where(eq(socialAccounts.accountId, person.accountId)).orderBy(socialAccounts.createdAt);
+    expect(rows[0]!.id).toBe(prior!.id);
+    expect(new Set(rows.map(row => row.createdAt.getTime())).size).toBe(3);
+    const listed = await person.agent.get('/api/social-accounts').expect(200);
+    rows.forEach((row, i) => expect(listed.body.accounts).toContainEqual(expect.objectContaining({
+      id: row.id, name: row.name + ' · Chat ' + (i + 1),
+    })));
+  });
+
+  it('keeps a private label on reconnect while Telegram’s title changes', async () => {
+    const person = await api.person();
+    const chat = stand.addChat({ type: 'supergroup', title: 'Sunday volunteers', username: null });
+    stand.addAdmin(bot, chat);
+    const first = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(chat.id), botToken: bot.token }).expect(200);
+    const id = first.body.account.id;
+    await person.agent.put(`/api/social-accounts/${id}/name`).send({ name: 'West branch' }).expect(200);
+    chat.title = 'Sunday help desk';
+    const again = await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: id, botToken: bot.token }).expect(200);
+    expect(again.body.account).toMatchObject({ id, name: 'West branch', telegramLabel: 'West branch', telegramChatTitle: 'Sunday help desk' });
+  });
+
   it('records plain member posting permission only after Telegram confirms the group allows it', async () => {
     const person = await api.person();
     const group = stand.addChat({ type: 'supergroup', title: 'Team without a posting flag', username: null, membersMaySend: null });

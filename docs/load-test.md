@@ -93,6 +93,8 @@ Check fault injection, sample coverage, timing, memory, connections and backlog 
 
 ## On the hosted copy
 
+For an opening build with Free limits, set `LOADTEST_WORKER_POLICY=free` on the isolated runner. It starts the publishing worker with `BILLING=free` and `X_POST_CAPS=on` and records the policy in the report. The default remains `off`. The runner never inherits production billing credentials. The synthetic network bypasses customer quotas. Verify the final slot, reconnect and over-limit holds separately with the account and publishing tests.
+
 Open: see `docs/architecture.md`, "Known gaps". The plan: repeat `burst`, `drop`, `overlap` and a 24-hour `soak` on the hosted copy (running since 20 Nov), with the worker on the host and the fake network beside it. What changes:
 
 - **Connections.** Measure direct worker connections separately from the API transaction pooler. One publishing worker uses up to `PUBLISH_CONCURRENCY + 2` application connections (12 by default) and four queue connections. Include the video worker's two application and four queue connections, migration jobs and concurrent instances during deploys. Verify actual database limits and pooler settings on the isolated target before running.

@@ -16,7 +16,7 @@ export async function accountOf(db: Database, userId: string): Promise<string | 
  * passed only for the person who proved they run this copy (the first-person
  * code), never on a copy where anyone may create an account.
  */
-export async function ensureAccountFor(db: Database, userId: string, { takeEarlierDrafts = false } = {}): Promise<string> {
+export async function ensureAccountFor(db: Database, userId: string, { takeEarlierDrafts = false, freePlanEnrolled = false } = {}): Promise<string> {
   return inTransaction(db, async ({ db: tx }) => {
     // One at a time, so two people created at the same moment never share the earlier drafts.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext('builtiz.ensure-account'))`);
@@ -34,7 +34,7 @@ export async function ensureAccountFor(db: Database, userId: string, { takeEarli
       accountId = ownerless?.id;
     }
     if (!accountId) {
-      const [made] = await tx.insert(accounts).values({}).returning({ id: accounts.id });
+      const [made] = await tx.insert(accounts).values({ freePlanEnrolled }).returning({ id: accounts.id });
       accountId = made!.id;
     }
     await tx.insert(memberships).values({ userId, accountId, role: 'owner' });

@@ -28,6 +28,13 @@ export function processSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return settings;
 }
 
+/** Explicitly opt into the Free worker configuration. Never inherit billing settings from a developer's shell. */
+export function workerPolicy(mode: string | undefined): { BILLING: 'off' | 'free'; X_POST_CAPS?: 'on' } {
+  if (!mode || mode === 'off') return { BILLING: 'off' };
+  if (mode === 'free') return { BILLING: 'free', X_POST_CAPS: 'on' };
+  throw new Error('LOADTEST_WORKER_POLICY must be off or free.');
+}
+
 /** Mark an empty instance once. A restored application database can also have the test name. */
 export async function verifyTarget({ pool }: DbHandle) {
   const refusal = new Error('Use a separate database containing only load test data');

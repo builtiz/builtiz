@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ambiguousTelegramChats,
   chatLine,
   chatToSend,
   checkBeforeConnecting,
@@ -137,7 +138,8 @@ describe('a listed chat', () => {
   });
 
   it("says a private channel's number works, as the reader takes it", () => {
-    expect(TELEGRAM_WORDS.chatHint).toContain('-100');
+    expect(TELEGRAM_WORDS.chatHint).toContain('Telegram Web A');
+    expect(TELEGRAM_WORDS.matchingChatHint).toContain('including the minus sign');
     expect(readChat('-1001234567890')).toEqual({ ok: true, chat: '-1001234567890' });
     expect(TELEGRAM_WORDS.noneFoundNext).toContain('Post a message in your channel, or add the bot again');
     expect(TELEGRAM_WORDS.noneFoundNext).toContain('type its @name or number below');
@@ -361,4 +363,16 @@ describe('a Telegram account, named', () => {
     ).toBe('Paperkite team');
     expect(shownName({ handle: 'demo.bsky.social' })).toBe('@demo.bsky.social');
   });
+});
+
+
+it('requires exact identification only when private Telegram picker rows look identical', () => {
+  expect(ambiguousTelegramChats([
+    { id: 'east', title: 'Sunday   volunteers', username: null, kind: 'group' },
+    { id: 'west', title: ' Sunday volunteers ', username: null, kind: 'group' },
+    { id: 'channel', title: 'Sunday volunteers', username: null, kind: 'channel' },
+    { id: 'public', title: 'Sunday volunteers', username: 'sunday', kind: 'group' },
+    { id: 'one', title: 'Café team', username: null, kind: 'group' },
+    { id: 'two', title: 'Cafe\u0301\u00a0te\u200baｍ\u2060', username: null, kind: 'group' },
+  ])).toEqual(new Set(['east', 'west', 'one', 'two']));
 });

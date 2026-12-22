@@ -157,8 +157,8 @@ export async function testApp(
   // A new API is a new process: it remembers no refusal. The counts in the database go too, unless the test is about a restart.
   forgetRemembered(handle.db);
   if (!options.keepCounts) await handle.db.execute(sql`truncate table call_limits`);
-  const signIn = createSignIn({ db: handle.db, config, mailer, log: () => undefined });
   const testNetworks = options.networks ?? createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS });
+  const signIn = createSignIn({ db: handle.db, config, mailer, billingMode: testNetworks.billing?.mode ?? 'off', log: () => undefined });
   await startedWith(handle.db, testNetworks.keys);
   const app = await createApp({ db: handle.db, queue, signIn, signInConfig: config, mailer, networks: testNetworks, ...(options.supportEnabled ? { supportEnabled: true } : {}), ...(options.proxySecrets ? { proxySecrets: options.proxySecrets } : {}), ...(options.mcpLimits ? { mcpLimits: options.mcpLimits } : {}), ...(options.statusKeptMs ? { statusKeptMs: options.statusKeptMs } : {}), ...(options.requestLimits === 'default' ? {} : { requestLimits: options.requestLimits ?? ('off' as const) }), ...(options.analytics ? { analytics: options.analytics } : {}), ...(options.billingWebhook ? { billingWebhook: options.billingWebhook } : {}), ...(options.sandboxCheckout ? { sandboxCheckout: options.sandboxCheckout } : {}), ...(options.storage ? { storage: options.storage } : {}), ...(options.videoPartBytes ? { videoPartBytes: options.videoPartBytes } : {}), ...(options.mediaHost ? { mediaHost: options.mediaHost } : {}) });
   await app.init();

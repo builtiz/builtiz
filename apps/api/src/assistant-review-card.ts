@@ -352,8 +352,9 @@ export function draftReviewCardHtml(appUrl: string): string {
       const handle = rawHandle && ['bluesky', 'x', 'threads', 'instagram', 'tiktok', 'mastodon', 'telegram', 'youtube'].includes(key)
         && !rawHandle.startsWith('@') ? '@' + rawHandle : rawHandle;
       const accountType = !handle && key === 'telegram' ? 'Private' : !handle && key === 'linkedin' ? 'Personal profile' : '';
-      const author = (name !== rawHandle && name) || handle || network;
-      const identity = [network, author === network ? '' : author, handle === author ? '' : handle, accountType].filter(Boolean).join(' · ');
+      const destinationName = (name !== rawHandle && name) || handle || network;
+      const author = (key === 'telegram' && text(destination.telegramChatTitle).trim()) || destinationName;
+      const identity = [network, destinationName === network ? '' : destinationName, handle === destinationName ? '' : handle, accountType].filter(Boolean).join(' · ');
       const issues = items(destination.blockers).filter(value => typeof value === 'string');
       const button = add(tabs, 'button');
       button.className = 'account';
@@ -370,6 +371,7 @@ export function draftReviewCardHtml(appUrl: string): string {
       article.id = 'preview-' + index;
       article.setAttribute('aria-label', identity + ' preview');
       button.setAttribute('aria-controls', article.id);
+      if (author !== destinationName) add(article, 'p', 'Destination · ' + destinationName).className = 'note';
       const bubble = add(article, 'div');
       bubble.className = 'bubble';
       const feed = ['bluesky', 'threads', 'x'].includes(key);

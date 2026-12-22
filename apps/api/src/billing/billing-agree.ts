@@ -34,11 +34,11 @@ export async function sayBillingMode(db: Database, service: BillingService, mode
 }
 
 /** What each service last said, of those that said it within `MODE_HOURS`. */
-export async function billingModesSeen(db: Database): Promise<Partial<Record<BillingService, string>>> {
+export async function billingModesSeen(db: Database, withinMinutes = MODE_HOURS * 60): Promise<Partial<Record<BillingService, string>>> {
   const rows = await db
     .select({ name: jobRuns.name })
     .from(jobRuns)
-    .where(and(like(jobRuns.name, `${PREFIX}%`), sql`${jobRuns.lastRunAt} > now() - make_interval(hours => ${MODE_HOURS})`))
+    .where(and(like(jobRuns.name, `${PREFIX}%`), sql`${jobRuns.lastRunAt} > now() - make_interval(mins => ${withinMinutes})`))
     .orderBy(jobRuns.lastRunAt);
   return modesFrom(rows.map((row) => row.name));
 }
@@ -57,4 +57,18 @@ export function modesFrom(names: readonly string[]): Partial<Record<BillingServi
 export function billingDisagreement(seen: Partial<Record<BillingService, string>>): string | undefined {
   if (seen.api === undefined || seen.worker === undefined || seen.api === seen.worker) return undefined;
   return `BILLING is "${seen.api}" on the API and "${seen.worker}" on the worker. Plans are not applied until both are set the same.`;
+}
+
+/** New hosted signups need a publishing worker that recently reported the same plan policy. */
+export async function hostedSignupsHavePlan(db: Database, appUrl: string, mode: BillingMode): Promise<boolean> {
+  try {
+    // The plan gate follows the hosted DNS name even if the configured scheme or port changes.
+    const hostname = new URL(appUrl).hostname.replace(/\.$/, '');
+    if (hostname !== 'app.builtiz.com') return true;
+    if (mode !== 'free' && mode !== 'live') return false;
+    const seen = await billingModesSeen(db, 10);
+    return seen.worker === mode;
+  } catch {
+    return false;
+  }
 }

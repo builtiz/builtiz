@@ -408,6 +408,7 @@ function FoundRow({
   let lead: ReactNode;
   let name: string;
   let line: string;
+  const privateChat = item.kind === 'account' && item.account.network === 'telegram' && !item.account.handle;
   if (item.kind === 'network') {
     const one = rail.find((entry) => entry.network === item.network)!;
     lead = <NetworkIcon network={item.network} className="size-5" />;
@@ -431,10 +432,10 @@ function FoundRow({
       aria-selected={on}
       onPointerMove={onPoint}
       onClick={onPress}
-      className={`flex h-9 cursor-pointer items-center gap-2.5 rounded-lg px-2 pointer-coarse:h-12 ${active ? 'bg-secondary' : ''}`}
+      className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2 ${privateChat ? 'min-h-9 py-1 pointer-coarse:min-h-12' : 'h-9 pointer-coarse:h-12'} ${active ? 'bg-secondary' : ''}`}
     >
       <span className="flex size-5 flex-none items-center justify-center">{lead}</span>
-      <span className={`truncate ${on ? 'font-medium text-foreground' : 'text-ink-secondary'}`}>{name}</span>
+      <span className={`min-w-0 ${privateChat ? '[overflow-wrap:anywhere]' : 'truncate'} ${on ? 'font-medium text-foreground' : 'text-ink-secondary'}`}>{name}</span>
       <span className="truncate text-xs text-muted-foreground">{line}</span>
       <span className="ml-auto flex size-4 flex-none items-center justify-center text-foreground">{on ? <Check aria-hidden="true" className="size-4" /> : null}</span>
     </div>

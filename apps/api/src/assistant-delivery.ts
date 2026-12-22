@@ -1,3 +1,4 @@
+import { destinationDisplayName } from './networks/destination-name.js';
 import { isNetwork, RULES } from '@builtiz/connectors/rules';
 import { assistantActions, assistants, assistantSocialAccounts, inTransaction, posts, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
@@ -18,6 +19,7 @@ const storedAnswer = z.object({
       publishAt: z.iso.datetime(),
       network: z.string().optional(),
       handle: z.string().nullable().optional(),
+      accountName: z.string().nullable().optional(),
     })).min(1).max(50),
     leftOut: z.array(z.object({ socialAccountId: z.string().uuid(), reason: z.string() })).default([]),
   }),
@@ -61,7 +63,7 @@ async function deliveryRows(db: Reader, assistant: LiveAssistant, receipt: Recei
     status: posts.status,
     socialAccountId: posts.socialAccountId,
     handle: socialAccounts.handle,
-    accountName: socialAccounts.name,
+    accountName: destinationDisplayName,
     url: posts.url,
     version: sql<string>`${posts}.xmin::text`,
     canUndo: sql<boolean>`coalesce(
@@ -125,7 +127,7 @@ function describeReceipt(appUrl: string, assistant: LiveAssistant, receipt: Rece
     const same = row && belongsToReceipt(row, receipt, original, assistant);
     const state = same ? displayState[row.status] : row ? 'changed' : 'unavailable';
     const canUndo = !!same && row.canUndo && assistant.canPost && row.version === receipt.undoVersions[row.id];
-    const originalAccount = { network: original.network ?? null, handle: original.handle ?? null, accountName: null };
+    const originalAccount = { network: original.network ?? null, handle: original.handle ?? null, accountName: original.accountName ?? null };
     const account = same ? { network: isNetwork(row.network) ? RULES[row.network].name : 'Test', handle: row.handle, accountName: row.accountName } : originalAccount;
     return {
       ...account,

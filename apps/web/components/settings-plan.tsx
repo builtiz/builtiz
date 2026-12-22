@@ -79,7 +79,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
 
   const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
     // An existing payer can still get invoices when new checkouts are disabled.
-    if (!account || !mode) {
+    if (!account) {
       setLoading(false);
       return;
     }
@@ -106,10 +106,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       firstRead.current = false;
       // Only a verified resolution or a different open transaction releases a completion in this tab.
       // A provider lagging behind the callback can still report that same transaction as open.
-      if (latest.subscription || (latest.checkoutAvailable && !latest.checkout)) {
+      if (mode && (latest.subscription || (latest.checkoutAvailable && !latest.checkout))) {
         completionMarker(mode, account, null);
         setCompletedTransaction(null);
-      } else if (latest.checkout?.state === 'open' || latest.checkout?.state === 'restart') {
+      } else if (mode && (latest.checkout?.state === 'open' || latest.checkout?.state === 'restart')) {
         const openId = latest.checkout.transactionId;
         const saved = completionMarker(mode, account);
         if (saved && saved !== openId) completionMarker(mode, account, null);
@@ -286,6 +286,22 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const prices = PLAN_PRICES_USD[choice.plan];
   const price = prices[choice.billingInterval];
 
+  if (!mode && unavailable && status?.plan === 'free' && !reservation) {
+    return (
+      <Section className="w-full max-w-column" aria-labelledby="plan-details">
+        <SectionHeader title="Your Free plan" titleId="plan-details" />
+        <SectionBody>
+          <p>Free includes {PLANS.free.postsPerMonth} posts a month and one account per supported network. One update to three accounts uses three posts.</p>
+          <p className="text-ink-secondary">Posting on X requires a paid plan. Upgrades are currently closed.</p>
+          <div className="flex flex-wrap items-center gap-3">
+            <Button asChild className="min-h-11"><a href="/">Back to Write</a></Button>
+            <a className="text-link underline underline-offset-4" href={supportHref}>Get help with your plan</a>
+          </div>
+        </SectionBody>
+      </Section>
+    );
+  }
+
   return (
     <Section className="w-full max-w-column" aria-labelledby="plan-details">
       <SectionHeader title={canChoose ? 'Choose a plan' : 'Your plan'} titleId="plan-details">
@@ -369,7 +385,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             <Notice tone="note" role="status">
               <span className="block font-semibold">{sandbox ? 'Sandbox checkout is unavailable for this account.' : 'Checkout is unavailable for this account.'}</span>
               {reservation ? 'Contact support to check your existing order before trying again.'
-                : status?.plan === 'free' ? `Free includes up to ${PLANS.free.postsPerMonth} posts a month outside X. Posting on X requires a paid plan.`
+                : status?.plan === 'free' ? `Free includes up to ${PLANS.free.postsPerMonth} posts a month outside X and one account per supported network. Posting on X requires a paid plan.`
                 : 'You can keep writing drafts. Contact support if you expected access to checkout.'}
             </Notice>
             <div className="flex flex-wrap items-center gap-3">

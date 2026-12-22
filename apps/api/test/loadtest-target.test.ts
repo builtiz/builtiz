@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'vitest';
-import { loadTarget, processSettings } from '../loadtest/target.js';
+import { loadTarget, processSettings, workerPolicy } from '../loadtest/target.js';
 
 const local = 'postgresql://fixture@127.0.0.1:5252/builtiz_loadtest';
 
@@ -24,8 +24,15 @@ test('invalid inputs do not leak passwords', () => {
 test('worker process settings exclude unrelated provider and database credentials', () => {
   const settings = processSettings({
     PATH: '/bin', PUBLISH_CONCURRENCY: '4', DATABASE_URL: 'app', PGDATABASE: 'app',
-    DIRECT_DATABASE_URL: 'app', SMTP_URL: 'mail', TOKEN_KEYS: 'real', POSTHOG_KEY: 'analytics',
+    DIRECT_DATABASE_URL: 'app', SMTP_URL: 'mail', BILLING: 'live', X_POST_CAPS: 'on', TOKEN_KEYS: 'real', POSTHOG_KEY: 'analytics',
     NODE_OPTIONS: 'custom', SENTRY_DSN: 'reports', PADDLE_API_KEY: 'provider',
   });
   assert.deepEqual(settings, { PATH: '/bin', PUBLISH_CONCURRENCY: '4' });
+});
+
+test('only an explicit no-payment worker policy reaches the rehearsal worker', () => {
+  assert.deepEqual(workerPolicy(undefined), { BILLING: 'off' });
+  assert.deepEqual(workerPolicy('off'), { BILLING: 'off' });
+  assert.deepEqual(workerPolicy('free'), { BILLING: 'free', X_POST_CAPS: 'on' });
+  for (const mode of ['sandbox', 'live', 'typo']) assert.throws(() => workerPolicy(mode), /LOADTEST_WORKER_POLICY/);
 });

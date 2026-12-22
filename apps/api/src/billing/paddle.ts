@@ -459,8 +459,8 @@ export function paddleProvider(config: PaddleConfig, fetchImpl: typeof fetch = f
  * (and the process does not start) when a key is missing or of the other world: billing on with no way to read the
  * provider would leave plans stale without a sign.
  */
-export function loadBillingProvider(env: Record<string, string | undefined>, mode: ProviderEnv | undefined): { provider: BillingProvider & SandboxCheckoutProvider; webhookSecrets: string[] } | undefined {
-  if (!mode) return undefined;
+export function loadBillingProvider(env: Record<string, string | undefined>, mode: ProviderEnv | 'free' | undefined): { provider: BillingProvider & SandboxCheckoutProvider; webhookSecrets: string[] } | undefined {
+  if (!mode || mode === 'free') return undefined;
   const config = readPaddle(env, mode);
   return { provider: paddleProvider(config), webhookSecrets: config.webhookSecrets };
 }

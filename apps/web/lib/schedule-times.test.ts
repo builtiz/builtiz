@@ -4,6 +4,9 @@ import {
   shortWhenWords,
   zoneName,
   readFields,
+  readScheduleTime,
+  scheduleTimeProblem,
+  scheduleTimeWords,
   timesInWords,
   offsetWords,
   cityOf,
@@ -271,5 +274,27 @@ describe('the date and time fields of the composer', () => {
   it('refuses a time that has passed, and fields not filled in, in a sentence', () => {
     expect(readFields({ date: '2026-11-23', time: '09:00' }, LA, now).refusal).toBe(TIME_PASSED);
     expect(readFields({ date: '', time: '09:00' }, LA, now)).toEqual({ at: null, refusal: 'Choose a date and a time.' });
+  });
+});
+
+describe('interactive clock changes', () => {
+  it('offers both Los Angeles occurrences and refuses a choice that has expired', () => {
+    const local = { date: '2027-11-07', time: '01:30' };
+    const earlier = at('2027-11-07T08:30:00Z');
+    const later = at('2027-11-07T09:30:00Z');
+    expect(readScheduleTime(local, LA)).toMatchObject({ at: null, occurrences: [earlier, later] });
+    const clock = readScheduleTime({ ...local, occurrence: earlier }, LA);
+    expect(scheduleTimeProblem(clock, at('2027-11-07T09:00:00Z'))).toBe(TIME_PASSED);
+    expect(scheduleTimeWords(earlier, LA, earlier)).toMatch(/GMT−07:00/);
+    expect(scheduleTimeWords(later, LA, earlier)).toMatch(/GMT−08:00/);
+  });
+
+  it('offers a half-hour correction in Lord Howe and preserves the calendar date on a full-day skip', () => {
+    const gap = readScheduleTime({ date: '2027-10-03', time: '02:15' }, 'Australia/Lord_Howe');
+    expect(gap).toMatchObject({ at: null, correction: { fields: { date: '2027-10-03', time: '02:45' }, label: 'Use 2:45 AM' } });
+    expect(readScheduleTime({ date: '2011-12-30', time: '09:00' }, 'Pacific/Apia')).toMatchObject({
+      at: null,
+      correction: { fields: { date: '2011-12-31', time: '09:00' }, label: 'Use Sat, Dec 31 at 9:00 AM' },
+    });
   });
 });

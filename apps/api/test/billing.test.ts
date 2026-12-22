@@ -36,8 +36,9 @@ describe('BILLING and BILLING_ACCOUNTS at start-up', () => {
   });
 
   it('refuses a value that is not a mode, a sandbox without X caps, and a list that is not account ids', () => {
-    expect(() => readBilling({ BILLING: 'on' })).toThrow('BILLING must be off, sandbox or live');
+    expect(() => readBilling({ BILLING: 'on' })).toThrow('BILLING must be off, free, sandbox or live');
     expect(() => readBilling({ BILLING: 'sandbox' })).toThrow('BILLING needs X_POST_CAPS=on');
+    expect(() => readBilling({ BILLING: 'free' })).toThrow('BILLING=free needs X_POST_CAPS=on');
     expect(() => readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: 'maya@example.com' })).toThrow('BILLING_ACCOUNTS holds account ids');
     expect(() => readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${ID}=enterprise` })).toThrow('is not a plan');
     expect(() => readBilling({ BILLING: 'sandbox', X_POST_CAPS: 'on', BILLING_ACCOUNTS: `${ID}=pro=pro` })).toThrow('BILLING_ACCOUNTS holds account ids');

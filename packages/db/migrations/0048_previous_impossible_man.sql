@@ -1,0 +1,1 @@
+ALTER TABLE "accounts" ADD COLUMN "free_plan_enrolled" boolean DEFAULT false NOT NULL;

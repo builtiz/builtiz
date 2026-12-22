@@ -337,6 +337,20 @@
       "when": 1797757361111,
       "tag": "0047_aberrant_dreadnoughts",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797946058673,
+      "tag": "0048_previous_impossible_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797946287005,
+      "tag": "0049_thick_bromley",
+      "breakpoints": true
     }
   ]
 }

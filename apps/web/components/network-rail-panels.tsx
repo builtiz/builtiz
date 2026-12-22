@@ -35,7 +35,7 @@ export function AccountChip({ chip, onPress }: { chip: ChipState<SocialAccount>;
         ) : null}
       </span>
       <span className="sr-only">{`${RULES[account.network].name}, `}</span>
-      <span className="truncate">{shownName(account)}</span>
+      <span className={account.network === 'telegram' && !account.handle ? 'whitespace-normal text-left [overflow-wrap:anywhere]' : 'truncate'}>{shownName(account)}</span>
       {account.state === 'needs_reconnecting' ? <span className="text-xs font-normal text-not-posted-foreground">needs reconnecting</span> : null}
       {locked && postState ? <span className="sr-only">{`, ${chipPostWords(postState)}`}</span> : null}
     </Button>

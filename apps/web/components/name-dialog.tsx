@@ -19,7 +19,7 @@ import { Field, MainButton } from './sign-in/pieces';
 export function NameDialog({ asked }: { asked: NameAsked }) {
   const words = nameWords(asked.account.network, asked.first);
   const [owner] = useState(() => theSession().account());
-  const [typed, setTyped] = useState(asked.account.name);
+  const [typed, setTyped] = useState(asked.account.network === 'telegram' ? asked.account.telegramLabel ?? '' : asked.account.name);
   const [problem, setProblem] = useState<string | null>(null);
   const [refusals, setRefusals] = useState(0);
   const [waiting, setWaiting] = useState(false);
@@ -40,7 +40,7 @@ export function NameDialog({ asked }: { asked: NameAsked }) {
     setProblem(null);
     try {
       const saved = await nameSocialAccount(asked.account.id, name, owner);
-      socialAccountNamed(saved.id, saved.name);
+      socialAccountNamed(saved.id, saved.name, saved.telegramLabel, saved.telegramChatTitle);
       closeName();
       say(words.saved(saved.name), { tone: 'worked' });
     } catch (failure) {
@@ -76,7 +76,10 @@ export function NameDialog({ asked }: { asked: NameAsked }) {
       >
         <div className="flex flex-col gap-1.5 pr-8 pointer-coarse:pr-12">
           <DialogTitle className="text-title font-bold">{words.title}</DialogTitle>
-          <DialogDescription className="text-body text-ink-secondary">{words.description}</DialogDescription>
+          <DialogDescription className="text-body text-ink-secondary">
+            {asked.account.network === 'telegram' ? <span className="mb-1 block font-medium [overflow-wrap:anywhere]">{asked.account.name}</span> : null}
+            {words.description}
+          </DialogDescription>
         </div>
         <form className="flex flex-col gap-3.5" noValidate aria-busy={waiting || undefined} onSubmit={(event) => void submit(event)}>
           <Field label={words.label}>

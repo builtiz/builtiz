@@ -1,3 +1,4 @@
+import { readDestinationDisplayName, telegramChatTitle } from './networks/destination-name.js';
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
 import { SOCIAL_NETWORKS, SOCIAL_VERIFIED_CAPABILITIES, waitWords, type AccountChoices, type AccountName, type ConnectProblem, type TelegramChats, type ConnectStart, type Connected, type PictureRead, type ProfileCheck, type SocialAccount, type SocialAccountPermissions, type SocialAccounts, type SocialNetwork } from '@builtiz/contracts';
@@ -84,13 +85,17 @@ function permissionsOf({ network, status, permissionReceipt }: SocialAccountRow)
   };
 }
 
-function toSocialAccount(row: SocialAccountRow, onHold: number): SocialAccount {
+function toSocialAccount(row: SocialAccountRow, onHold: number, displayName = row.name): SocialAccount {
   return {
     id: row.id,
     network: row.network,
     networkAccountId: row.networkAccountId,
     handle: row.handle,
-    name: row.name,
+    name: displayName,
+    ...(row.network === 'telegram' && !row.handle ? {
+      ...(row.telegramLabel ? { telegramLabel: row.telegramLabel } : {}),
+      ...(displayName !== row.name ? { telegramChatTitle: telegramChatTitle(row) } : {}),
+    } : {}),
     senderName: row.senderName,
     avatarUrl: row.avatarUrl,
     state: row.status,
@@ -148,8 +153,8 @@ export class SocialAccountsController {
     const everyNetwork = plan?.limits.postsPerMonth != null;
     const offered = offeredTo(this.networks, accountId);
     return {
-      accounts: accounts.map(({ row, onHold, channelUrl, recentPostUrl }) => ({
-        ...toSocialAccount(row, onHold),
+      accounts: accounts.map(({ row, displayName, onHold, channelUrl, recentPostUrl }) => ({
+        ...toSocialAccount(row, onHold, displayName),
         ...(channelUrl ? { channelUrl } : {}),
         ...(recentPostUrl ? { recentPostUrl } : {}),
       })),
@@ -258,7 +263,7 @@ export class SocialAccountsController {
       throw new BadRequestException(refusedAnswer(result.problem, network as SocialNetwork, result.retryAfterSeconds));
     }
     return {
-      account: toSocialAccount(result.row, result.stillOnHold),
+      account: toSocialAccount(result.row, result.stillOnHold, await readDestinationDisplayName(this.db, result.row)),
       scheduledAgain: result.scheduledAgain,
       nextAt: result.nextAt?.toISOString() ?? null,
       stillOnHold: result.stillOnHold,
@@ -377,7 +382,8 @@ export class SocialAccountsController {
     }
     const row = await nameAccount(this.db, this.networks, currentAccount(request), id.toLowerCase(), name);
     if (!row) throw notFound();
-    return { id: row.id, name: row.name };
+    const displayName = await readDestinationDisplayName(this.db, row);
+    return { id: row.id, name: displayName, ...(row.telegramLabel ? { telegramLabel: row.telegramLabel, telegramChatTitle: telegramChatTitle(row) } : {}) };
   }
 
   /**

@@ -41,6 +41,19 @@ export interface NameWords {
 
 /** What the dialog says, for a first name and for a new one. */
 export function nameWords(network: PostNetwork, first: boolean): NameWords {
+  if (network === 'telegram') return {
+    title: 'Set a private label for this chat',
+    description: 'Use a detail you recognize, such as its team or location. The label helps you choose the right chat in Builtiz and connected assistants. Telegram keeps its title.',
+    label: 'Private chat label',
+    example: 'Sunday volunteers · East branch',
+    button: 'Save label',
+    empty: 'Type a label for this Telegram chat.',
+    tooLong: `Use ${NAME_MAX} characters or fewer.`,
+    odd: 'This label holds a hidden character. Type it again instead of pasting it.',
+    failed: "Builtiz couldn't save the label. Nothing was changed. Try again.",
+    gone: 'This Telegram chat is no longer connected. Nothing was changed.',
+    saved: (label) => `Saved the private label ${label}.`,
+  };
   const { name, place = 'channel' } = RULES[network];
   return {
     title: first ? `What should Builtiz call this ${name} ${place}?` : `Rename this ${name} ${place}`,
@@ -67,7 +80,7 @@ export function nameProblem(typed: string, words: Pick<NameWords, 'empty' | 'too
 
 /** The account the name dialog is about, and whether it is the first name (right after connecting). */
 export interface NameAsked {
-  account: Pick<SocialAccount, 'id' | 'network' | 'name'>;
+  account: Pick<SocialAccount, 'id' | 'network' | 'name' | 'telegramLabel'> & { handle?: string };
   first: boolean;
   turn: number;
 }
@@ -83,7 +96,7 @@ function set(next: NameAsked | null): void {
 
 /** Opens the name dialog for one account. One at a time: a second ask while one is open does nothing. */
 export function askName(account: NameAsked['account'], first: boolean): void {
-  if (asked || !namedByPerson(account.network)) return;
+  if (asked || (!namedByPerson(account.network) && !(account.network === 'telegram' && account.handle === ''))) return;
   turns += 1;
   set({ account, first, turn: turns });
 }

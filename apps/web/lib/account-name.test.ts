@@ -34,3 +34,18 @@ describe('naming a Discord channel', () => {
     expect(readNameAskedForTest()).toBeNull();
   });
 });
+
+
+it('offers Builtiz labels on private Telegram chats only', () => {
+  const chat = { id: 'private-chat', network: 'telegram' as const, name: 'Sunday volunteers', handle: '' };
+  try {
+    askName({ ...chat, handle: 'public_volunteers' }, false);
+    expect(readNameAskedForTest()).toBeNull();
+    askName(chat, true);
+    expect(readNameAskedForTest()?.account).toEqual(chat);
+    expect(nameWords('telegram', true).label).toBe('Private chat label');
+    expect(nameWords('telegram', true).description).toContain('Telegram keeps its title.');
+  } finally {
+    closeName();
+  }
+});

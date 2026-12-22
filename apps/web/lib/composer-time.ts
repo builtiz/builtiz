@@ -5,7 +5,7 @@
 
 import type { Post } from '@builtiz/contracts';
 import { dateWords, isDate } from './calendar-dates';
-import { earliestTime, fromLocal, readFields, refuseTime, timesInWords, timeWords, toLocal, type LocalTime } from './schedule-times';
+import { earliestTime, readScheduleTime, refuseTime, scheduleTimeProblem, timesInWords, timeWords, toLocal, type LocalTime, type ScheduleTimeChoice } from './schedule-times';
 
 export interface TimeFieldsInput {
   /** The scheduled post, or null for a draft not scheduled yet. */
@@ -29,13 +29,14 @@ export interface TimeFields {
   shown: LocalTime | null;
   /** The moment the fields mean, or null when they cannot be read. */
   at: number | null;
+  clock: ScheduleTimeChoice | null;
   /** For a scheduled post: true when the fields ask for another time than the post has. */
   timeChanged: boolean;
   /** Why the time cannot be used, as a sentence, or null. */
   refusal: string | null;
   /** True when the time asked for in the Calendar passed while the draft was open. */
   askedPassed: boolean;
-  /** The line under the fields: the date in words, the real moment when the clock time does not exist, and the zone. */
+  /** The line under the fields: the date in words and the zone. */
   note: string;
   /** The hint under the time field: the earliest time Builtiz takes now ("Earliest 2:05 PM"), only while the date shown is that time's date; else ''. */
   earliest: string;
@@ -50,7 +51,7 @@ export function earliestWords(now: number, zone: string): string {
  * - A scheduled post shows its own time; a new draft the time asked for (while it can still be used), else the
  *   next open time. Once the person types, the fields are theirs and never move under them.
  * - A time the person has not touched is not complained about; a typed one is, as it is typed.
- * - On the day the clocks go forward a clock time may not exist: the note names the real moment that will be used.
+ * - Repeated or skipped times require a choice before scheduling.
  */
 export function timeFields(input: TimeFieldsInput): TimeFields {
   const { post, askedAt, offeredAt, typed, pressed, problem, zone, now } = input;
@@ -60,21 +61,19 @@ export function timeFields(input: TimeFieldsInput): TimeFields {
   const shown = typed ?? (start === null ? null : toLocal(start, zone));
   const earliestDate = toLocal(earliestTime(now), zone).date;
   const earliest = !shown || shown.date === earliestDate ? earliestWords(now, zone) : '';
-  if (!shown) return { shown: null, at: null, timeChanged: false, refusal: problem, askedPassed, note: `${timesInWords(zone)}.`, earliest };
-  const read = readFields(shown, zone, now);
-  const timeChanged = !!post && typed !== null && read.at !== Date.parse(post.publishAt);
+  if (!shown) return { shown: null, at: null, clock: null, timeChanged: false, refusal: problem, askedPassed, note: `${timesInWords(zone)}.`, earliest };
+  const clock = readScheduleTime(shown, zone, start);
+  const timeChanged = !!post && typed !== null && clock.at !== Date.parse(post.publishAt);
   const judged = typed !== null || pressed;
-  const refusal = problem ?? (judged && (!post || timeChanged) ? read.refusal : null);
-  const moved = read.at !== null && toLocal(read.at, zone).time !== shown.time;
+  const refusal = problem ?? (judged && (!post || timeChanged) ? scheduleTimeProblem(clock, now) : null);
   const note = [
     isDate(shown.date) ? `${dateWords(shown.date, today)}.` : null,
-    moved ? `${timeWords(read.at!, zone)}, clocks go forward.` : null,
     `${timesInWords(zone)}.`,
     askedPassed && typed === null ? 'That time has passed. This is the next open time.' : null,
   ]
     .filter(Boolean)
     .join(' ');
-  return { shown, at: read.at, timeChanged, refusal, askedPassed, note, earliest };
+  return { shown, at: clock.at, clock, timeChanged, refusal, askedPassed, note, earliest };
 }
 
 /** What of a scheduled post's draft is not in the post yet. */
@@ -93,6 +92,6 @@ export function unappliedWords(unapplied: Unapplied): string | null {
 
 /** Whether the moment a typed clock time means is the one typed (false in the hour the clocks skip). */
 export function clockTimeExists(local: LocalTime, zone: string): boolean {
-  const at = fromLocal(local, zone);
-  return at !== null && toLocal(at, zone).time === local.time;
+  const clock = readScheduleTime(local, zone);
+  return clock.at !== null || clock.occurrences.length > 0;
 }
