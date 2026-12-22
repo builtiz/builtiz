@@ -77,6 +77,7 @@ describe('the pricing page', () => {
     expect(cancel).toContain('Builtiz puts X posts and any posts over the free limit on hold.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
+    expect(PLAN_ENDS).toContain('Account deliveries made while you had the plan do not count');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
     // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
@@ -148,7 +149,7 @@ describe('the pricing page', () => {
   it('distinguishes posts per account from plan months, including yearly billing', () => {
     expect(row('other').note).toBeNull();
     expect(monthlyPostingExample()).toBe('One update sent to three accounts uses three deliveries.');
-    expect(dailyAssistantExample()).toContain('Each confirmed request counts once, even when it includes several accounts.');
+    expect(dailyAssistantExample()).toContain('Each confirmed request schedules or posts one draft and counts once, even when it includes several account deliveries.');
     expect(dailyAssistantExample()).toContain('Drafting and editing do not count.');
     expect(dailyAssistantExample()).toContain('Unscheduling does not give the request back.');
     expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');

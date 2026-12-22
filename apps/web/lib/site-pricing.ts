@@ -63,7 +63,7 @@ export function monthlyPostingExample(): string {
 }
 
 export function dailyAssistantExample(): string {
-  return `All your assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests per day. Each confirmed request counts once, even when it includes several accounts. Drafting and editing do not count. Unscheduling does not give the request back.`;
+  return `All your assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests per day. Each confirmed request schedules or posts one draft and counts once, even when it includes several account deliveries. Drafting and editing do not count. Unscheduling does not give the request back.`;
 }
 
 /** Whole dollars, as the table draws them. */
@@ -206,7 +206,7 @@ export function pricingAnswer(status = pricingStatus()): string {
 const RENEWS = 'A plan renews each month or each year until you cancel.';
 
 /** What the terms say happens to scheduled posts when a plan ends (decided 11 Dec 2026), the cancel answer's rule. */
-export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and your month on Free starts then. Posts to X, and account deliveries past ${PLANS.free.postsPerMonth} each plan month on other networks, wait for a plan. Posts sent while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
+export const PLAN_ENDS = `When a plan ends, your scheduled posts follow Free, and your month on Free starts then. Posts to X, and account deliveries past ${PLANS.free.postsPerMonth} each plan month on other networks, wait for a plan. Account deliveries made while you had the plan do not count toward those ${PLANS.free.postsPerMonth}. Choose one before a post's time, and it posts then. Nothing is deleted.`;
 
 /** Only name supported destinations. X requires a paid plan. */
 export function freeNetworks(): string {
@@ -222,7 +222,7 @@ export function pricingQuestions(status = pricingStatus()): { q: string; a: stri
     },
     {
       q: 'What happens when I cancel?',
-      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still make ${PLANS.free.postsPerMonth} account deliveries each plan month outside X. Builtiz puts X posts and any posts over the free limit on hold.`,
+      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still make ${PLANS.free.postsPerMonth} account deliveries each plan month outside X. Builtiz puts X posts and any account deliveries over the Free limit on hold.`,
     },
     {
       q: 'Who takes the payment?',
