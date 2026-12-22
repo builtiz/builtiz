@@ -82,12 +82,19 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       }
       await again.focus();
       await page.keyboard.press('Enter');
-      await expect(page.getByRole('button', { name: 'Confirm and post' })).toBeVisible();
+      const freshConfirm = page.getByRole('button', { name: 'Confirm and post' });
+      await expect(freshConfirm).toBeVisible();
       await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot && url.searchParams.get('revision') === '4');
+      await expect(page.getByText('Review updated. Check the latest version before confirming.')).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'A new way to compare posts' })).toBeFocused();
       await expect(page.getByText('Which update got more replies? Compare two posts side by side in Builtiz.', { exact: true }).first()).toBeVisible();
       expect(submissions).toHaveLength(1);
+      await freshConfirm.click();
+      await expect.poll(() => submissions.length).toBe(2);
+      expect(submissions[1]).toEqual({ ...input, revision: 4, snapshot: 'fresh-signed-review' });
     } else {
       await expect(confirm).toHaveCount(0);
+      await expect(page.getByRole('button', { name: 'Review again' })).toHaveCount(0);
     }
   });
 }
