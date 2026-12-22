@@ -39,6 +39,32 @@ describe('assistant guides', () => {
     expect(generateStaticParams()).toEqual([]);
   });
 
+  it('links only the two draft examples to network guides on a direct visit', async () => {
+    vi.stubEnv('SIGNUPS', 'closed');
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
+    const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+    expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
+      .toEqual(['/networks/bluesky?assistant=chatgpt', '/networks/discord?assistant=chatgpt']);
+    expect(firstDraft).toContain('Example only.');
+    expect(html).toContain('Preview with ChatGPT');
+  });
+
+  it('hides the cross-links if an example network is in review', async () => {
+    const { HOSTED_NETWORKS } = await import('./site-claims');
+    const original = HOSTED_NETWORKS.discord;
+    HOSTED_NETWORKS.discord = 'review';
+    try {
+      const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+      const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
+      expect(html).not.toContain('id="first-draft-title"');
+      expect(html).not.toMatch(/href="\/networks\/(bluesky|discord)"/);
+      expect(html).toContain('Preview with ChatGPT');
+    } finally {
+      HOSTED_NETWORKS.discord = original;
+    }
+  });
+
   it('keeps the calendar examples without a link to the two-network demo when Discord is unavailable', async () => {
     const claims = await import('./site-claims');
     const live = claims.liveNetworks().filter(({ network }) => network !== 'discord');
