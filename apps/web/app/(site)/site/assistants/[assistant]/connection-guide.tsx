@@ -65,7 +65,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
         <ClosedLine />
         {existingConnection ? <p className="mt-2 text-body"><TextLink href="#check">Check your connection first</TextLink></p> : null}
       </GuideIntro>
-      <FirstDraftPreview linkToGuides />
+      <FirstDraftPreview linkToGuides assistant={id} />
       <div className="mt-4 rounded-2xl border border-input-edge/40 px-4 py-3 text-lead leading-6">
         <p><strong>Drafts only</strong> lets you schedule and post each draft yourself.</p>
         <p className="mt-1"><strong>Allow scheduling</strong> lets {name} post to the accounts you select. Builtiz can’t see what you agreed to in chat.</p>

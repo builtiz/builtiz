@@ -3,6 +3,7 @@ import { TEXT_LINK } from '@/components/site/text-link';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { networkPage } from '@/lib/site-networks';
+import type { Assistant } from '@/lib/site-assistants';
 
 export function firstDraftNetworks() {
   const bluesky = networkPage('bluesky');
@@ -23,9 +24,15 @@ function NetworkHeading({ href, label, mark }: { href?: string; label: string; m
   );
 }
 
-export function FirstDraftPreview({ linkToGuides = false }: { linkToGuides?: boolean } = {}) {
+export function FirstDraftPreview({
+  linkToGuides = false,
+  assistant,
+}: { linkToGuides?: boolean; assistant?: Assistant } = {}) {
   const networks = firstDraftNetworks();
   if (!networks) return null;
+  const guideHref = (href: string) => linkToGuides
+    ? assistant ? `${href}?assistant=${encodeURIComponent(assistant)}` : href
+    : undefined;
 
   return (
     <section aria-labelledby="first-draft-title" className="mt-5 grid gap-4 rounded-3xl border border-input-edge/25 bg-card p-4 shadow-card sm:p-6 lg:grid-cols-[0.8fr_1.2fr]">
@@ -38,11 +45,11 @@ export function FirstDraftPreview({ linkToGuides = false }: { linkToGuides?: boo
       </div>
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="rounded-2xl bg-secondary p-3">
-          <NetworkHeading href={linkToGuides ? networks.bluesky.href : undefined} label="Bluesky" mark={<BlueskyMark className="size-4 shrink-0" />} />
+          <NetworkHeading href={guideHref(networks.bluesky.href)} label="Bluesky" mark={<BlueskyMark className="size-4 shrink-0" />} />
           <p className="mt-1 text-body leading-5">Join our free photo walk on Saturday morning. Meet us at the library steps. A phone is all you need.</p>
         </div>
         <div className="rounded-2xl bg-secondary p-3">
-          <NetworkHeading href={linkToGuides ? networks.discord.href : undefined} label="Discord" mark={<DiscordMark className="size-4 shrink-0" />} />
+          <NetworkHeading href={guideHref(networks.discord.href)} label="Discord" mark={<DiscordMark className="size-4 shrink-0" />} />
           <p className="mt-1 text-body leading-5">Saturday crew 📷 Meet at the library steps this Saturday morning. Bring your phone and a friend. Who’s in?</p>
         </div>
       </div>

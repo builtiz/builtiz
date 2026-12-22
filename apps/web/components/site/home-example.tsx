@@ -257,12 +257,23 @@ export function HomeExample({
 
 type GuideTarget = { id: string; name: string; href: string };
 
-export function GuideDraftExampleLink({ network, guides }: { network: string; guides: [GuideTarget, ...GuideTarget[]] }) {
+export function GuideDraftExampleLink({
+  network,
+  guides,
+  originatingAssistant,
+}: {
+  network: string;
+  guides: [GuideTarget, ...GuideTarget[]];
+  originatingAssistant?: string;
+}) {
   const previous = useComparison();
-  const selected = previous && (previous.first === network || previous.second === network)
+  const fromOrigin = originatingAssistant
+    ? guides.find(({ id }) => id === originatingAssistant)
+    : undefined;
+  const fromComparison = previous && (previous.first === network || previous.second === network)
     ? guides.find(({ id }) => id === previous.assistant)
     : undefined;
-  const guide = selected ?? guides[0];
+  const guide = fromOrigin ?? fromComparison ?? guides[0];
   return (
     <Link href={`${guide.href}#first-draft-title`} className={`inline-flex items-center pointer-coarse:min-h-11 ${TEXT_LINK}`}>
       See a draft example in {guide.name}

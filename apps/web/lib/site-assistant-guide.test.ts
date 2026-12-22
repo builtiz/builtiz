@@ -45,7 +45,7 @@ describe('assistant guides', () => {
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
     const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
     expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
-      .toEqual(['/networks/bluesky', '/networks/discord']);
+      .toEqual(['/networks/bluesky?assistant=chatgpt', '/networks/discord?assistant=chatgpt']);
     expect(firstDraft).toContain('Example only.');
     expect(html).toContain('Preview with ChatGPT');
   });
