@@ -64,7 +64,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     // `null` as the history state: Next.js copies its own in and learns the new address (it skips a state that is already its own).
     if (found.kind === 'found') {
       setShown({ limit: found.limit, own: true });
-      setLastRead(found.limit.stated ? found.limit : null);
+      setLastRead(found.limit);
       // The address now names the server, after the `#`: shared, it opens on the same lookup.
       window.history.replaceState(null, '', hashOf(found.limit.server));
     } else {
@@ -206,7 +206,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
         />
         <p id="mastodon-post-count" aria-live="polite" className={`[overflow-wrap:anywhere] text-body font-medium ${checked ? 'mt-2' : ''} ${checked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
           {checked?.words}
-          {checked && previous ? ' This uses the last limit Builtiz read for Mastodon.' : null}
+          {checked && previous ? ` ${previous.stated === false ? `${WORDS.notStated} ` : ''}This uses the last limit Builtiz read for Mastodon.` : null}
         </p>
         {(post.trim() !== '' || blueskyPost !== null) && (
           <Button

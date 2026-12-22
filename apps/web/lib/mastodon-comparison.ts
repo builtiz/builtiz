@@ -1,7 +1,7 @@
 import { countText, RULES } from '@builtiz/connectors/rules';
 import { postCheck, type LookupState } from './site-tools';
 
-type Limit = { server: string; maxCharacters: number };
+type Limit = { server: string; maxCharacters: number; stated?: boolean };
 
 export function mastodonComparisonCount(text: string, current: Limit | null, lastRead: Limit | null, lookup: LookupState['kind']) {
   const previous = !current && (lookup === 'failed' || lookup === 'refused' || lookup === 'empty') ? lastRead : null;

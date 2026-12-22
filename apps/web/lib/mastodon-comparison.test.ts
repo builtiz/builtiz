@@ -21,6 +21,14 @@ describe('counting two versions in the Mastodon tool', () => {
     });
   });
 
+  it('keeps an unstated fallback tied to its server after the next lookup fails', () => {
+    const fallback = { server: 'legacy.example', maxCharacters: 500, stated: false };
+    expect(mastodonComparisonCount('hi', null, fallback, 'failed')).toEqual({
+      check: { words: '2 of 500 characters. It fits on legacy.example.', over: false },
+      previous: fallback,
+    });
+  });
+
   it('identifies the last measured server after failure and uses a fresh result after retry', () => {
     expect(mastodonComparisonCount('hi', null, lastRead, 'looking')).toMatchObject({ previous: null });
     for (const state of ['failed', 'refused', 'empty'] as const) {
