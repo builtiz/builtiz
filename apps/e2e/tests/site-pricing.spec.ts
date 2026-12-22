@@ -4,6 +4,18 @@ import { E2E } from '../ports.mjs';
 test.describe('Comparing prices before paid plans open', () => {
   test.use({ viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
 
+  test('a signed-out visitor can reach the X guide from posting limits by keyboard', async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto(`${E2E.siteUrl}/pricing`);
+    const limits = page.getByRole('region', { name: 'How posting limits work' });
+    const guide = limits.getByRole('link', { name: 'Posting on X', exact: true });
+    await page.getByRole('radio', { name: 'Monthly' }).press('Tab');
+    await expect(guide).toBeFocused();
+    await expect(guide).toBeInViewport();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${E2E.siteUrl}/networks/x`);
+  });
+
   test('the keyboard switches the displayed prices and the launch form is the next step', async ({ page }) => {
     await page.goto(`${E2E.siteUrl}/pricing`);
     await expect(page.getByText('Paid plans aren’t available yet.', { exact: true })).toBeVisible();
