@@ -206,7 +206,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
         />
         <p id="mastodon-post-count" aria-live="polite" className={`[overflow-wrap:anywhere] text-body font-medium ${checked ? 'mt-2' : ''} ${checked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
           {checked?.words}
-          {checked && previous ? ` ${previous.stated === false ? `${WORDS.notStated} ` : ''}This uses the last limit Builtiz read for Mastodon.` : null}
+          {checked && previous ? ` ${previous.stated === false ? `${WORDS.notStated} ` : ''}This uses the last result Builtiz showed for Mastodon.` : null}
         </p>
         {(post.trim() !== '' || blueskyPost !== null) && (
           <Button

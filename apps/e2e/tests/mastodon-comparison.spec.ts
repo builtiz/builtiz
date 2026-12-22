@@ -57,6 +57,7 @@ test('compares two versions without losing edits or the measured Mastodon limit'
   await expect(page.locator('#mastodon-lookup-line')).toContainText('Type a Mastodon server');
   await expect(server).toBeFocused();
   await expect(page.locator('#mastodon-post-count')).toContainText('It fits on mastodon.example.');
+  await expect(page.locator('#mastodon-post-count')).toContainText('last result Builtiz showed for Mastodon');
   await expect(mastodon).toHaveValue(original);
   await expect(bluesky).toHaveValue('A shorter version 👩‍👩‍👧‍👦');
 
@@ -78,7 +79,8 @@ test('compares two versions without losing edits or the measured Mastodon limit'
   await expect(page.locator('#mastodon-lookup-line')).toContainText("Builtiz couldn't look that up.");
   await expect(page.locator('#mastodon-post-count')).toContainText('It fits on legacy.example.');
   await expect(page.locator('#mastodon-post-count')).toContainText("doesn't say its limit");
-  await expect(page.locator('#mastodon-post-count')).toContainText('last limit');
+  await expect(page.locator('#mastodon-post-count')).toContainText('last result Builtiz showed for Mastodon');
+  await expect(page.locator('#mastodon-post-count')).not.toContainText('limit Builtiz read');
   await expect(mastodon).toHaveValue(original);
   await expect(bluesky).toHaveValue('A shorter version 👩‍👩‍👧‍👦');
 
@@ -96,6 +98,8 @@ test('compares two versions without losing edits or the measured Mastodon limit'
     { server: 'other.example' },
   ]);
   expect(new URL(page.url()).hash).toBe('#server=other.example');
+  const phoneWidths = await page.locator('html').evaluate((html) => ({ client: html.clientWidth, scroll: html.scrollWidth }));
+  expect(phoneWidths.scroll).toBeLessThanOrEqual(phoneWidths.client + 1);
 });
 
 
