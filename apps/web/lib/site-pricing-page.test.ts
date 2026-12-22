@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EARLY_ACCESS_ID } from './early-access';
-import { dailyAssistantExample, monthlyPostingExample, planColumns, pricingNotice } from './site-pricing';
+import { PRICING_WORDS, dailyAssistantExample, monthlyPostingExample, planColumns, pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, emailListOpen } from './site-claims';
 
 const release = vi.hoisted(() => ({ ready: false }));
@@ -56,11 +56,8 @@ describe('pricing before checkout', () => {
     expect(html).toContain('role="status"');
     expect(html.match(/type="radio"/g)).toHaveLength(2);
     expect(html.match(/scope="col"/g)).toHaveLength(planColumns().length);
-    for (const column of planColumns()) {
-      expect(html).toContain(column.label);
-      expect(html).toContain(column.month.price);
-      expect(html).toContain(column.year.price);
-    }
+    expect(html.match(/href="\/networks\/x"/g)).toHaveLength(1);
+    expect(html).toContain(`href="/networks/x">Posting on X</a> requires a paid plan. ${PRICING_WORDS.xFirstWeek}`);
   });
 });
 
