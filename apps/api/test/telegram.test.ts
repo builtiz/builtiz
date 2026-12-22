@@ -209,7 +209,7 @@ describe('connecting Telegram through the API', () => {
       stand.addAdmin(bot, chat);
       return person.agent.post('/api/social-accounts/telegram').send({ handle: String(chat.id), botToken: bot.token }).expect(200);
     };
-    await Promise.all([connect('Cafe\u0301 team'), connect('Café\u00a0team')]);
+    await Promise.all([connect('Cafe\u0301 team'), connect('Café\u00a0te\u200baｍ\u2060')]);
     const rows = await handle.db.select().from(socialAccounts)
       .where(eq(socialAccounts.accountId, person.accountId)).orderBy(socialAccounts.createdAt);
     expect(rows[0]!.id).toBe(prior!.id);

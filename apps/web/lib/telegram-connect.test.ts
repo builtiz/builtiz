@@ -373,6 +373,6 @@ it('requires exact identification only when private Telegram picker rows look id
     { id: 'channel', title: 'Sunday volunteers', username: null, kind: 'channel' },
     { id: 'public', title: 'Sunday volunteers', username: 'sunday', kind: 'group' },
     { id: 'one', title: 'Café team', username: null, kind: 'group' },
-    { id: 'two', title: 'Cafe\u0301\u00a0team', username: null, kind: 'group' },
+    { id: 'two', title: 'Cafe\u0301\u00a0te\u200baｍ\u2060', username: null, kind: 'group' },
   ])).toEqual(new Set(['east', 'west', 'one', 'two']));
 });

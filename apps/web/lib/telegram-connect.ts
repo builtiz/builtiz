@@ -8,7 +8,7 @@
  * name). Every other screen says "Telegram account"; a sentence shown outside the form lives in its screen's file.
  */
 import { waitWords, type SocialAccount, type TelegramChat } from '@builtiz/contracts';
-import { looksLikeBotToken, readChat as readTypedChat } from '@builtiz/connectors/telegram-chat';
+import { looksLikeBotToken, readChat as readTypedChat, TELEGRAM_HIDDEN_MARKS } from '@builtiz/connectors/telegram-chat';
 import { cannotPostWords, NOT_TURNED_ON, type FormKind, type FormProblem } from './social-accounts';
 
 export { looksLikeBotToken };
@@ -75,10 +75,11 @@ export function chatLine(chat: Pick<TelegramChat, 'username' | 'kind'>): string 
 
 /** Private chats with identical picker labels need an exact destination from the person. */
 export function ambiguousTelegramChats(chats: readonly TelegramChat[]): Set<string> {
+  const hiddenMarks = new RegExp(TELEGRAM_HIDDEN_MARKS, 'gu');
   const idsByLabel = new Map<string, string[]>();
   for (const chat of chats) {
     if (chat.username) continue;
-    const label = `${chat.kind}:${chat.title.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+    const label = `${chat.kind}:${chat.title.replace(hiddenMarks, '').normalize('NFKC').replace(/\s+/g, ' ').trim().toLowerCase()}`;
     const ids = idsByLabel.get(label);
     if (ids) ids.push(chat.id);
     else idsByLabel.set(label, [chat.id]);

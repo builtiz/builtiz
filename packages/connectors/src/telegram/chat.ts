@@ -4,6 +4,11 @@
  * code with no Node imports: it runs in the browser too.
  */
 
+// A shared character class for JavaScript and PostgreSQL, for comparing titles only. Ignore
+// soft hyphens, zero-width and direction marks, invisible operators and variation selectors.
+// Keep the original spelling for display. This does not resolve lookalikes across alphabets.
+export const TELEGRAM_HIDDEN_MARKS = '[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff]';
+
 /** A bot token as BotFather makes them: the bot's number, a colon, then letters. */
 export const BOT_TOKEN = /^\d{3,15}:[A-Za-z0-9_-]{30,64}$/;
 /** A public channel's or group's @name, as Telegram allows them. */

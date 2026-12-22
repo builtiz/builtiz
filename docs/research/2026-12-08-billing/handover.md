@@ -93,7 +93,7 @@ node scripts/check-billing-launch.mjs --hosted-registration \
 
 This command checks the intended settings. Keep registration closed while migrating and deploying both services. With `BILLING=free`, every new account gets monthly Free limits and one connection per supported network. Existing accounts keep their prior access. The API shows Free without opening checkout or loading payment credentials. Keep the X caps on for existing customers who can use X.
 
-Verify the exact serving API and worker revisions, matching `free` status, a fresh account with working limits, and the closed checkout before opening registration. Once Free customers exist, starting either service in `off` or `sandbox` is refused. Rolling back to code from before Free enrollment requires pausing posting and customer scheduling first. Keep enrolled accounts and their records. Payments have their own separate go-live checks.
+Verify the exact serving API and worker revisions, matching `free` status, a fresh account with working limits, and the closed checkout before opening registration. Once Free customers exist, starting either service in `off` or `sandbox` is refused. Close registration to stop new signups. Keep both services on builds that enforce the enrolled plans and retain their records. Older builds cannot read the Free setting or enforce those limits. Do not downgrade them after enrollment. Payments have their own separate go-live checks.
 
 ## 6. Connected pieces (for the founder to approve)
 

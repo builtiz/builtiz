@@ -1,3 +1,4 @@
+import { TELEGRAM_HIDDEN_MARKS } from '@builtiz/connectors/telegram-chat';
 import { socialAccounts, type Database, type SocialAccountRow } from '@builtiz/db';
 import { and, eq, sql } from 'drizzle-orm';
 
@@ -13,10 +14,10 @@ const chatName = (alias: 'social_accounts' | 'peer') => {
   const row = sql.identifier(alias);
   return sql`coalesce(${row}.telegram_label, nullif(nullif(${row}.name, ''), ${row}.network_account_id), 'Telegram chat')`;
 };
-// Match the picker’s NFC and ECMAScript whitespace rules even on a database with the C locale.
+// Compare compatibility forms and whitespace as in the picker. Letter case follows the database locale.
 const whitespace = '[\u0009-\u000d \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+';
 const normalized = (alias: 'social_accounts' | 'peer') =>
-  sql`lower(trim(regexp_replace(normalize(${chatName(alias)}, NFC), ${whitespace}, ' ', 'g')))`;
+  sql`lower(trim(regexp_replace(normalize(regexp_replace(${chatName(alias)}, ${TELEGRAM_HIDDEN_MARKS}, '', 'g'), NFKC), ${whitespace}, ' ', 'g')))`;
 
 export const destinationDisplayName = sql<string>`
   case when social_accounts.network = 'telegram' and social_accounts.handle = '' then
