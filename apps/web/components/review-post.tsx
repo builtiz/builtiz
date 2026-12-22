@@ -5,7 +5,7 @@ import { REVIEW_ACCESS_LABELS, reviewAccessPath } from '@builtiz/contracts';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { send } from '@/lib/assistants';
-import { matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/review-request';
+import { matchesFreshReview, matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/review-request';
 import { shownName } from '@/lib/shown-name';
 import { repeatedTimeOffset } from '@/lib/schedule-times';
 import { NetworkIcon } from './network-mark';
@@ -112,13 +112,28 @@ function DestinationPreview({ destination: d, assistantId }: { destination: Revi
 const isReceipt = (v: unknown): v is { sentence: string } =>
   !!v && typeof v === 'object' && 'sentence' in v && typeof v.sentence === 'string' && !!v.sentence;
 
+function reviewAddress(input: ReviewRequest) {
+  const params = new URLSearchParams({
+    assistant: input.assistant,
+    mode: input.mode,
+    snapshot: input.snapshot,
+    revision: String(input.revision),
+  });
+  for (const id of input.socialAccountIds) params.append('destination', id);
+  if (input.scope) params.set('scope', input.scope);
+  if (input.publishAt) params.set('at', input.publishAt);
+  return `/drafts/${input.draftId}/review?${params}`;
+}
+
 export function ReviewPost({ input }: { input: ReviewRequest }) {
   const [review, setReview] = useState<ReviewedPost>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [currentInput, setCurrentInput] = useState(input);
   const lock = useRef(false);
   useEffect(() => {
     let active = true;
+    setCurrentInput(input);
     void send('POST', 'assistants/review', (v): v is ReviewedPost => matchesReview(v, input), input).then(result => {
       if (!active) return;
       if (result.kind === 'ok') setReview(result.value);
@@ -130,17 +145,40 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     if (lock.current || !review?.ready || !review.confirmation) return;
     lock.current = true;
     setBusy(true);
-    const result = await send('POST', 'assistants/confirm-review', isReceipt, { ...input, snapshot: review.confirmation });
+    const result = await send('POST', 'assistants/confirm-review', isReceipt, { ...currentInput, snapshot: review.confirmation });
     setNotice(result.kind === 'ok' ? result.value.sentence : result.kind === 'refused' ? result.message :
       'Builtiz lost the reply. Check the draft or Calendar before you try again.');
     setReview(undefined);
+    setBusy(false);
+  }
+  async function reviewAgain() {
+    if (busy) return;
+    setBusy(true);
+    const { snapshot: _snapshot, revision: _revision, ...fresh } = currentInput;
+    const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, currentInput), fresh);
+    if (result.kind === 'ok') {
+      const next = { ...currentInput, snapshot: result.value.snapshot, revision: result.value.revision };
+      lock.current = false;
+      setCurrentInput(next);
+      setReview(result.value);
+      setNotice('');
+      window.history.replaceState(null, '', reviewAddress(next));
+    } else {
+      setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
+    }
     setBusy(false);
   }
   const edit = <Link className="text-sm font-semibold text-link underline" href={`/drafts/${input.draftId}`}>Open draft</Link>;
   if (!review) return (
     <section className="flex max-w-column flex-col items-start gap-3 rounded-2xl bg-card p-5 shadow-card">
       <p role="status" className="[overflow-wrap:anywhere]">{notice || 'Checking the draft and accounts…'}</p>
-      {notice ? <div className="flex gap-4">{edit}<Link className="text-sm font-semibold text-link underline" href="/calendar">View Calendar</Link></div> : null}
+      {notice ? (
+        <div className="flex flex-wrap items-center gap-4">
+          <Button disabled={busy} onClick={reviewAgain}>{busy ? 'Checking…' : 'Review again'}</Button>
+          {edit}
+          <Link className="text-sm font-semibold text-link underline" href="/calendar">View Calendar</Link>
+        </div>
+      ) : null}
     </section>
   );
   const count = review.destinations.length;
