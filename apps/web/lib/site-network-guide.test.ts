@@ -38,6 +38,37 @@ describe('network guides', () => {
     }
   });
 
+  it.each(networkPages())('cross-links from $name only when it appears in the draft example', async ({ slug, inReview }) => {
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: slug }) }));
+    const example = html.split('id="example"')[1]!.split('</figure>')[0]!;
+    const shouldLink = !inReview && (slug === 'bluesky' || slug === 'discord');
+    expect(example.includes('href="/assistants/claude#first-draft-title"')).toBe(shouldLink);
+    expect(example.includes('See a draft example in Claude')).toBe(shouldLink);
+    if (shouldLink) expect(html).toContain('All networks');
+  });
+
+  it('omits the example link when verification for the assistant guide has expired', async () => {
+    vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
+    expect(html).not.toContain('#first-draft-title');
+    expect(html).toContain('Bluesky example');
+  });
+
+  it('does not link to the example through the other network when one destination is in review', async () => {
+    const { HOSTED_NETWORKS } = await import('./site-claims');
+    const original = HOSTED_NETWORKS.discord;
+    HOSTED_NETWORKS.discord = 'review';
+    try {
+      const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+      const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
+      expect(html).not.toContain('#first-draft-title');
+    } finally {
+      HOSTED_NETWORKS.discord = original;
+    }
+  });
+
   it('explains the first week separately from the monthly X allowance', () => {
     const x = networkPages().find((page) => page.slug === 'x')!;
     const answer = x.faq.find(({ q }) => q === 'How many posts can I schedule on X?')!.a;
