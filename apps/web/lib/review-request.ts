@@ -18,6 +18,7 @@ interface Destination {
   socialAccountId: string;
   network: SocialNetwork | null;
   name: string | null;
+  telegramChatTitle?: string;
   handle: string | null;
   text: string | null;
   formatted: boolean;
@@ -44,6 +45,7 @@ const nullable = (value: unknown) => value === null || typeof value === 'string'
 function isDestination(v: Destination | null, id: string | undefined) {
   return v && v.socialAccountId === id && (v.network === null || SOCIAL_NETWORKS.includes(v.network)) &&
     nullable(v.name) && nullable(v.handle) && nullable(v.text) && typeof v.formatted === 'boolean' && strings(v.blockers) &&
+    (v.telegramChatTitle === undefined || (v.network === 'telegram' && !v.handle && typeof v.telegramChatTitle === 'string')) &&
     (v.accessActions === undefined || (Array.isArray(v.accessActions) && v.accessActions.every(action =>
       action && (action.kind === 'assistant' || action.kind === 'social') && typeof action.link === 'string'))) &&
     Array.isArray(v.media) && v.media.every(m => m && typeof m.id === 'string' && uuid.test(m.id) &&

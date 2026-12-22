@@ -12,8 +12,9 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { dateWords, dayOf, takenTimes, upcomingRange } from '../lib/calendar-dates';
 import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
+import { ScheduleClockChoice } from './schedule-clock-choice';
 import { nextFreeTime } from '../lib/next-free-time';
-import { addDays, toLocal, whenWords, type LocalTime } from '../lib/schedule-times';
+import { addDays, toLocal, scheduleTimeWords, type LocalTime } from '../lib/schedule-times';
 import { checkKeys, checkWords, dayLine, goesToWords, learnFullMonths, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type KnownFull, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
 import { pressesMainButton } from '../lib/schedule-actions';
@@ -201,6 +202,8 @@ export function ScheduleBar({
   const [problem, setProblem] = useState<string | null>(null);
   const [pressed, setPressed] = useState(false);
   const timeRef = useRef<HTMLInputElement>(null);
+  const occurrenceRef = useRef<HTMLSelectElement>(null);
+  const correctionRef = useRef<HTMLButtonElement>(null);
   const timeId = useId();
   const noteId = useId();
   const whyId = useId();
@@ -248,7 +251,7 @@ export function ScheduleBar({
     if (asked.refusal || asked.at === null) {
       setPressed(true);
       // The keyboard goes to the field to change.
-      timeRef.current?.focus();
+      (correctionRef.current ?? (asked.at === null ? occurrenceRef.current : null) ?? timeRef.current)?.focus();
       return;
     }
     if (!post) return onCheck(asked.at);
@@ -269,13 +272,13 @@ export function ScheduleBar({
   const updateIdle = !!reviewConflict || !!post && !unappliedWords({ words: wordsChanged, time: fields.timeChanged });
 
   // Two short lines, one fact each: when (or what is wrong with it), and how that time sits with the person's.
-  const first: ReactNode = looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : refusal ? <span className="font-semibold text-not-posted-foreground">{refusal}</span> : dayLine(fields.at, zone, now);
+  const first: ReactNode = fields.clock?.correction ? null : looksBlocked && unusable !== scheduleLabel ? <span className="text-ink-secondary">{unusable}</span> : refusal ? <span className="font-semibold text-not-posted-foreground">{refusal}</span> : dayLine(fields.at, zone, now);
   const second: ReactNode = pending && !refusal ? (
     <span className="text-needs-you-foreground">
       {pending} <QuietLink onClick={onUnschedule}>Unschedule</QuietLink>
     </span>
   ) : post ? (
-    `Scheduled now for ${whenWords(Date.parse(post.publishAt), zone, now)}`
+    `Scheduled now for ${scheduleTimeWords(Date.parse(post.publishAt), zone, now)}`
   ) : fields.refusal ? (
     fields.earliest
   ) : placeWords ? (
@@ -285,7 +288,7 @@ export function ScheduleBar({
   ) : isNext ? (
     roomFrom !== null ? roomFromWords(roomFrom, zone, now, fullOnX) : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
-    <QuietLink onClick={() => type(toLocal(nextOpen, zone))}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
+    <QuietLink onClick={() => type({ ...toLocal(nextOpen, zone), occurrence: nextOpen })}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
   ) : null;
 
   return (
@@ -307,9 +310,18 @@ export function ScheduleBar({
           <TikTokConsent branded={consent.branded} />
         </p>
       ) : null}
+      {fields.clock && (fields.clock.correction || fields.clock.occurrences.length > 0) ? (
+        <div className="px-4 pt-2.5 @min-compose-split/compose:pl-8">
+          {fields.clock.correction ? <p id={`${timeId}-skipped`} className="mb-1.5 text-not-posted-foreground">{fields.clock.refusal}</p> : null}
+          <ScheduleClockChoice clock={fields.clock} local={shown} zone={zone} disabled={waiting || busy} onPick={(next) => {
+            type(next);
+            if (fields.clock?.correction) timeRef.current?.focus();
+          }} occurrenceRef={occurrenceRef} correctionRef={correctionRef} />
+        </div>
+      ) : null}
       <div className={ROW}>
         <div className="flex w-full gap-2 @min-compose-split/compose:w-auto">
-          <DateField value={shown.date} today={today} zone={zone} disabled={waiting} describedBy={noteId} onPick={(date) => type({ ...shown, date })} fieldRef={dateRef} />
+          <DateField value={shown.date} today={today} zone={zone} disabled={waiting} describedBy={noteId} onPick={(date) => type({ time: shown.time, date })} fieldRef={dateRef} />
           <label htmlFor={timeId} className="sr-only">
             Time
           </label>
@@ -323,8 +335,8 @@ export function ScheduleBar({
             disabled={waiting}
             className={`${BIG} w-[9.5rem] flex-none @min-compose-split/compose:w-[8.5rem]`}
             aria-invalid={fields.refusal ? true : undefined}
-            aria-describedby={`${linesId} ${noteId}`}
-            onChange={(event) => type({ ...shown, time: event.target.value })}
+            aria-describedby={`${linesId} ${noteId}${fields.clock?.correction ? ` ${timeId}-skipped` : ""}`}
+            onChange={(event) => type({ date: shown.date, time: event.target.value })}
           />
         </div>
         <p id={linesId} className={LINES}>

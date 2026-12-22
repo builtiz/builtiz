@@ -7,8 +7,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/compone
 import { Input } from '@/components/ui/input';
 import { dateWords, isDate } from '../lib/calendar-dates';
 import { rowAfterKey } from '../lib/draft-list';
-import { fromLocal, latestTime, presets, refuseTime, startingTime, toLocal, earliestTime, whenWords, zoneSentence, type LocalTime } from '../lib/schedule-times';
+import { CHOOSE_TIME, latestTime, presets, readScheduleTime, scheduleTimeProblem, scheduleTimeWords, startingTime, toLocal, earliestTime, zoneSentence, type LocalTime } from '../lib/schedule-times';
 import { Notice } from './notice';
+import { ScheduleClockChoice } from './schedule-clock-choice';
 
 const CHECK_EVERY_MS = 15_000;
 
@@ -47,7 +48,7 @@ export function ScheduleSheet({
       <DialogContent
         onCloseAutoFocus={onCloseAutoFocus}
         // At most 90% of the screen's height, and it scrolls inside, so the orange button can always be reached.
-        className="max-h-[90dvh] gap-5 overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] gap-5 overflow-y-auto max-sm:top-auto max-sm:bottom-0 max-sm:left-0 max-sm:max-w-none max-sm:translate-x-0 max-sm:translate-y-0 max-sm:rounded-b-none max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]"
         // The first quick choice takes the cursor, not the close button.
         onOpenAutoFocus={(event) => {
           const first = (event.currentTarget as HTMLElement | null)?.querySelector<HTMLElement>('[data-preset][tabindex="0"]');
@@ -65,7 +66,8 @@ export function ScheduleSheet({
 
 function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'schedule' | 'change_time' | 'choose_time'; zone: string; note: string | null; current?: number; onConfirm: (at: number) => Promise<string | null>; onDone: () => void }) {
   const [now, setNow] = useState(() => Date.now());
-  const [choice, setChoice] = useState<LocalTime>(() => toLocal(startingTime(Date.now(), zone, current), zone));
+  const [initial] = useState(() => mode === 'change_time' && current !== undefined && Number.isFinite(current) ? current : startingTime(now, zone, current));
+  const [choice, setChoice] = useState<LocalTime>(() => toLocal(initial, zone));
   const [problem, setProblem] = useState<string | null>(null);
   const [pressedEarly, setPressedEarly] = useState(false);
   const busy = useRef(false);
@@ -73,6 +75,8 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
   const [keyPreset, setKeyPreset] = useState(0);
   const list = useRef<HTMLUListElement>(null);
   const timeField = useRef<HTMLInputElement>(null);
+  const occurrenceField = useRef<HTMLSelectElement>(null);
+  const correctionButton = useRef<HTMLButtonElement>(null);
   /** True once a press was refused: the sentence is then read at once, not when the reader is free. */
   const [pressRefused, setPressRefused] = useState(false);
   const dateId = useId();
@@ -86,10 +90,12 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
   }, []);
 
   const quick = presets(now, zone);
-  const at = fromLocal(choice, zone);
-  const refusal = at === null ? 'Choose a date and a time.' : refuseTime(at, now);
+  const clock = readScheduleTime(choice, zone, initial);
+  const { at } = clock;
+  const unchanged = mode === 'change_time' && at === current;
+  const refusal = unchanged ? null : scheduleTimeProblem(clock, now);
   // Shown once something is chosen or pressed, so the sheet does not open with a complaint.
-  const shownRefusal = problem ?? (pressedEarly || refusal !== 'Choose a date and a time.' ? refusal : null);
+  const shownRefusal = problem ?? (pressedEarly || refusal !== CHOOSE_TIME ? refusal : null);
 
   const choose = useCallback((next: LocalTime) => {
     setChoice(next);
@@ -111,17 +117,16 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
     // Asked again at the press: the time may have passed since it was chosen.
     const pressNow = Date.now();
     setNow(pressNow);
-    const late = at === null ? 'Choose a date and a time.' : refuseTime(at, pressNow);
+    if (unchanged) return onDone();
+    const late = scheduleTimeProblem(clock, pressNow);
     if (late || at === null) {
       setPressedEarly(true);
       setProblem(late);
       setPressRefused(true);
       // The keyboard goes to the field to change.
-      timeField.current?.focus();
+      (correctionButton.current ?? (at === null ? occurrenceField.current : null) ?? timeField.current)?.focus();
       return;
     }
-    // Change time pressed on the time the post already has: nothing to change, and nothing is sent.
-    if (mode === 'change_time' && at === current) return onDone();
     busy.current = true;
     setWaiting(true);
     const answer = await onConfirm(at).catch(() => 'Builtiz did not answer. Nothing was changed. Try again.');
@@ -131,8 +136,8 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
     setProblem(answer);
   };
 
-  const words = at === null ? null : whenWords(at, zone, now);
-  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : mode === 'choose_time' ? (words ? `Use ${words}` : 'Use this time') : words ? `Change to ${words}` : 'Change time';
+  const words = at === null ? null : scheduleTimeWords(at, zone, now);
+  const label = mode === 'schedule' ? (words ? `Schedule for ${words}` : 'Schedule') : mode === 'choose_time' ? (words ? `Use ${words}` : 'Use this time') : unchanged ? 'Keep this time' : words ? `Change to ${words}` : 'Change time';
   const minDate = toLocal(earliestTime(now), zone).date;
   const maxDate = toLocal(latestTime(now), zone).date;
 
@@ -153,7 +158,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
       <ul ref={list} aria-label="Quick choices" onKeyDown={moveInList} className="-mx-2 flex flex-col gap-0.5">
         {quick.map((preset, index) => {
           const local = toLocal(preset.at, zone);
-          const chosen = local.date === choice.date && local.time === choice.time;
+          const chosen = at === preset.at;
           return (
             <li key={preset.name}>
               <button
@@ -162,14 +167,14 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
                 tabIndex={index === keyPreset ? 0 : -1}
                 aria-pressed={chosen}
                 onFocus={() => setKeyPreset(index)}
-                onClick={() => choose(local)}
+                onClick={() => choose({ ...local, occurrence: preset.at })}
                 className="flex w-full items-center justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors duration-150 hover:bg-muted aria-pressed:bg-accent pointer-coarse:min-h-11"
               >
                 <span className="font-semibold">{preset.name}</span>
                 {/* The chosen one has a check mark as well as a fill, so it is not told by colour alone. */}
-                <span className="flex items-center gap-2 text-ink-secondary">
+                <span className="flex min-w-0 items-center gap-2 text-right text-ink-secondary">
                   {preset.words}
-                  <Check aria-hidden="true" className={`size-4 text-foreground ${chosen ? '' : 'invisible'}`} />
+                  <Check aria-hidden="true" className={`size-4 shrink-0 text-foreground ${chosen ? '' : 'invisible'}`} />
                 </span>
               </button>
             </li>
@@ -177,7 +182,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
         })}
       </ul>
 
-      <div className="grid grid-cols-[1fr_auto] gap-3">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3 max-[20rem]:grid-cols-1">
         <div className="flex flex-col gap-1.5">
           <label htmlFor={dateId} className="font-semibold">
             Date
@@ -189,7 +194,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
             min={minDate}
             max={maxDate}
             required
-            onChange={(event) => choose({ ...choice, date: event.target.value })}
+            onChange={(event) => choose({ time: choice.time, date: event.target.value })}
           />
           {/* A date field shows the date as numbers on many computers: it is said in words beside it. */}
           <span className="text-ink-secondary">{isDate(choice.date) ? dateWords(choice.date, toLocal(now, zone).date) : ' '}</span>
@@ -207,7 +212,7 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
             required
             aria-invalid={shownRefusal ? true : undefined}
             aria-describedby={shownRefusal ? refusalId : undefined}
-            onChange={(event) => choose({ ...choice, time: event.target.value })}
+            onChange={(event) => choose({ date: choice.date, time: event.target.value })}
           />
         </div>
       </div>
@@ -216,9 +221,14 @@ function SheetBody({ mode, zone, note, current, onConfirm, onDone }: { mode: 'sc
         {shownRefusal}
       </p>
 
+      <ScheduleClockChoice clock={clock} local={choice} zone={zone} disabled={waiting} onPick={(next) => {
+        choose(next);
+        if (clock.correction) timeField.current?.focus();
+      }} occurrenceRef={occurrenceField} correctionRef={correctionButton} />
+
       {/* It refuses a second press while it waits, instead of being switched off, so the keyboard keeps its place. */}
       {/* Neutral while the time is refused, so it never looks ready to press. */}
-      <Button size="lg" variant={shownRefusal ? 'secondary' : 'default'} className="w-full" aria-disabled={waiting} onClick={() => void confirm()}>
+      <Button size="lg" variant={shownRefusal ? 'secondary' : 'default'} className="h-auto min-h-11 w-full whitespace-normal py-2" aria-disabled={waiting} onClick={() => void confirm()}>
         {waiting && mode !== 'choose_time' ? (mode === 'schedule' ? 'Scheduling…' : 'Changing the time…') : label}
       </Button>
     </>

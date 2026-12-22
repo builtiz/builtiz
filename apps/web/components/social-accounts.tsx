@@ -466,9 +466,12 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, bu
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           ) : (
-            <span className="truncate font-semibold" title={name}>{name}</span>
+            <span className={`font-semibold ${account.network === 'telegram' && !account.handle ? '[overflow-wrap:anywhere]' : 'truncate'}`} title={name}>{name}</span>
           )}
           {!linkedChannel ? <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span> : null}
+          {account.telegramChatTitle ? (
+            <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Title in Telegram · {account.telegramChatTitle}</span>
+          ) : null}
           {account.network === 'linkedin' && account.state === 'connected' && !profile ? (
             <span className="text-xs text-ink-secondary">You post as yourself. LinkedIn doesn’t share your profile link here.</span>
           ) : null}
@@ -518,6 +521,11 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, bu
               {namedByPerson(account.network) && account.state !== 'disconnected' ? (
                 <DropdownMenuItem onSelect={() => askName(account, !account.name)}>{account.name ? 'Rename' : 'Name it'}</DropdownMenuItem>
               ) : null}
+              {account.network === 'telegram' && !account.handle && account.state !== 'disconnected' ? (
+                <DropdownMenuItem onSelect={() => askName(account, !account.telegramLabel)}>
+                  {account.telegramLabel ? 'Edit private label' : 'Set private label'}
+                </DropdownMenuItem>
+              ) : null}
               <DropdownMenuItem disabled={busy} onSelect={onDisconnect}>
                 Disconnect
               </DropdownMenuItem>
@@ -531,6 +539,11 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, bu
           <div className="grid gap-1">
             <h4 className="font-medium">{network} access</h4>
             <p className="text-ink-secondary">{networkAccountAccess(account)}</p>
+            {account.network === 'telegram' && !account.handle ? (
+              <Button variant="outline" size="sm" className="w-fit pointer-coarse:min-h-11" onClick={() => askName(account, !account.telegramLabel)}>
+                {account.telegramLabel ? 'Edit private label' : 'Set private label'}
+              </Button>
+            ) : null}
             {verified.length > 0 ? (
               <ul aria-label="Checked when you connected" className="flex flex-wrap gap-1">
                 {verified.map((capability) => <li key={capability}><Badge variant="secondary">{capability}</Badge></li>)}

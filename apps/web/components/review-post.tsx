@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { send } from '@/lib/assistants';
 import { matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/review-request';
 import { shownName } from '@/lib/shown-name';
+import { repeatedTimeOffset } from '@/lib/schedule-times';
 import { NetworkIcon } from './network-mark';
 import { Marked } from './previews/preview-card';
 import { PreviewImages } from './previews/preview-images';
@@ -16,9 +17,11 @@ function when(review: ReviewedPost) {
   if (review.mode === 'now') return 'Post after a 5-minute undo period';
   if (!review.publishAt) return 'Choose a time in the draft';
   try {
-    return new Intl.DateTimeFormat('en-US', {
-      timeZone: review.timeZone ?? 'UTC', dateStyle: 'full', timeStyle: 'short',
-    }).format(new Date(review.publishAt)) + ' · ' + (review.timeZone ?? 'UTC');
+    const zone = review.timeZone ?? 'UTC';
+    const at = Date.parse(review.publishAt);
+    const offset = repeatedTimeOffset(at, zone);
+    const local = new Intl.DateTimeFormat('en-US', { timeZone: zone, dateStyle: 'full', timeStyle: 'short' }).format(at);
+    return `${local}${offset ? ` (${offset})` : ''} · ${zone}`;
   } catch {
     return new Date(review.publishAt).toUTCString();
   }
@@ -70,6 +73,9 @@ function DestinationPreview({ destination: d, assistantId }: { destination: Revi
           {d.network === 'telegram' && !d.handle ? ' · Private' : null}
         </span>
       </h3>
+      {d.telegramChatTitle ? (
+        <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Title in Telegram · {d.telegramChatTitle}</p>
+      ) : null}
       {d.network === 'youtube' ? (
         <div className="mb-3 text-sm">
           <p className="font-semibold [overflow-wrap:anywhere]">{title?.trim() || 'Video title missing'}</p>

@@ -5,8 +5,10 @@ import { accounts, authSignInMethods, type Database } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
-import { DB, MAILER, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
+import { DB, MAILER, NETWORKS as POSTING_NETWORKS, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
 import { NOT_YOURS_YET, type SignIn } from './auth.js';
+import { hostedSignupsHavePlan } from '../billing/billing-agree.js';
+import type { Networks } from '../networks/social-accounts.js';
 import { NETWORKS, type SignInConfig } from './config.js';
 import { listDevices, signOutDevice } from './devices.js';
 import { emails, type Mailer } from './mailer.js';
@@ -32,6 +34,7 @@ export class SignInController {
     @Inject(SIGN_IN) private readonly signIn: SignIn,
     @Inject(SIGN_IN_CONFIG) private readonly config: SignInConfig,
     @Inject(MAILER) private readonly mailer: Mailer,
+    @Inject(POSTING_NETWORKS) private readonly postingNetworks: Networks,
   ) {}
 
   /** Who is signed in, and which account they work in. */
@@ -63,8 +66,9 @@ export class SignInController {
   async options(): Promise<SignInOptions> {
     const { signUps } = this.config;
     const nobodyYet = signUps === 'first-person' && (await countPeople(this.db, { confirmedOnly: Boolean(this.config.mail) })) === 0;
+    const open = signUps === 'open' && await hostedSignupsHavePlan(this.db, this.config.appUrl, this.postingNetworks.billing?.mode ?? 'off');
     return {
-      signUps: signUps === 'open' ? 'open' : nobodyYet ? 'set_up' : 'closed',
+      signUps: open ? 'open' : nobodyYet ? 'set_up' : 'closed',
       networks: NETWORKS.filter((network) => this.config.networks[network]),
       email: Boolean(this.config.mail),
     };

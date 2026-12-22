@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ambiguousTelegramChats,
   chatLine,
   chatToSend,
   checkBeforeConnecting,
@@ -361,4 +362,14 @@ describe('a Telegram account, named', () => {
     ).toBe('Paperkite team');
     expect(shownName({ handle: 'demo.bsky.social' })).toBe('@demo.bsky.social');
   });
+});
+
+
+it('requires exact identification only when private Telegram picker rows look identical', () => {
+  expect(ambiguousTelegramChats([
+    { id: 'east', title: 'Sunday   volunteers', username: null, kind: 'group' },
+    { id: 'west', title: ' Sunday volunteers ', username: null, kind: 'group' },
+    { id: 'channel', title: 'Sunday volunteers', username: null, kind: 'channel' },
+    { id: 'public', title: 'Sunday volunteers', username: 'sunday', kind: 'group' },
+  ])).toEqual(new Set(['east', 'west']));
 });

@@ -1,3 +1,4 @@
+import { destinationDisplayName } from './networks/destination-name.js';
 import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, ScheduleLeftOut } from '@builtiz/contracts';
 import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES, tagsOver } from '@builtiz/connectors/rules';
@@ -56,7 +57,7 @@ const columns = {
   socialAccountId: posts.socialAccountId,
   socialNetwork: socialAccounts.network,
   socialHandle: socialAccounts.handle,
-  socialName: socialAccounts.name,
+  socialName: destinationDisplayName,
   socialStatus: socialAccounts.status,
   // The person's newest words for this post's network (its version, else the shared words) differ from the
   // approved ones: they have changes not in the post yet.

@@ -20,7 +20,7 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { HEARTBEAT_SECONDS, recordRun, recordWorkerHeartbeat, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
-import { liveNeedsErrorReports, planHold } from './billing/plans.js';
+import { checkPlanModeAtStart, liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
 import { ProviderError } from './billing/provider.js';
@@ -78,6 +78,7 @@ async function main(): Promise<void> {
   // network: in memory, or the out-of-process one the load test runs when FAKE_NETWORK_URL is set.
   const fakeNetworkUrl = process.env.FAKE_NETWORK_URL;
   const networks = await loadNetworks();
+  await checkPlanModeAtStart(db, networks.billing);
   // Live billing's alarms reach a person only through error reports: no start without them.
   liveNeedsErrorReports(networks.billing, errorReportsOn());
   // With mail settings and the web app's address, the owner is emailed once when a social account needs
@@ -161,7 +162,8 @@ async function main(): Promise<void> {
   if (billingDeps && !errorReportsOn()) console.error('[worker] BILLING is on and SENTRY_DSN is not set or not readable: billing alarms are only written to this log');
   const billingSeen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
   /** Settles the accounts a sweep finds, going round those with a hold ahead a batch a sweep (`planSettleSweep`). */
-  const settlePlans = billingDeps ? planSettleSweep(billingDeps, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
+  const billing = networks.billing;
+  const settlePlans = billing ? planSettleSweep({ db, queue, billing }, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
   const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
   // BILLING as this worker reads it, said through the database at start and with every sweep: the status check fails
@@ -251,18 +253,11 @@ async function main(): Promise<void> {
     },
     { name: 'billing setting said', route: 'billing', run: () => sayBillingMode(db, 'worker', billingMode) },
   ];
+  if (settlePlans) {
+    steps.push({ name: 'plans settled', route: 'billing', run: settlePlans });
+  }
   if (billingDeps) {
     steps.push(
-      {
-        // A failed payment's 7 days ended since the last sweep: the account's X posts past the plan now wait, ahead of
-        // their time. And accounts with a post held for the plan ahead of its time, a batch a sweep: a place freed with
-        // no settle right after it (a post that failed, a settle that kept yielding) sends the next held post back to
-        // waiting. One account's failure never stops the others: a post being changed meanwhile waits for the next
-        // sweep, anything else is reported.
-        name: 'plans settled',
-        route: 'billing',
-        run: async () => void (await settlePlans?.()),
-      },
       {
         // Events whose job never finished (its retries spent while the provider was down): queued again, and reported.
         name: 'billing events not finished',

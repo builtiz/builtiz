@@ -2,9 +2,9 @@ import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport
 import { createHash, randomBytes } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, socialAccounts, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, sandboxCheckouts, socialAccounts, subscriptions, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, ne, sql } from 'drizzle-orm';
+import { and, eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { limitedAddress } from '../src/call-limit.js';
@@ -13,6 +13,12 @@ import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
+import { checkPlanModeAtStart, planHold } from '../src/billing/plans.js';
+import { loadBillingProvider } from '../src/billing/paddle.js';
+import { planSettleSweep } from '../src/billing/billing-job.js';
+import { saveConnection } from '../src/networks/social-accounts.js';
+import { FakeNetwork } from '../src/fake-network.js';
+import { publishPost } from '../src/publisher.js';
 import { forgetEveryone, freshDb, reviewedConsent, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
@@ -662,6 +668,52 @@ describe('reviewing a draft', () => {
     expect(reconnect.data.ready).toBe(false);
     expect(reconnect.data.destinations[0].blockers).toEqual(['Reconnect Builtiz in this assistant to use its posting permission.']);
     expect(reconnect.data.destinations[0].accessActions).toBeUndefined();
+  });
+
+  it('identifies same-name private Telegram chats across selection, permission repair and reprised review', async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const [east, west, publicChat, central, literal] = await handle.db.insert(socialAccounts).values([
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000010', handle: '', name: 'Sunday volunteers', createdAt: new Date('2026-01-01') },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000020', handle: '', name: 'Sunday volunteers', createdAt: new Date('2026-01-02') },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000030', handle: 'public_volunteers', name: 'Sunday volunteers' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000050', handle: '', name: 'Sunday volunteers', createdAt: new Date('2026-01-03') },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000060', handle: '', name: 'Sunday volunteers · Chat 2', createdAt: new Date('2026-01-04') },
+      { accountId: other.accountId, network: 'telegram', networkAccountId: '-1000000000040', handle: '', name: 'Sunday volunteers', createdAt: new Date('2025-01-01') },
+    ]).returning({ id: socialAccounts.id });
+    const token = await connect(person, { socialAccountIds: [east!.id] });
+    const listed = (await person.agent.get('/api/social-accounts').expect(200)).body.accounts;
+    expect(listed).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: east!.id, name: 'Sunday volunteers · Chat 1' }),
+      expect.objectContaining({ id: west!.id, name: 'Sunday volunteers · Chat 2' }),
+      expect.objectContaining({ id: publicChat!.id, name: 'Sunday volunteers', handle: 'public_volunteers' }),
+      expect.objectContaining({ id: literal!.id, name: 'Sunday volunteers · Chat 2 · Chat 4' }),
+    ]));
+    const assistantList = await tool(token, 'list_social_accounts', {});
+    expect(assistantList.data.socialAccounts).toContainEqual(expect.objectContaining({ id: west!.id, name: 'Sunday volunteers · Chat 2' }));
+    const made = await tool(token, 'create_draft', { text: 'The usual opening time.' });
+    const args = { draftId: made.data.draft.id, mode: 'now' };
+    const alone = await tool(token, 'review_draft', { ...args, socialAccountIds: [west!.id] });
+    const both = await tool(token, 'review_draft', { ...args, socialAccountIds: [west!.id, east!.id] });
+    expect(alone.data.destinations[0].name).toBe(both.data.destinations[0].name);
+    expect(both.data.destinations.map((row: { name: string }) => row.name)).toEqual(['Sunday volunteers · Chat 2', 'Sunday volunteers · Chat 1']);
+    expect(alone.text.split('\n\n')[0]).toContain('Telegram · Sunday volunteers · Chat 2 · Manage assistant access');
+    const blocked = await tool(token, 'post_now', { draftId: args.draftId, revision: made.data.draft.revision, socialAccountIds: [west!.id] });
+    expect(blocked.isError).toBe(true);
+    expect(blocked.text).toContain('Sunday volunteers · Chat 2 on Telegram');
+    expect(blocked.text).toContain(alone.data.destinations[0].accessActions[0].link);
+
+    await other.agent.put(`/api/social-accounts/${west!.id}/name`).send({ name: 'Other workspace' }).expect(404);
+    await person.agent.put(`/api/social-accounts/${publicChat!.id}/name`).send({ name: 'Public chat label' }).expect(404);
+    const name = 'Sunday volunteers · West branch';
+    const saved = await person.agent.put(`/api/social-accounts/${west!.id}/name`).send({ name }).expect(200);
+    expect(saved.body).toEqual({ id: west!.id, name, telegramLabel: name, telegramChatTitle: 'Sunday volunteers' });
+    const fresh = await tool(token, 'review_draft', { ...args, socialAccountIds: [west!.id] });
+    expect(fresh.data.snapshot).not.toBe(alone.data.snapshot);
+    expect(fresh.data.destinations[0]).toMatchObject({ name, telegramChatTitle: 'Sunday volunteers', text: 'The usual opening time.' });
+    expect(fresh.data.destinations[0].accessActions).toEqual(alone.data.destinations[0].accessActions);
+    const remaining = await tool(token, 'review_draft', { ...args, socialAccountIds: [central!.id, east!.id] });
+    expect(remaining.data.destinations.map((row: { name: string }) => row.name)).toEqual(['Sunday volunteers · Chat 3', 'Sunday volunteers · Chat 1']);
   });
 
   it('links to reconnect an owned social account and does not link to a foreign account', async () => {
@@ -1846,4 +1898,107 @@ describe("what an assistant is told about the person's time and what only the pe
     const draft = await tool(token, 'get_draft', { id: own.body.id });
     expect(draft.text).toContain(SAID);
   });
+});
+
+it('enforces Free on new accounts with checkout closed across settings, connections, app, assistant and worker', async () => {
+  const earlier = await api.person();
+  await api.close();
+  const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, BILLING: 'free', X_POST_CAPS: 'on' });
+  const billing = networks.billing!;
+  const [liveHold] = await handle.db.insert(sandboxCheckouts).values({
+    accountId: earlier.accountId, providerEnv: 'live', plan: 'builder', billingInterval: 'month',
+  }).returning();
+  await expect(checkPlanModeAtStart(handle.db, billing)).rejects.toThrow(/unresolved live checkouts/);
+  await handle.db.delete(sandboxCheckouts).where(eq(sandboxCheckouts.accountId, liveHold!.accountId));
+  const [livePlan] = await handle.db.insert(subscriptions).values({
+    accountId: earlier.accountId, provider: 'paddle', providerEnv: 'live', providerSubscriptionId: 'sub_fixture',
+    providerCustomerId: 'ctm_fixture', plan: 'builder', billingInterval: 'month', status: 'active',
+    providerUpdatedAt: new Date(),
+  }).returning();
+  await expect(checkPlanModeAtStart(handle.db, billing)).rejects.toThrow(/live subscriptions/);
+  await handle.db.update(subscriptions).set({ status: 'canceled' }).where(eq(subscriptions.id, livePlan!.id));
+  await checkPlanModeAtStart(handle.db, billing);
+  expect(loadBillingProvider({}, billing.mode)).toBeUndefined();
+  api = await testApp(handle, queue, { networks });
+  const person = await api.person();
+  expect(await billing.planOf(handle.db, earlier.accountId)).toBeNull();
+  await expect(checkPlanModeAtStart(handle.db, undefined)).rejects.toThrow(/accounts enrolled in Free/);
+  expect((await person.agent.get('/api/plan').expect(200)).body).toEqual({ plan: 'free', checkoutAvailable: false });
+  for (const mode of ['off', 'sandbox', 'live']) {
+    await person.agent.post('/api/plan/checkout').set('x-builtiz-billing-mode', mode)
+      .send({ plan: 'builder', billingInterval: 'month' }).expect(404);
+  }
+
+  const sky = (id: string) => ({
+    account: { networkAccountId: id, handle: id, name: '', serverUrl: 'https://bsky.social' },
+    secrets: { pass: 'fixture-only' },
+    signInEndsAt: null,
+  });
+  const base = sky('fixture-alpha.test');
+  expect((await saveConnection(handle.db, queue, networks, person.accountId, 'bluesky', base)).kind).toBe('connected');
+  expect(await saveConnection(handle.db, queue, networks, person.accountId, 'bluesky', sky('fixture-beta.test')))
+    .toMatchObject({ kind: 'refused', problem: 'plan_accounts_used' });
+  expect((await saveConnection(handle.db, queue, networks, person.accountId, 'bluesky', base)).kind).toBe('connected');
+  const [skyRow] = await handle.db.select().from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, person.accountId), eq(socialAccounts.networkAccountId, base.account.networkAccountId)));
+  const bluesky = skyRow!.id;
+  const telegram = await socialAccount(person, 'telegram-fixture', 'telegram');
+  const x = await socialAccount(person, 'x-fixture', 'x');
+
+  await handle.db.update(accounts).set({ createdAt: new Date(Date.now() - 86_400_000) }).where(eq(accounts.id, person.accountId));
+  for (let i = 0; i < 14; i += 1) {
+    await seedPost(handle, {
+      accountId: person.accountId, socialAccountId: telegram, network: 'telegram',
+      status: 'posted', text: 'Completed example', publishAt: new Date(Date.now() - 3_600_000),
+    });
+  }
+  const publishAt = inHours(4);
+  const makeDraft = () => person.agent.post('/api/drafts').send({ title: '', text: 'Sunday opening hours' }).expect(201);
+  const text = 'Sunday opening hours';
+  const finalSlot = (await makeDraft()).body;
+  const check = (id: string, socialAccountId: string) => person.agent.post(`/api/drafts/${id}/schedule-check`)
+    .send({ places: [{ socialAccountId, text }], publishAt }).expect(200);
+  expect((await check(finalSlot.id, bluesky)).body.places[0]).toMatchObject({ planUses: { used: 15, of: 15 }, leftOut: null });
+  expect((await check(finalSlot.id, x)).body.places[0].leftOut).toMatchObject({ problem: 'needs_plan' });
+
+  const token = await connect(person, { socialAccountIds: [bluesky] });
+  const another = (await makeDraft()).body;
+  const [web, assistant] = await Promise.all([
+    person.agent.post(`/api/drafts/${finalSlot.id}/schedule`)
+      .send({ revision: finalSlot.revision, publishAt, socialAccountIds: [bluesky] }),
+    tool(token, 'schedule_post', { draftId: another.id, revision: another.revision, publishAt, socialAccountIds: [bluesky] }),
+  ]);
+  expect(Number(web.status === 201) + Number(!assistant.isError && /scheduled/i.test(assistant.text) && !/nothing was scheduled/i.test(assistant.text))).toBe(1);
+  const waiting = await handle.db.select({ id: posts.id }).from(posts)
+    .where(and(eq(posts.accountId, person.accountId), eq(posts.status, 'scheduled')));
+  expect(waiting).toHaveLength(1);
+  expect((await check((await makeDraft()).body.id, bluesky)).body.places[0].leftOut).toMatchObject({ problem: 'plan_used' });
+
+  // Account for the winner as a completed earlier send before a stale due job is claimed.
+  await handle.db.update(posts).set({ status: 'posted', publishAt: new Date(Date.now() - 3_600_000) })
+    .where(eq(posts.id, waiting[0]!.id));
+  const fake = new FakeNetwork();
+  for (const [network, socialAccountId] of [['x', x], ['bluesky', bluesky]] as const) {
+    const stale = await seedPost(handle, {
+      accountId: person.accountId, socialAccountId, network, text, status: 'scheduled', publishAt: new Date(Date.now() - 5_000),
+    });
+    expect(await publishPost({ db: handle.db, queue, network: fake, holdFor: planHold(billing)! }, stale.id)).toBe('on_hold');
+    expect(fake.records(stale.id)).toBe(0);
+  }
+
+  const next = await seedPost(handle, {
+    accountId: person.accountId, socialAccountId: bluesky, network: 'bluesky', text, status: 'on_hold',
+    problem: 'needs_plan', publishAt: new Date(publishAt),
+  });
+  const report = vi.fn();
+  const sweep = planSettleSweep({ db: handle.db, queue, billing }, report);
+  await sweep();
+  const stateOfNext = async () => (await handle.db.select({ status: posts.status }).from(posts).where(eq(posts.id, next.id)))[0]?.status;
+  expect(await stateOfNext()).toBe('on_hold');
+  // A provider-free sweep finds a future post whose slot became available after the last request ended.
+  await handle.db.update(posts).set({ status: 'failed' }).where(eq(posts.id, waiting[0]!.id));
+  await sweep();
+  await sweep();
+  expect(await stateOfNext()).toBe('scheduled');
+  expect(report).not.toHaveBeenCalled();
 });

@@ -39,7 +39,7 @@ export const TELEGRAM_WORDS = {
   chatsLabel: 'Channel or group',
   chatLabel: 'Channel or group',
   chatExample: '@my_channel',
-  chatHint: "Its @name or t.me address. For a private channel, its number: open it in Telegram Web and copy the number after # in the address. If it starts with a minus but not -100, put 100 after the minus.",
+  chatHint: "Its @name or t.me address. For a private chat, use its number. Open it in Telegram Web and copy the number after # in the address. If it starts with a minus but not -100, put 100 after the minus.",
   typeInstead: 'Type its @name or number instead',
   chooseInstead: 'Choose from the list',
   noneFound: 'Builtiz found no channel or group for this bot. Telegram shows only what happened in the last day.',
@@ -69,13 +69,26 @@ export function chatLine(chat: Pick<TelegramChat, 'username' | 'kind'>): string 
 // What the form sends
 // ---------------------------------------------------------------------------------------------------------
 
+/** Private chats with identical picker labels need an exact destination from the person. */
+export function ambiguousTelegramChats(chats: readonly TelegramChat[]): Set<string> {
+  const idsByLabel = new Map<string, string[]>();
+  for (const chat of chats) {
+    if (chat.username) continue;
+    const label = `${chat.kind}:${chat.title.normalize('NFC').replace(/\s+/g, ' ').trim().toLowerCase()}`;
+    const ids = idsByLabel.get(label);
+    if (ids) ids.push(chat.id);
+    else idsByLabel.set(label, [chat.id]);
+  }
+  return new Set([...idsByLabel.values()].filter(ids => ids.length > 1).flat());
+}
+
 /** A listed chat as the API reads it: a public one by its @name, a private one by its id. */
 export function chatToSend(chat: Pick<TelegramChat, 'id' | 'username'>): string {
   return chat.username ? `@${chat.username}` : chat.id;
 }
 
 /**
- * Whether the form shows the typing box after Find answered: only when it found nothing. A list found opens on the
+ * Whether the form shows the typing box after Find answered: when it found no distinct options. A usable list opens on the
  * list, even when the person was typing before (an earlier Find found none, or they chose to type), since choosing is
  * one press. What they typed is kept for "Type its @name or number instead".
  */

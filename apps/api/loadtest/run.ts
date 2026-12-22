@@ -19,7 +19,7 @@ import { createQueue, installQueue, STOP_TIMEOUT_MS, type Queue } from '@builtiz
 import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
-import { loadTarget, processSettings, verifyTarget } from './target.ts';
+import { loadTarget, processSettings, verifyTarget, workerPolicy } from './target.ts';
 import { observeDuring, summarizeObservations, type Burst } from './soak-observations.ts';
 import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
@@ -36,7 +36,9 @@ function opt(name: string, fallback: number): number {
   const env = process.env[`LOADTEST_${name.toUpperCase().replace(/-/g, '_')}`];
   return env !== undefined ? Number(env) : fallback;
 }
+const policy = workerPolicy(process.env.LOADTEST_WORKER_POLICY);
 const options = {
+  workerPolicy: policy.BILLING,
   posts: opt('posts', 500),
   accounts: opt('accounts', 100),
   /** Posts are due across this many seconds. 60 means "the same minute". */
@@ -398,7 +400,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const proxy = plan.viaProxy ? await startFreezableProxy(databaseUrl) : null;
   const workerDatabaseUrl = proxy?.url ?? databaseUrl;
   const startWorker = (name: string): Proc => {
-    const p = startProcess(name, ['dist/worker.js'], { DATABASE_URL: workerDatabaseUrl, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
+    const p = startProcess(name, ['dist/worker.js'], { ...policy, DATABASE_URL: workerDatabaseUrl, FAKE_NETWORK_URL: network.url }, `${dir}${name}.log`);
     workers.push(p);
     log(`started ${name} (pid ${p.child.pid})`);
     // A worker that exits on its own (a crash) is restarted after 5 s, as the host would.
@@ -626,7 +628,7 @@ async function runSoak(base: { handle: DbHandle; queue: Queue }) {
   const network = new Network(`http://127.0.0.1:${options.port}`);
   await waitForNetwork(network, networkProc);
   await network.post('/config', { latencyMedianMs: options.latencyMedianMs, latencyP99Ms: options.latencyP99Ms });
-  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { DATABASE_URL: databaseUrl, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
+  const workers: Proc[] = [startProcess('worker-1', ['dist/worker.js'], { ...policy, DATABASE_URL: databaseUrl, FAKE_NETWORK_URL: `http://127.0.0.1:${options.port}` }, `${dir}worker-1.log`)];
   await sleep(3_000);
 
   const start = Date.now();

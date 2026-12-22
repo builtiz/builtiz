@@ -112,3 +112,16 @@ test('hosted registration CLI applies the source gate after accepting explicit d
   assert.equal(result.status, 1);
   assert.match(result.stdout, /Blocked: This release refuses live billing startup/);
 });
+
+test('hosted registration accepts Free on both services with web checkout off', async () => {
+  const free = {
+    ...registration,
+    'web-build-billing': 'off',
+    'web-runtime-billing': 'off',
+    'api-billing': 'free',
+    'worker-billing': 'free',
+  };
+  assert.deepEqual(await inspectHostedRegistration(sources, free), []);
+  assert.match((await inspectHostedRegistration(sources, { ...free, 'worker-billing': 'off' })).join(' '), /--worker-billing=free/);
+  assert.match((await inspectHostedRegistration(sources, { ...free, 'web-runtime-billing': 'live' })).join(' '), /--web-runtime-billing=off/);
+});

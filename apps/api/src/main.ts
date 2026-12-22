@@ -11,7 +11,7 @@ import { sayBillingMode } from './billing/billing-agree.js';
 import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
 import { loadBillingProvider } from './billing/paddle.js';
-import { CHECKOUT_READY, liveNeedsErrorReports } from './billing/plans.js';
+import { CHECKOUT_READY, checkPlanModeAtStart, liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { startRequestMetrics } from './request-metrics.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
@@ -40,6 +40,7 @@ async function main(): Promise<void> {
   const { db, pool } = createDb(databaseUrl, 5, 'builtiz-api', { connectionTimeoutMs: 2_000, queryTimeoutMs: 12_000 });
   // The keys must read the sign-ins already stored, or the start stops here: nothing is served on a wrong TOKEN_KEYS.
   await checkKeysAtStart(db, 'api', networks.keys);
+  await checkPlanModeAtStart(db, networks.billing);
   // The API only sends jobs: it reaches Postgres through a transaction pooler, so it never supervises the queue.
   const { connectionString, ssl } = connectionSettings(databaseUrl);
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
@@ -48,7 +49,7 @@ async function main(): Promise<void> {
   const mailer = signInConfig.mail
     ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
     : memoryMailer();
-  const signIn = createSignIn({ db, config: signInConfig, mailer });
+  const signIn = createSignIn({ db, config: signInConfig, mailer, billingMode: networks.billing?.mode ?? 'off' });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
   const deleter = deleterFromEnv(process.env);
   const paddle = loadBillingProvider(process.env, networks.billing?.mode);

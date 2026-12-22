@@ -1,6 +1,6 @@
 import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
 import { xCountsAsLinkPost } from '@builtiz/connectors';
-import { accounts, postMedia, posts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { accounts, postMedia, posts, sandboxCheckouts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
 import type { CompletedCheckout, ProviderEnv } from './provider.js';
 import { nothingCanStillPost } from '../late-success.js';
@@ -8,15 +8,15 @@ import { nothingCanStillPost } from '../late-success.js';
 /**
  * Plans and their limits in the engine (the billing slice, pull request 1; `docs/research/2026-12-08-billing`).
  *
- * BILLING: `off` (the default: a self-hosted copy, and the hosted copy until the launch gates pass), `sandbox` or
- * `live`. Off, nothing here applies and every count is as it was before plans: no plan, no lock, no new refusal.
+ * BILLING: `off` (default), `free`, `sandbox` or `live`. Off applies no plan. Free enrolls new accounts in the
+ * Free plan without a payment provider. Existing accounts keep their access.
  * BILLING_ACCOUNTS: with `sandbox`, the only accounts plans apply to, comma-separated account ids; everyone else
  * keeps today's behaviour. The plan is the account's subscription in that world (`subscriptions`), else Free. On the
  * sandbox only, until checkout exists (pull request 4), an id may name the plan it has without one (`<id>=builder`).
  * `live` reads subscriptions only, and an `=plan` is refused at start-up: an address never grants a paid plan there.
  * `live` itself is refused at start-up until the shared checkout release gate opens.
  */
-export const BILLING_MODES = ['off', 'sandbox', 'live'] as const;
+export const BILLING_MODES = ['off', 'sandbox', 'live', 'free'] as const;
 export type BillingMode = (typeof BILLING_MODES)[number];
 
 /** One release gate for the API, web checkout and public pricing. */
@@ -66,9 +66,9 @@ export interface Billing {
   /** Stop live order starts without disabling plan reads, renewals or event handling. */
   readonly checkoutPaused?: boolean;
   mode: Exclude<BillingMode, 'off'>;
-  /** The plan in force for the account. Null: no plan counts this account (not in `BILLING_ACCOUNTS` on the sandbox). */
+  /** The plan in force for the account. Null means the account is outside the active policy. */
   planOf(db: Reader, accountId: string): Promise<PlanInForce | null>;
-  /** The only accounts plans apply to (the sandbox's `BILLING_ACCOUNTS`); null on live, where they apply to everyone. */
+  /** The only accounts plans apply to (the sandbox's `BILLING_ACCOUNTS`); null when there is no sandbox allowlist. */
   accounts: readonly string[] | null;
 }
 
@@ -80,8 +80,21 @@ const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 export function readBilling(env: Record<string, string | undefined>): Billing | undefined {
   const mode = (env.BILLING?.trim() || 'off').toLowerCase();
-  if (!(BILLING_MODES as readonly string[]).includes(mode)) throw new Error(`BILLING must be off, sandbox or live, not "${mode}".`);
+  if (!(BILLING_MODES as readonly string[]).includes(mode)) throw new Error(`BILLING must be off, free, sandbox or live, not "${mode}".`);
   if (mode === 'off') return undefined;
+  if (mode === 'free') {
+    if (env.X_POST_CAPS?.trim() !== 'on') throw new Error('BILLING=free needs X_POST_CAPS=on to preserve the X limits on existing accounts.');
+    if (env.BILLING_ACCOUNTS?.trim()) throw new Error('Leave BILLING_ACCOUNTS empty in BILLING=free. Free enrollment is recorded when an account is created.');
+    return {
+      mode: 'free',
+      accounts: null,
+      async planOf(db, accountId) {
+        const [row] = await db.select({ createdAt: accounts.createdAt }).from(accounts)
+          .where(and(eq(accounts.id, accountId), eq(accounts.freePlanEnrolled, true))).limit(1);
+        return row ? { name: 'free', limits: PLANS.free, monthFrom: row.createdAt } : null;
+      },
+    };
+  }
   // X's monthly counts are asked of X's check before Schedule, which only the hosted copy turns on.
   if (env.X_POST_CAPS?.trim() !== 'on') throw new Error('BILLING needs X_POST_CAPS=on: plans count X posts through its check before Schedule.');
   const listed = new Map<string, PlanName>();
@@ -99,6 +112,23 @@ export function readBilling(env: Record<string, string | undefined>): Billing | 
   // A misspelled pause must not allow new purchases or take existing plans offline.
   const pause = env.BILLING_CHECKOUT_PAUSED?.trim().toLowerCase();
   return mode === 'live' && pause && pause !== 'off' ? { ...billing, checkoutPaused: true } : billing;
+}
+
+/** Refuse a mode change that would remove plan enforcement or abandon live payments. */
+export async function checkPlanModeAtStart(db: Database, billing: Billing | undefined): Promise<void> {
+  if (billing?.mode === 'live') return;
+  if (billing?.mode === 'free') {
+    const [active, checkout] = await Promise.all([
+      db.select({ id: subscriptions.id }).from(subscriptions)
+        .where(and(eq(subscriptions.providerEnv, 'live'), ne(subscriptions.status, 'canceled'))).limit(1),
+      db.select({ id: sandboxCheckouts.accountId }).from(sandboxCheckouts)
+        .where(eq(sandboxCheckouts.providerEnv, 'live')).limit(1),
+    ]);
+    if (active.length || checkout.length) throw new Error('BILLING=free cannot serve a database with live subscriptions or unresolved live checkouts.');
+    return;
+  }
+  const enrolled = await db.select({ id: accounts.id }).from(accounts).where(eq(accounts.freePlanEnrolled, true)).limit(1);
+  if (enrolled.length) throw new Error('This database has accounts enrolled in Free. Use BILLING=free or BILLING=live to keep their limits.');
 }
 
 /**
@@ -442,6 +472,7 @@ export async function accountsWithPlanHoldAhead(db: Reader, billing: Pick<Billin
  */
 export async function graceEndedWithPostsWaiting(db: Reader, billing: Pick<Billing, 'mode' | 'accounts'>): Promise<string[]> {
   const world = billing.mode;
+  if (world === 'free') return [];
   if (billing.accounts && billing.accounts.length === 0) return [];
   const rows = await db
     .select({ accountId: subscriptions.accountId })

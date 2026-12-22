@@ -26,6 +26,7 @@ import {
 import { draftSocialAccounts, inTransaction, posts, socialAccountSecrets, socialAccounts, type Database, type SocialAccountRow, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
 import { and, not, asc, desc, eq, inArray, isNotNull, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
+import { destinationDisplayName } from './destination-name.js';
 import { isUniqueBreak } from '../unique-break.js';
 import { reportError } from '../error-reports.js';
 import { lockPlan, type Billing } from '../billing/plans.js';
@@ -408,11 +409,14 @@ export const ACCOUNT_NAME_MAX = 60;
  */
 export async function nameAccount(db: Database, networks: Networks, accountId: string, id: string, name: string): Promise<SocialAccountRow | undefined> {
   const named = (Object.keys(networks.connectors) as Network[]).filter((network) => networks.connectors[network].rules.namedByPerson);
-  if (named.length === 0) return undefined;
+  const privateTelegram = and(eq(socialAccounts.network, 'telegram'), eq(socialAccounts.handle, ''), ne(socialAccounts.status, 'disconnected'));
   const [row] = await db
     .update(socialAccounts)
-    .set({ name })
-    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), inArray(socialAccounts.network, named)))
+    .set({
+      name: sql`case when ${socialAccounts.network} = 'telegram' then ${socialAccounts.name} else ${name} end`,
+      telegramLabel: sql`case when ${socialAccounts.network} = 'telegram' then ${name} else ${socialAccounts.telegramLabel} end`,
+    })
+    .where(and(eq(socialAccounts.id, id), eq(socialAccounts.accountId, accountId), or(inArray(socialAccounts.network, named), privateTelegram)))
     .returning();
   return row;
 }
@@ -1158,6 +1162,7 @@ export async function forgetOldProfiles(db: Database, networks: Networks): Promi
 
 export interface ListedAccount {
   row: SocialAccountRow;
+  displayName: string;
   onHold: number;
   channelUrl?: string;
   recentPostUrl?: string;
@@ -1233,7 +1238,7 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
         and recent.url is not null and recent.external_id is not null
     ) end`;
   const rows = await db
-    .select({ row: socialAccounts, onHold, receipts })
+    .select({ row: socialAccounts, displayName: destinationDisplayName, onHold, receipts })
     .from(socialAccounts)
     .where(eq(socialAccounts.accountId, accountId))
     .orderBy(asc(socialAccounts.createdAt), asc(socialAccounts.id));
@@ -1244,7 +1249,7 @@ export async function list(db: Database | TxDatabase, accountId: string): Promis
   return {
     accounts: rows
       .filter(({ row, onHold: held }) => row.status !== 'disconnected' || held > 0)
-      .map(({ row, onHold, receipts }) => ({ row, onHold, ...accountLinks(row, receipts) })),
+      .map(({ row, displayName, onHold, receipts }) => ({ row, displayName, onHold, ...accountLinks(row, receipts) })),
     onTestNetwork: waiting?.total ?? 0,
   };
 }

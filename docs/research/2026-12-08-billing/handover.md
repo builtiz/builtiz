@@ -85,13 +85,15 @@ Keep public signups closed while preparing the release. After building workspace
 
 ```sh
 node scripts/check-billing-launch.mjs --hosted-registration \
-  --web-build-signups=open --web-build-billing=live \
-  --web-runtime-signups=open --web-runtime-billing=live \
-  --api-signups=open --api-billing=live --api-x-post-caps=on \
-  --worker-billing=live --worker-x-post-caps=on
+  --web-build-signups=open --web-build-billing=off \
+  --web-runtime-signups=open --web-runtime-billing=off \
+  --api-signups=open --api-billing=free --api-x-post-caps=on \
+  --worker-billing=free --worker-x-post-caps=on
 ```
 
-A blocked check means signups stay closed. Billing off and unlisted sandbox accounts bypass the Free limits. In the current release, live billing also requires the checkout release gate. Confirm the settings against the intended web build and runtime, API and worker revisions. Verify service startup, error reporting and Free enforcement for a new account without a subscription on an isolated hosted copy before opening registration. Paid checkout has its own release checks in step 6.
+This command checks the intended settings. Keep registration closed while migrating and deploying both services. With `BILLING=free`, every new account gets monthly Free limits and one connection per supported network. Existing accounts keep their prior access. The API shows Free without opening checkout or loading payment credentials. Keep the X caps on for existing customers who can use X.
+
+Verify the exact serving API and worker revisions, matching `free` status, a fresh account with working limits, and the closed checkout before opening registration. Once Free customers exist, starting either service in `off` or `sandbox` is refused. Rolling back to code from before Free enrollment requires pausing posting and customer scheduling first. Keep enrolled accounts and their records. Payments have their own separate go-live checks.
 
 ## 6. Connected pieces (for the founder to approve)
 

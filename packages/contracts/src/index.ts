@@ -490,6 +490,8 @@ export interface SocialAccount {
   handle: string;
   /** The name the person shows on the network. May be empty. */
   name: string;
+  telegramLabel?: string;
+  telegramChatTitle?: string;
   /** The name its posts show as sent by, when it is not the account's own (a Telegram group: the person's bot). Null or absent: its name. */
   senderName?: string | null;
   /** The address of the picture the person shows on the network. Null when they have none. */
@@ -510,10 +512,14 @@ export interface SocialAccount {
 export interface AccountName {
   id: string;
   name: string;
+  telegramLabel?: string;
+  telegramChatTitle?: string;
 }
 
 export function isAccountName(value: unknown): value is AccountName {
-  return isRecord(value) && isText(value.id) && isText(value.name);
+  return isRecord(value) && isText(value.id) && isText(value.name) &&
+    (value.telegramLabel === undefined || isText(value.telegramLabel)) &&
+    (value.telegramChatTitle === undefined || isText(value.telegramChatTitle));
 }
 
 /**
@@ -834,6 +840,8 @@ export function isSocialAccount(value: unknown): value is SocialAccount {
     (value.recentPostUrl === undefined || ((value.network === 'telegram' || value.network === 'linkedin' || value.network === 'x') && isText(value.recentPostUrl))) &&
     isText(value.handle) &&
     isText(value.name) &&
+    (value.telegramLabel === undefined || (value.network === 'telegram' && !value.handle && isText(value.telegramLabel))) &&
+    (value.telegramChatTitle === undefined || (value.network === 'telegram' && !value.handle && isText(value.telegramChatTitle))) &&
     (value.senderName === undefined || value.senderName === null || isText(value.senderName)) &&
     (value.avatarUrl === null || isText(value.avatarUrl)) &&
     isOneOf(SOCIAL_ACCOUNT_STATES, value.state) &&

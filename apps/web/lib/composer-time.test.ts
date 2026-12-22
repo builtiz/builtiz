@@ -43,10 +43,27 @@ describe('the composer date and time fields', () => {
     expect(timeFields({ ...base, post, typed: { date: '2026-11-23', time: '09:00' } })).toMatchObject({ timeChanged: true, refusal: TIME_PASSED });
   });
 
-  it('on the day the clocks go forward, the note names the real moment', () => {
+  it('retains the exact published time on an unchanged edit and accepts the other occurrence only when chosen', () => {
+    const typed = { date: '2027-11-07', time: '01:30' };
+    const earlier = Date.parse('2027-11-07T08:30:00Z');
+    const later = Date.parse('2027-11-07T09:30:28.513Z');
+    const post = { publishAt: new Date(later).toISOString() };
+    const overlap = { ...base, now: at('2027-11-06', '12:00') };
+    expect(timeFields({ ...overlap, post, typed, pressed: true })).toMatchObject({ at: later, timeChanged: false, refusal: null });
+    expect(timeFields({ ...overlap, post, typed: { ...typed, occurrence: earlier } })).toMatchObject({ at: earlier, timeChanged: true, refusal: null });
+    expect(timeFields({ ...overlap, typed, pressed: true })).toMatchObject({ at: null, clock: { occurrences: [earlier, later - 28513] } });
+    expect(timeFields({ ...overlap, typed: { ...typed, occurrence: later - 28513 } }).at).toBe(later - 28513);
+  });
+
+  it('blocks a skipped time and offers a correction that must be chosen', () => {
     const spring = { ...base, now: at('2027-03-10', '10:00'), typed: { date: '2027-03-14', time: '02:30' } };
     expect(clockTimeExists(spring.typed, LA)).toBe(false);
-    expect(timeFields(spring).note).toBe('Sun, Mar 14. 3:30 AM, clocks go forward. Times in Los Angeles.');
+    expect(timeFields(spring)).toMatchObject({
+      at: null,
+      refusal: 'That time is skipped when the clock changes. Choose another time.',
+      clock: { correction: { fields: { date: '2027-03-14', time: '03:30' }, label: 'Use 3:30 AM' } },
+    });
+    expect(timeFields({ ...spring, typed: timeFields(spring).clock!.correction!.fields }).at).toBe(Date.parse('2027-03-14T10:30:00Z'));
     expect(clockTimeExists({ date: '2027-03-14', time: '03:30' }, LA)).toBe(true);
   });
 });

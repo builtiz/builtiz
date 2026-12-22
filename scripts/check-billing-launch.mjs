@@ -147,7 +147,16 @@ export async function inspectLaunch(sources) {
 // preflight proves only the selected policy in local sources, using no provider credentials.
 export async function inspectHostedRegistration({ readBilling }, declarations) {
   const blockers = [];
-  for (const [option, required] of Object.entries(hostedRegistration)) {
+  const freeOnly = declarations['api-billing'] === 'free' || declarations['worker-billing'] === 'free';
+  const billingMode = freeOnly ? 'free' : 'live';
+  const expected = freeOnly ? {
+    ...hostedRegistration,
+    'web-build-billing': 'off',
+    'web-runtime-billing': 'off',
+    'api-billing': 'free',
+    'worker-billing': 'free',
+  } : hostedRegistration;
+  for (const [option, required] of Object.entries(expected)) {
     const value = declarations[option];
     if (value === required) continue;
     const reason = (option === 'api-billing' || option === 'worker-billing') && (value === 'off' || value === 'sandbox')
@@ -159,13 +168,16 @@ export async function inspectHostedRegistration({ readBilling }, declarations) {
 
   let billing;
   try {
-    // The API and worker both use readBilling with the same declared live mode and caps.
+    // The API and worker both use readBilling with the same declared mode and caps.
     // The DSN fixture isolates plan startup from actual reporting and provider readiness.
-    billing = readBilling({ ...billingStartupFixture, BILLING: 'live' });
+    billing = readBilling({ ...billingStartupFixture, BILLING: billingMode });
   } catch {
-    return ['This release refuses live billing startup. Keep hosted signups closed until the live billing release passes its checks.'];
+    return [`This release refuses ${billingMode} billing startup. Keep hosted signups closed until the selected mode passes its checks.`];
   }
-  if (billing?.mode !== 'live' || (await billing.planOf(emptyAccount, person))?.name !== 'free') {
+  const newAccount = freeOnly ? {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ createdAt: new Date('2026-01-01T00:00:00Z') }] }) }) }),
+  } : emptyAccount;
+  if (billing?.mode !== billingMode || (await billing.planOf(newAccount, person))?.name !== 'free') {
     return ['The API and worker billing policy must give a new account without a subscription the Free plan. Keep hosted signups closed.'];
   }
   return [];
@@ -188,7 +200,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         const blockers = await inspectHostedRegistration(await loadSources(), declarations);
         for (const blocker of blockers) console.log('Blocked:', blocker);
         if (blockers.length) process.exitCode = 1;
-        else console.log('Declared settings pass the local registration check only. Run the separate checkout check, verify the serving configuration and test a new account before opening signups.');
+        else console.log('Declared settings pass the local registration check only. Verify the serving configuration and test a new account before opening signups. Run the separate checkout check before enabling payments.');
       }
     } else if (process.argv.length === 2) {
       const { blockers, warnings } = await inspectLaunch(await loadSources());

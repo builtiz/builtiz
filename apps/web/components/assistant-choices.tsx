@@ -99,7 +99,7 @@ export function AssistantChoices({
                   onChange={(event) => toggle(account.id, event.target.checked)}
                 />
                 <NetworkIcon network={account.network} className="size-4 shrink-0" />
-                <span className="min-w-0 truncate text-body">
+                <span className={`min-w-0 text-body ${account.network === 'telegram' && !account.handle ? '[overflow-wrap:anywhere]' : 'truncate'}`}>
                   <span className="sr-only">{RULES[account.network].name} · </span>
                   {shownName(account)}
                 </span>

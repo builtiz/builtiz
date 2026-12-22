@@ -1,3 +1,4 @@
+import { destinationDisplayName, telegramChatTitle } from './networks/destination-name.js';
 import { createHash } from 'node:crypto';
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_POSTS_PER_DAY, reviewAccessPath, type ReviewAccessAction, type SocialNetwork } from '@builtiz/contracts';
 import { assistantSocialAccounts, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
@@ -54,7 +55,7 @@ export async function reviewAssistantDraftIn(
   const mode = args.mode ?? 'schedule';
   const ids = [...new Set(args.socialAccountIds.map((id) => id.toLowerCase()))];
   const places = ids.length > 0
-    ? await db.select({ place: socialAccounts, allowed: assistantSocialAccounts.socialAccountId }).from(socialAccounts)
+    ? await db.select({ place: socialAccounts, displayName: destinationDisplayName, allowed: assistantSocialAccounts.socialAccountId }).from(socialAccounts)
       .leftJoin(assistantSocialAccounts, and(eq(assistantSocialAccounts.socialAccountId, socialAccounts.id), eq(assistantSocialAccounts.assistantId, assistant.id)))
       .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), ne(socialAccounts.status, 'disconnected')))
     : [];
@@ -95,7 +96,7 @@ export async function reviewAssistantDraftIn(
   const destinations = ids.map((socialAccountId) => {
     const entry = byId.get(socialAccountId);
     if (!entry) return { socialAccountId, network: null, handle: null, name: null, text: null, formatted: false, media: [], youtube: null, blockers: ['This social account is unavailable. Check the connected accounts in Builtiz.'] };
-    const { place, allowed } = entry;
+    const { place, displayName, allowed } = entry;
     const { network } = place;
     const text = draft.versions[network] ?? draft.text;
     const formatted = draft.versions[network] === undefined ? draft.formatted ?? false : draft.formattedVersions?.includes(network) ?? false;
@@ -124,7 +125,8 @@ export async function reviewAssistantDraftIn(
     if (earlier) blockers.push('This draft already has a post for this account. Check its status in Builtiz before trying again.');
 
     return {
-      socialAccountId, network, handle: place.handle || null, name: place.name || null, text, formatted, media,
+      socialAccountId, network, handle: place.handle || null, name: displayName || null, text, formatted, media,
+      ...(network === 'telegram' && displayName !== place.name ? { telegramChatTitle: telegramChatTitle(place) } : {}),
       youtube: network === 'youtube' ? draft.networkDetails?.youtube ?? null : null,
       blockers,
     };

@@ -59,6 +59,7 @@ export class SignedInGuard implements CanActivate {
     private readonly appUrl: string,
     /** Calls a minute, per account and per caller's address (request-limit.ts). None: nothing is counted. */
     private readonly limit?: RequestLimit,
+    private readonly freePlanEnrolled = false,
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
@@ -102,7 +103,7 @@ export class SignedInGuard implements CanActivate {
     }
     // On a day the sign-in is used it is renewed, and the browser's cookie is renewed with it.
     for (const cookie of found.headers.getSetCookie()) response.append('set-cookie', cookie);
-    const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id));
+    const accountId = (await accountOf(this.db, session.user.id)) ?? (await ensureAccountFor(this.db, session.user.id, { freePlanEnrolled: this.freePlanEnrolled }));
     await limit?.countAccount(accountId, session.session.token, response);
     // A browser tab can outlive the person who opened it: its sign-in ends, and someone else signs in on the same
     // browser. A call the tab then sends would carry the new person's cookie with the first person's draft. So the

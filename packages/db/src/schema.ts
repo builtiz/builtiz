@@ -196,6 +196,8 @@ export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey().defaultRandom(),
   /** The account's time zone, as a city name such as `America/Los_Angeles`. Empty until the first post is scheduled, when the browser's zone is taken. */
   timeZone: text('time_zone'),
+  /** Enrolled at creation when new accounts receive Free without a payment provider. */
+  freePlanEnrolled: boolean('free_plan_enrolled').notNull().default(false),
   /**
    * Email notices before an AI assistant posts: the email with Undo when an assistant posts now or schedules a post due
    * within the hour. On unless the person turns it off, on the permission screen or in Settings (decided 5 Dec 2026).
@@ -371,6 +373,8 @@ export const socialAccounts = pgTable(
     handle: text('handle').notNull(),
     /** The name the person shows on the network. May be empty. */
     name: text('name').notNull().default(''),
+    /** An owner-provided label for a private Telegram destination in Builtiz. */
+    telegramLabel: text('telegram_label'),
     /** The address of the picture the person shows on the network, read when they connect. Empty when they have none. */
     avatarUrl: text('avatar_url'),
     /**

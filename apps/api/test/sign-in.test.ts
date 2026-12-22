@@ -1,9 +1,11 @@
-import { authSessions, authUsers, type DbHandle } from '@builtiz/db';
+import { authSessions, authUsers, jobRuns, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { announceFirstPersonCode } from '../src/sign-in/auth.js';
+import { markBillingMode } from '../src/billing/billing-agree.js';
+import { createNetworks } from '../src/networks/networks.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
 
 let handle: DbHandle;
@@ -473,4 +475,37 @@ describe('limits', () => {
     expect((await guess('203.0.113.7')).status).toBe(429);
     expect((await guess('203.0.113.8')).status).toBe(401);
   });
+});
+
+it('requires a current matching worker before opening hosted signup links or creating a hosted account', async () => {
+  const signIn = { appUrl: 'https://app.builtiz.com' };
+  const signup = '/api/auth/sign-up';
+  const email = 'new-hosted@builtiz.test';
+  const caps = { X_POST_CAPS: 'on' };
+  await handle.db.delete(jobRuns).where(eq(jobRuns.name, 'billing-mode:worker:free'));
+  for (const mode of ['off', 'sandbox'] as const) {
+    api = await testApp(handle, queue, { signIn, networks: createNetworks({ ...caps, BILLING: mode }) });
+    await api.browser().post(`${signup}/start`).send({ email }).expect(200);
+    expect(api.mailer.sent).toHaveLength(0);
+    expect((await api.browser().get('/api/sign-in-options').expect(200)).body.signUps).toBe('closed');
+    await api.close();
+  }
+  api = await testApp(handle, queue, { signIn, networks: createNetworks({ ...caps, BILLING: 'free' }) });
+  await api.browser().post(`${signup}/start`).send({ email }).expect(200);
+  expect(api.mailer.sent).toHaveLength(0);
+  await markBillingMode(handle.db, 'worker', 'free');
+  await handle.db.update(jobRuns).set({ lastRunAt: new Date(Date.now() - 11 * 60_000) }).where(eq(jobRuns.name, 'billing-mode:worker:free'));
+  expect((await api.browser().get('/api/sign-in-options').expect(200)).body.signUps).toBe('closed');
+
+  await markBillingMode(handle.db, 'worker', 'free');
+  expect((await api.browser().get('/api/sign-in-options').expect(200)).body.signUps).toBe('open');
+  await api.browser().post(`${signup}/start`).send({ email }).expect(200);
+  const token = new URL(api.linkSentTo(email), signIn.appUrl).searchParams.get('token');
+  await markBillingMode(handle.db, 'worker', 'off');
+  await api.browser().post(`${signup}/finish`).send({ token, password: TEST_PASSWORD }).expect(403);
+  expect(await people()).toHaveLength(0);
+
+  await markBillingMode(handle.db, 'worker', 'free');
+  await api.browser().post(`${signup}/finish`).send({ token, password: TEST_PASSWORD }).expect(200);
+  expect(await people()).toHaveLength(1);
 });

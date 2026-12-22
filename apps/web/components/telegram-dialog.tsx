@@ -20,6 +20,7 @@ import { loadSocialAccounts, socialAccountConnected, useSocialAccounts } from '.
 import { giveNewTimesNow } from '../lib/social-post-actions';
 import {
   BOTFATHER_ADDRESS,
+  ambiguousTelegramChats,
   chatLine,
   checkBeforeConnecting,
   checkBeforeFinding,
@@ -86,6 +87,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
   const tokenField = useRef<HTMLInputElement>(null);
   const chatField = useRef<HTMLInputElement>(null);
   const findButton = useRef<HTMLButtonElement>(null);
+  const typeChatButton = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLFieldSetElement>(null);
   const connected = useRef<string | null>(null);
   const ids = {
@@ -94,7 +96,9 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
     found: useId(),
     chatHint: useId(),
   };
-  const chosen = chats?.find((chat) => chat.id === chosenId) ?? null;
+  const ambiguousChats = ambiguousTelegramChats(chats ?? []);
+  const needsExactChat = ambiguousChats.size > 0 && ambiguousChats.size === chats?.length;
+  const chosen = chats?.find((chat) => chat.id === chosenId && !ambiguousChats.has(chat.id)) ?? null;
   const field = shown ? telegramFieldOf(shown.problem, shown.step, reconnect) : null;
 
   // Set on each mount too: React's development run mounts twice, and an answer for a closed form is dropped.
@@ -108,7 +112,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
   const focusField = (to: ReturnType<typeof telegramFieldOf>) =>
     requestAnimationFrame(() => {
       if (to === 'token') tokenField.current?.focus();
-      else if (to === 'chat') (chatField.current ?? listRef.current?.querySelector<HTMLInputElement>('input:checked, input'))?.focus();
+      else if (to === 'chat') (chatField.current ?? listRef.current?.querySelector<HTMLInputElement>('input:checked, input:not(:disabled)'))?.focus();
       else if (to === 'find') (chatField.current ?? findButton.current)?.focus();
     });
 
@@ -144,9 +148,10 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
       setWaiting(null);
       setChats(found);
       setChosenId(firstChoice(found));
-      // None found: the person types the @name instead. Found some: the list shows, even if they were typing.
-      setTyping(typesAfterFind(found.length));
-      requestAnimationFrame(() => (found.length === 0 ? chatField.current : listRef.current?.querySelector<HTMLInputElement>('input:checked, input'))?.focus());
+      // Avoid asking someone to open the text field when none of the choices is safe.
+      const type = typesAfterFind(found.length - ambiguousTelegramChats(found).size);
+      setTyping(type);
+      requestAnimationFrame(() => (type ? chatField.current : (listRef.current?.querySelector<HTMLInputElement>('input:checked, input:not(:disabled)') ?? typeChatButton.current))?.focus());
     } catch (failure) {
       if (!open.current || mine !== turn.current) return;
       setWaiting(null);
@@ -359,6 +364,9 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
               {chats !== null && chats.length > 0 && !typing ? (
                 <fieldset ref={listRef} className="flex min-w-0 flex-col gap-2" aria-describedby={field === 'chat' ? ids.problem : undefined}>
                   <legend className="mb-1.5 text-body font-semibold">{W.chatsLabel}</legend>
+                  {ambiguousChats.size > 0 ? (
+                    <p className="text-body text-ink-secondary">Some private chats look the same here. To choose one, type its number from Telegram Web below.</p>
+                  ) : null}
                   {chats.map((chat) => (
                     <label
                       key={chat.id}
@@ -369,7 +377,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                         name="telegram-chat"
                         className="mt-0.5 size-4 shrink-0 accent-foreground"
                         checked={chosenId === chat.id}
-                        disabled={busy}
+                        disabled={busy || ambiguousChats.has(chat.id)}
                         onChange={() => {
                           setChosenId(chat.id);
                           if (field === 'chat') setShown(null);
@@ -377,7 +385,9 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                       />
                       <span className="flex min-w-0 flex-col gap-0.5">
                         <span className="text-body font-semibold [overflow-wrap:anywhere]">{chat.title}</span>
-                        <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{chatLine(chat)}</span>
+                        <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{chatLine(chat)}
+                          {ambiguousChats.has(chat.id) ? ' · Type its number to connect' : null}
+                        </span>
                       </span>
                     </label>
                   ))}
@@ -386,7 +396,9 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
               ) : null}
 
               {typing ? (
-                <Field label={W.chatLabel} hint={W.chatHint}>
+                <Field label={W.chatLabel} hint={needsExactChat
+                  ? 'These private chats have matching names. Open the right chat in Telegram Web and paste its address or chat number here.'
+                  : W.chatHint}>
                   {(props) => (
                     <>
                       <Input
@@ -395,7 +407,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                         name="telegram-chat-name"
                         value={typed}
                         readOnly={busy}
-                        placeholder={W.chatExample}
+                        placeholder={needsExactChat ? 'Address or number' : W.chatExample}
                         autoComplete="off"
                         autoCapitalize="none"
                         autoCorrect="off"
@@ -411,11 +423,12 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                 </Field>
               ) : null}
 
-              {typing && !(chats && chats.length > 0) ? null : (
+              {typing && (needsExactChat || !chats?.length) ? null : (
                 <div>
                   <Button
                     type="button"
                     variant="link"
+                    ref={typeChatButton}
                     className="h-auto p-0 text-body pointer-coarse:py-2"
                     aria-disabled={busy || undefined}
                     onClick={() => {
@@ -423,7 +436,7 @@ export function TelegramDialog({ asked }: { asked: OpenForm }) {
                       const next = !typing;
                       setTyping(next);
                       if (field === 'chat' || field === 'find') setShown(null);
-                      requestAnimationFrame(() => (next ? chatField.current : (listRef.current?.querySelector<HTMLInputElement>('input:checked, input') ?? findButton.current))?.focus());
+                      requestAnimationFrame(() => (next ? chatField.current : (listRef.current?.querySelector<HTMLInputElement>('input:checked, input:not(:disabled)') ?? findButton.current))?.focus());
                     }}
                   >
                     {typing ? W.chooseInstead : W.typeInstead}

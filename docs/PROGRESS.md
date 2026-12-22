@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local registration and scheduling.** New accounts can have Free limits while checkout stays closed. The hosted app checks worker agreement before signup. Changing a scheduled time preserves the saved occurrence across a clock change. Duplicate private Telegram chats have distinct labels in account choices, assistant permissions and review.
+
 - **Local public walkthrough.** Visitors can compare two versions of an update, open assistant and network guides, return to their choices and try scheduling locally. Desktop menus open on hover or click. Phones use one Menu. Guide screenshots enlarge in place. Pricing shows one comparison table and a worked example. Review the public pages before release. Registration and billing are unchanged.
 
 - **Account access.** Social accounts shows what a network confirmed when an account was connected, where available. Older accounts can lack that record. Open a posting blocker in the app or assistant to see the relevant account or edit a single assistant’s posting permission. Assistant account lists and posting errors include the applicable links. After a refused reconnect, **View permissions** opens the original account. If the app cannot confirm the account, it opens the list so you can choose. A held post keeps its reconnect link when read later if the account still needs attention. Opening the link changes nothing. If the app is updating, Settings may ask you to reload and review the current permissions before saving. After saving or canceling, you can open the same link again. Reloading Settings leaves the editor closed. A host that refuses the link gets a copy option. If the assistant identity changes, reopen the editor. Removing access still works when the account list fails to load. Existing scheduled posts remain in Calendar. If permissions change while an assistant’s Allow screen is open, the browser and command line ask for a fresh review before granting access. Assistants can prepare TikTok drafts. Posting, scheduling and canceling TikTok posts stay in Builtiz.
@@ -184,6 +186,8 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
+
+- Keep registration closed until both services run the intended plan policy. Verify fresh email and social signup, account and posting limits, the hosted reliability run and a separate restoration drill. Check label recovery and scheduling in the hosted customer journey before inviting people.
 
 - Verify the sandbox payment page and a full checkout with Paddle. Test payer access to invoices, payment methods and period-end cancellation. Verify a new sandbox checkout after cancellation and continued access to past invoices with a test payer.
 

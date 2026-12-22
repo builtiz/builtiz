@@ -27,6 +27,8 @@ import { addressOf, allPlacesAllowed, disconnectEveryAssistant, ensureCommandLin
 import { reportError } from '../error-reports.js';
 import { ASSISTANT_SCOPES, ASSISTANT_TOKEN_ROUTES, CLOSED_ASSISTANT_PATHS, COMMAND_LINE_CLIENT_ID, DEVICE_CODE_GRANT, DEVICE_CODE_MINUTES, DEVICE_CODE_POLL_SECONDS } from './assistant-sign-in.js';
 import { ensureAccountFor, reportAccountCreated } from './accounts.js';
+import { hostedSignupsHavePlan } from '../billing/billing-agree.js';
+import type { BillingMode } from '../billing/plans.js';
 import type { SignInConfig } from './config.js';
 import { and, eq } from 'drizzle-orm';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
@@ -72,6 +74,7 @@ export interface SignInDeps {
   db: Database;
   config: SignInConfig;
   mailer: Mailer;
+  billingMode?: BillingMode;
   log?: (line: string) => void;
 }
 
@@ -81,13 +84,14 @@ export interface SignInDeps {
  * place: who may create an account, how long a sign-in lasts, which of the
  * library's addresses are open.
  */
-export function createSignIn({ db, config, mailer, log = console.log }: SignInDeps): SignIn {
+export function createSignIn({ db, config, mailer, billingMode = 'off', log = console.log }: SignInDeps): SignIn {
   const { appUrl, networks } = config;
   const withMail = Boolean(config.mail);
+  const freePlanEnrolled = billingMode === 'free' || billingMode === 'live';
   // Who may make an account here: anyone (open), nobody (closed, or a new copy whose first person exists), or on a new
   // copy only a browser that typed the set-up code. Create account's link and a reset that confirms an email both ask it.
   const mayStart = async (headers: Headers | undefined): Promise<'send' | 'closed' | 'needs_code'> => {
-    if (config.signUps === 'open') return 'send';
+    if (config.signUps === 'open') return (await hostedSignupsHavePlan(db, appUrl, billingMode)) ? 'send' : 'closed';
     if (config.signUps === 'closed' || (await countPeople(db, { confirmedOnly: true })) > 0) return 'closed';
     // A new copy: only a browser that typed the set-up code. The code is used when the account is made.
     const pass = readPass(config.secret, cookieFrom(headers?.get('cookie'), PASS_COOKIE));
@@ -306,7 +310,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
         // A network that did not confirm the email makes no account: anyone can give a network someone else's address,
         // and the account would be theirs before the owner ever saw it. Create account with the email instead.
         if (source.method !== 'email-password' && !user.emailVerified) return { error: NETWORK_EMAIL_UNCONFIRMED };
-        if (config.signUps === 'open') return;
+        if (config.signUps === 'open') return (await hostedSignupsHavePlan(db, appUrl, billingMode)) ? undefined : { error: SIGN_UPS_CLOSED };
         if (config.signUps === 'closed') return { error: SIGN_UPS_CLOSED };
         // On a copy that sends email, the copy closes once someone has confirmed their email. Until then the
         // code can be used again, so a first try with a mistyped email is not the end of the road.
@@ -326,7 +330,7 @@ export function createSignIn({ db, config, mailer, log = console.log }: SignInDe
           // In "first person only" a person exists only after the code from the log was used, so they run this copy
           // and take the drafts written before sign-in existed. On any other setting nobody does.
           after: async (user) => {
-            await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person' });
+            await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person', freePlanEnrolled });
           },
         },
       },

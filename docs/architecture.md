@@ -107,6 +107,8 @@ The saving rules are plain code in `apps/web/lib/draft-saver.ts`, with their own
 
 ## Schedule and approve
 
+**Local clock changes.** The editor and Change time resolve the date and time in the selected time zone. Keeping the saved clock reading retains the original instant, including seconds and which occurrence was selected. An unchanged edit sends no move. When a new time occurs twice, the person chooses the first or second occurrence with its GMT offset. A skipped time needs an explicit correction. Calendar moves that need a choice direct the person to Change time. Signed-in review includes the offset for a repeated reading.
+
 Built 21 Nov 2026. Pressing Schedule on a draft is its approval (decided 19 Nov: a post the person writes is scheduled when they press Schedule). A `posts` row is one post on one social account. Since "One post to several accounts" (24 Nov) a draft can have one live post per social account; see that section.
 
 | Column | Holds |
@@ -233,6 +235,8 @@ The menu remembers where the person was in each place (`last-place.ts`, tested; 
 What the browser keeps of the Calendar belongs to the account: the ranges in memory (emptied at sign-out with the lists of posts), and the last view chosen, in local storage under `builtiz:calendar-view:<account>`. That key holds only a view's name; it stays after sign-out and is read only for its own account.
 
 ## Social accounts and networks
+
+**Private Telegram chats.** A person can name a private chat in Builtiz. The optional `social_accounts.telegram_label` is distinct from the title Telegram supplies. It survives reconnection and is visible to connected assistants. It never replaces the delivery ID or changes the name on Telegram. The display query uses the owner's full Telegram connection order to distinguish matching private names. A label change affects the Builtiz review snapshot. A direct assistant grant still targets the same account. When two private choices are indistinguishable at connection time, use the exact chat number from Telegram Web.
 
 Built 22 Nov 2026 (the Connect Bluesky slice), and LinkedIn on 23 Nov (the Connect LinkedIn slice). A person connects their Bluesky account with an app password, or their LinkedIn personal profile on LinkedIn's own sign-in page; Schedule and Post now then post there, through the engine above. How to add a network and the contract: `docs/connectors.md`; the research: `docs/connectors-research.md`.
 
@@ -385,7 +389,11 @@ Both are on the web proxy's list (`lib/proxy-rules.ts`). In the browser, each ed
 
 ## Plans and limits
 
-Built 8 Dec 2026 (the billing slice, pull request 1; plan, names and stress cases in `docs/research/2026-12-08-billing`; the answers of 8 Dec in the Register). `BILLING` is `off` by default (a self-hosted copy, and the hosted copy until the launch gates pass): then nothing here runs, and every count is as before plans. `sandbox` applies plans only to the accounts in `BILLING_ACCOUNTS`; `live` to everyone, and is refused at startup while the shared release gate `PAID_CHECKOUT_READY` is false. Read once at start-up by `readBilling` (`apps/api/src/billing/plans.ts`), which refuses a value it does not know, a mode other than `off` without `X_POST_CAPS=on`, `live` before checkout, and a plan named for an account under `live`.
+`readBilling` reads the plan policy once at startup. The default, `off`, leaves self-hosted copies without plan counts. `free` applies Free limits to accounts enrolled at creation, without payment credentials or checkout. `sandbox` applies plans only to the accounts in `BILLING_ACCOUNTS`. `live` applies plans to everyone and refuses to start while `PAID_CHECKOUT_READY` is false. All three enabled modes require `X_POST_CAPS=on`.
+
+**Registration without checkout.** The API and publishing worker run with `BILLING=free`. The web application keeps payments off. Email and social signups mark new accounts in Free and live mode. Migration 0048 leaves existing accounts unenrolled. For public registration on the hosted app, the API requires a matching Free or live worker report within ten minutes and checks again before creating the user. Keep signups closed until old processes drain. A service-level report cannot prove that every instance runs the same build. Reads show the enrolled person's Free plan, and checkout remains unavailable. The worker can enforce and settle plan holds without Paddle.
+
+**Rollback.** Close registration first. Keep the current enforcement-capable services for existing users. Startup refuses off or sandbox once enrolled accounts exist, and refuses Free when active live subscriptions or unresolved live checkouts exist. Neither a downgrade to an older binary nor clearing enrollment is a safe way to stop new signups.
 
 - **The plans** are `PLANS` in `packages/contracts` (`apps/web/lib/site-prices.ts` re-exports it): `free` (no X, 15 posts a month off X, 1 account per network), `builder` (150 X posts, 25 with links, 2 per network), `pro` (300, 60, 5). Each post to each social account counts, by its own time in the person's own month (below).
 - **Checkout ownership.** The API stores a pending checkout per account and provider environment. The historical table name is `sandbox_checkouts`. It saves the resulting transaction ID and a durable `checkout_transactions` entry in one transaction. For first activation the worker matches this entry to a fresh provider transaction and subscription. The provider, environment, customer, subscription, price and billing interval must agree. A browser callback or provider-supplied account label cannot grant access. An already bound subscription keeps its owner. A bounded worker check revisits unresolved ledger entries even when their first webhook is missing. Account deletion checks pending orders before provider calls and rechecks the exact orders and subscriptions under the plan lock before removal. An unresolved payment blocks deletion, including after a restore. A completed order permits rejoining only after the same account, customer and subscription have a confirmed cancellation whose end time has passed.

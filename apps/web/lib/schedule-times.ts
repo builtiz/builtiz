@@ -32,6 +32,8 @@ export const TOO_FAR = 'Choose a time within a year from now.';
 export interface LocalTime {
   date: string;
   time: string;
+  /** The chosen instant when two moments share this clock reading. */
+  occurrence?: number;
 }
 
 interface Parts {
@@ -94,13 +96,9 @@ export function toLocal(instant: number, zone: string): LocalTime {
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const TIME = /^(\d{2}):(\d{2})$/;
 
-/**
- * The moment a date and a clock time mean in the zone, or null when they cannot be read.
- * A clock time that happens twice (the hour the clocks go back) is the first of the two. A clock time that does
- * not happen (the hour the clocks go forward) moves on by the size of the jump, as a wall clock would: 2:30 AM
- * becomes 3:30 AM. The confirm button always says the moment that will be used.
- */
-export function fromLocal(local: LocalTime, zone: string): number | null {
+type ClockResolution = { matches: number[]; advanced: number };
+
+function resolveClock(local: LocalTime, zone: string): ClockResolution | null {
   const date = DATE.exec(local.date);
   const time = TIME.exec(local.time);
   if (!date || !time) return null;
@@ -111,13 +109,62 @@ export function fromLocal(local: LocalTime, zone: string): number | null {
   if (new Date(wall).getUTCDate() !== day) return null;
   const before = wall - offsetAt(wall - DAY_MS, zone);
   const after = wall - offsetAt(wall + DAY_MS, zone);
-  const matches = [before, after].filter((candidate) => {
+  const matches = [...new Set([before, after])].filter((candidate) => {
     const seen = toLocal(candidate, zone);
     return seen.date === local.date && seen.time === local.time;
+  }).sort((a, b) => a - b);
+  return { matches, advanced: before };
+}
+
+/** Resolve generated calendar anchors and presets. Interactive fields use readScheduleTime. */
+export function fromLocal(local: LocalTime, zone: string): number | null {
+  const resolved = resolveClock(local, zone);
+  return resolved ? resolved.matches[0] ?? resolved.advanced : null;
+}
+
+export interface ScheduleTimeChoice {
+  at: number | null;
+  refusal: string | null;
+  occurrences: number[];
+  correction: { fields: LocalTime; label: string } | null;
+}
+
+export function readScheduleTime(local: LocalTime, zone: string, preferred?: number | null): ScheduleTimeChoice {
+  const resolved = resolveClock(local, zone);
+  const empty = { at: null, occurrences: [], correction: null };
+  if (!resolved) return { ...empty, refusal: CHOOSE_TIME };
+  if (!resolved.matches.length) {
+    const corrected = toLocal(resolved.advanced, zone);
+    const time = timeWords(resolved.advanced, zone);
+    const next = corrected.date === local.date ? time : `${dayWords(resolved.advanced, zone, resolved.advanced)} at ${time}`;
+    return {
+      ...empty,
+      refusal: 'That time is skipped when the clock changes. Choose another time.',
+      correction: { fields: corrected, label: `Use ${next}` },
+    };
+  }
+  const occurrences = resolved.matches.map((at) => {
+    // A saved time may include seconds that the fields do not display.
+    return preferred != null && preferred >= at && preferred < at + MINUTE_MS ? preferred : at;
   });
-  if (matches.length > 0) return Math.min(...matches);
-  // In the jump forward: the offset from before the jump lands after it.
-  return before;
+  const at = local.occurrence !== undefined && occurrences.includes(local.occurrence) ? local.occurrence
+    : preferred != null && occurrences.includes(preferred) ? preferred
+    : occurrences.length === 1 ? occurrences[0]! : null;
+  return { at, occurrences: occurrences.length > 1 ? occurrences : [], refusal: at === null ? 'That time occurs twice. Choose which one to use.' : null, correction: null };
+}
+
+export function scheduleTimeProblem(choice: ScheduleTimeChoice, now: number): string | null {
+  return choice.at === null ? choice.refusal : refuseTime(choice.at, now);
+}
+
+export function repeatedTimeOffset(at: number, zone: string): string | null {
+  return (resolveClock(toLocal(at, zone), zone)?.matches.length ?? 0) > 1 ? offsetWords(zone, at) : null;
+}
+
+export function scheduleTimeWords(at: number, zone: string, now: number): string {
+  const words = whenWords(at, zone, now);
+  const offset = repeatedTimeOffset(at, zone);
+  return offset ? `${words} (${offset})` : words;
 }
 
 /** The next 5-minute mark at or after a moment. Zones are whole quarter hours from UTC, so a mark there is a mark in every zone. */

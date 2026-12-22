@@ -198,6 +198,18 @@ describe('connecting Telegram through the API', () => {
     expect((await person.agent.post('/api/social-accounts/telegram/chats').send({ botToken: bot.token }).expect(400)).body.problem).toBe('bot_in_use');
   });
 
+  it('keeps a private label on reconnect while Telegram’s title changes', async () => {
+    const person = await api.person();
+    const chat = stand.addChat({ type: 'supergroup', title: 'Sunday volunteers', username: null });
+    stand.addAdmin(bot, chat);
+    const first = await person.agent.post('/api/social-accounts/telegram').send({ handle: String(chat.id), botToken: bot.token }).expect(200);
+    const id = first.body.account.id;
+    await person.agent.put(`/api/social-accounts/${id}/name`).send({ name: 'West branch' }).expect(200);
+    chat.title = 'Sunday help desk';
+    const again = await person.agent.post('/api/social-accounts/telegram').send({ socialAccountId: id, botToken: bot.token }).expect(200);
+    expect(again.body.account).toMatchObject({ id, name: 'West branch', telegramLabel: 'West branch', telegramChatTitle: 'Sunday help desk' });
+  });
+
   it('records plain member posting permission only after Telegram confirms the group allows it', async () => {
     const person = await api.person();
     const group = stand.addChat({ type: 'supergroup', title: 'Team without a posting flag', username: null, membersMaySend: null });

@@ -22,7 +22,7 @@ export function TelegramPreview({ item, extra, className }: { item: PreviewItem;
   const { shown, cut } = previewOf('telegram', sent.text, item.account?.textMax);
   const network = RULES.telegram.name;
   const handle = item.account?.handle ?? '';
-  const place = item.account?.name?.trim() || handle || network;
+  const place = (item.account?.telegramChatTitle ?? item.account?.name)?.trim() || handle || network;
   const sender = item.account?.senderName?.trim() || '';
   const name = sender || place;
   const under = handle ? `@${handle}` : sender ? place : network;

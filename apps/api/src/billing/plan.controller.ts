@@ -22,7 +22,7 @@ const uncertain = () => new ServiceUnavailableException({
 });
 const alreadySubscribed = () => new ConflictException('This account already has a subscription. No new checkout was opened.');
 
-function eligible(billing: Billing | undefined, accountId: string, mode: string | undefined): billing is Billing {
+function eligible(billing: Billing | undefined, accountId: string, mode: string | undefined): billing is Billing & { mode: 'sandbox' | 'live' } {
   // The proxy stamps the environment from server configuration. Older sandbox clients omitted it.
   if (mode !== billing?.mode && !(billing?.mode === 'sandbox' && mode === undefined)) return false;
   return billing?.mode === 'live' ? CHECKOUT_READY : billing?.mode === 'sandbox' && billing.accounts?.includes(accountId) === true;
@@ -98,6 +98,10 @@ export class PlanController {
     const accountId = currentAccount(request);
     const billing = this.networks.billing;
     const unavailable = { plan: null, checkoutAvailable: false } as const;
+    if (billing?.mode === 'free') {
+      const plan = await billing.planOf(this.db, accountId);
+      return { plan: plan?.name ?? null, checkoutAvailable: false };
+    }
     if (!eligible(billing, accountId, mode)) return unavailable;
     const env = billing.mode;
     const plan = await billing.planOf(this.db, accountId);
