@@ -36,8 +36,18 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       }
     }
     const submissions: unknown[] = [];
+    const reviewRequests: unknown[] = [];
+    const freshReview = { ...review, snapshot: 'd'.repeat(43), revision: 4, confirmation: 'fresh-signed-review' };
     await page.route('**/api/assistants/review', async route => {
-      expect(route.request().postDataJSON()).toEqual(input);
+      const body = route.request().postDataJSON();
+      reviewRequests.push(body);
+      if (mode === 'expired' && reviewRequests.length === 2) {
+        const { snapshot: _snapshot, revision: _revision, ...fresh } = input;
+        expect(body).toEqual(fresh);
+        await route.fulfill({ json: freshReview });
+        return;
+      }
+      expect(body).toEqual(input);
       await route.fulfill({ json: review });
     });
     await page.route('**/api/assistants/confirm-review', async route => {
@@ -61,8 +71,19 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     await confirm.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByText(mode === 'expired' ? 'This review has expired.' : 'Scheduled for five accounts.')).toBeVisible();
-    await expect(confirm).toHaveCount(0);
     expect(submissions).toEqual([{ ...input, snapshot: 'signed-review' }]);
+    if (mode === 'expired') {
+      await expect(confirm).toHaveCount(0);
+      const again = page.getByRole('button', { name: 'Review again' });
+      await again.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('button', { name: 'Confirm and post' })).toBeVisible();
+      await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot && url.searchParams.get('revision') === '4');
+      await expect(page.getByText('Which update got more replies? Compare two posts side by side in Builtiz.', { exact: true }).first()).toBeVisible();
+      expect(submissions).toHaveLength(1);
+    } else {
+      await expect(confirm).toHaveCount(0);
+    }
   });
 }
 
