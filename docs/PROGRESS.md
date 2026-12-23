@@ -25,7 +25,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
 
-- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure records only the failed step, never the provider answer.
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 

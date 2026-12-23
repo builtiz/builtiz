@@ -67,8 +67,9 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
         // A read still running after the limit is left to finish: found, it marks the post Posted all the same.
         read.catch(() => undefined);
         result = await Promise.race([read, new Promise<'timeout'>((resolve) => (timer = setTimeout(() => resolve('timeout'), Math.max(0, until - Date.now()))))]);
-      } catch (error) {
-        console.error(`[schedule] the read before a new post failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      } catch {
+        // A provider refusal can echo credentials, private post words or account details. Name only the safe step.
+        console.error(`[schedule] the read before a new ${rules.name} post failed`);
         result = 'threw';
       } finally {
         clearTimeout(timer);
