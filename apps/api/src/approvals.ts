@@ -6,7 +6,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { withSmall } from './media/draft-media.js';
 import { fileUrl } from './media/media.js';
-import type { CheckPlace } from './networks/schedule-checks.js';
+import { refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, checkingPostRefusal, schedule, scheduleRefusal } from './posts.js';
 
@@ -197,6 +197,10 @@ export async function cancelMany(db: Database, accountId: string, ids: string[])
     }
     if (result.kind === 'not_yet') {
       answer.kept.push({ id, reason: MOVE_TO_DRAFTS_UNCERTAIN });
+      continue;
+    }
+    if (result.kind === 'refused') {
+      answer.kept.push({ id, reason: refusalSentence(result, 'Nothing was changed.') });
       continue;
     }
     // This Undo does not read the network; Move to drafts on the post does (read-before-new-post.ts).

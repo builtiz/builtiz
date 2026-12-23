@@ -10,7 +10,7 @@ import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
-import type { CheckPlace, Refusal } from './networks/schedule-checks.js';
+import { refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { chooseImages } from './media/post-media.js';
 import { LATE_SUCCESS_MINUTES } from './late-success.js';
@@ -779,6 +779,8 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
         return refused("Builtiz couldn't find this post. It may have been moved to drafts. Nothing was changed.");
       case 'not_yet':
         return refused(`This post may still appear. Nothing was changed. Ask the person to check their social account again in ${LATE_SUCCESS_MINUTES} minutes.`);
+      case 'refused':
+        return refused(refusalSentence(result, 'Nothing was changed.'));
       // Only a press in Builtiz reads the network first (read-before-new-post.ts): waiting would never help here.
       case 'needs_read':
         return refused(`Builtiz has to check ${RULES[result.network].name} for this post before it can be moved, and only the person can start that. Nothing was changed. Ask them to open Failed in Builtiz and press "Move to drafts" on the post.`);
