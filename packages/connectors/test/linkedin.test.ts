@@ -200,6 +200,14 @@ describe('images on LinkedIn', () => {
       ),
     ).toMatchObject({ kind: 'posted', externalId: 'urn:li:share:1' });
     expect(card).toEqual({ post: { commentary: 'x', content: { article: { title: 'A page' } } } });
+    const genericCard = { post: { commentary: 'x', content: { article: { title: 'A page', description: 'Words', thumbnail: 'urn:li:image:CARD2' } } }, thumbnailUrn: 'urn:li:image:CARD2' };
+    expect(
+      await publish(
+        [answer(400, { code: 'INVALID_URN_ID', message: 'bad' }), answer(201, {}, { 'x-restli-id': 'urn:li:share:2' })],
+        genericCard,
+      ),
+    ).toMatchObject({ kind: 'posted', externalId: 'urn:li:share:2' });
+    expect(genericCard).toEqual({ post: { commentary: 'x', content: { article: { title: 'A page', description: 'Words' } } } });
     expect(await publish(answer(404, { code: 'NOT_FOUND', message: 'author not found' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
     expect(await publish(answer(422, { message: 'Content is a duplicate' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
