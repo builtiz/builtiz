@@ -1,6 +1,6 @@
 import { logText } from '@builtiz/db';
 
-const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^@\s/]+@/gi;
+const URL_CREDENTIALS = /\b([a-z][a-z0-9+.-]*:\/\/)[^\s/]*@/gi;
 const SECRET_QUERY = /([?&](?:password|pass|token|secret|key|sslpassword|access_token|refresh_token|client_secret|api_key|webhook_secret)=)[^&\s]*/gi;
 
 /** One bounded startup line: keep the reason, never a query's values or connection credentials. */

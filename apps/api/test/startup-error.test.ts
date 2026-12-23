@@ -19,6 +19,17 @@ describe('startup error logs', () => {
     );
     expect(addressLine).not.toContain(privatePassword);
 
+    const passwordWithAt = 'private@password';
+    const multipleAtLine = startupErrorLine(
+      'worker',
+      new Error(`connect refused at postgresql://owner:${passwordWithAt}@db.example/app`),
+    );
+    expect(multipleAtLine).toBe(
+      '[worker] failed to start: connect refused at postgresql://[redacted]@db.example/app',
+    );
+    expect(multipleAtLine).not.toContain(passwordWithAt);
+    expect(multipleAtLine).not.toContain('@password');
+
     const secretKeys = [
       'password',
       'pass',
