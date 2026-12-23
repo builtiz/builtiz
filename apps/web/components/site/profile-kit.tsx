@@ -126,7 +126,7 @@ export function ProfileKit() {
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">
           <h2 className="text-step font-semibold"><label htmlFor="description">Your description</label></h2>
-          <textarea id="description" disabled={!interactive} className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
+          <textarea id="description" dir="auto" disabled={!interactive> className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
           <div className="my-3 lg:hidden">
             <Button asChild variant="outline" className={`${quiet} w-full`}>
               <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
@@ -175,7 +175,7 @@ export function ProfileKit() {
               <NetworkIcon network={d.id} className="size-7" />
               <label className="text-step font-semibold" htmlFor="version">{d.name} · {d.field}</label>
             </div>
-            <textarea id="version" key={d.id} className={field} value={text} readOnly={sample} rows={4} maxLength={2500} aria-describedby="count" onChange={e => setKit({ ...kit, edits: { ...kit.edits, [d.id]: e.target.value } })} />
+            <textarea id="version" dir="auto" key={d.id} className={field} value={text} readOnly={sample} rows={4} maxLength={2500} aria-describedby="count" onChange={e => setKit({ ...kit, edits: { ...kit.edits, [d.id]: e.target.value } })} />
             <p className={note} id="count">{lengthNote(d.id, text)}</p>
             {custom && <p className={note}>This edit stays when you change your description. <button type="button" className="min-h-11 font-semibold underline" onClick={() => {
               const edits = { ...kit.edits };
