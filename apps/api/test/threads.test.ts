@@ -427,7 +427,7 @@ describe('posting to Threads', () => {
     const [posted] = await handle.db.select().from(posts).where(eq(posts.id, again));
     expect(posted).toMatchObject({ status: 'posted', postKey: failed!.postKey });
     expect(stand.containerCreates).toBe(containers);
-    expect(stand.postsOf(MAYA, { text })).toHaveLength(1);
+    expect(stand.postsOf(MAYA, { text })).toBe(1);
   });
 
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {
