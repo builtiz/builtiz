@@ -21,7 +21,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local queue verification.** The load test requires a dedicated database before it migrates or starts a worker. It rejects empty workloads, missing commits, mismatched posts or accounts, and unconfirmed completion. The soak records worker pool usage, sample gaps and burst recovery through the final wait for delivery. The hosted soak and deploy headroom remain unverified.
 
-- **Local delivery check cancellation.** A network read that outlives its queue ceiling stops before changing delivery state. A retry checks the stored state again.
+- **Local delivery check cancellation.** A result returned after its queue ceiling is discarded before changing delivery state. A retry checks the stored state again.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
