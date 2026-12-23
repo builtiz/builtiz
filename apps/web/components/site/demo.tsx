@@ -1,16 +1,17 @@
 'use client';
 
 import { cn } from '@/lib/utils';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Check, ChevronDown } from 'lucide-react';
 import { DemoSchedule } from './demo-schedule';
-import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, showSchedule } from '@/lib/site-demo-schedule';
+import { DemoDestinations } from './demo-destinations';
+import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, canPreviewSchedule } from '@/lib/site-demo-schedule';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworkFromHash, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -62,11 +63,19 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // `demoBox`, where the rule that never loses the visitor's words lives, with its tests).
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
   const { text, versions } = boxState;
-  const [scheduling, setScheduling] = useState(false);
+  const destinations = useContext(DemoDestinations);
+  // Pair identity ignores order: choosing the same two destinations in the other order keeps the open preview.
+  const pairKey = destinations ? [...destinations].sort().join(',') : '';
+  const [scheduledPair, setScheduledPair] = useState<string | null>(null);
+  const canSchedule = canPreviewSchedule(destinations ?? undefined);
+  const scheduling = canSchedule && scheduledPair === pairKey;
   const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
   const toggleSchedule = useRef<HTMLButtonElement>(null);
   const [reviewing, setReviewing] = useState(false);
-  const posts = scheduling ? schedulePosts(text, versions) : [];
+  const posts = scheduling ? schedulePosts(text, versions, destinations ?? undefined) : [];
+  const versionPreviews = scheduling ? posts : schedulePosts(
+    text, versions, (destinations ?? []).filter((network) => versions[network] !== undefined),
+  );
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
   const changed = useRef(false);
@@ -84,29 +93,29 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const cards = useRef<(HTMLLIElement | null)[]>([]);
   const [paths, setPaths] = useState<string[]>([]);
   const networks = demoNetworks();
-  // The card a visitor chose by pressing a pill or a row; until then, the first network that needs a change.
-  const [chosen, setChosen] = useState<Network | null>(null);
-  useLayoutEffect(() => {
-    const selectLinkedNetwork = () => {
-      const network = demoNetworkFromHash(window.location.hash);
-      if (network) setChosen(network);
-    };
-    selectLinkedNetwork();
-    window.addEventListener('hashchange', selectLinkedNetwork);
-    return () => window.removeEventListener('hashchange', selectLinkedNetwork);
-  }, []);
+  // Keep the current card until the comparison changes. Begin with its first network.
+  const [selection, setSelection] = useState<{ pairKey: string; network: Network } | null>(null);
+  const previousPair = useRef(pairKey);
+  useEffect(() => {
+    if (previousPair.current === pairKey) return;
+    previousPair.current = pairKey;
+    setSelection(null);
+    setScheduledPair(null);
+  }, [pairKey]);
+  const chosen = selection?.pairKey === pairKey ? selection.network : null;
+  const setChosen = (network: Network | null) => setSelection(network ? { pairKey, network } : null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const states = demoStates(text, networks, posts);
+  const states = demoStates(text, networks, versionPreviews);
   const overview = demoOverview(states);
   const scheduleNote = overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
-    ? 'All three posts in your schedule preview fit.'
+    ? 'All posts in your schedule preview fit.'
     : '';
   const summary = [demoTextLimitNotice(text), demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
-  const shownFirst = chosen ?? posts[0]?.network ?? overview.first;
-  // One card on a phone; from 1024 px up to three: the chosen one, then the next in the list's order.
-  const cardStates = [...new Set([shownFirst, ...posts.map((post) => post.network), ...overview.all.map((one) => one.network)])]
-    .slice(0, 3)
+  const shownFirst = chosen ?? destinations?.[0] ?? overview.first;
+  // Always keep the pair on desktop. A visitor can still inspect another network from the full list.
+  const cardStates = [...new Set([shownFirst, ...(destinations ?? []), ...overview.all.map((one) => one.network)])]
+    .slice(0, destinations && destinations.includes(shownFirst) ? 2 : 3)
     .map((network) => overview.all.find((one) => one.network === network)!);
   const firstRow = useRef<HTMLButtonElement>(null);
   const focusRow = useRef(false);
@@ -213,7 +222,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (action.type !== 'typed' && box.current) box.current.value = next.text;
     if (action.type === 'typed') countTyped();
     changed.current = true;
-    setChosen(null);
     setReviewing(false);
     setBoxState(next);
     flow();
@@ -288,7 +296,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
         <p id="demo-kept" className="mt-4 text-body text-muted-foreground">
           No account needed. Nothing you type here is sent or kept.
         </p>
-        {showSchedule ? (
+        {canSchedule ? (
           <button
             type="button"
             ref={toggleSchedule}
@@ -296,7 +304,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             aria-controls={scheduling ? 'demo-schedule' : undefined}
             className={cn('mt-4 flex min-h-12 w-full items-center gap-3 rounded-2xl bg-card px-4 py-2 text-left text-lead font-semibold shadow-card ring-1 ring-input-edge/40', PRESSABLE)}
             onClick={() => {
-              setScheduling(!scheduling);
+              setScheduledPair(scheduling ? null : pairKey);
               setChosen(null);
               setReviewing(false);
               flow();
@@ -306,15 +314,38 @@ export function Demo({ intro }: { intro: ReactNode }) {
             {scheduling ? 'Hide schedule' : 'Try a schedule'}
             <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
           </button>
-        ) : null}
+        ) : (
+          <p className="mt-4 text-body text-muted-foreground">
+            Scheduling is unavailable for this pair. You can still preview the posts and check their limits.
+          </p>
+        )}
       </div>
 
       <div className="min-w-0 lg:pt-2">
         <h2 className="sr-only">Your post on each network</h2>
         <p className="text-promise font-bold text-foreground sm:text-statement">{overview.line}</p>
         {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
+        {destinations && (
+          <div role="group" aria-label="Selected network previews" className="mt-4 flex flex-wrap gap-2">
+            {destinations.map((network) => {
+              const name = networks.find((one) => one.network === network)?.name ?? network;
+              return (
+                <button
+                  key={network}
+                  type="button"
+                  aria-pressed={network === shownFirst}
+                  className={cn('inline-flex min-h-11 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold ring-1 ring-input-edge/60 aria-pressed:bg-accent', PILL)}
+                  onClick={() => choose(network)}
+                >
+                  {network === shownFirst && <Check aria-hidden="true" className="size-4" />}
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {overview.over.length > 0 ? (
-          <ul className="mt-4 flex flex-wrap gap-2" aria-label="The networks it is too long for">
+          <ul className="mt-4 flex flex-wrap gap-2" aria-label="Networks over a limit">
             {overview.over.slice(0, DEMO_PILLS).map((one) => (
               <li key={one.network}>
                 <NotePill state={one} current={one.network === shownFirst} onPress={() => choose(one.network)} />
@@ -328,9 +359,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   aria-controls="demo-all"
                   className={cn('inline-flex min-h-8 items-center rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 pointer-coarse:min-h-11', PILL)}
                 >
-                  {/* The spoken name starts with the words shown (WCAG 2.5.3): "3 more networks it is too long for". */}
+                  {/* The spoken name starts with the words shown (WCAG 2.5.3): "3 more networks over a limit". */}
                   {`${overview.over.length - DEMO_PILLS} more`}
-                  <span className="sr-only">{` ${overview.over.length - DEMO_PILLS === 1 ? 'network' : 'networks'} it is too long for`}</span>
+                  <span className="sr-only">{` ${overview.over.length - DEMO_PILLS === 1 ? 'network' : 'networks'} over a limit`}</span>
                 </button>
               </li>
             ) : null}
@@ -393,6 +424,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             return (
               <li
                 key={one.network}
+                data-network={one.network}
                 ref={(node) => {
                   cards.current[index] = node;
                 }}
@@ -413,7 +445,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 </div>
                 <Preview
                   network={one.network}
-                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, previewText(one.network, text, posts)) }}
+                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, previewText(one.network, text, versionPreviews)) }}
                   className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
                 />
                 {one.soon || note.tone === 'over' || note.note ? (
@@ -424,7 +456,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                       </Badge>
                     ) : null}
                     {note.note ? <span>{note.note}</span> : null}
-                    {note.tone === 'over' ? <span>{overAdvice(one.network)}</span> : null}
+                    {note.tone === 'over' ? <span>{overAdvice(one.network, note)}</span> : null}
                   </div>
                 ) : null}
               </li>
@@ -437,7 +469,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
       {scheduling ? (
         <DemoSchedule
           onClose={() => {
-            setScheduling(false);
+            setScheduledPair(null);
             setReviewing(false);
             setChosen(null);
             toggleSchedule.current?.focus();
