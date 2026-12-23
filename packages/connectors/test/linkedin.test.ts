@@ -185,13 +185,21 @@ describe('images on LinkedIn', () => {
 
   it('a create refused for an image of this try is not sent; any other refusal of an image post stays refused', async () => {
     const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
-    const publish = (reply: HttpAnswer, prepared: Record<string, unknown> = { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }) => {
-      const ctx = { http: { request: async () => reply }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+    const publish = (reply: HttpAnswer | HttpAnswer[], prepared: Record<string, unknown> = { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }) => {
+      const replies = Array.isArray(reply) ? [...reply] : [reply];
+      const ctx = { http: { request: async () => replies.shift()! }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
       return connector.publish(ctx as never, prepared, 'key');
     };
     expect(await publish(answer(400, { code: 'INVALID_URN_ID', message: 'bad' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
     expect(await publish(answer(422, { message: 'urn:li:image:C4E1 is not available' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
-    expect(await publish(answer(422, { message: 'urn:li:image:CARD is not available' }), { post: { commentary: 'x' }, thumbnailUrn: 'urn:li:image:CARD' })).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    const card = { post: { commentary: 'x', content: { article: { title: 'A page', thumbnail: 'urn:li:image:CARD' } } }, thumbnailUrn: 'urn:li:image:CARD' };
+    expect(
+      await publish(
+        [answer(422, { message: 'urn:li:image:CARD is not available' }), answer(201, {}, { 'x-restli-id': 'urn:li:share:1' })],
+        card,
+      ),
+    ).toMatchObject({ kind: 'posted', externalId: 'urn:li:share:1' });
+    expect(card).toEqual({ post: { commentary: 'x', content: { article: { title: 'A page' } } } });
     expect(await publish(answer(404, { code: 'NOT_FOUND', message: 'author not found' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
     expect(await publish(answer(422, { message: 'Content is a duplicate' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });
