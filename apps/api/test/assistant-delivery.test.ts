@@ -158,59 +158,76 @@ describe('assistant delivery receipts', () => {
   });
 });
 
-it('exposes only official centralized delivery links and labels their reach', () => {
+it('exposes only links bound to the connected account and stored provider post', () => {
+  const account = (values: Partial<NonNullable<Parameters<typeof deliveryLink>[2]>>) => ({
+    handle: '', networkAccountId: '', discordGuildId: null, serverUrl: '', externalId: '', ...values,
+  });
   const valid = [
-    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk', 'post'],
-    ['discord', 'https://discord.com/channels/1/2/3', 'members_only'],
-    ['instagram', 'https://www.instagram.com/p/ABC123/', 'post'],
-    ['instagram', 'https://www.instagram.com/example/', 'profile', 'example'],
-    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:123/', 'post'],
-    ['telegram', 'https://t.me/c/1234/5678', 'members_only'],
-    ['telegram', 'https://t.me/updates/5678', 'post'],
-    ['threads', 'https://www.threads.com/@example/post/ABC123', 'post'],
-    ['threads', 'https://www.threads.com/@example', 'profile'],
-    ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post'],
-    ['tiktok', 'https://www.tiktok.com/@example', 'profile'],
-    ['x', 'https://x.com/example/status/1234', 'post', 'example'],
-    ['x', 'https://x.com/i/web/status/1234', 'post'],
-    ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post'],
-    ['mastodon', 'https://social.example/@example/1234', 'post'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk', 'post',
+      account({ networkAccountId: 'did:plc:abcdefghijklmnopqrstuvwx', externalId: 'at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/3kabcdefghijk' })],
+    ['discord', 'https://discord.com/channels/1/2/3', 'members_only', account({ discordGuildId: '1', networkAccountId: '2', externalId: '3' })],
+    ['instagram', 'https://www.instagram.com/example/', 'profile', account({ handle: 'example', networkAccountId: 'ig-1', externalId: 'media-1' })],
+    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:123/', 'post', account({ externalId: 'urn:li:share:123' })],
+    ['telegram', 'https://t.me/c/1234/5678', 'members_only', account({ networkAccountId: '-1001234', externalId: '-1001234:5678' })],
+    ['telegram', 'https://t.me/updates/5678', 'post', account({ handle: 'updates', networkAccountId: '-1001234', externalId: '-1001234:5678' })],
+    ['threads', 'https://www.threads.com/@example/post/ABC123', 'post', account({ handle: 'example', externalId: 'threads-1' })],
+    ['threads', 'https://www.threads.com/@example', 'profile', account({ handle: 'example', externalId: 'threads-1' })],
+    ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['tiktok', 'https://www.tiktok.com/@example', 'profile', account({ handle: 'example', externalId: 'publish-1' })],
+    ['x', 'https://x.com/example/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['x', 'https://x.com/i/web/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post', account({ networkAccountId: 'channel-1', externalId: 'ABC123' })],
+    ['mastodon', 'https://social.example/@example/1234', 'post',
+      account({ handle: 'example@social.example', serverUrl: 'https://social.example', externalId: '1234' })],
   ] as const;
-  for (const [network, url, linkKind, expectedHandle] of valid) {
-    expect(deliveryLink(network, url, expectedHandle ?? null), `${network}: ${url}`).toEqual({ url, linkKind });
+  for (const [network, url, linkKind, expected] of valid) {
+    expect(deliveryLink(network, url, expected), `${network}: ${url}`).toEqual({ url, linkKind });
   }
 
   const unavailable = { url: null, linkKind: 'unavailable' };
+  const expected = {
+    bluesky: account({ networkAccountId: 'did:plc:abcdefghijklmnopqrstuvwx', externalId: 'at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/3kabcdefghijk' }),
+    discord: account({ discordGuildId: '1', networkAccountId: '2', externalId: '3' }),
+    instagram: account({ handle: 'example', networkAccountId: 'ig-1', externalId: 'media-1' }),
+    linkedin: account({ externalId: 'urn:li:share:123' }),
+    telegram: account({ handle: 'updates', networkAccountId: '-1001234', externalId: '-1001234:5678' }),
+    threads: account({ handle: 'example', externalId: 'threads-1' }),
+    tiktok: account({ handle: 'example', externalId: '1234' }),
+    x: account({ handle: 'example', externalId: '1234' }),
+    youtube: account({ networkAccountId: 'channel-1', externalId: 'ABC123' }),
+    mastodon: account({ handle: 'example@social.example', serverUrl: 'https://social.example', externalId: '1234' }),
+  } as const;
   for (const [network, url] of [
-    ['bluesky', 'https://bsky.app.evil.example/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk'],
-    ['bluesky', 'https://bsky.app/profile/not-a-did/post/3kabcdefghijk'],
-    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/not-a-tid'],
-    ['discord', 'https://discord.com/channels/1/2'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:zyxwvutsrqponmlkjihgfedc/post/3kabcdefghijk'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijl'],
+    ['discord', 'https://discord.com/channels/9/2/3'],
+    ['discord', 'https://discord.com/channels/1/2/4'],
+    ['instagram', 'https://www.instagram.com/p/ABC123'],
+    ['instagram', 'https://www.instagram.com/other'],
+    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:456'],
+    ['telegram', 'https://t.me/c/9876/5678'],
+    ['telegram', 'https://t.me/other/5678'],
+    ['threads', 'https://www.threads.com/@other/post/ABC123'],
+    ['tiktok', 'https://www.tiktok.com/@other/video/1234'],
+    ['tiktok', 'https://www.tiktok.com/@example/video/5678'],
+    ['x', 'https://x.com/other/status/1234'],
+    ['x', 'https://x.com/example/status/5678'],
+    ['youtube', 'https://www.youtube.com/watch?v=OTHER'],
+    ['mastodon', 'https://attacker.example/@example/1234'],
+    ['mastodon', 'https://social.example/@example/5678'],
+  ] as const) {
+    expect(deliveryLink(network, url, expected[network]), `${network}: ${url}`).toEqual(unavailable);
+  }
+  for (const [network, url] of [
     ['instagram', 'https://evil.example/p/ABC123'],
-    ['instagram', 'https://www.instagram.com/p'],
-    ['instagram', 'https://www.instagram.com/reel'],
-    ['instagram', 'https://www.instagram.com/explore'],
-    ['instagram', 'https://www.instagram.com/accounts'],
-    ['linkedin', 'https://www.linkedin.com/in/example'],
-    ['linkedin', 'https://www.linkedin.com/feed/update/not-a-post'],
     ['telegram', 'https://t.me.evil.example/updates/5678'],
-    ['threads', 'https://www.threads.com/@example/not-a-post/ABC123'],
-    ['threads', 'https://www.threads.com/@/post/ABC123'],
-    ['tiktok', 'https://www.tiktok.com/@example/not-a-video/1234'],
-    ['tiktok', 'https://www.tiktok.com/@/video/1234'],
-    ['x', 'https://x.com.evil.example/example/status/1234'],
-    ['x', 'https://x.com/home/status/1234'],
-    ['x', 'https://x.com/i/web/status/1234'],
-    ['youtube', 'https://www.youtube.com/watch?v=ABC123&next=https://evil.example'],
-    ['mastodon', 'https://person:secret@social.example/@example/1234'],
-    ['bluesky', 'http://bsky.app/profile/did:plc:sample/post/3kexample'],
     ['x', 'https://x.com/example/status/1234#https://evil.example'],
     ['x', '\thttps://x.com/example/status/1234\n'],
     ['x', 'https://x.com/a\u202eb/status/1234'],
     ['x', `https://x.com/${'a'.repeat(2050)}/status/1234`],
+    ['mastodon', 'https://person:secret@social.example/@example/1234'],
   ] as const) {
-    const expectedHandle = network === 'instagram' || network === 'x' ? 'example' : null;
-    expect(deliveryLink(network, url, expectedHandle), `${network}: ${url}`).toEqual(unavailable);
+    expect(deliveryLink(network, url, expected[network]), `${network}: ${url}`).toEqual(unavailable);
   }
 });
 
