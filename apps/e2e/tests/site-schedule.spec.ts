@@ -168,3 +168,90 @@ test('Home keeps full LinkedIn posts with emoji and explains the demo limit in b
   await expect(pane.getByRole('status')).toHaveText(capNotice);
   await expect(shared).toHaveValue('Short shared post');
 });
+
+
+for (const width of [375, 1280]) {
+  test(`Home keeps a private draft while trying paired audience samples at ${width} px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(E2E.siteUrl);
+    await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+
+    const field = page.getByLabel('Type your own post');
+    const own = `PrivateAudienceDraft${width}`;
+    await field.fill(own);
+
+    const cases = [
+      {
+        name: 'Photo walk morning',
+        first: 'LinkedIn',
+        second: 'Discord',
+        detail: 'Photo walk morning sample audiences and times',
+        labels: [
+          'LinkedIn · Public photo-walk guests · Friday at 9:00 AM in that account’s time zone',
+          'Discord · Private photo-walk crew · Friday at 8:45 AM in that account’s time zone',
+        ],
+        card: 'Private photo-walk crew: Meet in the library lobby at 9:15 AM.',
+      },
+      {
+        name: 'Workshop time change',
+        first: 'Telegram',
+        second: 'Discord',
+        detail: 'Workshop time change sample audiences and times',
+        labels: [
+          'Telegram · Workshop attendees · Friday at 12:00 PM in that account’s time zone',
+          'Discord · Workshop mentors · Friday at 11:45 AM in that account’s time zone',
+        ],
+        card: 'Mentors: The workshop now starts at 2:30 PM.',
+      },
+      {
+        name: 'Transit map release',
+        first: 'Bluesky',
+        second: 'LinkedIn',
+        detail: 'Transit map release sample audiences and times',
+        labels: [
+          'Bluesky · Daily riders · Friday at 10:00 AM in that account’s time zone',
+          'LinkedIn · Transit planners · Friday at 10:00 AM in that account’s time zone',
+        ],
+        card: 'We released a new neighborhood transit map',
+      },
+    ] as const;
+
+    for (const sample of cases) {
+      const choice = page.getByRole('button', { name: sample.name, exact: true });
+      await choice.focus();
+      await choice.press('Enter');
+      await expect(choice).toHaveAttribute('aria-current', 'true');
+      const details = page.getByRole('list', { name: sample.detail });
+      for (const label of sample.labels) await expect(details.getByText(label, { exact: true })).toBeVisible();
+
+      const previews = page.getByRole('group', { name: 'Selected network previews' });
+      await expect(previews.getByRole('button', { name: sample.first, pressed: true })).toBeVisible();
+      await previews.getByRole('button', { name: sample.second }).press('Enter');
+      await expect(page.locator(`[data-network="${sample.second.toLowerCase()}"]:visible`)).toContainText(sample.card);
+      await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
+      await expect(page.getByText('The account-local sample times are shown above. Nothing was scheduled.')).toBeVisible();
+
+      if (sample.name === 'Workshop time change') {
+        await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
+      }
+      if (sample.name === 'Transit map release') {
+        await page.evaluate(() => {
+          document.documentElement.style.zoom = '200%';
+        });
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute('dir');
+        document.documentElement.style.zoom = '';
+      });
+
+      const restore = page.getByRole('button', { name: /Put my (other )?words back/ });
+      await restore.press('Enter');
+      await expect(field).toHaveValue(own);
+      await expect(page.getByRole('list', { name: sample.detail })).toHaveCount(0);
+    }
+
+    const writes = traffic.sent.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method));
+    expect(JSON.stringify(writes)).not.toContain(own);
+  });
+}
