@@ -150,8 +150,50 @@ describe('assistant delivery receipts', () => {
   });
 });
 
-it('labels Telegram message links by their access and rejects credential-bearing URLs', () => {
-  expect(deliveryLink('telegram', 'https://t.me/c/1234/5678').linkKind).toBe('members_only');
-  expect(deliveryLink('telegram', 'https://t.me/updates/5678').linkKind).toBe('post');
-  expect(deliveryLink('mastodon', 'https://person:secret@example.test/@name/5678')).toEqual({ url: null, linkKind: 'unavailable' });
+it('exposes only official centralized delivery links and labels their reach', () => {
+  const valid = [
+    ['bluesky', 'https://bsky.app/profile/did:plc:sample/post/3kexample', 'post'],
+    ['discord', 'https://discord.com/channels/1/2/3', 'members_only'],
+    ['instagram', 'https://www.instagram.com/p/ABC123/', 'post'],
+    ['instagram', 'https://www.instagram.com/example/', 'profile'],
+    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:123/', 'post'],
+    ['telegram', 'https://t.me/c/1234/5678', 'members_only'],
+    ['telegram', 'https://t.me/updates/5678', 'post'],
+    ['threads', 'https://www.threads.com/@example/post/ABC123', 'post'],
+    ['threads', 'https://www.threads.com/@example', 'profile'],
+    ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post'],
+    ['tiktok', 'https://www.tiktok.com/@example', 'profile'],
+    ['x', 'https://x.com/example/status/1234', 'post'],
+    ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post'],
+    ['mastodon', 'https://social.example/@example/1234', 'post'],
+  ] as const;
+  for (const [network, url, linkKind] of valid) {
+    expect(deliveryLink(network, url), `${network}: ${url}`).toEqual({ url, linkKind });
+  }
+
+  const unavailable = { url: null, linkKind: 'unavailable' };
+  for (const [network, url] of [
+    ['bluesky', 'https://bsky.app.evil.example/profile/did:plc:sample/post/3kexample'],
+    ['discord', 'https://discord.com/channels/1/2'],
+    ['instagram', 'https://evil.example/p/ABC123'],
+    ['linkedin', 'https://www.linkedin.com/in/example'],
+    ['telegram', 'https://t.me.evil.example/updates/5678'],
+    ['threads', 'https://www.threads.com/@example/not-a-post/ABC123'],
+    ['tiktok', 'https://www.tiktok.com/@example/not-a-video/1234'],
+    ['x', 'https://x.com.evil.example/example/status/1234'],
+    ['youtube', 'https://www.youtube.com/watch?v=ABC123&next=https://evil.example'],
+    ['mastodon', 'https://person:secret@social.example/@example/1234'],
+    ['bluesky', 'http://bsky.app/profile/did:plc:sample/post/3kexample'],
+    ['x', 'https://x.com/example/status/1234#https://evil.example'],
+  ] as const) {
+    expect(deliveryLink(network, url), `${network}: ${url}`).toEqual(unavailable);
+  }
+});
+
+it('keeps an invalid stored provider link out of a delivery receipt', async () => {
+  const { assistant, records, submissionId } = await submission();
+  await handle.db.update(posts).set({ url: 'https://evil.example/channels/1/2/3' }).where(eq(posts.id, records[1]!.id));
+  expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
+    data: { posts: [{}, { state: 'posted', url: null, linkKind: 'unavailable' }, {}] },
+  });
 });
