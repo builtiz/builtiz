@@ -133,8 +133,10 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const [currentInput, setCurrentInput] = useState(input);
   const lock = useRef(false);
   const reviewLock = useRef(false);
+  const mounted = useRef(true);
   const focusAfterRefresh = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
     let active = true;
     setCurrentInput(input);
@@ -172,6 +174,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     setBusy(true);
     const { snapshot: _snapshot, revision: _revision, ...fresh } = currentInput;
     const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, currentInput), fresh);
+    if (!mounted.current) return;
     if (result.kind === 'ok') {
       const next = { ...currentInput, snapshot: result.value.snapshot, revision: result.value.revision };
       lock.current = false;
