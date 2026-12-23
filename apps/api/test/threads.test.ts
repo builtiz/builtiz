@@ -531,6 +531,40 @@ describe('posting to Threads', () => {
     expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
   });
 
+  it('releases an unreadable canceled Threads container after its 24-hour lifetime', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'expired canceled Threads container' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const oldId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
+    stand.next('limited_reads_too');
+    expect(await publishPost(deps, oldId)).toBe('limited');
+    await handle.db.update(posts).set({
+      status: 'canceled',
+      canceledAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+
+    const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    }), 201).body;
+    expect(moved.posts).toHaveLength(1);
+    expect(moved.posts[0].socialAccount.id).toBe(second);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'canceled', socialAccountId: first });
+  });
+
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
     const person = await api.person();
     const id = await connectThreads(person);
