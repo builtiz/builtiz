@@ -2,7 +2,7 @@ import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
 for (const width of [320, 375, 390, 1280]) {
-  test(`Home previews three versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
+  test(`Home previews two versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl);
@@ -14,8 +14,8 @@ for (const width of [320, 375, 390, 1280]) {
     const open = page.getByRole('button', { name: 'Try a schedule' });
     await open.press('Enter');
     const pane = page.locator('#demo-schedule');
-    await expect(pane.getByText(first, { exact: true })).toHaveCount(3);
-    await expect(pane.getByText('Uses your main post', { exact: true })).toHaveCount(3);
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
+    await expect(pane.getByText('Uses your main post', { exact: true })).toHaveCount(2);
     const edit = pane.getByRole('button', { name: 'Edit Discord post' });
     await edit.press('Enter');
     const field = pane.getByRole('textbox', { name: 'Discord post' });
@@ -25,7 +25,7 @@ for (const width of [320, 375, 390, 1280]) {
     await expect(review).toBeDisabled();
     await field.press('Escape');
     await expect(pane.getByText('Edit to add a Discord post.')).toBeVisible();
-    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(1);
     await edit.press('Enter');
     await expect(field).toHaveValue('  ');
     await field.fill(own);
@@ -40,21 +40,21 @@ for (const width of [320, 375, 390, 1280]) {
     await expect(edit).toBeFocused();
     await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
     await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
-    await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(3);
+    await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
     // Typing through a held draft's exact words must not move its Discord version to this new draft.
     await shared.fill(first);
     await shared.press('End');
     await shared.pressSequentially(' more');
-    await expect(pane.getByText(`${first} more`, { exact: true })).toHaveCount(3);
+    await expect(pane.getByText(`${first} more`, { exact: true })).toHaveCount(2);
     await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
     await expect(shared).toHaveValue(first);
     await expect(pane.getByText(own, { exact: true })).toBeVisible();
     await pane.getByRole('combobox').selectOption({ label: '12:30 PM' });
     await review.press('Enter');
-    await expect(pane.getByRole('heading', { name: 'Your three posts' })).toBeFocused();
+    await expect(pane.getByRole('heading', { name: 'Your posts' })).toBeFocused();
     await expect(pane.getByText('Friday at 12:30 PM Pacific time.')).toBeVisible();
     await expect(pane.getByText('Preview only. Nothing was scheduled.')).toBeVisible();
-    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(1);
     await expect(pane.getByText(own, { exact: true })).toHaveCount(1);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await pane.getByRole('button', { name: 'Back to editing' }).click();
@@ -73,23 +73,23 @@ for (const width of [320, 375, 390, 1280]) {
     await expect(shared).not.toHaveValue(/PrivatePreview517/);
     await open.click();
     await expect(pane).not.toContainText(own);
-    // The same words can exceed X's limit while fitting all three preview destinations.
-    const fits = page.getByText('All three posts in your schedule preview fit.', { exact: true });
+    // The same words can exceed X's limit while fitting both preview destinations.
+    const fits = page.getByText('All posts in your schedule preview fit.', { exact: true });
     await shared.fill('a'.repeat(290));
     await expect(fits).toBeVisible();
     await expect(review).toBeEnabled();
-    await shared.fill('a'.repeat(310));
+    await shared.fill('a'.repeat(2100));
     await expect(fits).toHaveCount(0);
     await expect(review).toBeDisabled();
     await shared.fill(first);
     await expect(fits).toHaveCount(0);
     await shared.fill('');
-    for (const name of ['Bluesky', 'LinkedIn', 'Discord']) {
+    for (const name of ['LinkedIn', 'Discord']) {
       await expect(pane.getByText(`Edit to add a ${name} post.`)).toBeVisible();
     }
     await expect(review).toBeDisabled();
     await shared.fill(first);
-    await expect(pane.getByText(first, { exact: true })).toHaveCount(3);
+    await expect(pane.getByText(first, { exact: true })).toHaveCount(2);
     await expect(review).toBeEnabled();
     await expect(page.getByText('The preview cards use example accounts.')).toBeVisible();
     // Schedule and Post now both write to /api/drafts/:id/schedule and may send no draft text.
@@ -110,7 +110,7 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
   await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const pane = page.locator('#demo-schedule');
-  await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(3);
+  await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
   await expect(pane.getByText(/Saturday crew/)).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Review schedule' })).toBeEnabled();
 
