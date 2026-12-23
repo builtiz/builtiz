@@ -200,6 +200,7 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['tiktok', 'https://www.tiktok.com/@/video/1234'],
     ['x', 'https://x.com.evil.example/example/status/1234'],
     ['x', 'https://x.com/home/status/1234'],
+    ['x', 'https://x.com/i/web/status/1234'],
     ['youtube', 'https://www.youtube.com/watch?v=ABC123&next=https://evil.example'],
     ['mastodon', 'https://person:secret@social.example/@example/1234'],
     ['bluesky', 'http://bsky.app/profile/did:plc:sample/post/3kexample'],

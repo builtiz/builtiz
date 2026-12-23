@@ -136,7 +136,7 @@ export function deliveryLink(network: Row['network'], url: string | null, expect
       if (!exactHost('x.com', 'www.x.com') || !noQuery()) return unavailable;
       const match = /^\/(i\/web|[^/]+)\/status\/(\d+)$/.exec(path);
       const expected = expectedHandle ? encodeURIComponent(expectedHandle) : '';
-      return match && (match[1] === 'i/web' || match[1] === expected)
+      return match && (match[1] === 'i/web' ? !expectedHandle : match[1] === expected)
         ? { url, linkKind: 'post' } : unavailable;
     }
     case 'youtube':
