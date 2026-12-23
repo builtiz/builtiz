@@ -127,8 +127,8 @@ async function main(): Promise<void> {
     const result = await reportedJob('publish', () => publishPost(deps, postId, signal), (error) => isStopAbort(stopping, error, signal));
     if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
   });
-  await queue.startCheckWorker(async ({ postId }) => {
-    const result = await reportedJob('check', () => checkPost(deps, postId), endedByStop);
+  await queue.startCheckWorker(async ({ postId }, signal) => {
+    const result = await reportedJob('check', () => checkPost(deps, postId, { signal }), (error) => isStopAbort(stopping, error, signal));
     console.log(`[worker] check ${postId}: ${result}`);
   });
   // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.

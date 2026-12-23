@@ -162,6 +162,20 @@ describe('the check', () => {
     expect(await checkPost(deps(network), id)).toBe('posted');
   });
 
+  it('leaves an unconfirmed post untouched when its check expires during the network read', async () => {
+    const id = await newPost();
+    const network = new FakeNetwork().next('lost_reply');
+    await publishPost(deps(network), id);
+    const expired = new AbortController();
+    network.findPost = async () => {
+      expired.abort();
+      return 'absent';
+    };
+
+    await expect(checkPost(deps(network), id, { signal: expired.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    expect((await row(id)).status).toBe('unconfirmed');
+  });
+
   it('lets a confirmed success override a failed status set by an earlier check', async () => {
     const id = await newPost();
     const network = new FakeNetwork().next('lost_reply');
