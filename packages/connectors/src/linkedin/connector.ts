@@ -321,30 +321,49 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
     },
 
     async publish(ctx, prepared): Promise<Outcome> {
-      let answer: HttpAnswer;
-      try {
-        answer = await ctx.http.request({
-          method: 'POST',
-          url: api('/rest/posts'),
-          headers: headers(ctx.secrets.accessToken),
-          json: prepared.post,
-          timeoutMs: CREATE_TIMEOUT_MS,
-          maxBytes: 100_000,
-        });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        return error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message };
-      }
-      const outcome = classifyLinkedInCreate(answer, ctx.now());
-      // A create refused for one of this try's images (gone, or not ready after all): LinkedIn writes nothing on a 4xx,
-      // and the next try uploads them again. What LinkedIn answers here is not documented; this reads its codes.
-      const urns = [
-        ...(Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : []),
-        ...(typeof prepared.thumbnailUrn === 'string' ? [prepared.thumbnailUrn] : []),
-      ];
-      if (outcome.kind === 'rejected' && urns.length > 0 && answer.status >= 400 && answer.status < 500) {
+      const create = async (): Promise<{ answer: HttpAnswer } | { outcome: Outcome }> => {
+        try {
+          return {
+            answer: await ctx.http.request({
+              method: 'POST',
+              url: api('/rest/posts'),
+              headers: headers(ctx.secrets.accessToken),
+              json: prepared.post,
+              timeoutMs: CREATE_TIMEOUT_MS,
+              maxBytes: 100_000,
+            }),
+          };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return { outcome: error instanceof HttpFailure && !error.sent ? { kind: 'not_sent', detail: message } : { kind: 'unknown', detail: message } };
+        }
+      };
+
+      let created = await create();
+      if ('outcome' in created) return created.outcome;
+      let answer = created.answer;
+      let outcome = classifyLinkedInCreate(answer, ctx.now());
+      // A create refused for one of this try's images (gone, or not ready after all): LinkedIn writes nothing on a 4xx.
+      // A missing optional card picture is removed and the same card is created once without it. User-selected images
+      // stay required; the next engine try uploads them again. What LinkedIn answers here is not documented.
+      const imageUrns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
+      const thumbnailUrn = typeof prepared.thumbnailUrn === 'string' ? prepared.thumbnailUrn : undefined;
+      if (outcome.kind === 'rejected' && answer.status >= 400 && answer.status < 500) {
         const said = `${String(body(answer).code ?? '')} ${String(body(answer).message ?? '')}`;
-        if (/INVALID_URN_ID/.test(said) || urns.some((urn) => said.includes(urn))) return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
+        if (thumbnailUrn && imageUrns.length === 0 && said.includes(thumbnailUrn)) {
+          const post = prepared.post as { content?: { article?: Record<string, unknown> } } | undefined;
+          if (post?.content?.article?.thumbnail === thumbnailUrn) delete post.content.article.thumbnail;
+          delete prepared.thumbnailUrn;
+          created = await create();
+          if ('outcome' in created) return created.outcome;
+          answer = created.answer;
+          outcome = classifyLinkedInCreate(answer, ctx.now());
+        } else {
+          const urns = [...imageUrns, ...(thumbnailUrn ? [thumbnailUrn] : [])];
+          if (/INVALID_URN_ID/.test(said) || urns.some((urn) => said.includes(urn))) {
+            return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
+          }
+        }
       }
       return outcome;
     },
