@@ -3,7 +3,7 @@ import type { PostNetwork } from '@builtiz/contracts';
 import { posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
 import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
-import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { settleAfterChange } from './billing/billing-job.js';
 import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
@@ -75,20 +75,9 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
             eq(posts.status, 'canceled'),
             isNotNull(posts.postKey),
             isNotNull(posts.socialAccountId),
-            // Armed follows container creation, so 24 hours from the latest arm is a conservative expiry.
-            // A rollout row without an armed attempt has no safe age and remains blocked until the provider settles it.
-            sql`(
-              not exists (
-                select 1 from ${publishAttempts}
-                where ${publishAttempts.postId} = ${posts.id}
-                  and ${publishAttempts.armedAt} is not null
-              )
-              or exists (
-                select 1 from ${publishAttempts}
-                where ${publishAttempts.postId} = ${posts.id}
-                  and ${publishAttempts.armedAt} > now() - interval '24 hours'
-              )
-            )`,
+            // Cancellation follows container creation. Keeping unreadable keys for 24 hours after it is a
+            // conservative bound that cannot release a live container early. Missing rollout times stay blocked.
+            or(isNull(posts.canceledAt), gt(posts.canceledAt, sql`now() - interval '24 hours'`)),
           ));
         for (const post of earlier) {
           const postKey = post.postKey;
