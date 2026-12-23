@@ -126,7 +126,7 @@ export function ProfileKit() {
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">
           <h2 className="text-step font-semibold"><label htmlFor="description">Your description</label></h2>
-          <textarea id="description" dir="auto" disabled={!interactive> className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
+          <textarea id="description" dir="auto" disabled={!interactive} className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
           <div className="my-3 lg:hidden">
             <Button asChild variant="outline" className={`${quiet} w-full`}>
               <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
