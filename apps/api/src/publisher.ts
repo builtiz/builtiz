@@ -386,10 +386,12 @@ async function recordWithRetry<T>(claimed: Claimed, write: () => Promise<T>): Pr
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
-  options: { includeFailed?: boolean; signal?: AbortSignal } = {},
+  options: { includeFailed?: boolean; includeCanceled?: boolean; signal?: AbortSignal } = {},
 ): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change' | 'pending' | 'resumed'> {
   options.signal?.throwIfAborted();
-  const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
+  const allowed: PostStatus[] = ['unconfirmed'];
+  if (options.includeFailed) allowed.push('failed');
+  if (options.includeCanceled) allowed.push('canceled');
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
   // A post waiting for the person is theirs to settle: a read here could use a narrower window than the one that

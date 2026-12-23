@@ -410,7 +410,7 @@ describe('posting to Threads', () => {
     });
     expectStatus(scheduledElsewhere, 400);
     expect(scheduledElsewhere.body.message).toBe(
-      'Builtiz has already started posting this. Nothing was scheduled. Leave it scheduled until Builtiz confirms what happened.',
+      'Builtiz has already started posting this. Nothing was scheduled. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
     );
     const keptRows = await handle.db.select().from(posts).where(eq(posts.draftId, before!.draftId));
     expect(keptRows).toHaveLength(1);
@@ -422,6 +422,68 @@ describe('posting to Threads', () => {
     expect(stand.containerCreates).toBe(containers + 1);
     expect(stand.postsOf(MAYA, { text: 'keep the first account container' })).toBe(1);
     expect(stand.postsOf(SAM, { text: 'keep the first account container' })).toBe(0);
+  });
+
+
+  it('settles a Threads container canceled by an older server before another account is scheduled', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const absentDraft = (await person.agent.post('/api/drafts').send({ title: '', text: 'older canceled Threads container' })).body;
+    const absentScheduled = expectStatus(await person.agent.post(`/api/drafts/${absentDraft.id}/schedule`).send({
+      revision: absentDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const absentId = absentScheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, absentId));
+    stand.next('limited');
+    expect(await publishPost(deps, absentId)).toBe('limited');
+    await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, absentId));
+
+    const moved = expectStatus(await person.agent.post(`/api/drafts/${absentDraft.id}/schedule`).send({
+      revision: absentDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    }), 201).body;
+    const movedId = moved.posts[0].id as string;
+    const [cleared] = await handle.db.select().from(posts).where(eq(posts.id, absentId));
+    expect(cleared).toMatchObject({ status: 'canceled', postKey: null, socialAccountId: first });
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, movedId));
+    expect(await publishPost(deps, movedId)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'older canceled Threads container' })).toBe(0);
+    expect(stand.postsOf(SAM, { text: 'older canceled Threads container' })).toBe(1);
+
+    stand.signInAs(MAYA);
+    const foundDraft = (await person.agent.post('/api/drafts').send({ title: '', text: 'older canceled Threads post that arrived' })).body;
+    const foundScheduled = expectStatus(await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const foundId = foundScheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, foundId));
+    stand.next('stored_limited');
+    expect(await publishPost(deps, foundId)).toBe('unconfirmed');
+    await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, foundId));
+
+    const refused = await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(refused, 400);
+    expect(refused.body.message).toBe(
+      'Builtiz found the earlier post on Threads after it was moved to drafts. Nothing was scheduled. It is on Threads already. Do not schedule this draft on another Threads account.',
+    );
+    const foundRows = await handle.db.select().from(posts).where(eq(posts.draftId, foundDraft.id));
+    expect(foundRows).toHaveLength(1);
+    expect(foundRows[0]).toMatchObject({ id: foundId, status: 'posted', socialAccountId: first });
+    expect(stand.postsOf(MAYA, { text: 'older canceled Threads post that arrived' })).toBe(1);
+    expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
   });
 
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {

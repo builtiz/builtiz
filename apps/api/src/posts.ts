@@ -412,7 +412,7 @@ export async function schedule(
         return {
           kind: 'refused',
           reason: 'Builtiz has already started posting this.',
-          more: 'Leave it scheduled until Builtiz confirms what happened.',
+          more: 'Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
         };
       }
       const live = await readPostsOfDraft(tx, accountId, draftId);
