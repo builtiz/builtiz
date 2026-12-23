@@ -3,9 +3,12 @@ import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/te
 import { connectStarts, drafts, media, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { postImageAddress } from '../src/media/post-images.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
@@ -70,15 +73,15 @@ let networks: Networks;
 let deps: PublisherDeps;
 
 async function storedImage(person: TestPerson): Promise<string> {
-  const bytes = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
-  const storageKey = `images/${randomUUID()}`;
+  const bytes = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#3366aa' } }).jpeg().toBuffer();
+  const storageKey = `images/${randomUUID()}.jpg`;
   const etag = await storage.put(storageKey, bytes, 'image/jpeg');
   const [row] = await handle.db.insert(media).values({
     accountId: person.accountId,
     contentType: 'image/jpeg',
     bytes: bytes.length,
-    width: 1,
-    height: 1,
+    width: 64,
+    height: 48,
     etag,
     storageKey,
     receivedAt: sql`now()`,
@@ -99,6 +102,8 @@ beforeAll(async () => {
   networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret }), storage };
   deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
   api = await testApp(handle, queue, { networks, storage });
+  await new Promise<void>((resolve) => api.app.getHttpServer().listen(0, '127.0.0.1', resolve));
+  networks.imageAddress = postImageAddress(`http://127.0.0.1:${(api.app.getHttpServer().address() as AddressInfo).port}`, networks.keys!);
 });
 beforeEach(async () => {
   stand.posts.length = 0;
