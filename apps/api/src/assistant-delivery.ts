@@ -114,7 +114,7 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
     case 'instagram':
       if (!exactHost('instagram.com', 'www.instagram.com') || !noQuery()) return unavailable;
       if (/^\/(?:p|reel|tv)\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
-      return /^\/[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+      return /^\/[A-Za-z0-9._]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
     case 'linkedin':
       return exactHost('linkedin.com', 'www.linkedin.com') && noQuery() && /^\/feed\/update\/[^/]+$/.test(path)
         ? { url, linkKind: 'post' } : unavailable;
@@ -124,12 +124,12 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
       return /^\/[A-Za-z0-9_]+\/\d+$/.test(path) ? { url, linkKind: 'post' } : unavailable;
     case 'threads':
       if (!exactHost('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net') || !noQuery()) return unavailable;
-      if (/^\/@[^/]+\/post\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
-      return /^\/@[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+      if (/^\/@[A-Za-z0-9._-]+\/post\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
+      return /^\/@[A-Za-z0-9._-]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
     case 'tiktok':
       if (!exactHost('tiktok.com', 'www.tiktok.com') || !noQuery()) return unavailable;
-      if (/^\/@[^/]+\/video\/\d+$/.test(path)) return { url, linkKind: 'post' };
-      return /^\/@[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+      if (/^\/@[A-Za-z0-9._-]+\/video\/\d+$/.test(path)) return { url, linkKind: 'post' };
+      return /^\/@[A-Za-z0-9._-]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
     case 'x':
       return exactHost('x.com', 'www.x.com') && noQuery() && /^\/(?:i\/web|[^/]+)\/status\/\d+$/.test(path)
         ? { url, linkKind: 'post' } : unavailable;
