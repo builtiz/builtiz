@@ -59,7 +59,7 @@ const PLAN_FIT: Record<PlanName, string> = {
 };
 
 export function monthlyPostingExample(): string {
-  return 'One update sent to three accounts uses three deliveries.';
+  return 'One update scheduled for three accounts uses three posts from your monthly limit.';
 }
 
 export function dailyAssistantExample(): string {

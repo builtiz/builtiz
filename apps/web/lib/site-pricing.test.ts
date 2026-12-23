@@ -148,7 +148,7 @@ describe('the pricing page', () => {
 
   it('distinguishes posts per account from plan months, including yearly billing', () => {
     expect(row('other').note).toBeNull();
-    expect(monthlyPostingExample()).toBe('One update sent to three accounts uses three deliveries.');
+    expect(monthlyPostingExample()).toBe('One update scheduled for three accounts uses three posts from your monthly limit.');
     expect(dailyAssistantExample()).toContain('Each confirmed request schedules or posts one draft and counts once, even when it includes several account deliveries.');
     expect(dailyAssistantExample()).toContain('Drafting and editing do not count.');
     expect(dailyAssistantExample()).toContain('Unscheduling does not give the request back.');
