@@ -430,8 +430,10 @@ for (const width of [375, 1280]) {
     // chrome or provider page reaches the revision-bound artifact.
     const evidence = page.locator('main');
     await expect(evidence).toBeVisible();
+    const evidencePath = testInfo.outputPath(`plan-return-${width}.png`);
+    await evidence.screenshot({ path: evidencePath });
     await testInfo.attach(`plan-return-${width}`, {
-      body: await evidence.screenshot(),
+      path: evidencePath,
       contentType: 'image/png',
     });
   });
