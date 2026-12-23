@@ -350,7 +350,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
       const thumbnailUrn = typeof prepared.thumbnailUrn === 'string' ? prepared.thumbnailUrn : undefined;
       if (outcome.kind === 'rejected' && answer.status >= 400 && answer.status < 500) {
         const said = `${String(body(answer).code ?? '')} ${String(body(answer).message ?? '')}`;
-        if (thumbnailUrn && imageUrns.length === 0 && said.includes(thumbnailUrn)) {
+        if (thumbnailUrn && imageUrns.length === 0 && (said.includes(thumbnailUrn) || /INVALID_URN_ID/.test(said))) {
           const post = prepared.post as { content?: { article?: Record<string, unknown> } } | undefined;
           if (post?.content?.article?.thumbnail === thumbnailUrn) delete post.content.article.thumbnail;
           delete prepared.thumbnailUrn;
