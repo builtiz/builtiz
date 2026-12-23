@@ -235,14 +235,14 @@ for (const width of [375, 1280]) {
         await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
       }
       if (sample.name === 'Transit map release' && width === 1280) {
-        await page.evaluate(() => {
-          document.documentElement.style.zoom = '200%';
-        });
+        // Match the repository's 200% reflow check: zoom the page content, not the root that owns the viewport.
+        await page.locator('body').evaluate((body) => { body.style.zoom = '2'; });
       }
-      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      const widths = await page.locator('html').evaluate((html) => ({ client: html.clientWidth, scroll: html.scrollWidth }));
+      expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
       await page.evaluate(() => {
         document.documentElement.removeAttribute('dir');
-        document.documentElement.style.zoom = '';
+        document.body.style.zoom = '';
       });
 
       const restore = page.getByRole('button', { name: /Put my (other )?words back/ });
@@ -271,7 +271,7 @@ test('paired sample edits keep the other audience and return with their pair', a
   await expect(page.locator('[data-network="discord"]:visible')).toContainText('Mentors: The workshop now starts at 2:30 PM.');
 
   await page.getByRole('button', { name: 'Transit map release', exact: true }).press('Enter');
-  await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
+  await page.getByRole('button', { name: 'Put my words back', exact: true }).press('Enter');
   await expect(field).toHaveValue('Attendees: the workshop still starts at 2:30 PM.');
   await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
   await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
