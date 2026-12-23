@@ -371,6 +371,38 @@ describe('posting to Threads', () => {
     expect(stand.containerCreates).toBe(containers + 1);
   });
 
+  it('keeps a Threads container when a person tries to change accounts after posting started', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+    const postId = await schedule(person, first, 'keep the first account container');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('limited');
+    const containers = stand.containerCreates;
+
+    expect(await publishPost(deps, postId)).toBe('limited');
+    const [before] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(before).toMatchObject({ status: 'scheduled', socialAccountId: first });
+    expect(before!.postKey).toBeTruthy();
+
+    const moved = await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: second });
+    expectStatus(moved, 400);
+    expect(moved.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was changed. Move it to drafts before choosing another social account.',
+    );
+    const [kept] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(kept).toMatchObject({ status: 'scheduled', socialAccountId: first, postKey: before!.postKey });
+    expect(stand.containerCreates).toBe(containers + 1);
+
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect(stand.containerCreates).toBe(containers + 1);
+    expect(stand.postsOf(MAYA, { text: 'keep the first account container' })).toBe(1);
+    expect(stand.postsOf(SAM, { text: 'keep the first account container' })).toBe(0);
+  });
+
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
     const person = await api.person();
     const id = await connectThreads(person);
