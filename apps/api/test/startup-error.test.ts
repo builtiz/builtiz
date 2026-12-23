@@ -10,17 +10,39 @@ describe('startup error logs', () => {
     expect(startupErrorLine('api', query)).toBe('[api] failed to start: division by zero');
 
     const privatePassword = 'private-password';
-    const otherPrivate = 'other-private';
-    const address = new Error(
-      `connect refused at postgresql://owner:${privatePassword}@db.example/app?sslmode=require&password=${otherPrivate}`,
+    const addressLine = startupErrorLine(
+      'worker',
+      new Error(`connect refused at postgresql://owner:${privatePassword}@db.example/app`),
     );
-    const line = startupErrorLine('worker', address);
-    expect(line).toBe(
-      '[worker] failed to start: connect refused at postgresql://[redacted]@db.example/app?sslmode=require&password=[redacted]',
+    expect(addressLine).toBe(
+      '[worker] failed to start: connect refused at postgresql://[redacted]@db.example/app',
     );
-    expect(line).not.toContain(privateWords);
-    expect(line).not.toContain(privatePassword);
-    expect(line).not.toContain(otherPrivate);
+    expect(addressLine).not.toContain(privatePassword);
+
+    const secretKeys = [
+      'password',
+      'pass',
+      'token',
+      'secret',
+      'key',
+      'sslpassword',
+      'Access_Token',
+      'refresh_token',
+      'CLIENT_SECRET',
+      'api_key',
+      'webhook_secret',
+    ] as const;
+    for (const [index, key] of secretKeys.entries()) {
+      const marker = `private-${index}`;
+      const line = startupErrorLine(
+        'worker',
+        new Error(`connect refused at postgresql://db.example/app?${key}=${marker}&keynote=public&monkey=public`),
+      );
+      expect(line).toContain(`${key}=[redacted]`);
+      expect(line).not.toContain(marker);
+      expect(line).toContain('keynote=public&monkey=public');
+    }
+    expect(addressLine).not.toContain(privateWords);
   });
 
   it('keeps a startup reason on one bounded line', () => {
