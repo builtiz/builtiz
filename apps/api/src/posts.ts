@@ -404,11 +404,13 @@ export async function schedule(
           isNotNull(posts.postKey),
         ))
         .for('update');
-      if (startedThreads.some((started) =>
-        started.socialAccountId && places.some((place) =>
-          place?.network === 'threads' && place.id !== started.socialAccountId
-        )
-      )) {
+      const startedThreadAccounts = new Set(
+        startedThreads.flatMap((started) => started.socialAccountId ? [started.socialAccountId] : []),
+      );
+      const addsThreadsAccount = places.some((place) =>
+        place?.network === 'threads' && !startedThreadAccounts.has(place.id)
+      );
+      if (startedThreadAccounts.size > 0 && addsThreadsAccount) {
         return {
           kind: 'refused',
           reason: 'Builtiz has already started posting this.',

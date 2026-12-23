@@ -22,6 +22,7 @@ import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_
 const DAY = 86_400_000;
 const MAYA = '17841400000000001';
 const SAM = '17841400000000002';
+const RINA = '17841400000000003';
 
 /**
  * Threads, against a stand-in Threads: the person allows Builtiz on its page, a post is a container then its publish,
@@ -97,6 +98,7 @@ beforeAll(async () => {
   stand = await startThreadsStandIn();
   stand.addPerson(MAYA, 'maya.builds', 'Maya Chen');
   stand.addPerson(SAM, 'sam.ships', 'Sam Lee', { private: true });
+  stand.addPerson(RINA, 'rina.makes', 'Rina Rao');
   files = await startStorageStandIn();
   storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
   networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret }), storage };
@@ -424,6 +426,48 @@ describe('posting to Threads', () => {
     expect(stand.postsOf(SAM, { text: 'keep the first account container' })).toBe(0);
   });
 
+
+  it('keeps an unchanged set of started Threads accounts and refuses only a new account', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(RINA);
+    const third = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'same started Threads accounts' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    }), 201).body;
+    const ids = scheduled.posts.map((post: { id: string }) => post.id);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.draftId, draft.id));
+    stand.next('limited', 'limited');
+    expect(await Promise.all(ids.map((id: string) => publishPost(deps, id)))).toEqual(['limited', 'limited']);
+
+    const unchanged = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    });
+    expectStatus(unchanged, 200);
+    expect(unchanged.body.posts.map((post: { socialAccount: { id: string } }) => post.socialAccount.id).sort()).toEqual([first, second].sort());
+
+    const added = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second, third],
+    });
+    expectStatus(added, 400);
+    expect(added.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was scheduled. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
+    );
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(stand.containerCreates).toBe(2);
+  });
 
   it('settles a Threads container canceled by an older server before another account is scheduled', async () => {
     const person = await api.person();
