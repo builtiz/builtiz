@@ -104,6 +104,14 @@ describe('assistant delivery receipts', () => {
     }
   });
 
+  it('keeps an unavailable result when a receipt post row is missing', async () => {
+    const { assistant, records, submissionId } = await submission();
+    await handle.db.delete(posts).where(eq(posts.id, records[1]!.id));
+    expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
+      data: { posts: [{}, { state: 'unavailable', url: null, linkKind: 'unavailable' }, {}] },
+    });
+  });
+
   it('undoes a waiting destination once and leaves a posted or updated delivery alone', async () => {
     const { assistant, records, submissionId } = await submission();
     await handle.db.update(posts).set({ status: 'scheduled', approvedAt: new Date(Date.now() + 1000) }).where(eq(posts.id, records[2]!.id));

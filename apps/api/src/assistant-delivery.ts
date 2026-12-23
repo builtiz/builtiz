@@ -171,7 +171,7 @@ function describeReceipt(appUrl: string, assistant: LiveAssistant, receipt: Rece
       id: original.id, socialAccountId: receipt.destinations[original.id] ?? null,
       state, canUndo, publishAt: original.publishAt, ...(timeZone ? { publishAtLocal: localTime(original.publishAt, timeZone) } : {}),
       undoUntil: canUndo ? original.publishAt : null, postedAt: same ? row.postedAt?.toISOString() ?? null : null,
-      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null, row.handle),
+      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null, same ? row.handle : null),
     };
   });
   const summary = undone
