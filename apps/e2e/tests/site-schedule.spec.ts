@@ -126,7 +126,7 @@ for (const width of [320, 375, 390, 1280]) {
     await field.press('Escape');
     await expect(edit).toBeFocused();
     await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
-    await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
+    await page.getByLabel('Start from a sample').selectOption('fix');
     await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
     // Typing through a held draft's exact words must not move its Discord version to this new draft.
     await shared.fill(first);

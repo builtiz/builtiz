@@ -1,5 +1,6 @@
 import { createDb, logText, migrationsApplied } from '@builtiz/db';
 import { requireEnv } from './config.js';
+import { startupErrorLine } from './startup-error.js';
 import { waitForMigrations } from './migrations-gate.js';
 
 // The workers' pre-deploy step on the host (render.yaml): wait until the API's deploy has applied the
@@ -17,7 +18,7 @@ waitForMigrations({
     console.log('[await-migrations] applied');
   })
   .catch((error) => {
-    console.error(`[await-migrations] failed: ${logText(error)}`);
+    console.error(startupErrorLine('await-migrations', error));
     process.exitCode = 1;
   })
   .finally(() => pool.end());
