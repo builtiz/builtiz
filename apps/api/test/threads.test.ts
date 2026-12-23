@@ -390,6 +390,46 @@ describe('posting to Threads', () => {
     expect(stand.postsOf(MAYA, { text: 'a limit, read limited too' })).toBe(0);
   });
 
+  it('Schedule again reuses the earlier container after an unclear publish was called absent', async () => {
+    const person = await api.person();
+    const socialAccountId = await connectThreads(person);
+    const text = `Late Threads container ${Math.random()}`;
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
+    const press = async () => {
+      const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
+      return person.agent.post(`/api/drafts/${made.id}/schedule`).send({
+        revision: draft.revision,
+        publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+        socialAccountId,
+      });
+    };
+    const due = async (id: string) => {
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+    };
+
+    const first = expectStatus(await press(), 201).body.posts[0].id as string;
+    await due(first);
+    stand.next('error_unsent');
+    expect(await publishPost(deps, first)).toBe('unconfirmed');
+    expect(await checkPost(deps, first)).toBe('failed');
+    const [failed] = await handle.db.select().from(posts).where(eq(posts.id, first));
+    expect(failed).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+
+    await handle.pool.query(
+      `update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`,
+      [first],
+    );
+    const pressed = expectStatus(await press(), 201);
+    const again = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== first)!.id;
+    await due(again);
+    const containers = stand.containerCreates;
+    expect(await publishPost(deps, again)).toBe('posted');
+    const [posted] = await handle.db.select().from(posts).where(eq(posts.id, again));
+    expect(posted).toMatchObject({ status: 'posted', postKey: failed!.postKey });
+    expect(stand.containerCreates).toBe(containers);
+    expect(stand.postsOf(MAYA, { text })).toHaveLength(1);
+  });
+
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {
     const person = await api.person();
     const id = await connectThreads(person);
