@@ -45,6 +45,20 @@ describe('startup error logs', () => {
     expect(addressLine).not.toContain(privateWords);
   });
 
+  it('covers each deployment migration process', () => {
+    const marker = 'private-migration-password';
+    for (const service of ['migrate', 'await-migrations'] as const) {
+      const line = startupErrorLine(
+        service,
+        new Error(`connect refused at postgresql://owner:${marker}@db.example/app?sslpassword=${marker}`),
+      );
+      expect(line).toBe(
+        `[${service}] failed to start: connect refused at postgresql://[redacted]@db.example/app?sslpassword=[redacted]`,
+      );
+      expect(line).not.toContain(marker);
+    }
+  });
+
   it('keeps a startup reason on one bounded line', () => {
     const line = startupErrorLine('video-worker', new Error(`first line\n${'x'.repeat(400)}`));
     expect(line).not.toContain('\n');
