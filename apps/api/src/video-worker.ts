@@ -7,6 +7,7 @@ import { storageFromEnv } from './media/storage.js';
 import { videoConverterFromEnv } from './media/video-converter.js';
 import { checkVideo } from './media/video.js';
 import { refuseTransactionPooler, waitForDatabase } from './startup.js';
+import { startupErrorLine } from './startup-error.js';
 
 /**
  * The video worker: converts uploaded videos and does nothing else (Register 14 Dec: a worker of its own, so a long
@@ -63,6 +64,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error('[video-worker] failed to start', error);
+  console.error(startupErrorLine('video-worker', error));
   process.exit(1);
 });

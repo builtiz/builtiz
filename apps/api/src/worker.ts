@@ -26,6 +26,7 @@ import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents
 import { ProviderError } from './billing/provider.js';
 import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
+import { startupErrorLine } from './startup-error.js';
 import { KeysCannotRead } from './networks/secrets.js';
 import { sayBillingMode } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
@@ -360,6 +361,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error('[worker] failed to start', error);
+  console.error(startupErrorLine('worker', error));
   process.exit(1);
 });
