@@ -54,8 +54,8 @@ export const IMAGES_MS = 150_000;
 const OWNER_EMAIL_WAIT_MS = 10_000;
 
 /**
- * Builtiz's own account at a network cannot post (X: out of credit): the network is held until `retryAt`, its
- * answer is logged when the hold starts (the owner's email points here), and the instance's owner is told once per
+ * Builtiz's own account at a network cannot post (X: out of credit): the network is held until `retryAt`. Its
+ * answer stays with the private hold and owner alert, while the process log names only the network and time. The owner is told once per
  * hold (`onHeld`). The telling is claimed first, so two holds at once send one email; an email that did not go out
  * gives the claim back, and the next hold sends it. With no `onHeld` (no OWNER_EMAIL) the claim simply stays. A post
  * going out there again ends the hold.
@@ -71,7 +71,7 @@ async function holdNetwork(db: Database, networks: Networks, network: SocialAcco
     .set({ ownerToldAt: sql`now()` })
     .where(and(eq(heldNetworks.network, network), isNull(heldNetworks.ownerToldAt)))
     .returning({ at: heldNetworks.ownerToldAt });
-  if (held?.started || toTell) console.log(`[networks] ${network} is held until ${retryAt.toISOString()}. Its answer: ${detail.slice(0, 500)}`);
+  if (held?.started || toTell) console.log(`[networks] ${network} is held until ${retryAt.toISOString()}`);
   if (!toTell?.at || !networks.onHeld) return;
   const onHeld = networks.onHeld;
   const toldAt = toTell.at;
@@ -666,7 +666,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const ask = () => new SendError('unknown', outcome.kind === 'unknown' ? outcome.detail : 'already there', undefined, { problem: 'unclear' });
         // Each fault that hands the post to the person is logged, so it leaves a trace (no sign-in or words in it).
         const askAfter = (step: string, error: unknown) => {
-          console.warn(`[publish] ${post.id} asked the person after a duplicate: ${step} failed: ${text(error)}`);
+          console.warn(`[publish] ${post.id} asked the person after a duplicate: ${step} failed`);
           return ask();
         };
         let earlierTry: boolean;
