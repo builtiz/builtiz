@@ -33,7 +33,7 @@ async function submission() {
   const assistant: LiveAssistant = { id: owner!.id, accountId, userId, name: 'Claude', canPost: true, connected: true };
   const destinations = await handle.db.insert(socialAccounts).values([
     { accountId, network: 'bluesky', networkAccountId: 'first', handle: 'example.test' },
-    { accountId, network: 'discord', networkAccountId: 'second', handle: '', name: 'Team' },
+    { accountId, network: 'discord', networkAccountId: '2', discordGuildId: '1', handle: '', name: 'Team' },
     { accountId, network: 'instagram', networkAccountId: 'third', handle: 'example' },
   ]).returning();
   await handle.db.insert(assistantSocialAccounts).values(destinations.map(({ id }) => ({ assistantId: assistant.id, socialAccountId: id })));
@@ -45,7 +45,7 @@ async function submission() {
   });
   const [, , profile] = await handle.db.insert(posts).values([
     { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[1]!.id, network: 'discord', text: 'Second',
-      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://discord.com/channels/1/2/3' },
+      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, externalId: '3', url: 'https://discord.com/channels/1/2/3' },
     { accountId, draftId: first.draftId, socialAccountId: destinations[0]!.id, network: 'bluesky', text: 'Older', publishAt, status: 'canceled' },
     { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[2]!.id, network: 'instagram', text: 'Third',
       approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://www.instagram.com/example/' },
