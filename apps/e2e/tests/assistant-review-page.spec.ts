@@ -37,7 +37,17 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     }
     const submissions: unknown[] = [];
     const reviewRequests: unknown[] = [];
-    const freshReview = { ...review, snapshot: 'd'.repeat(43), revision: 4, confirmation: 'fresh-signed-review' };
+    const refreshedTitle = 'Latest comparison update';
+    const refreshedXText = 'X update: the latest saved wording replaced the expired review.';
+    const refreshedImage = randomUUID();
+    const freshReview = {
+      ...review,
+      title: refreshedTitle,
+      destinations: review.destinations.map(destination => destination.network === 'x'
+        ? { ...destination, text: refreshedXText, media: [{ id: refreshedImage, kind: 'image' as const, alt: 'Updated comparison card' }] }
+        : destination),
+      snapshot: 'd'.repeat(43), revision: 4, confirmation: 'fresh-signed-review',
+    };
     await page.route('**/api/assistants/review', async route => {
       const body = route.request().postDataJSON();
       reviewRequests.push(body);
@@ -87,8 +97,11 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       await expect(freshConfirm).toBeVisible();
       await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot && url.searchParams.get('revision') === '4');
       await expect(page.getByText('Review updated. Check the latest version before confirming.')).toBeVisible();
-      await expect(page.getByRole('heading', { name: 'A new way to compare posts' })).toBeFocused();
-      await expect(page.getByText('Which update got more replies? Compare two posts side by side in Builtiz.', { exact: true }).first()).toBeVisible();
+      await expect(page.getByRole('heading', { name: refreshedTitle })).toBeFocused();
+      await expect(page.getByRole('heading', { name: 'A new way to compare posts' })).toHaveCount(0);
+      await expect(page.getByText('X update: compare two saved versions without changing the other accounts.', { exact: true })).toHaveCount(0);
+      await expect(page.getByText(refreshedXText, { exact: true })).toBeVisible();
+      await expect(page.getByRole('img', { name: 'Updated comparison card' })).toHaveAttribute('src', `/api/media/${refreshedImage}/small`);
       expect(submissions).toHaveLength(1);
       await freshConfirm.click();
       await expect.poll(() => submissions.length).toBe(2);

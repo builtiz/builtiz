@@ -75,6 +75,20 @@ describe('demoNote', () => {
     expect(demoNote('linkedin', '👩‍💻')).toMatchObject({ words: 'LinkedIn · 2,997 characters left', tone: 'fits' });
   });
 
+  it('uses the Threads limit on different links and marks the post as over a limit', () => {
+    const links = Array.from({ length: 6 }, (_, n) => `https://example.org/${n}`);
+    const five = links.slice(0, 5).join(' ');
+    expect(demoNote('threads', `${five} ${links[0]}`).tone).toBe('fits');
+
+    const six = links.join(' ');
+    const note = demoNote('threads', six);
+    expect(note).toMatchObject({ words: 'Threads · 1 link over', detail: '1 link over', tone: 'over' });
+    expect(overAdvice('threads', note)).toBe('Remove 1 link from the Threads version.');
+    expect(demoOverview(demoStates(six)).line).toMatch(/^Over a limit on 1 of /);
+    expect(demoSummary(six)).toContain('Threads: 1 link over');
+    expect(demoNote('threads', `${six} ${'x'.repeat(500)}`).detail).toMatch(/^1 link over, \d+ characters over$/);
+  });
+
   it('says how much is over, before it says anything about a fold', () => {
     expect(demoNote('linkedin', 'a '.repeat(1510))).toMatchObject({ words: 'LinkedIn · 20 characters over', tone: 'over' });
     expect(demoNote('bluesky', 'a'.repeat(1301))).toMatchObject({ words: 'Bluesky · 1,001 characters over', tone: 'over' });
