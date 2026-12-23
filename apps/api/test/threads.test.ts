@@ -371,7 +371,7 @@ describe('posting to Threads', () => {
     expect(stand.containerCreates).toBe(containers + 1);
   });
 
-  it('keeps a Threads container when a person tries to change accounts after posting started', async () => {
+  it('keeps a Threads container when a person tries to change accounts or move it to drafts after posting started', async () => {
     const person = await api.person();
     const first = await connectThreads(person);
     stand.signInAs(SAM);
@@ -392,8 +392,24 @@ describe('posting to Threads', () => {
     expect(moved.body.message).toBe(
       'Builtiz has already started posting this. Nothing was changed. Leave it scheduled until Builtiz confirms what happened.',
     );
-    const [kept] = await handle.db.select().from(posts).where(eq(posts.id, postId));
-    expect(kept).toMatchObject({ status: 'scheduled', socialAccountId: first, postKey: before!.postKey });
+    const movedToDrafts = await person.agent.post(`/api/posts/${postId}/cancel`).send({});
+    expectStatus(movedToDrafts, 400);
+    expect(movedToDrafts.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const draft = (await person.agent.get(`/api/drafts/${before!.draftId}`)).body;
+    const scheduledElsewhere = await person.agent.post(`/api/drafts/${before!.draftId}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(scheduledElsewhere, 400);
+    expect(scheduledElsewhere.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was scheduled. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const keptRows = await handle.db.select().from(posts).where(eq(posts.draftId, before!.draftId));
+    expect(keptRows).toHaveLength(1);
+    expect(keptRows[0]).toMatchObject({ id: postId, status: 'scheduled', socialAccountId: first, postKey: before!.postKey });
     expect(stand.containerCreates).toBe(containers + 1);
 
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));

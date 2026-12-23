@@ -390,6 +390,28 @@ export async function schedule(
           places.push(place);
         }
       }
+      // A Threads container belongs to the account that created it. Until Builtiz settles that provider result,
+      // do not let the same draft start a second delivery on another Threads account.
+      const [startedThreads] = await tx
+        .select({ socialAccountId: posts.socialAccountId })
+        .from(posts)
+        .where(and(
+          eq(posts.draftId, draftId),
+          eq(posts.accountId, accountId),
+          eq(posts.network, 'threads'),
+          eq(posts.status, 'scheduled'),
+          isNotNull(posts.postKey),
+        ))
+        .for('update');
+      if (startedThreads?.socialAccountId && places.some((place) =>
+        place?.network === 'threads' && place.id !== startedThreads.socialAccountId
+      )) {
+        return {
+          kind: 'refused',
+          reason: 'Builtiz has already started posting this.',
+          more: 'Leave it scheduled until Builtiz confirms what happened.',
+        };
+      }
       const live = await readPostsOfDraft(tx, accountId, draftId);
       const postOf = (place: (typeof places)[number]) => live.find((post) => (post.socialAccount?.id ?? null) === (place?.id ?? null));
       // The revision protects the draft's words, not the held post. Check before the ordinary
@@ -701,6 +723,7 @@ export async function changeTime(
 export type CancelResult =
   | { kind: 'done'; draftId: string }
   | { kind: 'not_found' }
+  | ({ kind: 'refused' } & Refusal)
   | { kind: 'too_late'; post: Post }
   /** Failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
@@ -741,9 +764,24 @@ export async function cancel(db: Database, accountId: string, id: string, /** Th
     // this one asks it before sending anything (`earlierUpload`, network-router.ts), and a post brought back goes on
     // with it.
     .set({ status: 'canceled', canceledAt: sql`now()` })
-    .where(and(ownPost(accountId, id), or(eq(posts.status, 'scheduled'), and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)))))
+    .where(and(
+      ownPost(accountId, id),
+      or(
+        and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), isNull(posts.postKey))),
+        and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)),
+      ),
+    ))
     .returning({ draftId: posts.draftId });
   if (row) return { kind: 'done', draftId: row.draftId };
+  const [startedThreads] = await db
+    .select({ id: posts.id })
+    .from(posts)
+    .where(and(ownPost(accountId, id), eq(posts.network, 'threads'), eq(posts.status, 'scheduled'), isNotNull(posts.postKey)));
+  if (startedThreads) return {
+    kind: 'refused',
+    reason: 'Builtiz has already started posting this.',
+    more: 'Leave it scheduled until Builtiz confirms what happened.',
+  };
   const post = await readPost(db, accountId, id);
   if (!post) return { kind: 'not_found' };
   if (post.state !== 'failed' && post.state !== 'on_hold') return { kind: 'too_late', post };
@@ -1134,6 +1172,7 @@ function toSummary(row: Row): PostSummary {
 export type CancelDraftResult =
   | { kind: 'done'; canceled: string[]; kept: Post[] }
   | { kind: 'not_found' }
+  | ({ kind: 'refused' } & Refusal)
   /** Nothing could be moved: every post had started or posted (`kept`), or a failed one is still being made sure of. */
   | { kind: 'nothing'; kept: Post[]; notYet: boolean };
 
@@ -1160,7 +1199,10 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
         and(
           eq(posts.draftId, draftId),
           eq(posts.accountId, accountId),
-          or(eq(posts.status, 'scheduled'), and(eq(posts.status, 'on_hold'), nothingCanStillPost)),
+          or(
+            and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), isNull(posts.postKey))),
+            and(eq(posts.status, 'on_hold'), nothingCanStillPost),
+          ),
         ),
       )
       .returning({ id: posts.id });
@@ -1175,6 +1217,21 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     const kept = await readPostsOfDraft(tx, accountId, draftId);
     if (canceled.length > 0) return { kind: 'done', canceled, kept };
     if (kept.length === 0) return { kind: 'not_found' };
+    const [startedThreads] = await tx
+      .select({ id: posts.id })
+      .from(posts)
+      .where(and(
+        eq(posts.draftId, draftId),
+        eq(posts.accountId, accountId),
+        eq(posts.network, 'threads'),
+        eq(posts.status, 'scheduled'),
+        isNotNull(posts.postKey),
+      ));
+    if (startedThreads) return {
+      kind: 'refused',
+      reason: 'Builtiz has already started posting this.',
+      more: 'Leave it scheduled until Builtiz confirms what happened.',
+    };
     const anyStarted = kept.some((post) => post.state === 'posting' || post.state === 'checking' || post.state === 'posted');
     return { kind: 'nothing', kept, notYet: kept.some((post) => post.state === 'on_hold' || (post.state === 'failed' && !anyStarted)) };
   });

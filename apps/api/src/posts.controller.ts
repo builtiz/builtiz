@@ -548,6 +548,7 @@ export class PostsController {
       return { draftId: id.toLowerCase(), canceled: result.canceled, kept: result.kept, ...(await this.also(request)) };
     }
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was moved to drafts.'));
     if (result.notYet) {
       throw new ConflictException(MOVE_TO_DRAFTS_UNCERTAIN);
     }
@@ -623,6 +624,7 @@ export class PostsController {
       return { draftId: result.draftId, ...(await this.also(request)) };
     }
     if (result.kind === 'not_found') throw postNotFound();
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was moved to drafts.'));
     // A post that failed as not found after this press's read began: the next press reads it.
     if (result.kind === 'needs_read') throw new ConflictException(`Builtiz has to check ${RULES[result.network].name} for this post first. Nothing was moved to drafts. Try again.`);
     if (result.kind === 'not_yet') {
