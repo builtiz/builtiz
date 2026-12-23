@@ -231,10 +231,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // open over the cards.
   const act = (action: DemoBoxAction, focus = false) => {
     let next = demoBox(boxState, action);
-    if (action.type === 'typed' && activeSample) {
-      // Editing the shared version must not replace the other audience's separate copy.
-      next = { ...next, versions: boxState.versions };
-    }
     const sampleId = action.type === 'moment'
       ? action.moment.id
       : action.type === 'putSampleBack' || action.type === 'putWordsBack'
