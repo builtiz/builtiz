@@ -531,7 +531,7 @@ describe('posting to Threads', () => {
     expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
   });
 
-  it('releases an unreadable canceled Threads container 24 hours after cancellation', async () => {
+  it('asks the person about an unreadable canceled Threads post 24 hours after cancellation', async () => {
     const person = await api.person();
     const first = await connectThreads(person);
     stand.signInAs(SAM);
@@ -571,6 +571,20 @@ describe('posting to Threads', () => {
       canceledAt: new Date(Date.now() - 25 * 3_600_000),
     }).where(eq(posts.id, oldId));
 
+    const needsAnswer = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(needsAnswer, 400);
+    expect(needsAnswer.body.message).toBe(
+      'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([
+      expect.objectContaining({ id: oldId, status: 'unconfirmed', problem: 'unclear', socialAccountId: first }),
+    ]);
+
+    expectStatus(await person.agent.post(`/api/posts/${oldId}/settle`).send({ posted: false }), 200);
     const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
       revision: draft.revision,
       publishAt: new Date(Date.now() + 3_600_000).toISOString(),
@@ -580,7 +594,7 @@ describe('posting to Threads', () => {
     expect(moved.posts[0].socialAccount.id).toBe(second);
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(rows).toHaveLength(2);
-    expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'canceled', socialAccountId: first });
+    expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'failed', problem: 'not_on_network', socialAccountId: first });
   });
 
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
