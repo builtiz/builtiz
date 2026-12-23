@@ -607,11 +607,23 @@ describe('posting to Threads', () => {
       publishAt: new Date(Date.now() + 3_600_000).toISOString(),
       socialAccountId: second,
     }), 201).body;
-    expect(moved.posts).toHaveLength(1);
-    expect(moved.posts[0].socialAccount.id).toBe(second);
+    // Schedule answers every non-canceled row of the draft, so the settled failed row remains beside the
+    // one new active delivery. Prove the response and storage each contain exactly that pair.
+    expect(moved.posts).toHaveLength(2);
+    expect(moved.posts.find((post: { id: string }) => post.id === oldId)).toMatchObject({
+      state: 'failed',
+      problem: 'not_on_network',
+      socialAccount: { id: first },
+    });
+    expect(moved.posts.filter((post: { state: string }) => post.state === 'scheduled')).toEqual([
+      expect.objectContaining({ socialAccount: expect.objectContaining({ id: second }) }),
+    ]);
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(rows).toHaveLength(2);
     expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'failed', problem: 'not_on_network', socialAccountId: first });
+    expect(rows.filter((row) => row.status === 'scheduled')).toEqual([
+      expect.objectContaining({ socialAccountId: second }),
+    ]);
   });
 
   it('settles an older canceled Threads key before omitted-account fallback uses a new default', async () => {
