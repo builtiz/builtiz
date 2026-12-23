@@ -155,7 +155,7 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk', 'post'],
     ['discord', 'https://discord.com/channels/1/2/3', 'members_only'],
     ['instagram', 'https://www.instagram.com/p/ABC123/', 'post'],
-    ['instagram', 'https://www.instagram.com/example/', 'profile'],
+    ['instagram', 'https://www.instagram.com/example/', 'profile', 'example'],
     ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:123/', 'post'],
     ['telegram', 'https://t.me/c/1234/5678', 'members_only'],
     ['telegram', 'https://t.me/updates/5678', 'post'],
@@ -163,12 +163,13 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['threads', 'https://www.threads.com/@example', 'profile'],
     ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post'],
     ['tiktok', 'https://www.tiktok.com/@example', 'profile'],
-    ['x', 'https://x.com/example/status/1234', 'post'],
+    ['x', 'https://x.com/example/status/1234', 'post', 'example'],
+    ['x', 'https://x.com/i/web/status/1234', 'post'],
     ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post'],
     ['mastodon', 'https://social.example/@example/1234', 'post'],
   ] as const;
-  for (const [network, url, linkKind] of valid) {
-    expect(deliveryLink(network, url), `${network}: ${url}`).toEqual({ url, linkKind });
+  for (const [network, url, linkKind, expectedHandle] of valid) {
+    expect(deliveryLink(network, url, expectedHandle ?? null), `${network}: ${url}`).toEqual({ url, linkKind });
   }
 
   const unavailable = { url: null, linkKind: 'unavailable' };
@@ -180,6 +181,8 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['instagram', 'https://evil.example/p/ABC123'],
     ['instagram', 'https://www.instagram.com/p'],
     ['instagram', 'https://www.instagram.com/reel'],
+    ['instagram', 'https://www.instagram.com/explore'],
+    ['instagram', 'https://www.instagram.com/accounts'],
     ['linkedin', 'https://www.linkedin.com/in/example'],
     ['linkedin', 'https://www.linkedin.com/feed/update/not-a-post'],
     ['telegram', 'https://t.me.evil.example/updates/5678'],
@@ -188,14 +191,17 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['tiktok', 'https://www.tiktok.com/@example/not-a-video/1234'],
     ['tiktok', 'https://www.tiktok.com/@/video/1234'],
     ['x', 'https://x.com.evil.example/example/status/1234'],
+    ['x', 'https://x.com/home/status/1234'],
     ['youtube', 'https://www.youtube.com/watch?v=ABC123&next=https://evil.example'],
     ['mastodon', 'https://person:secret@social.example/@example/1234'],
     ['bluesky', 'http://bsky.app/profile/did:plc:sample/post/3kexample'],
     ['x', 'https://x.com/example/status/1234#https://evil.example'],
     ['x', '\thttps://x.com/example/status/1234\n'],
+    ['x', 'https://x.com/a\u202eb/status/1234'],
     ['x', `https://x.com/${'a'.repeat(2050)}/status/1234`],
   ] as const) {
-    expect(deliveryLink(network, url), `${network}: ${url}`).toEqual(unavailable);
+    const expectedHandle = network === 'instagram' || network === 'x' ? 'example' : null;
+    expect(deliveryLink(network, url, expectedHandle), `${network}: ${url}`).toEqual(unavailable);
   }
 });
 

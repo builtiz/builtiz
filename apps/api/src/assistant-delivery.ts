@@ -90,9 +90,9 @@ function belongsToReceipt(row: Row, receipt: Receipt, original: Receipt['data'][
 
 type LinkKind = 'unavailable' | 'members_only' | 'profile' | 'post';
 
-export function deliveryLink(network: Row['network'], url: string | null): { url: string | null; linkKind: LinkKind } {
+export function deliveryLink(network: Row['network'], url: string | null, expectedHandle: string | null = null): { url: string | null; linkKind: LinkKind } {
   const unavailable = { url: null, linkKind: 'unavailable' } as const;
-  if (!url || url.length > 2048 || /[\s\u0000-\u001f\u007f]/u.test(url)) return unavailable;
+  if (!url || url.length > 2048 || /[\s\p{C}]/u.test(url)) return unavailable;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return unavailable; }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) return unavailable;
@@ -115,7 +115,7 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
     case 'instagram':
       if (!exactHost('instagram.com', 'www.instagram.com') || !noQuery()) return unavailable;
       if (/^\/(?:p|reel|tv)\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
-      return /^\/(?!p$|reel$|tv$)[A-Za-z0-9._]+$/i.test(path) ? { url, linkKind: 'profile' } : unavailable;
+      return expectedHandle && path === `/${expectedHandle}` ? { url, linkKind: 'profile' } : unavailable;
     case 'linkedin':
       return exactHost('linkedin.com', 'www.linkedin.com') && noQuery()
         && /^\/feed\/update\/urn:li:(?:share|ugcPost):\d+$/.test(path)
@@ -132,9 +132,13 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
       if (!exactHost('tiktok.com', 'www.tiktok.com') || !noQuery()) return unavailable;
       if (/^\/@[A-Za-z0-9._-]+\/video\/\d+$/.test(path)) return { url, linkKind: 'post' };
       return /^\/@[A-Za-z0-9._-]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
-    case 'x':
-      return exactHost('x.com', 'www.x.com') && noQuery() && /^\/(?:i\/web|[^/]+)\/status\/\d+$/.test(path)
+    case 'x': {
+      if (!exactHost('x.com', 'www.x.com') || !noQuery()) return unavailable;
+      const match = /^\/(i\/web|[^/]+)\/status\/(\d+)$/.exec(path);
+      const expected = expectedHandle ? encodeURIComponent(expectedHandle) : '';
+      return match && (match[1] === 'i/web' || match[1] === expected)
         ? { url, linkKind: 'post' } : unavailable;
+    }
     case 'youtube':
       return exactHost('youtube.com', 'www.youtube.com') && path === '/watch'
         && parsed.searchParams.size === 1 && !!parsed.searchParams.get('v')
@@ -167,7 +171,7 @@ function describeReceipt(appUrl: string, assistant: LiveAssistant, receipt: Rece
       id: original.id, socialAccountId: receipt.destinations[original.id] ?? null,
       state, canUndo, publishAt: original.publishAt, ...(timeZone ? { publishAtLocal: localTime(original.publishAt, timeZone) } : {}),
       undoUntil: canUndo ? original.publishAt : null, postedAt: same ? row.postedAt?.toISOString() ?? null : null,
-      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null),
+      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null, row.handle),
     };
   });
   const summary = undone
