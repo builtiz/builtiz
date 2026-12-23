@@ -220,6 +220,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
       }
       // LinkedIn reads no link sent through its API, so the first link gets a card Builtiz builds. A page that
       // gives nothing means no card: the link stays in the text.
+      let thumbnailUrn: string | undefined;
       const first = findMarks(content.text).find((mark) => mark.kind === 'link');
       if (first?.kind === 'link') {
         const preview = await buildLinkPreview(ctx.http, first.uri, PREVIEW_IMAGE_BYTES, signal);
@@ -228,7 +229,8 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
           if (preview.description) article.description = preview.description.slice(0, 4_000);
           if (preview.image) {
             try {
-              article.thumbnail = await uploadImage(preview.image, signal);
+              thumbnailUrn = await uploadImage(preview.image, signal);
+              article.thumbnail = thumbnailUrn;
             } catch {
               // No picture: the card still has its words.
             }
@@ -236,7 +238,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
           post.content = { article };
         }
       }
-      return { prepared: { post } };
+      return { prepared: { post, ...(thumbnailUrn ? { thumbnailUrn } : {}) } };
 
       async function uploadImage(image: { bytes: Buffer; mimeType: string }, abort?: AbortSignal): Promise<string> {
         const start = await ctx.http.request({
@@ -271,8 +273,15 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
      * made before then may never show. Each image's state is read until it is ready, on the engine's wait clock.
      */
     async waitUntilReady(ctx, prepared, _postKey, signal) {
-      const urns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
-      for (const [at, urn] of urns.entries()) {
+      const imageUrns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
+      const thumbnailUrn = typeof prepared.thumbnailUrn === 'string' ? prepared.thumbnailUrn : undefined;
+      const uploads = [...imageUrns.map((urn, at) => ({ urn, at, thumbnail: false })), ...(thumbnailUrn ? [{ urn: thumbnailUrn, at: 0, thumbnail: true }] : [])];
+      const dropThumbnail = () => {
+        const post = prepared.post as { content?: { article?: Record<string, unknown> } } | undefined;
+        if (post?.content?.article) delete post.content.article.thumbnail;
+        delete prepared.thumbnailUrn;
+      };
+      for (const { urn, at, thumbnail } of uploads) {
         for (;;) {
           let answer: HttpAnswer;
           try {
@@ -287,12 +296,24 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
           if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `image ${at + 1}: ${detail(answer)}` };
           if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(ctx.now()), detail: `image ${at + 1}: ${detail(answer)}` };
           // LinkedIn no longer has the image: nothing was posted, and the next try uploads again.
-          if (answer.status === 404) return { kind: 'not_sent', staleMedia: true, detail: `image ${at + 1}: ${detail(answer)}` };
+          if (answer.status === 404) {
+            if (thumbnail) {
+              dropThumbnail();
+              break;
+            }
+            return { kind: 'not_sent', staleMedia: true, detail: `image ${at + 1}: ${detail(answer)}` };
+          }
           const status = answer.status === 200 ? body(answer).status : undefined;
           if (status === 'AVAILABLE') break;
           // LinkedIn names "file size too large, unsupported file format, internal error"; the last could pass on a
           // retry, but the answer does not say which, so the post fails rather than upload the same file again.
-          if (status === 'PROCESSING_FAILED') return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1}: LinkedIn could not process it` };
+          if (status === 'PROCESSING_FAILED') {
+            if (thumbnail) {
+              dropThumbnail();
+              break;
+            }
+            return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1}: LinkedIn could not process it` };
+          }
           await pause(READY_POLL_MS, signal);
         }
       }
@@ -316,7 +337,10 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
       const outcome = classifyLinkedInCreate(answer, ctx.now());
       // A create refused for one of this try's images (gone, or not ready after all): LinkedIn writes nothing on a 4xx,
       // and the next try uploads them again. What LinkedIn answers here is not documented; this reads its codes.
-      const urns = Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : [];
+      const urns = [
+        ...(Array.isArray(prepared.imageUrns) ? (prepared.imageUrns as string[]) : []),
+        ...(typeof prepared.thumbnailUrn === 'string' ? [prepared.thumbnailUrn] : []),
+      ];
       if (outcome.kind === 'rejected' && urns.length > 0 && answer.status >= 400 && answer.status < 500) {
         const said = `${String(body(answer).code ?? '')} ${String(body(answer).message ?? '')}`;
         if (/INVALID_URN_ID/.test(said) || urns.some((urn) => said.includes(urn))) return { kind: 'not_sent', staleMedia: true, detail: outcome.detail };
