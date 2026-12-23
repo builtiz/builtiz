@@ -20,7 +20,7 @@ export function YoutubePreview({ item, extra, className }: { item: PreviewItem; 
   return (
     <article aria-label={`${network} preview`} className={cn('flex min-w-0 flex-col gap-2 rounded-[10px] border bg-card p-3', className)}>
       {extra}
-      <p dir="auto" className={cn('font-semibold leading-snug [overflow-wrap:break-word]', title ? 'text-foreground' : 'text-muted-foreground')}>{title || 'The title shows here.'}</p>
+      <p className={cn('font-semibold leading-snug [overflow-wrap:break-word]', title ? 'text-foreground' : 'text-muted-foreground')}>{title || 'The title shows here.'}</p>
       <div className="flex min-w-0 items-center gap-2">
         <AccountPicture network="youtube" avatarUrl={item.account?.avatarUrl} size="row" />
         <span className="truncate text-sm font-semibold text-foreground">{item.account ? shownName({ ...item.account, network: 'youtube' }) : network}</span>
@@ -28,7 +28,7 @@ export function YoutubePreview({ item, extra, className }: { item: PreviewItem; 
       {item.words.trim() === '' ? (
         <p className="text-muted-foreground">The description shows here as you write.</p>
       ) : (
-        <p dir="auto" className="whitespace-pre-wrap rounded-md bg-muted p-2 text-sm text-foreground [overflow-wrap:break-word]">
+        <p className="whitespace-pre-wrap rounded-md bg-muted p-2 text-sm text-foreground [overflow-wrap:break-word]">
           {shown}
           {cut ? (
             <>
