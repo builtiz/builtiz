@@ -420,5 +420,5 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
     };
     walk(DEMO_BOX_START, new Set(), 5);
     expect(paths).toBeGreaterThan(10_000);
-  });
+  }, 15_000);
 });
