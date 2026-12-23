@@ -66,19 +66,42 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
             id: posts.id,
             postKey: posts.postKey,
             socialAccountId: posts.socialAccountId,
+            status: posts.status,
           })
           .from(posts)
           .where(and(
             eq(posts.accountId, accountId),
             eq(posts.draftId, which.draftId),
             eq(posts.network, 'threads'),
-            eq(posts.status, 'canceled'),
+            or(
+              inArray(posts.status, ['canceled', 'unconfirmed']),
+              and(eq(posts.status, 'posted'), isNotNull(posts.canceledAt)),
+            ),
             isNotNull(posts.postKey),
             isNotNull(posts.socialAccountId),
           ));
         for (const post of earlier) {
           const postKey = post.postKey;
           if (!postKey || requestedThreads.every((place) => place.id === post.socialAccountId)) continue;
+          if (post.status === 'posted') {
+            return {
+              refusal: {
+                reason: 'Builtiz found the earlier post on Threads after it was moved to drafts.',
+                more: 'It is on Threads already. Do not schedule this draft on another Threads account.',
+              },
+            };
+          }
+          if (post.status === 'unconfirmed') {
+            return {
+              refusal: {
+                reason: `Builtiz couldn't confirm whether the earlier Threads post went out.`,
+                more:
+                  reader === 'assistant'
+                    ? 'That post waits for the person under Scheduled in Builtiz. Ask them to look for it on Threads, then to say in Builtiz whether it is there.'
+                    : 'That post waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+              },
+            };
+          }
           let timer: NodeJS.Timeout | undefined;
           let result: Awaited<ReturnType<typeof checkPost>> | 'timeout' | 'threw';
           try {
