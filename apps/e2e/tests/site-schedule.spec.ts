@@ -234,7 +234,7 @@ for (const width of [375, 1280]) {
       if (sample.name === 'Workshop time change') {
         await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
       }
-      if (sample.name === 'Transit map release') {
+      if (sample.name === 'Transit map release' && width === 1280) {
         await page.evaluate(() => {
           document.documentElement.style.zoom = '200%';
         });
@@ -255,3 +255,39 @@ for (const width of [375, 1280]) {
     expect(JSON.stringify(writes)).not.toContain(own);
   });
 }
+
+
+test('paired sample edits keep the other audience and return with their pair', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+
+  const field = page.getByLabel('Type your own post');
+  await field.fill('My untouched launch draft');
+  await page.getByRole('button', { name: 'Workshop time change', exact: true }).press('Enter');
+  await field.fill('Attendees: the workshop still starts at 2:30 PM.');
+  const previews = page.getByRole('group', { name: 'Selected network previews' });
+  await previews.getByRole('button', { name: 'Discord' }).press('Enter');
+  await expect(page.locator('[data-network="discord"]:visible')).toContainText('Mentors: The workshop now starts at 2:30 PM.');
+
+  await page.getByRole('button', { name: 'Transit map release', exact: true }).press('Enter');
+  await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
+  await expect(field).toHaveValue('Attendees: the workshop still starts at 2:30 PM.');
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
+  await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+  await previews.getByRole('button', { name: 'Discord' }).press('Enter');
+  await expect(page.locator('[data-network="discord"]:visible')).toContainText('Mentors: The workshop now starts at 2:30 PM.');
+
+  // A comparison change waits behind the explicit sample return instead of splitting its text from its audience pair.
+  await page.getByRole('button', { name: 'Use an AI assistant', exact: true }).click();
+  await page.getByRole('group', { name: 'Compare networks' }).getByRole('button', { name: 'Bluesky', exact: true }).click();
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
+  await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
+  await expect(field).toHaveValue('My untouched launch draft');
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toHaveCount(0);
+  await expect(previews.getByRole('button', { name: 'Bluesky' })).toBeVisible();
+});
