@@ -237,8 +237,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
     }
     const sampleId = action.type === 'moment'
       ? action.moment.id
-      : action.type === 'putSampleBack'
-        ? boxState.moment
+      : action.type === 'putSampleBack' || action.type === 'putWordsBack'
+        ? next.moment
         : null;
     const sample = sampleId ? PUBLIC_USE_CASE_EXAMPLES.find((example) => example.id === sampleId) : null;
     if (sample) {
@@ -246,12 +246,17 @@ export function Demo({ intro }: { intro: ReactNode }) {
       next = { ...next, versions: { ...defaults, ...next.versions } };
       const [first, second] = sample.versions;
       setSampleDestinations([first.network, second.network]);
+      const details = sample.versions.map((version) => {
+        const name = networks.find((one) => one.network === version.network)?.name ?? version.network;
+        return `${name}, ${version.intendedAudience}, ${sampleTime(version.publishAt)}`;
+      });
+      setSaid(`${sample.name}. Sample only. ${details.join('; ')}.`);
     } else if (action.type === 'moment' || action.type === 'putWordsBack') {
       setSampleDestinations(null);
     }
     if (action.type !== 'typed' && box.current) box.current.value = next.text;
     if (action.type === 'typed') countTyped();
-    changed.current = true;
+    changed.current = !sample;
     setReviewing(false);
     setBoxState(next);
     flow();
@@ -284,7 +289,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
           ))}
         </div>
         {activeSample ? (
-          <div className="mt-3 rounded-2xl border border-border bg-card px-4 py-3 text-body" aria-live="polite">
+          <div className="mt-3 rounded-2xl border border-border bg-card px-4 py-3 text-body">
             <p className="font-semibold text-foreground">{activeSample.name} · Sample only</p>
             <ul className="mt-1 space-y-1 text-ink-secondary" aria-label={`${activeSample.name} sample audiences and times`}>
               {activeSample.versions.map((version) => (
