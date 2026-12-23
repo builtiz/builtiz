@@ -3,7 +3,7 @@ import type { PostNetwork } from '@builtiz/contracts';
 import { posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
 import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
-import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
 import { settleAfterChange } from './billing/billing-job.js';
 import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
@@ -75,9 +75,6 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
             eq(posts.status, 'canceled'),
             isNotNull(posts.postKey),
             isNotNull(posts.socialAccountId),
-            // Cancellation follows container creation. Keeping unreadable keys for 24 hours after it is a
-            // conservative bound that cannot release a live container early. Missing rollout times stay blocked.
-            or(isNull(posts.canceledAt), gt(posts.canceledAt, sql`now() - interval '24 hours'`)),
           ));
         for (const post of earlier) {
           const postKey = post.postKey;
@@ -118,6 +115,31 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
               refusal: {
                 reason: 'Builtiz found the earlier post on Threads after it was moved to drafts.',
                 more: 'It is on Threads already. Do not schedule this draft on another Threads account.',
+              },
+            };
+          }
+          // Time cannot prove that a post is absent: the container may have published before it expired.
+          // After a day of unreadable checks, hand the existing row to the person instead of blocking invisibly.
+          const asked = await db
+            .update(posts)
+            .set({ status: 'unconfirmed', problem: 'unclear', lastError: 'The read before changing a Threads account could not be made.' })
+            .where(and(
+              eq(posts.id, post.id),
+              eq(posts.accountId, accountId),
+              eq(posts.status, 'canceled'),
+              eq(posts.postKey, postKey),
+              sql`${posts.canceledAt} <= now() - interval '24 hours'`,
+            ))
+            .returning({ id: posts.id });
+          if (asked.length > 0) {
+            await settle();
+            return {
+              refusal: {
+                reason: `Builtiz couldn't confirm whether the earlier Threads post went out.`,
+                more:
+                  reader === 'assistant'
+                    ? 'That post now waits for the person under Scheduled in Builtiz. Ask them to look for it on Threads, then to say in Builtiz whether it is there.'
+                    : 'That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
               },
             };
           }
