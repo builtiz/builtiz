@@ -278,7 +278,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
               const moment = DEMO_MOMENTS.find((one) => one.id === event.currentTarget.value);
               if (moment) act({ type: 'moment', moment });
             }}
-            className="min-h-11 min-w-0 flex-1 rounded-xl border border-input-edge bg-card px-3 text-body font-semibold text-foreground shadow-card outline-none transition-[border-color,box-shadow] duration-150 hover:border-foreground/45 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-input-edge bg-card px-3 text-body font-semibold text-foreground shadow-card transition-[border-color,box-shadow] duration-150 hover:border-foreground/45"
           >
             {DEMO_MOMENTS.map((moment) => (
               <option key={moment.id} value={moment.id}>{moment.label}</option>
