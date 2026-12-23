@@ -529,6 +529,14 @@ describe('posting to Threads', () => {
     expect(foundRows[0]).toMatchObject({ id: foundId, status: 'posted', socialAccountId: first });
     expect(stand.postsOf(MAYA, { text: 'older canceled Threads post that arrived' })).toBe(1);
     expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
+
+    const refusedAgain = await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(refusedAgain, 400);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, foundDraft.id)))).toHaveLength(1);
   });
 
   it('asks the person about an unreadable canceled Threads post 24 hours after cancellation', async () => {
@@ -583,6 +591,14 @@ describe('posting to Threads', () => {
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([
       expect.objectContaining({ id: oldId, status: 'unconfirmed', problem: 'unclear', socialAccountId: first }),
     ]);
+
+    const retryBeforeAnswer = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(retryBeforeAnswer, 400);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, draft.id)))).toHaveLength(1);
 
     expectStatus(await person.agent.post(`/api/posts/${oldId}/settle`).send({ posted: false }), 200);
     const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
