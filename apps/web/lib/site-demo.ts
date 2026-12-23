@@ -299,6 +299,7 @@ const PAIRED_DEMO_MOMENTS: readonly DemoMoment[] = PUBLIC_USE_CASE_EXAMPLES.map(
   label: example.name,
   text: example.versions[0].text,
 }));
+const PAIRED_DEMO_IDS = new Set(PUBLIC_USE_CASE_EXAMPLES.map(({ id }) => id));
 
 export const DEMO_MOMENTS: readonly DemoMoment[] = [...BASE_DEMO_MOMENTS, ...PAIRED_DEMO_MOMENTS];
 
@@ -345,7 +346,7 @@ function isOwnDraft(draft: DemoDraft): boolean {
 
 /** Text alone can match a held draft only when neither draft has network edits. */
 function sameWords(first: DemoDraft, second: DemoDraft): boolean {
-  return first.moment === second.moment && first.text === second.text && !hasVersions(first) && !hasVersions(second);
+  return first.text === second.text && !hasVersions(first) && !hasVersions(second);
 }
 
 function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
@@ -375,7 +376,8 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
         return { ...chooseSample(box, sample, kept), moment: box.moment };
       }
       if (isSampleText(box.text)) {
-        return { ...box, text: action.text, versions: NO_VERSIONS, sampleVersions: sampleEdits(box) };
+        const versions = PAIRED_DEMO_IDS.has(box.moment as PublicUseCaseExample['id']) ? box.versions : NO_VERSIONS;
+        return { ...box, text: action.text, versions, sampleVersions: sampleEdits(box) };
       }
       // Typing changes the current draft without taking a snapshot out of the history.
       return { ...box, text: action.text };
