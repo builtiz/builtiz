@@ -25,6 +25,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local Threads late delivery recovery.** After an unclear publish is called absent, Schedule again reuses the earlier container when the words and images still match, so it does not create a second container while the first may still finish.
 
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
+
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
 - **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.
