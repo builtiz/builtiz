@@ -248,7 +248,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (sample) {
       const defaults = Object.fromEntries(sample.versions.slice(1).map((version) => [version.network, version.text]));
       next = { ...next, versions: { ...defaults, ...next.versions } };
-      setSampleDestinations(sample.versions.map(({ network }) => network) as unknown as readonly [Network, Network]);
+      const [first, second] = sample.versions;
+      setSampleDestinations([first.network, second.network]);
     } else if (action.type === 'moment' || action.type === 'putWordsBack') {
       setSampleDestinations(null);
     }
