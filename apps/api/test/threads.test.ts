@@ -1,6 +1,6 @@
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, media, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, media, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -550,7 +550,7 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, oldId)).toBe('unconfirmed');
     await handle.db.update(posts).set({
       status: 'canceled',
-      canceledAt: new Date(Date.now() - 23 * 3_600_000),
+      canceledAt: new Date(),
     }).where(eq(posts.id, oldId));
 
     const stillLive = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
@@ -564,9 +564,9 @@ describe('posting to Threads', () => {
     );
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
 
-    await handle.db.update(posts).set({
-      canceledAt: new Date(Date.now() - 25 * 3_600_000),
-    }).where(eq(posts.id, oldId));
+    await handle.db.update(publishAttempts).set({
+      armedAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(publishAttempts.postId, oldId));
 
     const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
       revision: draft.revision,
