@@ -108,6 +108,8 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
+- **23 Dec · Matching character-limit editors to the text direction.** The Mastodon and Bluesky comparison editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. Browser checks cover phone and desktop widths, keyboard expansion, overflow and an independently edited comparison draft across hide and show.
+
 - **18 Dec · Confirming delivery.** Bluesky checks the record address before confirming a post. Mastodon checks the author and uploads. Discord checks the webhook, channel and attached files. If a receipt conflicts with the intended post, Builtiz checks the original record or asks the person to check.
 - **18 Dec · Keeping a canceled post in drafts.** If an assistant schedules a post and moves it back to drafts while a duplicate request is waiting, the waiting request now stops. A fresh request after the assistant canceled the post can still schedule it.
 - **18 Dec · Checking a post after a lost response.** If a reply goes missing after Undo or a delivery confirmation, Builtiz checks the current status without repeating the request. Write warns when a missing post might still appear and asks for confirmation before trying it again. Approvals checks the list again after Undo and distinguishes posts moved back from those that still need a check.
