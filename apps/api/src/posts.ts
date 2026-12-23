@@ -973,7 +973,7 @@ export async function changeSocialAccount(
     if (row.network === 'threads' && place.id !== row.socialAccountId && row.postKey) return {
       kind: 'refused',
       reason: 'Builtiz has already started posting this.',
-      more: 'Move it to drafts before choosing another social account.',
+      more: 'Leave it scheduled until Builtiz confirms what happened.',
     };
     // The post's images, as approved, must fit the new network too.
     const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
