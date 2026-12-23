@@ -390,7 +390,7 @@ describe('posting to Threads', () => {
     const moved = await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: second });
     expectStatus(moved, 400);
     expect(moved.body.message).toBe(
-      'Builtiz has already started posting this. Nothing was changed. Move it to drafts before choosing another social account.',
+      'Builtiz has already started posting this. Nothing was changed. Leave it scheduled until Builtiz confirms what happened.',
     );
     const [kept] = await handle.db.select().from(posts).where(eq(posts.id, postId));
     expect(kept).toMatchObject({ status: 'scheduled', socialAccountId: first, postKey: before!.postKey });
