@@ -172,7 +172,9 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     if (lock.current || !review?.ready || !review.confirmation) return;
     lock.current = true;
     setBusy(true);
+    const generation = inputGeneration.current;
     const result = await send('POST', 'assistants/confirm-review', isReceipt, { ...currentInput, snapshot: review.confirmation });
+    if (!mounted.current || generation !== inputGeneration.current) return;
     setNotice(result.kind === 'ok' ? result.value.sentence : result.kind === 'refused' ? result.message :
       'Builtiz lost the reply. Check the draft or Calendar before you try again.');
     setCanReviewAgain(result.kind === 'refused');
