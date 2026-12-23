@@ -960,7 +960,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails })
+      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails, postKey: posts.postKey })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -968,6 +968,13 @@ export async function changeSocialAccount(
     if (row.status !== 'scheduled') return { kind: 'too_late', post: (await readPost(tx, accountId, id))! };
     const place = await readConnected(tx, accountId, socialAccountId);
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
+    // Once a try has a provider key, changing accounts must not discard it: an earlier provider operation may still
+    // finish under that key. Moving to drafts settles the old post before a new account gets its own row and key.
+    if (place.id !== row.socialAccountId && row.postKey) return {
+      kind: 'refused',
+      reason: 'Builtiz has already started posting this.',
+      more: 'Move it to drafts before choosing another social account.',
+    };
     // The post's images, as approved, must fit the new network too.
     const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
     const reason = refuseText(row.text, place.network, place.textMax, RULES[place.network].images ? pictures.length : 0, row.formatted);
