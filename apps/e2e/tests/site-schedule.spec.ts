@@ -46,9 +46,8 @@ for (const width of [375, 1280]) {
       (url) => font.urls.includes(url.href),
       async (route) => {
         fontRequestStarted = true;
-        const response = await route.fetch();
         await fontGate;
-        await route.fulfill({ response });
+        await route.continue();
       },
     );
 
