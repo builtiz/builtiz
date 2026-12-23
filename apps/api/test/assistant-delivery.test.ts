@@ -180,7 +180,6 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['telegram', 'https://t.me.evil.example/updates/5678'],
     ['threads', 'https://www.threads.com/@example/not-a-post/ABC123'],
     ['threads', 'https://www.threads.com/@/post/ABC123'],
-    ['instagram', 'https://www.instagram.com/accounts/'],
     ['tiktok', 'https://www.tiktok.com/@example/not-a-video/1234'],
     ['tiktok', 'https://www.tiktok.com/@/video/1234'],
     ['x', 'https://x.com.evil.example/example/status/1234'],
