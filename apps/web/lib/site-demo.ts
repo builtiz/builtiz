@@ -9,6 +9,7 @@ import { linksOver, overLimit, RULES, countText, type Network } from '@builtiz/c
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
+import { PUBLIC_USE_CASE_EXAMPLES, type PublicUseCaseExample } from './public-use-case-examples';
 
 /** The first sample fits on every network in the editor. */
 export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
@@ -257,14 +258,15 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
 }
 
 /** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
+export type DemoMomentId = 'event' | 'release' | 'fix' | 'launch' | 'milestone' | PublicUseCaseExample['id'];
 export interface DemoMoment {
-  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone';
+  id: DemoMomentId;
   label: string;
   text: string;
 }
 
-/** The editor opens with an event post. Other samples show product announcements and what happens at a network’s limit. */
-export const DEMO_MOMENTS: readonly DemoMoment[] = [
+/** The editor opens with an event post. Other samples show product announcements and realistic two-audience cases. */
+const BASE_DEMO_MOMENTS: readonly DemoMoment[] = [
   { id: 'event', label: 'Photo walk', text: SAMPLE_POST },
   { id: 'release', label: 'Test limits', text: LIMITS_SAMPLE_POST },
   {
@@ -279,7 +281,7 @@ Builtiz also shows an assistant as connected only once it really is. A sign-in t
     id: 'launch',
     label: 'Launch day',
     // The free tool, out since 9 Dec 2026 (lib/site-tools.ts): a launch that happened, since Builtiz is not open yet.
-    text: `Out today: a free tool that shows how many characters a Mastodon post can have on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
+    text: `Out today: a free tool that shows how many characters a Mastodon post can be on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
 
 You don't need a Builtiz account. It is Builtiz's first free tool for builders who post.`,
   },
@@ -291,6 +293,14 @@ You don't need a Builtiz account. It is Builtiz's first free tool for builders w
 Write a post once, and see how it looks on each of them.`,
   },
 ];
+
+const PAIRED_DEMO_MOMENTS: readonly DemoMoment[] = PUBLIC_USE_CASE_EXAMPLES.map((example) => ({
+  id: example.id,
+  label: example.name,
+  text: example.versions[0].text,
+}));
+
+export const DEMO_MOMENTS: readonly DemoMoment[] = [...BASE_DEMO_MOMENTS, ...PAIRED_DEMO_MOMENTS];
 
 /** True when the box holds one of the samples, not the visitor's own words. */
 export function isSampleText(text: string): boolean {
