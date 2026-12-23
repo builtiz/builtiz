@@ -531,7 +531,7 @@ describe('posting to Threads', () => {
     expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
   });
 
-  it('releases an unreadable canceled Threads container after its 24-hour lifetime', async () => {
+  it('releases an unreadable canceled Threads container 24 hours after cancellation', async () => {
     const person = await api.person();
     const first = await connectThreads(person);
     stand.signInAs(SAM);
