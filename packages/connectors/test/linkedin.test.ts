@@ -147,13 +147,14 @@ describe('images on LinkedIn', () => {
     for (const status of [500, 502, 503]) expect(classifyLinkedInUpload(answer(status), now, 2).kind).toBe('not_sent');
     expect(classifyLinkedInUpload(answer(413), now, 2).detail).toMatch(/^image 2: /);
   });
-  /** `waitUntilReady` for one image, LinkedIn answering each read of its state with the next of these. */
-  async function waitWith(...answers: HttpAnswer[]) {
+  /** `waitUntilReady` for prepared media, LinkedIn answering each read with the next of these. */
+  async function waitPrepared(prepared: Record<string, unknown>, ...answers: HttpAnswer[]) {
     const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
     const http = { request: async () => answers.shift() ?? answer(200, { status: 'AVAILABLE' }) };
     const ctx = { http, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
-    return connector.waitUntilReady!(ctx as never, { imageUrns: ['urn:li:image:C4E1'] }, 'key', new AbortController().signal);
+    return connector.waitUntilReady!(ctx as never, prepared, 'key', new AbortController().signal);
   }
+  const waitWith = (...answers: HttpAnswer[]) => waitPrepared({ imageUrns: ['urn:li:image:C4E1'] }, ...answers);
 
   it('reading an image\'s state: a limit waits for the next day, a missing image is not sent, a failure is refused', async () => {
     expect(await waitWith(answer(200, { status: 'PROCESSING' }), answer(200, { status: 'AVAILABLE' }))).toBeUndefined();
@@ -163,14 +164,50 @@ describe('images on LinkedIn', () => {
     expect(await waitWith(answer(401))).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
   });
 
+  it('waits for a link card picture, but drops only that optional picture when processing fails or it disappears', async () => {
+    const ready = { post: { content: { article: { title: 'A page', thumbnail: 'urn:li:image:CARD' } } }, thumbnailUrn: 'urn:li:image:CARD' };
+    expect(await waitPrepared(ready, answer(200, { status: 'PROCESSING' }), answer(200, { status: 'AVAILABLE' }))).toBeUndefined();
+    expect(ready).toHaveProperty('post.content.article.thumbnail', 'urn:li:image:CARD');
+
+    for (const failed of [answer(200, { status: 'PROCESSING_FAILED' }), answer(404)]) {
+      const prepared = { post: { content: { article: { title: 'A page', description: 'Words', thumbnail: 'urn:li:image:CARD' } } }, thumbnailUrn: 'urn:li:image:CARD' };
+      expect(await waitPrepared(prepared, failed)).toBeUndefined();
+      expect(prepared).toEqual({ post: { content: { article: { title: 'A page', description: 'Words' } } } });
+    }
+  });
+
+  it('keeps link card readiness authentication and limits instead of hiding them', async () => {
+    const prepared = { post: { content: { article: { title: 'A page', thumbnail: 'urn:li:image:CARD' } } }, thumbnailUrn: 'urn:li:image:CARD' };
+    expect(await waitPrepared(prepared, answer(429))).toMatchObject({ kind: 'limited', retryAt: new Date('2026-12-15T00:01:00Z') });
+    expect(prepared).toHaveProperty('post.content.article.thumbnail', 'urn:li:image:CARD');
+    expect(await waitPrepared(prepared, answer(401))).toMatchObject({ kind: 'auth', problem: 'needs_reconnecting' });
+  });
+
   it('a create refused for an image of this try is not sent; any other refusal of an image post stays refused', async () => {
     const connector = linkedinConnector({ ...LINKEDIN_DEFAULTS, clientId: 'c', clientSecret: 's' });
-    const publish = (reply: HttpAnswer) => {
-      const ctx = { http: { request: async () => reply }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
-      return connector.publish(ctx as never, { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }, 'key');
+    const publish = (reply: HttpAnswer | HttpAnswer[], prepared: Record<string, unknown> = { post: { commentary: 'x' }, imageUrns: ['urn:li:image:C4E1'] }) => {
+      const replies = Array.isArray(reply) ? [...reply] : [reply];
+      const ctx = { http: { request: async () => replies.shift()! }, resolveTxt: async () => [], now: () => now, account: { networkAccountId: 'a', handle: '', name: '', serverUrl: '' }, secrets: { accessToken: 't', author: 'urn:li:person:a' } };
+      return connector.publish(ctx as never, prepared, 'key');
     };
     expect(await publish(answer(400, { code: 'INVALID_URN_ID', message: 'bad' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
     expect(await publish(answer(422, { message: 'urn:li:image:C4E1 is not available' }))).toMatchObject({ kind: 'not_sent', staleMedia: true });
+    const card = { post: { commentary: 'x', content: { article: { title: 'A page', thumbnail: 'urn:li:image:CARD' } } }, thumbnailUrn: 'urn:li:image:CARD' };
+    expect(
+      await publish(
+        [answer(422, { message: 'urn:li:image:CARD is not available' }), answer(201, {}, { 'x-restli-id': 'urn:li:share:1' })],
+        card,
+      ),
+    ).toMatchObject({ kind: 'posted', externalId: 'urn:li:share:1' });
+    expect(card).toEqual({ post: { commentary: 'x', content: { article: { title: 'A page' } } } });
+    const genericCard = { post: { commentary: 'x', content: { article: { title: 'A page', description: 'Words', thumbnail: 'urn:li:image:CARD2' } } }, thumbnailUrn: 'urn:li:image:CARD2' };
+    expect(
+      await publish(
+        [answer(400, { code: 'INVALID_URN_ID', message: 'bad' }), answer(201, {}, { 'x-restli-id': 'urn:li:share:2' })],
+        genericCard,
+      ),
+    ).toMatchObject({ kind: 'posted', externalId: 'urn:li:share:2' });
+    expect(genericCard).toEqual({ post: { commentary: 'x', content: { article: { title: 'A page', description: 'Words' } } } });
     expect(await publish(answer(404, { code: 'NOT_FOUND', message: 'author not found' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
     expect(await publish(answer(422, { message: 'Content is a duplicate' }))).toMatchObject({ kind: 'rejected', problem: 'refused' });
   });

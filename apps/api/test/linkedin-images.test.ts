@@ -230,4 +230,18 @@ describe('images on LinkedIn', () => {
     expect(await send(postId(answer))).toBe('posted');
     expect([...stand.images.values()][0]!.bytes).toBeLessThanOrEqual(5_000_000);
   });
+  it('posts a link card without its optional picture when the ready picture disappears at create', async () => {
+    const answer = await scheduled(`Read ${stand.pageUrl}`, []);
+    stand.next('image_gone');
+    expect(await send(postId(answer))).toBe('posted');
+    expect(stand.creates).toBe(2);
+    expect(stand.uploads).toBe(1);
+    expect(stand.posts).toHaveLength(1);
+    expect(stand.posts[0]).toMatchObject({
+      commentary: `Read ${stand.pageUrl}`,
+      article: { source: stand.pageUrl, title: 'A page about Builtiz', description: 'What the page says.' },
+    });
+    expect(stand.posts[0]!.article).not.toHaveProperty('thumbnail');
+  });
+
 });
