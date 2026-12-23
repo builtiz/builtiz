@@ -3,7 +3,7 @@ import type { PostNetwork } from '@builtiz/contracts';
 import { posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
 import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
-import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { settleAfterChange } from './billing/billing-job.js';
 import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
@@ -75,6 +75,8 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
             eq(posts.status, 'canceled'),
             isNotNull(posts.postKey),
             isNotNull(posts.socialAccountId),
+            // A Threads container expires after 24 hours. Keep a missing cancel time conservative for rollout rows.
+            or(isNull(posts.canceledAt), gt(posts.canceledAt, sql`now() - interval '24 hours'`)),
           ));
         for (const post of earlier) {
           const postKey = post.postKey;
