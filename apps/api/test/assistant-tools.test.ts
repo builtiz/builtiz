@@ -161,6 +161,7 @@ describe('the tool list', () => {
     const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
     for (const one of tools) {
       expect(one.title, one.name).toBeTruthy();
+      expect(one.annotations?.title, one.name).toBe(one.title);
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }

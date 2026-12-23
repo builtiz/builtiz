@@ -37,7 +37,7 @@ export function TelegramPreview({ item, extra, className }: { item: PreviewItem;
         {item.words.trim() === '' ? (
           <p className="text-muted-foreground">The words show here as you write.</p>
         ) : (
-          <p className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
+          <p dir="auto" className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
             <Marked text={shown} entities={sent.entities} />
             {cut ? (
               <>
