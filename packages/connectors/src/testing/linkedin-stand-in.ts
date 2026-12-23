@@ -305,6 +305,7 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
           if (list.length < 2 || list.length > 20) return error(res, 422, 'UNPROCESSABLE_ENTITY', 'ERROR :: /content/multiImage/images :: must hold 2 to 20 images');
           for (const one of list) named.push({ id: String(one.id), ...(typeof one.altText === 'string' ? { altText: one.altText } : {}) });
         }
+        const thumbnail = typeof content.article?.thumbnail === 'string' ? content.article.thumbnail : undefined;
         if (step === 'image_gone') for (const [urn, one] of stand.images) if (!one.postId) stand.images.delete(urn);
         for (const one of named) {
           const image = stand.images.get(one.id);
@@ -314,11 +315,22 @@ export async function startLinkedInStandIn(options: { port?: number; clientId?: 
           // What LinkedIn does with a post whose image is not ready is not documented: the stand-in refuses it.
           if (image.status !== 'AVAILABLE') return error(res, 422, 'UNPROCESSABLE_ENTITY', `ERROR :: ${one.id} :: is not available`);
         }
+        if (thumbnail) {
+          const image = stand.images.get(thumbnail);
+          if (!image || image.owner !== body.author) return error(res, 400, 'INVALID_URN_ID', `The URN ID provided is invalid: ${thumbnail}`);
+          if (image.status === 'PROCESSING' && Date.now() >= image.readyAt) image.status = 'AVAILABLE';
+          if (image.status !== 'AVAILABLE') return error(res, 422, 'UNPROCESSABLE_ENTITY', `ERROR :: ${thumbnail} :: is not available`);
+        }
         postCounter += 1n;
         const id = `urn:li:share:${postCounter}`;
         const article = content.article;
         for (const one of named) {
           const image = stand.images.get(one.id)!;
+          image.status = 'AVAILABLE';
+          image.postId = id;
+        }
+        if (thumbnail) {
+          const image = stand.images.get(thumbnail)!;
           image.status = 'AVAILABLE';
           image.postId = id;
         }

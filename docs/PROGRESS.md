@@ -6,6 +6,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
+- **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.
+
 - **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide.
 
 - **Local registration and scheduling.** New accounts can have Free limits while checkout stays closed. The hosted app checks worker agreement before signup. Changing a scheduled time preserves the saved occurrence across a clock change. Duplicate private Telegram chats have distinct labels in account choices, assistant permissions and review.
