@@ -400,6 +400,33 @@ test('an active subscriber keeps access to past invoices after returning to Free
   }
 });
 
+test('an active plan refreshes after returning from Paddle without a new checkout', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  let checkoutCalls = 0;
+  let cancelAt: string | null = null;
+  const endsAt = new Date(Date.now() + 31_536_000_000).toISOString();
+  await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
+  await page.route('**/api/plan', route => route.fulfill({ json: {
+    plan: 'pro', checkoutAvailable: false,
+    subscription: {
+      status: 'active', billingInterval: 'year', periodEndsAt: endsAt, cancelAt,
+    },
+  } }));
+  await page.route(PORTAL_URL, route => route.fulfill({ contentType: 'text/html', body: '<h1>Manage renewal</h1>' }));
+  await page.goto('/settings/plan');
+  await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+  const portal = page.getByRole('link', { name: PORTAL_LABEL });
+  await portal.click();
+  await expect(page.getByRole('heading', { name: 'Manage renewal' })).toBeVisible();
+
+  cancelAt = endsAt;
+  await page.goBack();
+  await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+  await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
+  expect(checkoutCalls).toBe(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
 test('a failed renewal explains the X cutoff and rechecks after returning from Paddle without a new checkout', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   let checkoutCalls = 0;
