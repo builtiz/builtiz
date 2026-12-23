@@ -314,16 +314,16 @@ export const NO_VERSIONS: DemoVersions = {};
 interface DemoDraft {
   text: string;
   versions: DemoVersions;
+  /** The sample context keeps a restored two-audience draft with its original pair. */
+  moment: DemoMoment['id'];
 }
 
-/** The shared box and its network versions travel together when a visitor switches drafts. */
+/** The shared box, sample context and network versions travel together when a visitor switches drafts. */
 export interface DemoBox extends DemoDraft {
   /** Replaced drafts, oldest first. Each versioned draft has its own snapshot, even with identical shared words. */
   kept: readonly DemoDraft[];
   /** A sample's network edits return when that sample is chosen again. */
   sampleVersions: Partial<Record<DemoMoment['id'], DemoVersions>>;
-  /** The sample last put in the box: "Put the sample back" restores this one. */
-  moment: DemoMoment['id'];
 }
 
 export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
@@ -345,12 +345,12 @@ function isOwnDraft(draft: DemoDraft): boolean {
 
 /** Text alone can match a held draft only when neither draft has network edits. */
 function sameWords(first: DemoDraft, second: DemoDraft): boolean {
-  return first.text === second.text && !hasVersions(first) && !hasVersions(second);
+  return first.moment === second.moment && first.text === second.text && !hasVersions(first) && !hasVersions(second);
 }
 
 function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
   if (!isOwnDraft(box) || kept.some((draft) => sameWords(box, draft))) return kept;
-  const draft = { text: box.text, versions: box.versions };
+  const draft = { text: box.text, versions: box.versions, moment: box.moment };
   return newest ? [...kept, draft] : [draft, ...kept];
 }
 
