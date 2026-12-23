@@ -309,7 +309,13 @@ for (const width of [375, 1280]) {
 
     for (const sample of cases) {
       const samples = page.getByLabel('Start from a sample');
-      await samples.selectOption(sample.id);
+      if (width === 375 && sample.id === 'transit-map-release') {
+        await samples.focus();
+        await expect(samples).toBeFocused();
+        await samples.press('End');
+      } else {
+        await samples.selectOption(sample.id);
+      }
       await expect(samples).toHaveValue(sample.id);
       const details = page.getByRole('list', { name: sample.detail });
       for (const label of sample.labels) await expect(details.getByText(label, { exact: true })).toBeVisible();
