@@ -133,7 +133,7 @@ describe('YouTube posting, exactly once', () => {
   });
 
   /** A post due now with one stored video, as the convert job leaves it. */
-  async function videoPost(size = 300_000) {
+  async function videoPost(size = 300_000, details = DETAILS) {
     const bytes = randomBytes(size);
     const storageKey = `videos/${randomUUID()}.mp4`;
     const etag = await storage.put(storageKey, bytes, 'video/mp4');
@@ -141,7 +141,7 @@ describe('YouTube posting, exactly once', () => {
       .insert(media)
       .values({ accountId: social.accountId, kind: 'video', contentType: 'video/mp4', bytes: bytes.length, width: 1920, height: 1080, durationMs: 90_000, etag, storageKey, receivedAt: sql`now()`, uploadedAt: sql`now()` })
       .returning();
-    const post = await seedPost(handle, { text: `A new release, notes inside ${(texts += 1)}`, publishAt: new Date(Date.now() - 1_000), accountId: social.accountId, socialAccountId: social.id, network: 'youtube', networkDetails: DETAILS });
+    const post = await seedPost(handle, { text: `A new release, notes inside ${(texts += 1)}`, publishAt: new Date(Date.now() - 1_000), accountId: social.accountId, socialAccountId: social.id, network: 'youtube', networkDetails: details });
     await handle.db.insert(postMedia).values({ postId: post.id, mediaId: file!.id, position: 0 });
     return { id: post.id, sha256: createHash('sha256').update(bytes).digest('hex') };
   }
@@ -170,6 +170,20 @@ describe('YouTube posting, exactly once', () => {
     expect(yt.videos).toHaveLength(1);
     expect(yt.videos[0]).toMatchObject({ title: 'Shipping day', description: post.text, privacyStatus: 'public', madeForKids: false, sha256 });
     expect(fallback.calls).toBe(0);
+    await noSessionShown(id);
+  });
+
+  it('keeps a private video private through the complete upload', async () => {
+    const { id, sha256 } = await videoPost(300_000, { ...DETAILS, visibility: 'private', madeForKids: true });
+    expect(await publishPost(deps, id)).toBe('posted');
+    expect(await row(id)).toMatchObject({ status: 'posted', problem: null });
+    expect(yt.videos).toHaveLength(1);
+    expect(yt.videos[0]).toMatchObject({
+      title: 'Shipping day',
+      privacyStatus: 'private',
+      madeForKids: true,
+      sha256,
+    });
     await noSessionShown(id);
   });
 
