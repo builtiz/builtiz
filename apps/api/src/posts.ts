@@ -969,7 +969,7 @@ export async function changeSocialAccount(
     const place = await readConnected(tx, accountId, socialAccountId);
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Once a try has a provider key, changing accounts must not discard it: an earlier provider operation may still
-    // finish under that key. Moving to drafts settles the old post before a new account gets its own row and key.
+    // finish under that key. Keep it scheduled until Builtiz settles the provider result for the original account.
     if (row.network === 'threads' && place.id !== row.socialAccountId && row.postKey) return {
       kind: 'refused',
       reason: 'Builtiz has already started posting this.',
