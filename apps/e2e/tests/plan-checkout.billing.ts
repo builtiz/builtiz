@@ -430,8 +430,10 @@ for (const width of [375, 1280]) {
     // chrome or provider page reaches the revision-bound artifact.
     const evidence = page.locator('main');
     await expect(evidence).toBeVisible();
+    const billingAccount = evidence.locator('p').filter({ hasText: /^Billing account · / });
+    await expect(billingAccount).toBeVisible();
     const evidencePath = testInfo.outputPath(`plan-return-${width}.png`);
-    await evidence.screenshot({ path: evidencePath });
+    await evidence.screenshot({ path: evidencePath, mask: [billingAccount], maskColor: '#111827' });
     await testInfo.attach(`plan-return-${width}`, {
       path: evidencePath,
       contentType: 'image/png',
