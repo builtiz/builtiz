@@ -71,7 +71,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
   const { text, versions } = boxState;
   const providedDestinations = useContext(DemoDestinations);
-  const providedPairKey = providedDestinations ? [...providedDestinations].sort().join(',') : '';
   const [sampleDestinations, setSampleDestinations] = useState<readonly [Network, Network] | null>(null);
   const destinations = sampleDestinations ?? providedDestinations;
   const activeSample = sampleDestinations
@@ -108,13 +107,6 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const networks = demoNetworks();
   // Keep the current card until the comparison changes. Begin with its first network.
   const [selection, setSelection] = useState<{ pairKey: string; network: Network } | null>(null);
-  const previousProvidedPair = useRef(providedPairKey);
-  useEffect(() => {
-    if (previousProvidedPair.current === providedPairKey) return;
-    previousProvidedPair.current = providedPairKey;
-    setSampleDestinations(null);
-  }, [providedPairKey]);
-
   const previousPair = useRef(pairKey);
   useEffect(() => {
     if (previousPair.current === pairKey) return;
@@ -239,6 +231,10 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // open over the cards.
   const act = (action: DemoBoxAction, focus = false) => {
     let next = demoBox(boxState, action);
+    if (action.type === 'typed' && activeSample) {
+      // Editing the shared version must not replace the other audience's separate copy.
+      next = { ...next, versions: boxState.versions };
+    }
     const sampleId = action.type === 'moment'
       ? action.moment.id
       : action.type === 'putSampleBack'
