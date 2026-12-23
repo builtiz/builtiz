@@ -52,7 +52,7 @@ describe('pricing before checkout', () => {
     }
     expect(html).not.toContain('What counts as one post?');
     expect(html).toContain('Monthly account deliveries');
-    expect(html).toContain(monthlyPostingExample());
+    expect(html.split(monthlyPostingExample())).toHaveLength(2);
     expect(html.split(dailyAssistantExample())).toHaveLength(2);
     expect(html).not.toContain('15 posts a month');
     expect(html).not.toContain('post at most 10 times a day');
