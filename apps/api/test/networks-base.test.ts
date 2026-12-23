@@ -852,7 +852,7 @@ describe('the engine, for what the three networks need', () => {
     expect(email.subject).toBe("Builtiz can't post on X");
     expect(email.text).toContain("Builtiz's own X account can't post right now, so posts to X wait. Nothing was posted twice, and every waiting post stays scheduled.");
     expect(email.text).toContain("Check the account's credit and spending limit at X. Builtiz tries the waiting posts again by itself. They post when X accepts them. Builtiz's status check (/api/status) lists X until then.");
-    expect(email.text).toContain('The full answer from X was kept with this hold for support.');
+    expect(email.text).toContain('The answer from X was kept with this hold for support.');
     expect(email.text).not.toContain('CreditsDepleted');
   });
 
