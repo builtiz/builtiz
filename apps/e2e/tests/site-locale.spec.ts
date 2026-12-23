@@ -36,10 +36,8 @@ for (const width of [375, 1280]) {
     await words.fill(arabic.words);
     await page.getByRole('button', { name: /^See all \d+ networks/ }).click();
     const list = page.locator('#demo-all');
-    const search = list.getByRole('searchbox', { name: 'Find a network' });
 
     for (const network of NETWORKS) {
-      await search.fill(network.name);
       await list.getByRole('button', { name: new RegExp('^' + network.name + '\\b') }).click();
       const preview = page.locator('[data-network="' + network.id + '"]:visible').getByText(arabic.words, { exact: true });
       await expect(preview).toBeVisible();
