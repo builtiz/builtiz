@@ -267,22 +267,23 @@ export function Demo({ intro }: { intro: ReactNode }) {
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">
       <div className="flex min-w-0 flex-col">
         {intro}
-        <div role="group" aria-labelledby="demo-moments" className="mt-8 flex flex-wrap items-center gap-2 sm:mt-10">
-          <span id="demo-moments" className="mr-1 text-body text-ink-secondary">
-            Start from a sample:
-          </span>
-          {DEMO_MOMENTS.map((moment) => (
-            <button
-              key={moment.id}
-              type="button"
-              aria-current={text === moment.text ? 'true' : undefined}
-              onClick={() => act({ type: 'moment', moment })}
-              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11', PILL)}
-            >
-              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-              {moment.label}
-            </button>
-          ))}
+        <div className="mt-8 flex items-center gap-3 sm:mt-10">
+          <label htmlFor="demo-moments" className="shrink-0 text-body text-ink-secondary">
+            Start from a sample
+          </label>
+          <select
+            id="demo-moments"
+            value={boxState.moment}
+            onChange={(event) => {
+              const moment = DEMO_MOMENTS.find((one) => one.id === event.currentTarget.value);
+              if (moment) act({ type: 'moment', moment });
+            }}
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-input-edge bg-card px-3 text-body font-semibold text-foreground shadow-card outline-none transition-[border-color,box-shadow] duration-150 hover:border-foreground/45 focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/30"
+          >
+            {DEMO_MOMENTS.map((moment) => (
+              <option key={moment.id} value={moment.id}>{moment.label}</option>
+            ))}
+          </select>
         </div>
         {activeSample ? (
           <div className="mt-3 rounded-2xl border border-border bg-card px-4 py-3 text-body">
