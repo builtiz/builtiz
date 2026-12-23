@@ -136,7 +136,10 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const mounted = useRef(true);
   const focusAfterRefresh = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => () => { mounted.current = false; }, []);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   useEffect(() => {
     let active = true;
     setCurrentInput(input);
