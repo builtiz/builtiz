@@ -281,7 +281,7 @@ Builtiz also shows an assistant as connected only once it really is. A sign-in t
     id: 'launch',
     label: 'Launch day',
     // The free tool, out since 9 Dec 2026 (lib/site-tools.ts): a launch that happened, since Builtiz is not open yet.
-    text: `Out today: a free tool that shows how many characters a Mastodon post can be on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
+    text: `Out today: a free tool that shows how many characters a Mastodon post can have on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
 
 You don't need a Builtiz account. It is Builtiz's first free tool for builders who post.`,
   },
