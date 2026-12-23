@@ -7,6 +7,7 @@ import { liveNetworkNames } from './site-claims';
 import { siteMap } from './site-map';
 import { demoBox, demoNetworks, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
 import { SCHEDULE_NETWORKS, canPreviewSchedule, changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
+import { PUBLIC_USE_CASE_EXAMPLES } from './public-use-case-examples';
 
 it('shows the live phone summary before the shared box, with one announcement', () => {
   const markup = renderToStaticMarkup(createElement(Demo, { intro: null }));
@@ -23,9 +24,11 @@ it('offers three distinct, short release versions on live networks only', () => 
   expect(posts.map((post) => post.network)).toEqual(['bluesky', 'linkedin', 'discord']);
   expect(new Set(posts.map((post) => post.text)).size).toBe(3);
   for (const sample of DEMO_MOMENTS) {
-    const versions = schedulePosts(sample.text, NO_VERSIONS);
+    const paired = PUBLIC_USE_CASE_EXAMPLES.find((example) => example.id === sample.id);
+    const destinations = paired?.versions.map(({ network }) => network);
+    const versions = schedulePosts(sample.text, NO_VERSIONS, destinations);
     expect(versions.every((post) => !post.problem)).toBe(true);
-    expect(new Set(versions.map((post) => post.text)).size).toBe(3);
+    expect(new Set(versions.map((post) => post.text)).size).toBe(versions.length);
   }
 });
 
@@ -167,4 +170,17 @@ it('checks the selected pair for schedule availability', () => {
   expect(canPreviewSchedule(['mastodon', 'linkedin'])).toBe(true);
   expect(canPreviewSchedule(['threads', 'linkedin'])).toBe(false);
   expect(canPreviewSchedule([])).toBe(false);
+});
+
+
+it('uses both exact audience versions for every paired sample', () => {
+  for (const example of PUBLIC_USE_CASE_EXAMPLES) {
+    const moment = DEMO_MOMENTS.find(({ id }) => id === example.id);
+    expect(moment?.text).toBe(example.versions[0].text);
+    const posts = schedulePosts(moment!.text, NO_VERSIONS, example.versions.map(({ network }) => network));
+    expect(posts.map(({ network, text }) => ({ network, text }))).toEqual(
+      example.versions.map(({ network, text }) => ({ network, text })),
+    );
+    expect(posts.every(({ sample }) => sample)).toBe(true);
+  }
 });
