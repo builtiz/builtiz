@@ -235,15 +235,17 @@ for (const width of [375, 1280]) {
         await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
       }
       if (sample.name === 'Transit map release' && width === 1280) {
-        // Match the repository's 200% reflow check: zoom the page content, not the root that owns the viewport.
-        await page.locator('body').evaluate((body) => { body.style.zoom = '2'; });
+        // Browser zoom halves the CSS viewport: 1280 physical px at 200% reflows like a 640 px viewport.
+        await page.setViewportSize({ width: 640, height: 450 });
       }
       const widths = await page.locator('html').evaluate((html) => ({ client: html.clientWidth, scroll: html.scrollWidth }));
       expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
       await page.evaluate(() => {
         document.documentElement.removeAttribute('dir');
-        document.body.style.zoom = '';
       });
+      if (sample.name === 'Transit map release' && width === 1280) {
+        await page.setViewportSize({ width, height: 900 });
+      }
 
       const restore = page.getByRole('button', { name: /Put my (other )?words back/ });
       await restore.press('Enter');
