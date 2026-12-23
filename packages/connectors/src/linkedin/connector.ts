@@ -282,6 +282,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
         delete prepared.thumbnailUrn;
       };
       for (const { urn, at, thumbnail } of uploads) {
+        const label = thumbnail ? 'link card picture' : `image ${at + 1}`;
         for (;;) {
           let answer: HttpAnswer;
           try {
@@ -293,15 +294,15 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
           }
           // A sign-in LinkedIn will not let read an image's state: one fixed wait for all of them, then the post.
           if (answer.status === 403) return void (await pause(config.unreadWaitMs ?? UNREAD_WAIT_MS, signal));
-          if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `image ${at + 1}: ${detail(answer)}` };
-          if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(ctx.now()), detail: `image ${at + 1}: ${detail(answer)}` };
+          if (answer.status === 401) return { kind: 'auth', expired: false, problem: 'needs_reconnecting', detail: `${label}: ${detail(answer)}` };
+          if (answer.status === 429) return { kind: 'limited', retryAt: nextUtcMidnight(ctx.now()), detail: `${label}: ${detail(answer)}` };
           // LinkedIn no longer has the image: nothing was posted, and the next try uploads again.
           if (answer.status === 404) {
             if (thumbnail) {
               dropThumbnail();
               break;
             }
-            return { kind: 'not_sent', staleMedia: true, detail: `image ${at + 1}: ${detail(answer)}` };
+            return { kind: 'not_sent', staleMedia: true, detail: `${label}: ${detail(answer)}` };
           }
           const status = answer.status === 200 ? body(answer).status : undefined;
           if (status === 'AVAILABLE') break;
@@ -312,7 +313,7 @@ export function linkedinConnector(config: LinkedInConfig): Connector {
               dropThumbnail();
               break;
             }
-            return { kind: 'rejected', problem: 'refused', detail: `image ${at + 1}: LinkedIn could not process it` };
+            return { kind: 'rejected', problem: 'refused', detail: `${label}: LinkedIn could not process it` };
           }
           await pause(READY_POLL_MS, signal);
         }
