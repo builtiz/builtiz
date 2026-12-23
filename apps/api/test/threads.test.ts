@@ -547,7 +547,7 @@ describe('posting to Threads', () => {
     const oldId = scheduled.posts[0].id as string;
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
     stand.next('limited_reads_too');
-    expect(await publishPost(deps, oldId)).toBe('limited');
+    expect(await publishPost(deps, oldId)).toBe('unconfirmed');
     await handle.db.update(posts).set({
       status: 'canceled',
       canceledAt: new Date(Date.now() - 25 * 3_600_000),
