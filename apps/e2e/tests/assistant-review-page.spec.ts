@@ -116,6 +116,57 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
   });
 }
 
+test('leaving during recovery keeps the destination address', async ({ page }) => {
+  const draftId = randomUUID();
+  const assistant = randomUUID();
+  const socialAccountId = randomUUID();
+  const snapshot = 'e'.repeat(43);
+  const input = { draftId, assistant, mode: 'now' as const, snapshot, socialAccountIds: [socialAccountId], revision: 1 };
+  const params = new URLSearchParams({ assistant, mode: input.mode, snapshot, revision: '1', destination: socialAccountId });
+  const review = {
+    draftId, snapshot, mode: input.mode, title: 'Original review', revision: 1, ready: true,
+    confirmation: 'signed-review', timeZone: 'America/Los_Angeles', publishAt: null, blockers: [],
+    destinations: [{
+      socialAccountId, name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
+      text: 'The saved update.', formatted: false, media: [], youtube: null, blockers: [],
+    }],
+  };
+  let releaseRecovery!: () => void;
+  let finishRecovery!: () => void;
+  const recoveryMayFinish = new Promise<void>(resolve => { releaseRecovery = resolve; });
+  const recoveryFinished = new Promise<void>(resolve => { finishRecovery = resolve; });
+  let reviews = 0;
+  await page.route('**/api/assistants/review', async route => {
+    reviews += 1;
+    if (reviews === 1) {
+      await route.fulfill({ json: review });
+      return;
+    }
+    await recoveryMayFinish;
+    try {
+      await route.fulfill({ json: {
+        ...review, title: 'Latest review', revision: 2, snapshot: 'f'.repeat(43), confirmation: 'fresh-review',
+      } });
+    } finally {
+      finishRecovery();
+    }
+  });
+  await page.route('**/api/assistants/confirm-review', route =>
+    route.fulfill({ status: 409, json: { message: 'This review has expired.' } }),
+  );
+
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  await page.getByRole('button', { name: 'Confirm and post' }).click();
+  await expect(page.getByText('This review has expired.')).toBeVisible();
+  await page.getByRole('button', { name: 'Review again' }).click();
+  await expect.poll(() => reviews).toBe(2);
+  await page.getByRole('link', { name: 'View Calendar' }).click();
+  await expect(page).toHaveURL(/\/calendar$/);
+  releaseRecovery();
+  await recoveryFinished;
+  await expect(page).toHaveURL(/\/calendar$/);
+});
+
 test('Review shows the end of long posts and the audience for a video before approval', async ({ page }) => {
   const draftId = randomUUID();
   const snapshot = 'b'.repeat(43);
