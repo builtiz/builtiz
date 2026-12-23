@@ -1,6 +1,7 @@
-import { connectionSettings, logText, runMigrations } from '@builtiz/db';
+import { connectionSettings, runMigrations } from '@builtiz/db';
 import { installQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
+import { startupErrorLine } from './startup-error.js';
 
 // Migrations need a session connection. On the hosted copy DATABASE_URL is the
 // transaction pooler, so DIRECT_DATABASE_URL points at a session connection.
@@ -17,6 +18,6 @@ runMigrations(url)
   })
   .catch((error) => {
     // The sentence only: an error object can carry the whole statement, or an address with its password.
-    console.error(`[migrate] failed: ${logText(error)}`);
+    console.error(startupErrorLine('migrate', error));
     process.exit(1);
   });

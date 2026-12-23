@@ -14,6 +14,7 @@ import { loadBillingProvider } from './billing/paddle.js';
 import { CHECKOUT_READY, checkPlanModeAtStart, liveNeedsErrorReports } from './billing/plans.js';
 import { parseProxySecrets } from './proxy-secret.js';
 import { startRequestMetrics } from './request-metrics.js';
+import { startupErrorLine } from './startup-error.js';
 import { announceFirstPersonCode, createSignIn } from './sign-in/auth.js';
 import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
 import { readSignInConfig } from './sign-in/config.js';
@@ -104,6 +105,6 @@ async function main(): Promise<void> {
 }
 
 main().catch((error) => {
-  console.error('[api] failed to start', error);
+  console.error(startupErrorLine('api', error));
   process.exit(1);
 });
