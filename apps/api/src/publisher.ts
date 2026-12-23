@@ -395,6 +395,7 @@ export async function checkPost(
   // A post waiting for the person is theirs to settle: a read here could use a narrower window than the one that
   // left it in doubt (a duplicate looked for over a day) and call words that are up "absent".
   if (post.problem === 'unclear') return 'skipped';
+  options.signal?.throwIfAborted();
   const found = await deps.network.findPost(post);
   // A queue expiry may start a fresh check while this network read is still returning. The expired run must not
   // settle the row after its replacement has begun.
