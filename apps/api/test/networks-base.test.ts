@@ -856,7 +856,7 @@ describe('the engine, for what the three networks need', () => {
     expect(email.text).not.toContain('CreditsDepleted');
   });
 
-  it('keeps a held network's private answer out of process logs', async () => {
+  it("keeps a held network\'s private answer out of process logs", async () => {
     const row = await connected(new FakeConnector('words'));
     fake.next('held');
     const logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);
