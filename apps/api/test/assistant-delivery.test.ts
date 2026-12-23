@@ -33,7 +33,7 @@ async function submission() {
   const assistant: LiveAssistant = { id: owner!.id, accountId, userId, name: 'Claude', canPost: true, connected: true };
   const destinations = await handle.db.insert(socialAccounts).values([
     { accountId, network: 'bluesky', networkAccountId: 'first', handle: 'example.test' },
-    { accountId, network: 'discord', networkAccountId: 'second', handle: '', name: 'Team' },
+    { accountId, network: 'discord', networkAccountId: '2', discordGuildId: '1', handle: '', name: 'Team' },
     { accountId, network: 'instagram', networkAccountId: 'third', handle: 'example' },
   ]).returning();
   await handle.db.insert(assistantSocialAccounts).values(destinations.map(({ id }) => ({ assistantId: assistant.id, socialAccountId: id })));
@@ -45,7 +45,7 @@ async function submission() {
   });
   const [, , profile] = await handle.db.insert(posts).values([
     { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[1]!.id, network: 'discord', text: 'Second',
-      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://discord.com/channels/1/2/3' },
+      approvedAt: approve, publishAt, status: 'posted', postedAt: approve, externalId: '3', url: 'https://discord.com/channels/1/2/3' },
     { accountId, draftId: first.draftId, socialAccountId: destinations[0]!.id, network: 'bluesky', text: 'Older', publishAt, status: 'canceled' },
     { accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: destinations[2]!.id, network: 'instagram', text: 'Third',
       approvedAt: approve, publishAt, status: 'posted', postedAt: approve, url: 'https://www.instagram.com/example/' },
@@ -104,6 +104,14 @@ describe('assistant delivery receipts', () => {
     }
   });
 
+  it('keeps an unavailable result when a receipt post row is missing', async () => {
+    const { assistant, records, submissionId } = await submission();
+    await handle.db.delete(posts).where(eq(posts.id, records[1]!.id));
+    expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
+      data: { posts: [{}, { state: 'unavailable', url: null, linkKind: 'unavailable' }, {}] },
+    });
+  });
+
   it('undoes a waiting destination once and leaves a posted or updated delivery alone', async () => {
     const { assistant, records, submissionId } = await submission();
     await handle.db.update(posts).set({ status: 'scheduled', approvedAt: new Date(Date.now() + 1000) }).where(eq(posts.id, records[2]!.id));
@@ -150,8 +158,84 @@ describe('assistant delivery receipts', () => {
   });
 });
 
-it('labels Telegram message links by their access and rejects credential-bearing URLs', () => {
-  expect(deliveryLink('telegram', 'https://t.me/c/1234/5678').linkKind).toBe('members_only');
-  expect(deliveryLink('telegram', 'https://t.me/updates/5678').linkKind).toBe('post');
-  expect(deliveryLink('mastodon', 'https://person:secret@example.test/@name/5678')).toEqual({ url: null, linkKind: 'unavailable' });
+it('exposes only links bound to the connected account and stored provider post', () => {
+  const account = (values: Partial<NonNullable<Parameters<typeof deliveryLink>[2]>>) => ({
+    handle: '', networkAccountId: '', discordGuildId: null, serverUrl: '', externalId: '', ...values,
+  });
+  const valid = [
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk', 'post',
+      account({ networkAccountId: 'did:plc:abcdefghijklmnopqrstuvwx', externalId: 'at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/3kabcdefghijk' })],
+    ['discord', 'https://discord.com/channels/1/2/3', 'members_only', account({ discordGuildId: '1', networkAccountId: '2', externalId: '3' })],
+    ['instagram', 'https://www.instagram.com/example/', 'profile', account({ handle: 'example', networkAccountId: 'ig-1', externalId: 'media-1' })],
+    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:123/', 'post', account({ externalId: 'urn:li:share:123' })],
+    ['telegram', 'https://t.me/c/1234/5678', 'members_only', account({ networkAccountId: '-1001234', externalId: '-1001234:5678' })],
+    ['telegram', 'https://t.me/updates/5678', 'post', account({ handle: 'updates', networkAccountId: '-1001234', externalId: '-1001234:5678' })],
+    ['threads', 'https://www.threads.com/@example', 'profile', account({ handle: 'example', externalId: 'threads-1' })],
+    ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['tiktok', 'https://www.tiktok.com/@example', 'profile', account({ handle: 'example', externalId: 'publish-1' })],
+    ['x', 'https://x.com/example/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['x', 'https://x.com/i/web/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
+    ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post', account({ networkAccountId: 'channel-1', externalId: 'ABC123' })],
+    ['mastodon', 'https://social.example/@example/1234', 'post',
+      account({ handle: 'example@social.example', serverUrl: 'https://social.example', externalId: '1234' })],
+  ] as const;
+  for (const [network, url, linkKind, expected] of valid) {
+    expect(deliveryLink(network, url, expected), `${network}: ${url}`).toEqual({ url, linkKind });
+  }
+
+  const unavailable = { url: null, linkKind: 'unavailable' };
+  const expected = {
+    bluesky: account({ networkAccountId: 'did:plc:abcdefghijklmnopqrstuvwx', externalId: 'at://did:plc:abcdefghijklmnopqrstuvwx/app.bsky.feed.post/3kabcdefghijk' }),
+    discord: account({ discordGuildId: '1', networkAccountId: '2', externalId: '3' }),
+    instagram: account({ handle: 'example', networkAccountId: 'ig-1', externalId: 'media-1' }),
+    linkedin: account({ externalId: 'urn:li:share:123' }),
+    telegram: account({ handle: 'updates', networkAccountId: '-1001234', externalId: '-1001234:5678' }),
+    threads: account({ handle: 'example', externalId: 'threads-1' }),
+    tiktok: account({ handle: 'example', externalId: '1234' }),
+    x: account({ handle: 'example', externalId: '1234' }),
+    youtube: account({ networkAccountId: 'channel-1', externalId: 'ABC123' }),
+    mastodon: account({ handle: 'example@social.example', serverUrl: 'https://social.example', externalId: '1234' }),
+  } as const;
+  for (const [network, url] of [
+    ['bluesky', 'https://bsky.app/profile/did:plc:zyxwvutsrqponmlkjihgfedc/post/3kabcdefghijk'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijl'],
+    ['discord', 'https://discord.com/channels/9/2/3'],
+    ['discord', 'https://discord.com/channels/1/9/3'],
+    ['discord', 'https://discord.com/channels/1/2/4'],
+    ['instagram', 'https://www.instagram.com/p/ABC123'],
+    ['instagram', 'https://www.instagram.com/other'],
+    ['linkedin', 'https://www.linkedin.com/feed/update/urn:li:share:456'],
+    ['telegram', 'https://t.me/c/9876/5678'],
+    ['telegram', 'https://t.me/other/5678'],
+    ['threads', 'https://www.threads.com/@other/post/ABC123'],
+    ['threads', 'https://www.threads.com/@example/post/DIFFERENT'],
+    ['tiktok', 'https://www.tiktok.com/@other/video/1234'],
+    ['tiktok', 'https://www.tiktok.com/@example/video/5678'],
+    ['x', 'https://x.com/other/status/1234'],
+    ['x', 'https://x.com/example/status/5678'],
+    ['youtube', 'https://www.youtube.com/watch?v=OTHER'],
+    ['mastodon', 'https://attacker.example/@example/1234'],
+    ['mastodon', 'https://social.example/@example/5678'],
+  ] as const) {
+    expect(deliveryLink(network, url, expected[network]), `${network}: ${url}`).toEqual(unavailable);
+  }
+  for (const [network, url] of [
+    ['instagram', 'https://evil.example/p/ABC123'],
+    ['telegram', 'https://t.me.evil.example/updates/5678'],
+    ['x', 'https://x.com/example/status/1234#https://evil.example'],
+    ['x', '\thttps://x.com/example/status/1234\n'],
+    ['x', 'https://x.com/a\u202eb/status/1234'],
+    ['x', `https://x.com/${'a'.repeat(2050)}/status/1234`],
+    ['mastodon', 'https://person:secret@social.example/@example/1234'],
+  ] as const) {
+    expect(deliveryLink(network, url, expected[network]), `${network}: ${url}`).toEqual(unavailable);
+  }
+});
+
+it('keeps an invalid stored provider link out of a delivery receipt', async () => {
+  const { assistant, records, submissionId } = await submission();
+  await handle.db.update(posts).set({ url: 'https://evil.example/channels/1/2/3' }).where(eq(posts.id, records[1]!.id));
+  expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
+    data: { posts: [{}, { state: 'posted', url: null, linkKind: 'unavailable' }, {}] },
+  });
 });
