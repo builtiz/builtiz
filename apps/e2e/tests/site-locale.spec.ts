@@ -13,7 +13,6 @@ const NETWORKS = [
   { id: 'x', name: 'X' },
   { id: 'mastodon', name: 'Mastodon' },
   { id: 'telegram', name: 'Telegram' },
-  { id: 'youtube', name: 'YouTube' },
 ] as const;
 
 for (const width of [375, 1280]) {
