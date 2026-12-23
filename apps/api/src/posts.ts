@@ -400,7 +400,10 @@ export async function schedule(
           eq(posts.draftId, draftId),
           eq(posts.accountId, accountId),
           eq(posts.network, 'threads'),
-          inArray(posts.status, ['scheduled', 'canceled']),
+          or(
+            inArray(posts.status, ['scheduled', 'canceled', 'unconfirmed']),
+            and(eq(posts.status, 'posted'), isNotNull(posts.canceledAt)),
+          ),
           isNotNull(posts.postKey),
         ))
         .for('update');
