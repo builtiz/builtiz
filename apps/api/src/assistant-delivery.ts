@@ -120,7 +120,8 @@ export function deliveryLink(network: Row['network'], url: string | null, expect
     }
     case 'discord': {
       const match = /^\/channels\/(\d+)\/(\d+)\/(\d+)$/.exec(path);
-      return exactHost('discord.com') && noQuery() && !!match && match[1] === expected?.discordGuildId && match[3] === externalId
+      return exactHost('discord.com') && noQuery() && !!match && match[1] === expected?.discordGuildId
+        && match[2] === expected?.networkAccountId && match[3] === externalId
         ? { url, linkKind: 'members_only' } : unavailable;
     }
     case 'instagram':
@@ -143,9 +144,7 @@ export function deliveryLink(network: Row['network'], url: string | null, expect
     }
     case 'threads': {
       if (!exactHost('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net') || !noQuery() || !handle) return unavailable;
-      const post = /^\/@([A-Za-z0-9._-]+)\/post\/[^/]+$/.exec(path);
-      if (post && post[1]!.toLowerCase() === handle && externalId) return { url, linkKind: 'post' };
-      return path.toLowerCase() === `/@${handle}` ? { url, linkKind: 'profile' } : unavailable;
+      return path.toLowerCase() === `/@${handle}` && externalId ? { url, linkKind: 'profile' } : unavailable;
     }
     case 'tiktok': {
       if (!exactHost('tiktok.com', 'www.tiktok.com') || !noQuery() || !handle) return unavailable;
