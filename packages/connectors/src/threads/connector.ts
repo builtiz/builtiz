@@ -298,6 +298,7 @@ export function threadsConnector(config: ThreadsConfig): Connector {
   return {
     network: 'threads',
     rules: THREADS_RULES,
+    sendsUnderEarlierKey: true,
     // Threads names each post itself (the container); this key only stands until the container is made.
     newPostKey: () => `builtiz-${randomUUID()}`,
 

@@ -1,11 +1,16 @@
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, media, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { eq, sql } from 'drizzle-orm';
+import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
+import { postImageAddress } from '../src/media/post-images.js';
+import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
+import { createStorage, type Storage } from '../src/media/storage.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -62,8 +67,28 @@ let handle: DbHandle;
 let queue: Queue;
 let api: TestApp;
 let stand: ThreadsStandIn;
+let files: StorageStandIn;
+let storage: Storage;
 let networks: Networks;
 let deps: PublisherDeps;
+
+async function storedImage(person: TestPerson): Promise<string> {
+  const bytes = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#3366aa' } }).jpeg().toBuffer();
+  const storageKey = `images/${randomUUID()}.jpg`;
+  const etag = await storage.put(storageKey, bytes, 'image/jpeg');
+  const [row] = await handle.db.insert(media).values({
+    accountId: person.accountId,
+    contentType: 'image/jpeg',
+    bytes: bytes.length,
+    width: 64,
+    height: 48,
+    etag,
+    storageKey,
+    receivedAt: sql`now()`,
+    uploadedAt: sql`now()`,
+  }).returning();
+  return row!.id;
+}
 
 beforeAll(async () => {
   handle = await freshDb();
@@ -72,20 +97,25 @@ beforeAll(async () => {
   stand = await startThreadsStandIn();
   stand.addPerson(MAYA, 'maya.builds', 'Maya Chen');
   stand.addPerson(SAM, 'sam.ships', 'Sam Lee', { private: true });
-  networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret });
+  files = await startStorageStandIn();
+  storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
+  networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret }), storage };
   deps = { db: handle.db, network: networkRouter(handle.db, networks, new FakeNetwork()), queue };
-  api = await testApp(handle, queue, { networks });
+  api = await testApp(handle, queue, { networks, storage });
+  await new Promise<void>((resolve) => api.app.getHttpServer().listen(0, '127.0.0.1', resolve));
+  networks.imageAddress = postImageAddress(`http://127.0.0.1:${(api.app.getHttpServer().address() as AddressInfo).port}`, networks.keys!);
 });
 beforeEach(async () => {
   stand.posts.length = 0;
   stand.creates = 0;
   stand.tokenAgeMs = 0;
   stand.signInAs(MAYA);
-  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${connectStarts} cascade`);
+  await handle.db.execute(sql`truncate table ${posts}, ${drafts}, ${media}, ${socialAccounts}, ${connectStarts} cascade`);
 });
 afterAll(async () => {
   await api.close();
   await stand.close();
+  await files.stop();
   await queue.stop();
   await handle.pool.end();
 });
@@ -388,6 +418,52 @@ describe('posting to Threads', () => {
     expect(await checkPost(deps, postId)).toBe('failed');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
     expect(stand.postsOf(MAYA, { text: 'a limit, read limited too' })).toBe(0);
+  });
+
+  it('Schedule again reuses the earlier container after an unclear publish was called absent', async () => {
+    const person = await api.person();
+    const socialAccountId = await connectThreads(person);
+    const text = `Late Threads container ${Math.random()}`;
+    const made = (await person.agent.post('/api/drafts').send({ title: '', text })).body;
+    const imageId = await storedImage(person);
+    await person.agent.patch(`/api/drafts/${made.id}`).send({
+      revision: made.revision,
+      media: [{ id: imageId, description: 'Build graph' }],
+    }).expect(200);
+    const press = async () => {
+      const draft = (await person.agent.get(`/api/drafts/${made.id}`)).body;
+      return person.agent.post(`/api/drafts/${made.id}/schedule`).send({
+        revision: draft.revision,
+        publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+        socialAccountId,
+      });
+    };
+    const due = async (id: string) => {
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+    };
+
+    const first = expectStatus(await press(), 201).body.posts[0].id as string;
+    await due(first);
+    stand.next('error_unsent');
+    expect(await publishPost(deps, first)).toBe('unconfirmed');
+    expect(await checkPost(deps, first)).toBe('failed');
+    const [failed] = await handle.db.select().from(posts).where(eq(posts.id, first));
+    expect(failed).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+
+    await handle.pool.query(
+      `update publish_attempts set claimed_at = now() - interval '20 minutes', armed_at = now() - interval '20 minutes' where post_id = $1`,
+      [first],
+    );
+    const pressed = expectStatus(await press(), 201);
+    const again = (pressed.body.posts as Array<{ id: string }>).find((one) => one.id !== first)!.id;
+    await due(again);
+    const containers = stand.containerCreates;
+    expect(await publishPost(deps, again)).toBe('posted');
+    const [posted] = await handle.db.select().from(posts).where(eq(posts.id, again));
+    expect(posted).toMatchObject({ status: 'posted', postKey: failed!.postKey });
+    expect(stand.containerCreates).toBe(containers);
+    expect(stand.postsOf(MAYA, { text })).toBe(1);
+    expect(stand.posts.find((one) => one.text === text)?.images).toEqual(['Build graph']);
   });
 
   it('more than 5 different links is refused at Schedule, with what to do, and Threads is never called', async () => {
