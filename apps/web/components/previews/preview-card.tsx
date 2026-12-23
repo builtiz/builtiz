@@ -65,7 +65,7 @@ export function PreviewCard({ item, extra, className }: { item: PreviewItem; ext
         {item.words.trim() === '' ? (
           <p className="text-muted-foreground">The words show here as you write.</p>
         ) : (
-          <p className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
+          <p dir="auto" className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
             <Marked text={shown.text} entities={shown.entities} />
             {preview.folded ? <span className="text-ink-secondary">…see more</span> : null}
             {preview.cut ? (

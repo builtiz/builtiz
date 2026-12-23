@@ -45,7 +45,7 @@ export function XPreview({ item, extra, className }: { item: PreviewItem; extra?
         {item.words.trim() === '' ? (
           <p className="text-muted-foreground">The words show here as you write.</p>
         ) : (
-          <p className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
+          <p dir="auto" className="whitespace-pre-wrap text-foreground [overflow-wrap:break-word]">
             <Words parts={xParts(kept)} />
             {cut ? (
               <>

@@ -25,6 +25,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local delivery check cancellation.** A result returned after its queue ceiling is discarded before changing delivery state. A retry checks the stored state again.
 
+- **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
+
 - **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
@@ -56,6 +58,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Analytics in this branch.** An invalid date range and a period with more than 2,000 deliveries have separate guidance. A refused comparison leaves the current report and CSV available. Reports explain where to check public stats.
 
 - Claude and ChatGPT displayed five sample destinations in both scheduling modes. Updated assistant guidance asks for a short status without guessing whether the card loaded. Grouped undo tests cover concurrent requests, access changes, and delivery claims.
+
+- **Assistant directory metadata in this branch.** Every assistant tool carries the same human-readable title in its display field and annotations. The existing read, change, network and destructive classifications are unchanged. No directory submission or permission change is included.
 
 - **In this branch, video conversion** — The worker writes fast-start MP4s without edit lists for Instagram and YouTube. Local checks cover trimmed frames, delayed audio and video, variable frame rates, phone rotation, poster selection and inconsistent durations. The image job checks a silent recording with a long final frame using the production converter.
 - **In this branch** — Review every selected account from Write or an assistant. A signed-in review checks the full saved versions and settings before scheduling them together. Compatible clients can display a read-only card. All clients receive a link. Assistants can reuse saved files, check times, read delivery results and undo eligible scheduled posts. Claude and ChatGPT displayed the same sample draft for five accounts, then four after excluding a blocked account from the preview. Local checks cover the button label for text-only tabs, the saved account labels and the Post now undo window. Codex read the sample through its MCP client. Claude Code connected to the sample server. Local sign-in tests preserve both review destinations, require confirmation and refuse a stale link after an edit.
