@@ -299,7 +299,7 @@ const PAIRED_DEMO_MOMENTS: readonly DemoMoment[] = PUBLIC_USE_CASE_EXAMPLES.map(
   label: example.name,
   text: example.versions[0].text,
 }));
-const PAIRED_DEMO_IDS = new Set(PUBLIC_USE_CASE_EXAMPLES.map(({ id }) => id));
+const PAIRED_DEMO_IDS: ReadonlySet<DemoMoment['id']> = new Set(PUBLIC_USE_CASE_EXAMPLES.map(({ id }) => id));
 
 export const DEMO_MOMENTS: readonly DemoMoment[] = [...BASE_DEMO_MOMENTS, ...PAIRED_DEMO_MOMENTS];
 
@@ -376,7 +376,7 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
         return { ...chooseSample(box, sample, kept), moment: box.moment };
       }
       if (isSampleText(box.text)) {
-        const versions = PAIRED_DEMO_IDS.has(box.moment as PublicUseCaseExample['id']) ? box.versions : NO_VERSIONS;
+        const versions = PAIRED_DEMO_IDS.has(box.moment) ? box.versions : NO_VERSIONS;
         return { ...box, text: action.text, versions, sampleVersions: sampleEdits(box) };
       }
       // Typing changes the current draft without taking a snapshot out of the history.
