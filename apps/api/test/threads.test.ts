@@ -584,6 +584,7 @@ describe('posting to Threads', () => {
       publishAt: new Date(Date.now() + 3_600_000).toISOString(),
       socialAccountId: second,
     });
+    stand.statusLimited = false;
     expectStatus(needsAnswer, 400);
     expect(needsAnswer.body.message).toBe(
       'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
@@ -643,6 +644,7 @@ describe('posting to Threads', () => {
       revision: draft.revision,
       publishAt: new Date(Date.now() + 3_600_000).toISOString(),
     });
+    stand.statusLimited = false;
     expectStatus(fallback, 400);
     expect(fallback.body.message).toBe(
       'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
