@@ -6,6 +6,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
+- **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.
+
 - **Local Threads late delivery recovery.** After an unclear publish is called absent, Schedule again reuses the earlier container when the words and images still match, so it does not create a second container while the first may still finish.
 
 - **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide.
