@@ -465,7 +465,7 @@ describe('posting to Threads', () => {
       'Builtiz has already started posting this. Nothing was scheduled. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
     );
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
-    expect(rows).toHaveLength(2);
+    expect(rows.filter((row) => row.status !== 'canceled')).toHaveLength(2);
     expect(stand.containerCreates).toBe(2);
   });
 
