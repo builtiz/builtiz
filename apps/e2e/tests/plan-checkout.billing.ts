@@ -400,8 +400,9 @@ test('an active subscriber keeps access to past invoices after returning to Free
   }
 });
 
-test('an active plan refreshes after returning from Paddle without a new checkout', async ({ page }) => {
-  await page.setViewportSize({ width: 375, height: 812 });
+for (const width of [375, 1280]) {
+  test(`an active plan refreshes after returning from Paddle at ${width}px without a new checkout`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
   let checkoutCalls = 0;
   let cancelAt: string | null = null;
   const endsAt = new Date(Date.now() + 31_536_000_000).toISOString();
@@ -416,7 +417,7 @@ test('an active plan refreshes after returning from Paddle without a new checkou
   await page.goto('/settings/plan');
   await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
   const portal = page.getByRole('link', { name: PORTAL_LABEL });
-  await portal.click();
+    await portal.press('Enter');
   await expect(page.getByRole('heading', { name: 'Manage renewal' })).toBeVisible();
 
   cancelAt = endsAt;
@@ -424,8 +425,9 @@ test('an active plan refreshes after returning from Paddle without a new checkou
   await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
   await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
   expect(checkoutCalls).toBe(0);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
-});
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
 
 test('a failed renewal explains the X cutoff and rechecks after returning from Paddle without a new checkout', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
