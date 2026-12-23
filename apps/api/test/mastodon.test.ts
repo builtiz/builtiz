@@ -5,7 +5,7 @@ import { accounts, connectStarts, drafts, media, postMedia, posts, serverApps, s
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { startStorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage } from '../src/media/storage.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -369,12 +369,15 @@ describe('posting to Mastodon once', () => {
     }
   });
 
-  it('Schedule again when Mastodon cannot be read asks the person: "It\'s not there" lets it go ahead with no more reads (Register 13 Dec, 42)', async () => {
+  it('Schedule again when Mastodon cannot be read asks the person without logging the provider answer: "It\'s not there" lets it go ahead with no more reads (Register 13 Dec, 42)', async () => {
     const { person, draftId, postId, again } = await failedAsNotFound('Never stored');
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stand.readsDown = true;
     try {
       const refused = await again();
       expect(refused.status).toBe(400);
+      expect(log).toHaveBeenCalledWith('[schedule] the read before a new Mastodon post failed');
+      expect(log.mock.calls.flat().join(' ')).not.toContain('503');
       expect(refused.body.message).toBe('Builtiz couldn\'t check whether the post that failed is on Mastodon. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Mastodon, then press "It\'s on Mastodon" or "It\'s not there".');
       // Handed to the person, as any post Builtiz cannot settle; nothing new was written.
       expect((await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => [row.status, row.problem])).toEqual([['unconfirmed', 'unclear']]);
@@ -387,6 +390,7 @@ describe('posting to Mastodon once', () => {
       expect((await again()).status).toBe(201);
     } finally {
       stand.readsDown = false;
+      log.mockRestore();
     }
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draftId));
     expect(rows.map((row) => row.status).sort()).toEqual(['canceled', 'scheduled']);
