@@ -63,7 +63,11 @@ async function deliveryRows(db: Reader, assistant: LiveAssistant, receipt: Recei
     status: posts.status,
     socialAccountId: posts.socialAccountId,
     handle: socialAccounts.handle,
+    networkAccountId: socialAccounts.networkAccountId,
+    discordGuildId: socialAccounts.discordGuildId,
+    serverUrl: socialAccounts.serverUrl,
     accountName: destinationDisplayName,
+    externalId: posts.externalId,
     url: posts.url,
     version: sql<string>`${posts}.xmin::text`,
     canUndo: sql<boolean>`coalesce(
@@ -89,32 +93,88 @@ function belongsToReceipt(row: Row, receipt: Receipt, original: Receipt['data'][
 }
 
 type LinkKind = 'unavailable' | 'members_only' | 'profile' | 'post';
+type LinkAccount = Pick<Row, 'handle' | 'networkAccountId' | 'discordGuildId' | 'serverUrl' | 'externalId'>;
 
-export function deliveryLink(network: Row['network'], url: string | null): { url: string | null; linkKind: LinkKind } {
+export function deliveryLink(network: Row['network'], url: string | null, expected: LinkAccount | null = null): { url: string | null; linkKind: LinkKind } {
   const unavailable = { url: null, linkKind: 'unavailable' } as const;
-  if (!url) return unavailable;
+  if (!url || url.length > 2048 || /[\s\p{C}]/u.test(url)) return unavailable;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return unavailable; }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return unavailable;
-  const path = parsed.pathname.replace(/\/$/, '');
-  if (network === 'discord') {
-    return parsed.hostname === 'discord.com' && /^\/channels\/\d+\/\d+\/\d+$/.test(path)
-      ? { url, linkKind: 'members_only' } : unavailable;
-  }
-  if (network === 'telegram' && parsed.hostname === 't.me' && /^\/c\/\d+\/\d+$/.test(path)) {
-    return { url, linkKind: 'members_only' };
-  }
-  const instagram = network === 'instagram' && /^(?:www\.)?instagram\.com$/.test(parsed.hostname);
-  const threads = network === 'threads' && /^(?:www\.)?threads\.(?:com|net)$/.test(parsed.hostname);
-  if ((instagram && !path) || (threads && path === '/@')) return unavailable;
-  if ((instagram && /^\/[^/]+$/.test(path))
-    || (threads && /^\/@[^/]+$/.test(path))
-    || (network === 'tiktok' && /^(?:www\.)?tiktok\.com$/.test(parsed.hostname) && /^\/@[^/]+$/.test(path))) {
-    return { url, linkKind: 'profile' };
-  }
-  return { url, linkKind: 'post' };
-}
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) return unavailable;
 
+  const host = parsed.hostname.toLowerCase();
+  const path = parsed.pathname.replace(/\/$/, '');
+  const exactHost = (...allowed: string[]) => !parsed.port && allowed.includes(host);
+  const noQuery = () => !parsed.search;
+  const handle = expected?.handle?.toLowerCase() ?? '';
+  const externalId = expected?.externalId ?? '';
+
+  // Provider answers are stored before this read. Bind every usable link to the connected account and stored
+  // provider post id. If a provider's public URL exposes neither, leave it unavailable.
+  switch (network) {
+    case 'bluesky': {
+      const match = /^\/profile\/(did:(?:plc:[a-z2-7]{24}|web:[A-Za-z0-9.-]+))\/post\/([234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12})$/.exec(path);
+      return exactHost('bsky.app') && noQuery() && !!match && match[1] === expected?.networkAccountId
+        && externalId === `at://${match[1]}/app.bsky.feed.post/${match[2]}`
+        ? { url, linkKind: 'post' } : unavailable;
+    }
+    case 'discord': {
+      const match = /^\/channels\/(\d+)\/(\d+)\/(\d+)$/.exec(path);
+      return exactHost('discord.com') && noQuery() && !!match && match[1] === expected?.discordGuildId
+        && match[2] === expected?.networkAccountId && match[3] === externalId
+        ? { url, linkKind: 'members_only' } : unavailable;
+    }
+    case 'instagram':
+      if (!exactHost('instagram.com', 'www.instagram.com') || !noQuery()) return unavailable;
+      return handle && path.toLowerCase() === `/${handle}` ? { url, linkKind: 'profile' } : unavailable;
+    case 'linkedin':
+      return exactHost('linkedin.com', 'www.linkedin.com') && noQuery()
+        && /^urn:li:(?:share|ugcPost):\d+$/.test(externalId) && path === `/feed/update/${externalId}`
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'telegram': {
+      if (!exactHost('t.me') || !noQuery() || !expected?.networkAccountId) return unavailable;
+      const publicMatch = /^\/([A-Za-z0-9_]+)\/(\d+)$/.exec(path);
+      if (publicMatch && handle && publicMatch[1]!.toLowerCase() === handle
+          && externalId === `${expected.networkAccountId}:${publicMatch[2]}`) return { url, linkKind: 'post' };
+      const privateMatch = /^\/c\/(\d+)\/(\d+)$/.exec(path);
+      return privateMatch && expected.networkAccountId.startsWith('-100')
+        && privateMatch[1] === expected.networkAccountId.slice(4)
+        && externalId === `${expected.networkAccountId}:${privateMatch[2]}`
+        ? { url, linkKind: 'members_only' } : unavailable;
+    }
+    case 'threads': {
+      if (!exactHost('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net') || !noQuery() || !handle) return unavailable;
+      return path.toLowerCase() === `/@${handle}` && externalId ? { url, linkKind: 'profile' } : unavailable;
+    }
+    case 'tiktok': {
+      if (!exactHost('tiktok.com', 'www.tiktok.com') || !noQuery() || !handle) return unavailable;
+      const post = /^\/@([A-Za-z0-9._-]+)\/video\/(\d+)$/.exec(path);
+      if (post && post[1]!.toLowerCase() === handle && post[2] === externalId) return { url, linkKind: 'post' };
+      return path.toLowerCase() === `/@${handle}` && externalId ? { url, linkKind: 'profile' } : unavailable;
+    }
+    case 'x': {
+      if (!exactHost('x.com', 'www.x.com') || !noQuery()) return unavailable;
+      const match = /^\/(i\/web|[^/]+)\/status\/(\d+)$/.exec(path);
+      return match && match[2] === externalId
+        && (match[1] === 'i/web' || (!!handle && match[1]!.toLowerCase() === handle))
+        ? { url, linkKind: 'post' } : unavailable;
+    }
+    case 'youtube':
+      return exactHost('youtube.com', 'www.youtube.com') && path === '/watch'
+        && parsed.searchParams.size === 1 && parsed.searchParams.get('v') === externalId && !!externalId
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'mastodon': {
+      if (!noQuery() || parsed.port || !externalId || !expected?.serverUrl) return unavailable;
+      let serverHost = '';
+      try { serverHost = new URL(expected.serverUrl).hostname.toLowerCase(); } catch { return unavailable; }
+      const domain = handle.includes('@') ? handle.slice(handle.lastIndexOf('@') + 1) : '';
+      const ownHost = host === serverHost || host.endsWith(`.${serverHost}`) || (!!domain && host === domain);
+      return ownHost && path.split('/').at(-1) === externalId ? { url, linkKind: 'post' } : unavailable;
+    }
+    default:
+      return unavailable;
+  }
+}
 const displayState = {
   scheduled: 'scheduled', publishing: 'posting', posted: 'posted', unconfirmed: 'checking',
   failed: 'failed', on_hold: 'on_hold', canceled: 'unscheduled',
@@ -134,7 +194,7 @@ function describeReceipt(appUrl: string, assistant: LiveAssistant, receipt: Rece
       id: original.id, socialAccountId: receipt.destinations[original.id] ?? null,
       state, canUndo, publishAt: original.publishAt, ...(timeZone ? { publishAtLocal: localTime(original.publishAt, timeZone) } : {}),
       undoUntil: canUndo ? original.publishAt : null, postedAt: same ? row.postedAt?.toISOString() ?? null : null,
-      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null),
+      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null, same ? row : null),
     };
   });
   const summary = undone
