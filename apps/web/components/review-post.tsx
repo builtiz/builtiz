@@ -133,6 +133,7 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   const [currentInput, setCurrentInput] = useState(input);
   const lock = useRef(false);
   const reviewLock = useRef(false);
+  const inputGeneration = useRef(0);
   const mounted = useRef(true);
   const focusAfterRefresh = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -142,9 +143,16 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
   }, []);
   useEffect(() => {
     let active = true;
+    const generation = ++inputGeneration.current;
+    lock.current = false;
+    reviewLock.current = false;
+    setBusy(false);
+    setNotice('');
+    setCanReviewAgain(false);
+    setReview(undefined);
     setCurrentInput(input);
     void send('POST', 'assistants/review', (v): v is ReviewedPost => matchesReview(v, input), input).then(result => {
-      if (!active) return;
+      if (!active || generation !== inputGeneration.current) return;
       if (result.kind === 'ok') {
         setReview(result.value);
         setCanReviewAgain(false);
@@ -175,9 +183,11 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     if (reviewLock.current) return;
     reviewLock.current = true;
     setBusy(true);
-    const { snapshot: _snapshot, revision: _revision, ...fresh } = currentInput;
-    const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, currentInput), fresh);
-    if (!mounted.current) return;
+    const generation = inputGeneration.current;
+    const recoveryInput = currentInput;
+    const { snapshot: _snapshot, revision: _revision, ...fresh } = recoveryInput;
+    const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, recoveryInput), fresh);
+    if (!mounted.current || generation !== inputGeneration.current) return;
     if (result.kind === 'ok') {
       const next = { ...currentInput, snapshot: result.value.snapshot, revision: result.value.revision };
       lock.current = false;

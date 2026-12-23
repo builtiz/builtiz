@@ -55,10 +55,10 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     await page.route('**/api/assistants/review', async route => {
       const body = route.request().postDataJSON();
       reviewRequests.push(body);
-      if (mode === 'expired' && reviewRequests.length === 2) {
+      if (mode === 'expired' && (reviewRequests.length === 2 || reviewRequests.length === 3)) {
         const { snapshot: _snapshot, revision: _revision, ...fresh } = input;
         expect(body).toEqual(fresh);
-        await route.fulfill({ json: freshReview });
+        await route.fulfill({ json: reviewRequests.length === 2 ? { ...freshReview, revision: 2 } : freshReview });
         return;
       }
       expect(body).toEqual(input);
@@ -97,6 +97,10 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       }
       await again.focus();
       await page.keyboard.press('Enter');
+      await expect(page.getByText('This review could not load. Open the draft to check it.')).toBeVisible();
+      await expect(again).toBeVisible();
+      expect(reviewRequests).toHaveLength(2);
+      await again.click();
       const freshConfirm = page.getByRole('button', { name: 'Confirm and post' });
       await expect(freshConfirm).toBeVisible();
       await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot && url.searchParams.get('revision') === '4');
@@ -105,6 +109,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       await expect(page.getByRole('heading', { name: 'A new way to compare posts' })).toHaveCount(0);
       await expect(page.getByText('X update: compare two saved versions without changing the other accounts.', { exact: true })).toHaveCount(0);
       await expect(page.getByText(refreshedXText, { exact: true })).toBeVisible();
+      for (const destination of review.destinations.filter(destination => destination.network !== 'x')) {
+        await expect(page.getByText(destination.text, { exact: true }).first()).toBeVisible();
+      }
       await expect(page.getByRole('img', { name: 'Updated comparison card' })).toHaveAttribute('src', `/api/media/${refreshedImage}/small`);
       expect(submissions).toHaveLength(1);
       await freshConfirm.click();

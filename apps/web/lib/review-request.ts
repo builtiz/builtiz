@@ -72,5 +72,6 @@ export function matchesReview(value: unknown, input: ReviewRequest): value is Re
 
 /** A read-only retry may return the latest saved revision and snapshot after an older review expired. */
 export function matchesFreshReview(value: unknown, input: ReviewRequest): value is ReviewedPost {
-  return matchesReviewShape(value, input, false);
+  const review = value as ReviewedPost;
+  return matchesReviewShape(value, input, false) && (input.revision === undefined || review.revision >= input.revision);
 }

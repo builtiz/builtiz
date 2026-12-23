@@ -25,6 +25,7 @@ describe('a review opened from an assistant', () => {
     const fresh = { draftId, mode: 'now' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt: null, revision: 4, snapshot: 'b'.repeat(43), confirmation: 'fresh-signed', destinations, blockers: [] };
     expect(matchesReview(fresh, request)).toBe(false);
     expect(matchesFreshReview(fresh, request)).toBe(true);
+    expect(matchesFreshReview({ ...fresh, revision: 2 }, request)).toBe(false);
     expect(matchesFreshReview({ ...fresh, destinations: destinations.slice(1) }, request)).toBe(false);
   });
 
