@@ -550,6 +550,21 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, oldId)).toBe('unconfirmed');
     await handle.db.update(posts).set({
       status: 'canceled',
+      canceledAt: new Date(Date.now() - 23 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+
+    const stillLive = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(stillLive, 400);
+    expect(stillLive.body.message).toBe(
+      "Builtiz couldn't confirm whether the earlier Threads post went out. Nothing was scheduled. Check the original Threads account before trying another one.",
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
+
+    await handle.db.update(posts).set({
       canceledAt: new Date(Date.now() - 25 * 3_600_000),
     }).where(eq(posts.id, oldId));
 
