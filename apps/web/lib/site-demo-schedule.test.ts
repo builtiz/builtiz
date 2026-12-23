@@ -184,3 +184,17 @@ it('uses both exact audience versions for every paired sample', () => {
     expect(posts.every(({ sample }) => sample)).toBe(true);
   }
 });
+
+
+it('restores the sample context with an edited audience draft', () => {
+  const workshop = DEMO_MOMENTS.find(({ id }) => id === 'workshop-time-change')!;
+  const transit = DEMO_MOMENTS.find(({ id }) => id === 'transit-map-release')!;
+  const own = demoBox(DEMO_BOX_START, { type: 'typed', text: 'My own draft' });
+  let workshopDraft = demoBox(own, { type: 'moment', moment: workshop });
+  workshopDraft = editVersion(workshopDraft, 'discord', 'Keep the mentor version');
+  workshopDraft = demoBox(workshopDraft, { type: 'typed', text: 'Updated attendee version' });
+  const otherSample = demoBox(workshopDraft, { type: 'moment', moment: transit });
+  const restored = demoBox(otherSample, restore);
+  expect(restored).toMatchObject({ moment: 'workshop-time-change', text: 'Updated attendee version' });
+  expect(restored.versions.discord).toBe('Keep the mentor version');
+});
