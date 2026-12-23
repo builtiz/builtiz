@@ -15,7 +15,7 @@ export function heldNetworkEmail(input: { to: string; network: Network; detail: 
     text:
       `Builtiz's own ${name} account can't post right now, so posts to ${name} wait. Nothing was posted twice, and every waiting post stays scheduled.\n\n` +
       `Check the account's credit and spending limit at ${name}. Builtiz tries the waiting posts again by itself. They post when ${name} accepts them. Builtiz's status check (/api/status) lists ${name} until then.\n\n` +
-      `The full answer from ${name} was kept with this hold for support.`,
+      `The answer from ${name} was kept with this hold for support.`,
   };
 }
 
