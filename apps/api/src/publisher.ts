@@ -386,8 +386,9 @@ async function recordWithRetry<T>(claimed: Claimed, write: () => Promise<T>): Pr
 export async function checkPost(
   deps: PublisherDeps,
   postId: string,
-  options: { includeFailed?: boolean } = {},
+  options: { includeFailed?: boolean; signal?: AbortSignal } = {},
 ): Promise<'posted' | 'failed' | 'on_hold' | 'skipped' | 'absent' | 'found_after_change' | 'pending' | 'resumed'> {
+  options.signal?.throwIfAborted();
   const allowed: PostStatus[] = options.includeFailed ? ['unconfirmed', 'failed'] : ['unconfirmed'];
   const [post] = await deps.db.select().from(posts).where(eq(posts.id, postId));
   if (!post || !allowed.includes(post.status) || !deps.network.findPost) return 'skipped';
@@ -395,6 +396,9 @@ export async function checkPost(
   // left it in doubt (a duplicate looked for over a day) and call words that are up "absent".
   if (post.problem === 'unclear') return 'skipped';
   const found = await deps.network.findPost(post);
+  // A queue expiry may start a fresh check while this network read is still returning. The expired run must not
+  // settle the row after its replacement has begun.
+  options.signal?.throwIfAborted();
   // A network that cannot say (LinkedIn) leaves the post Checking: only an exact answer, or the person, may settle
   // it. It is marked `unclear` at once, since waiting would learn nothing, so the person is asked to look.
   if (found === 'cannot_check') {
