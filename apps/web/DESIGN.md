@@ -229,7 +229,7 @@ Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2
 **Body Font:** Figtree 400 to 700 (with system-ui, sans-serif)
 **Numbers:** IBM Plex Mono 400: counts marked `data-numbers`, such as the demo's count line
 
-All three are SIL Open Font License and served from the site's own address: Fredoka and Figtree from `app/(site)/layout.tsx`, Plex Mono from the home page only (`components/site/numbers-font.ts`), the one page with numbers, where it is preloaded. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
+All three are SIL Open Font License and served from the site's own address: Fredoka and Figtree from `app/(site)/layout.tsx`, Plex Mono from the home page only (`components/site/numbers-font.ts`), requested when Write reveals the first count instead of preloaded on the assistant-first screen. **Character:** rounded, friendly headings over a plain, open text face; numbers set like a measuring tool. Fredoka stops at 700, so every heading size reads as 600 here.
 
 ### Hierarchy
 - **Display** (`landing`, 600, 64/66, -0.035em; `landing-phone` 40/44, -0.03em under 1024px): the landing page's one `h1`. It is held to about 12 characters a line.
