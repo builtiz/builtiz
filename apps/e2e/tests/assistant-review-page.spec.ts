@@ -40,6 +40,10 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     const refreshedTitle = 'Latest comparison update';
     const refreshedXText = 'X update: the latest saved wording replaced the expired review.';
     const refreshedImage = randomUUID();
+    const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4n6EAAAPxAYjnvl66AAAAAElFTkSuQmCC', 'base64');
+    await page.route(`**/api/media/${refreshedImage}/small`, route =>
+      route.fulfill({ contentType: 'image/png', body: tinyPng }),
+    );
     const freshReview = {
       ...review,
       title: refreshedTitle,
