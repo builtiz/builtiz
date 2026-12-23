@@ -1,6 +1,93 @@
 import { E2E } from '../ports.mjs';
 import { expect, test, watchErrors } from './traffic.ts';
 
+for (const width of [375, 1280]) {
+  test(`Home waits to load the number font until Write opens at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(E2E.siteUrl);
+
+    const font = await page.evaluate(() => {
+      const count = document.querySelector<HTMLElement>('#demo-count');
+      if (!count) throw new Error('Number count is missing');
+      const family = getComputedStyle(count)
+        .getPropertyValue('--font-plex-mono')
+        .trim();
+      const primaryFamily = family.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
+      const urls: string[] = [];
+      for (const sheet of Array.from(document.styleSheets)) {
+        for (const rule of Array.from(sheet.cssRules)) {
+          if (rule.type !== CSSRule.FONT_FACE_RULE) continue;
+          const face = rule as CSSFontFaceRule;
+          const faceFamily = face.style.getPropertyValue('font-family').replace(/["']/g, '');
+          if (faceFamily !== primaryFamily) continue;
+          const src = face.style.getPropertyValue('src');
+          for (const match of src.matchAll(/url\(["']?([^"')]+)["']?\)/g)) {
+            urls.push(new URL(match[1]!, sheet.href ?? document.baseURI).href);
+          }
+        }
+      }
+      return { family, primaryFamily, urls };
+    });
+    expect(font.family).toMatch(/IBM[ _]Plex[ _]Mono/);
+    expect(font.urls.length).toBeGreaterThan(0);
+    const loaded = () => page.evaluate(
+      (urls) => performance.getEntriesByType('resource').some(({ name }) => urls.includes(name)),
+      font.urls,
+    );
+    await expect(page.locator('[data-numbers]:visible')).toHaveCount(0);
+    expect(await loaded()).toBe(false);
+
+    let fontRequestStarted = false;
+    let releaseFont!: () => void;
+    const fontGate = new Promise<void>((resolve) => {
+      releaseFont = resolve;
+    });
+    await page.route(
+      (url) => font.urls.includes(url.href),
+      async (route) => {
+        fontRequestStarted = true;
+        await fontGate;
+        await route.continue();
+      },
+    );
+
+    const write = page.getByRole('button', { name: 'Write your own', exact: true });
+    const words = page.getByLabel('Type your own post');
+    try {
+      await write.focus();
+      await write.press('Enter');
+      await expect(page.locator('#demo-count')).toBeVisible();
+      await expect.poll(() => fontRequestStarted).toBe(true);
+      await words.focus();
+      await expect(words).toBeFocused();
+      await words.press('ControlOrMeta+A');
+      await words.pressSequentially('Typed while the number font loads');
+      await expect(words).toHaveValue('Typed while the number font loads');
+    } finally {
+      releaseFont();
+    }
+    await page.unrouteAll({ behavior: 'wait' });
+
+    await expect.poll(loaded).toBe(true);
+    await expect.poll(() => page.evaluate(
+      ({ primaryFamily }) => {
+        const statuses: string[] = [];
+        document.fonts.forEach((face) => {
+          if (face.family.replace(/["']/g, '') === primaryFamily) statuses.push(face.status);
+        });
+        return statuses;
+      },
+      font,
+    )).toContain('loaded');
+    expect(await page.locator('#demo-count').evaluate(
+      (count) => getComputedStyle(count).fontFamily,
+    )).toContain(font.primaryFamily);
+    await expect(words).toHaveValue('Typed while the number font loads');
+    await expect(words).toBeFocused();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  });
+}
+
 for (const width of [320, 375, 390, 1280]) {
   test(`Home previews two versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
     const errors = watchErrors(page);

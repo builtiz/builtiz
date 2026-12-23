@@ -37,7 +37,7 @@ export interface SqlExecutor {
 }
 
 export type PublishHandler = (data: PublishJobData, signal: AbortSignal) => Promise<void>;
-export type CheckHandler = (data: CheckJobData) => Promise<void>;
+export type CheckHandler = (data: CheckJobData, signal: AbortSignal) => Promise<void>;
 export type BillingHandler = (data: BillingJobData) => Promise<void>;
 export type MediaHandler = (data: MediaJobData) => Promise<void>;
 export type VideoHandler = (data: MediaJobData, signal: AbortSignal) => Promise<void>;
@@ -310,7 +310,7 @@ export async function createQueue(connectionString: string, options: QueueOption
     },
     async startCheckWorker(handler) {
       await boss.work<CheckJobData>(CHECK_QUEUE, { pollingIntervalSeconds: 5, localConcurrency: 2 }, async (jobs) => {
-        for (const job of jobs) await handler(job.data);
+        for (const job of jobs) await handler(job.data, job.signal);
       });
     },
     async startSweeper(handler) {

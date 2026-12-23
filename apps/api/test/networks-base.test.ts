@@ -3,7 +3,7 @@ import { addressNetworkConnector, FakeConnector, startAddressNetwork, type Addre
 import { accounts, connectStarts, socialAccountSecrets, draftSocialAccounts, heldNetworks, posts, publishAttempts, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { guardedHttp } from '../src/networks/guarded-http.js';
 import { heldNetworkEmail } from '../src/networks/held-email.js';
@@ -852,8 +852,23 @@ describe('the engine, for what the three networks need', () => {
     expect(email.subject).toBe("Builtiz can't post on X");
     expect(email.text).toContain("Builtiz's own X account can't post right now, so posts to X wait. Nothing was posted twice, and every waiting post stays scheduled.");
     expect(email.text).toContain("Check the account's credit and spending limit at X. Builtiz tries the waiting posts again by itself. They post when X accepts them. Builtiz's status check (/api/status) lists X until then.");
-    expect(email.text).toContain("The full answer from X is in Builtiz's log.");
+    expect(email.text).toContain('The answer from X was kept with this hold for support.');
     expect(email.text).not.toContain('CreditsDepleted');
+  });
+
+  it("keeps a held network\'s private answer out of process logs", async () => {
+    const row = await connected(new FakeConnector('words'));
+    fake.next('held');
+    const logs = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, await newPost(row))).toBe('held');
+      await ownerTold();
+      const written = logs.mock.calls.flat().join(' ');
+      expect(written).toContain('[networks] bluesky is held until');
+      expect(written).not.toContain('CreditsDepleted');
+    } finally {
+      logs.mockRestore();
+    }
   });
 
   it('a network that asks Builtiz to wait before publishing gets that wait, and nothing is armed while it waits', async () => {
@@ -996,6 +1011,31 @@ describe('the engine, for what the three networks need', () => {
     expect(await publishPost(deps, id)).toBe('unconfirmed');
     expect(await checkPost(deps, id)).toBe('failed');
     expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
+  });
+
+  it('keeps a duplicate look-back provider answer out of process logs', async () => {
+    const row = await connected(new FakeConnector('words'));
+    const id = await newPost(row, 'Same words');
+    await handle.db.insert(publishAttempts).values({
+      postId: id,
+      phase: 'done',
+      armedAt: new Date(Date.now() - 60_000),
+      outcome: 'unknown',
+    });
+    const marker = 'provider-private-marker';
+    fake.publish = async () => ({ kind: 'unknown', detail: 'answered 403 duplicate', alreadyThere: { lookBackMs: 86_400_000 } });
+    fake.findPost = async () => {
+      throw new Error(marker);
+    };
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, id)).toBe('unconfirmed');
+      const written = warnings.mock.calls.flat().join(' ');
+      expect(written).toContain(`[publish] ${id} asked the person after a duplicate: the look-back read failed`);
+      expect(written).not.toContain(marker);
+    } finally {
+      warnings.mockRestore();
+    }
   });
 
   it('a try after one that never reached the network sends at once, without reading the network first', async () => {

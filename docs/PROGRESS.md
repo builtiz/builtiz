@@ -10,6 +10,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local public walkthrough.** Visitors can compare two versions of an update, open assistant and network guides, return to their choices and try scheduling locally. Writing and scheduling keep the selected pair and per-network edits. A preview-only network keeps the rehearsal in preview mode. Desktop menus open on hover or click. Phones use one Menu. Guide screenshots enlarge in place. Pricing shows one comparison table and a worked example. Review the public pages before release. Registration and billing are unchanged.
 
+- **Local public performance.** Home leaves the demo’s 10 KB number font out of the assistant-first preload. Opening Write requests it on demand when the count becomes visible.
+
 - **Account access.** Social accounts shows what a network confirmed when an account was connected, where available. Older accounts can lack that record. Open a posting blocker in the app or assistant to see the relevant account or edit a single assistant’s posting permission. Assistant account lists and posting errors include the applicable links. After a refused reconnect, **View permissions** opens the original account. If the app cannot confirm the account, it opens the list so you can choose. A held post keeps its reconnect link when read later if the account still needs attention. Opening the link changes nothing. If the app is updating, Settings may ask you to reload and review the current permissions before saving. After saving or canceling, you can open the same link again. Reloading Settings leaves the editor closed. A host that refuses the link gets a copy option. If the assistant identity changes, reopen the editor. Removing access still works when the account list fails to load. Existing scheduled posts remain in Calendar. If permissions change while an assistant’s Allow screen is open, the browser and command line ask for a fresh review before granting access. Assistants can prepare TikTok drafts. Posting, scheduling and canceling TikTok posts stay in Builtiz.
 
 - **Local guide navigation.** The Bluesky and Discord examples link to the matching guides. A visitor returning to the draft example keeps their selected assistant where its guide is available.
@@ -18,6 +20,12 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Local checkout alerts.** If a checkout reservation still lacks a transaction ID after five minutes, the worker can pair the newest affected support reference with the incident in its logs. Verify the alert and lookup on a hosted worker before opening checkout.
 
 - **Local queue verification.** The load test requires a dedicated database before it migrates or starts a worker. It rejects empty workloads, missing commits, mismatched posts or accounts, and unconfirmed completion. The soak records worker pool usage, sample gaps and burst recovery through the final wait for delivery. The hosted soak and deploy headroom remain unverified.
+
+- **Local delivery check cancellation.** A result returned after its queue ceiling is discarded before changing delivery state. A retry checks the stored state again.
+
+- **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
+
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
