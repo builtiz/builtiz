@@ -970,7 +970,7 @@ export async function changeSocialAccount(
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Once a try has a provider key, changing accounts must not discard it: an earlier provider operation may still
     // finish under that key. Moving to drafts settles the old post before a new account gets its own row and key.
-    if (place.id !== row.socialAccountId && row.postKey) return {
+    if (row.network === 'threads' && place.id !== row.socialAccountId && row.postKey) return {
       kind: 'refused',
       reason: 'Builtiz has already started posting this.',
       more: 'Move it to drafts before choosing another social account.',
