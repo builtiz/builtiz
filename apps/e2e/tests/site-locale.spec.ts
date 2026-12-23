@@ -19,7 +19,10 @@ for (const width of [375, 1280]) {
   test('Home previews multilingual post text in its own direction at ' + width + ' px', async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl);
-    await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+    const write = page.getByRole('button', { name: 'Write your own', exact: true });
+    await write.focus();
+    await expect(write).toBeFocused();
+    await write.press('Enter');
 
     const words = page.getByLabel('Type your own post');
     for (const sample of SAMPLES) {
@@ -33,11 +36,17 @@ for (const width of [375, 1280]) {
 
     const arabic = SAMPLES.find(({ name }) => name === 'Arabic')!;
     await words.fill(arabic.words);
-    await page.getByRole('button', { name: /^See all \d+ networks/ }).click();
+    const allNetworks = page.getByRole('button', { name: /^See all \d+ networks/ });
+    await allNetworks.focus();
+    await expect(allNetworks).toBeFocused();
+    await allNetworks.press('Enter');
     const list = page.locator('#demo-all');
 
     for (const network of NETWORKS) {
-      await list.getByRole('button', { name: new RegExp('^' + network.name + '\\b') }).click();
+      const choice = list.getByRole('button', { name: new RegExp('^' + network.name + '\\b') });
+      await choice.focus();
+      await expect(choice).toBeFocused();
+      await choice.press('Enter');
       const preview = page.locator('[data-network="' + network.id + '"]:visible').getByText(arabic.words, { exact: true });
       await expect(preview).toBeVisible();
       await expect(preview).toHaveCSS('direction', 'rtl');
