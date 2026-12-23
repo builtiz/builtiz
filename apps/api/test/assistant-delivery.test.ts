@@ -152,7 +152,7 @@ describe('assistant delivery receipts', () => {
 
 it('exposes only official centralized delivery links and labels their reach', () => {
   const valid = [
-    ['bluesky', 'https://bsky.app/profile/did:plc:sample/post/3kexample', 'post'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk', 'post'],
     ['discord', 'https://discord.com/channels/1/2/3', 'members_only'],
     ['instagram', 'https://www.instagram.com/p/ABC123/', 'post'],
     ['instagram', 'https://www.instagram.com/example/', 'profile'],
@@ -173,10 +173,15 @@ it('exposes only official centralized delivery links and labels their reach', ()
 
   const unavailable = { url: null, linkKind: 'unavailable' };
   for (const [network, url] of [
-    ['bluesky', 'https://bsky.app.evil.example/profile/did:plc:sample/post/3kexample'],
+    ['bluesky', 'https://bsky.app.evil.example/profile/did:plc:abcdefghijklmnopqrstuvwx/post/3kabcdefghijk'],
+    ['bluesky', 'https://bsky.app/profile/not-a-did/post/3kabcdefghijk'],
+    ['bluesky', 'https://bsky.app/profile/did:plc:abcdefghijklmnopqrstuvwx/post/not-a-tid'],
     ['discord', 'https://discord.com/channels/1/2'],
     ['instagram', 'https://evil.example/p/ABC123'],
+    ['instagram', 'https://www.instagram.com/p'],
+    ['instagram', 'https://www.instagram.com/reel'],
     ['linkedin', 'https://www.linkedin.com/in/example'],
+    ['linkedin', 'https://www.linkedin.com/feed/update/not-a-post'],
     ['telegram', 'https://t.me.evil.example/updates/5678'],
     ['threads', 'https://www.threads.com/@example/not-a-post/ABC123'],
     ['threads', 'https://www.threads.com/@/post/ABC123'],
@@ -187,6 +192,8 @@ it('exposes only official centralized delivery links and labels their reach', ()
     ['mastodon', 'https://person:secret@social.example/@example/1234'],
     ['bluesky', 'http://bsky.app/profile/did:plc:sample/post/3kexample'],
     ['x', 'https://x.com/example/status/1234#https://evil.example'],
+    ['x', '\thttps://x.com/example/status/1234\n'],
+    ['x', `https://x.com/${'a'.repeat(2050)}/status/1234`],
   ] as const) {
     expect(deliveryLink(network, url), `${network}: ${url}`).toEqual(unavailable);
   }

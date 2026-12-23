@@ -92,7 +92,7 @@ type LinkKind = 'unavailable' | 'members_only' | 'profile' | 'post';
 
 export function deliveryLink(network: Row['network'], url: string | null): { url: string | null; linkKind: LinkKind } {
   const unavailable = { url: null, linkKind: 'unavailable' } as const;
-  if (!url) return unavailable;
+  if (!url || url.length > 2048 || /[\s\u0000-\u001f\u007f]/u.test(url)) return unavailable;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return unavailable; }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) return unavailable;
@@ -106,7 +106,8 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
   // poisoned answer is never presented to an assistant as a trustworthy post link.
   switch (network) {
     case 'bluesky':
-      return exactHost('bsky.app') && noQuery() && /^\/profile\/[^/]+\/post\/[^/]+$/.test(path)
+      return exactHost('bsky.app') && noQuery()
+        && /^\/profile\/(?:did:plc:[a-z2-7]{24}|did:web:[A-Za-z0-9.-]+)\/post\/[234567abcdefghij][234567abcdefghijklmnopqrstuvwxyz]{12}$/.test(path)
         ? { url, linkKind: 'post' } : unavailable;
     case 'discord':
       return exactHost('discord.com') && noQuery() && /^\/channels\/\d+\/\d+\/\d+$/.test(path)
@@ -114,9 +115,10 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
     case 'instagram':
       if (!exactHost('instagram.com', 'www.instagram.com') || !noQuery()) return unavailable;
       if (/^\/(?:p|reel|tv)\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
-      return /^\/[A-Za-z0-9._]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+      return /^\/(?!p$|reel$|tv$)[A-Za-z0-9._]+$/i.test(path) ? { url, linkKind: 'profile' } : unavailable;
     case 'linkedin':
-      return exactHost('linkedin.com', 'www.linkedin.com') && noQuery() && /^\/feed\/update\/[^/]+$/.test(path)
+      return exactHost('linkedin.com', 'www.linkedin.com') && noQuery()
+        && /^\/feed\/update\/urn:li:(?:share|ugcPost):\d+$/.test(path)
         ? { url, linkKind: 'post' } : unavailable;
     case 'telegram':
       if (!exactHost('t.me') || !noQuery()) return unavailable;
