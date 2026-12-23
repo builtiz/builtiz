@@ -613,6 +613,46 @@ describe('posting to Threads', () => {
     expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'failed', problem: 'not_on_network', socialAccountId: first });
   });
 
+  it('settles an older canceled Threads key before omitted-account fallback uses a new default', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'default Threads recovery' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const oldId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
+    stand.next('limited_reads_too');
+    expect(await publishPost(deps, oldId)).toBe('unconfirmed');
+    await handle.db.update(publishAttempts).set({
+      armedAt: new Date(Date.now() - 26 * 3_600_000),
+    }).where(eq(publishAttempts.postId, oldId));
+    await handle.db.update(posts).set({
+      status: 'canceled',
+      canceledAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+    expectStatus(await person.agent.delete(`/api/social-accounts/${first}`), 200);
+
+    const fallback = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    expectStatus(fallback, 400);
+    expect(fallback.body.message).toBe(
+      'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([
+      expect.objectContaining({ id: oldId, status: 'unconfirmed', problem: 'unclear', socialAccountId: first }),
+    ]);
+    expect(second).not.toBe(first);
+  });
+
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {
     const person = await api.person();
     const id = await connectThreads(person);

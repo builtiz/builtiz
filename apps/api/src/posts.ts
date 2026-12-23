@@ -354,7 +354,16 @@ export async function schedule(
   const { missed } = input;
   // A failed-post lookup can change the row. Recovery must never touch a newer failed attempt.
   if (missed && (input.socialAccountIds?.length !== 1 || input.publishAt === 'now' || !isMissedHold(missed.problem))) return { kind: 'changed_elsewhere' };
-  const read = missed ? undefined : await readFirst?.(db, accountId, { draftId, socialAccountIds: input.socialAccountIds });
+  // The API permits an omitted destination and then chooses the default account. Resolve that same account before
+  // the provider read, or a canceled Threads key can miss its bounded settlement and block fallback forever.
+  let checkedDefaultId: string | null | undefined;
+  let readSocialAccountIds = input.socialAccountIds;
+  if (readFirst && input.socialAccountIds === undefined) {
+    const defaultPlace = await defaultFor(db, accountId);
+    checkedDefaultId = defaultPlace?.id ?? null;
+    readSocialAccountIds = defaultPlace ? [defaultPlace.id] : undefined;
+  }
+  const read = missed ? undefined : await readFirst?.(db, accountId, { draftId, socialAccountIds: readSocialAccountIds });
   if (read && 'refusal' in read) {
     // A read can leave an earlier post unresolved. In Post now's refusal, describe only this attempt.
     const outcome = by === undefined && input.publishAt === 'now' && read.refusal.outcome === undefined
@@ -376,7 +385,11 @@ export async function schedule(
       // The places, each a social account, or null for the test network.
       let places: Array<{ id: string; network: SocialNetwork; status: SocialAccountStatus; problem: string | null; textMax: number | null } | null>;
       if (input.socialAccountIds === undefined) {
-        places = [(await defaultFor(tx, accountId)) ?? null];
+        const defaultPlace = (await defaultFor(tx, accountId)) ?? null;
+        if (checkedDefaultId !== undefined && (defaultPlace?.id ?? null) !== checkedDefaultId) {
+          return { kind: 'refused', reason: 'Your social accounts changed.', more: 'Check where this post goes, then try again.' };
+        }
+        places = [defaultPlace];
       } else if (input.socialAccountIds === null) {
         if (await defaultFor(tx, accountId)) return { kind: 'refused', reason: 'Your social accounts changed.', more: 'Check where this post goes, then try again.' };
         places = [null];
