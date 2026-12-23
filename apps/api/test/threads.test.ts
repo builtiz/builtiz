@@ -435,6 +435,7 @@ describe('posting to Threads', () => {
     stand.signInAs(RINA);
     const third = await connectThreads(person);
     stand.signInAs(MAYA);
+    const containers = stand.containerCreates;
 
     const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'same started Threads accounts' })).body;
     const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
@@ -466,7 +467,7 @@ describe('posting to Threads', () => {
     );
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(rows.filter((row) => row.status !== 'canceled')).toHaveLength(2);
-    expect(stand.containerCreates).toBe(2);
+    expect(stand.containerCreates - containers).toBe(2);
   });
 
   it('settles a Threads container canceled by an older server before another account is scheduled', async () => {
