@@ -548,9 +548,12 @@ describe('posting to Threads', () => {
     await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
     stand.next('limited_reads_too');
     expect(await publishPost(deps, oldId)).toBe('unconfirmed');
+    await handle.db.update(publishAttempts).set({
+      armedAt: new Date(Date.now() - 26 * 3_600_000),
+    }).where(eq(publishAttempts.postId, oldId));
     await handle.db.update(posts).set({
       status: 'canceled',
-      canceledAt: new Date(),
+      canceledAt: new Date(Date.now() - 23 * 3_600_000),
     }).where(eq(posts.id, oldId));
 
     const stillLive = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
@@ -564,9 +567,9 @@ describe('posting to Threads', () => {
     );
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
 
-    await handle.db.update(publishAttempts).set({
-      armedAt: new Date(Date.now() - 25 * 3_600_000),
-    }).where(eq(publishAttempts.postId, oldId));
+    await handle.db.update(posts).set({
+      canceledAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(posts.id, oldId));
 
     const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
       revision: draft.revision,
