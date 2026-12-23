@@ -245,7 +245,7 @@ describe('editor links', () => {
 
 describe('moment chips', () => {
   it('starts with a photo walk that fits on every preview and offers the long example separately', () => {
-    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone']);
+    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone', 'photo-walk', 'workshop-time-change', 'transit-map-release']);
     expect(DEMO_MOMENTS[0]!.text).toBe(SAMPLE_POST);
     expect(DEMO_MOMENTS[1]).toMatchObject({ label: 'Test limits', text: LIMITS_SAMPLE_POST });
     expect(demoOverview(demoStates(SAMPLE_POST)).line).toBe('Fits on all 7 networks.');
