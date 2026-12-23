@@ -176,23 +176,24 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const xGrace = subscription?.xGrace;
   const cutoff = xGrace && !xGrace.expired ? xGrace.endsAt : null;
   // Paddle may open in another tab or the browser may restore this page from its back cache.
-  // A return or a deadline triggers a read. Only the server decides whether X can post.
+  // A return refreshes every current plan; a past-due deadline also triggers a read.
+  // Only the server decides whether X can post.
   useEffect(() => {
-    if (!pastDue || waiting) return;
+    if (!subscription || waiting) return;
     const refresh = () => {
       if (!document.hidden && currentAccount() === account) void readPlan({ quiet: true });
     };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('pageshow', onShow);
-    const delay = cutoff ? Date.parse(cutoff) - Date.now() : 0;
+    const delay = pastDue && cutoff ? Date.parse(cutoff) - Date.now() : 0;
     const timer = delay > 0 && delay < 2_147_483_647 ? setTimeout(refresh, delay) : undefined;
     return () => {
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', onShow);
     };
-  }, [account, cutoff, pastDue, waiting, readPlan]);
+  }, [account, cutoff, pastDue, subscription, waiting, readPlan]);
 
   const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
