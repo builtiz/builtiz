@@ -95,24 +95,55 @@ export function deliveryLink(network: Row['network'], url: string | null): { url
   if (!url) return unavailable;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return unavailable; }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password) return unavailable;
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) return unavailable;
+
+  const host = parsed.hostname.toLowerCase();
   const path = parsed.pathname.replace(/\/$/, '');
-  if (network === 'discord') {
-    return parsed.hostname === 'discord.com' && /^\/channels\/\d+\/\d+\/\d+$/.test(path)
-      ? { url, linkKind: 'members_only' } : unavailable;
+  const exactHost = (...allowed: string[]) => !parsed.port && allowed.includes(host);
+  const noQuery = () => !parsed.search;
+
+  // Provider answers are stored before this read. Centralized networks fail closed so a malformed or
+  // poisoned answer is never presented to an assistant as a trustworthy post link.
+  switch (network) {
+    case 'bluesky':
+      return exactHost('bsky.app') && noQuery() && /^\/profile\/[^/]+\/post\/[^/]+$/.test(path)
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'discord':
+      return exactHost('discord.com') && noQuery() && /^\/channels\/\d+\/\d+\/\d+$/.test(path)
+        ? { url, linkKind: 'members_only' } : unavailable;
+    case 'instagram':
+      if (!exactHost('instagram.com', 'www.instagram.com') || !noQuery()) return unavailable;
+      if (/^\/(?:p|reel|tv)\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
+      return /^\/[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+    case 'linkedin':
+      return exactHost('linkedin.com', 'www.linkedin.com') && noQuery() && /^\/feed\/update\/[^/]+$/.test(path)
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'telegram':
+      if (!exactHost('t.me') || !noQuery()) return unavailable;
+      if (/^\/c\/\d+\/\d+$/.test(path)) return { url, linkKind: 'members_only' };
+      return /^\/[A-Za-z0-9_]+\/\d+$/.test(path) ? { url, linkKind: 'post' } : unavailable;
+    case 'threads':
+      if (!exactHost('threads.com', 'www.threads.com', 'threads.net', 'www.threads.net') || !noQuery()) return unavailable;
+      if (/^\/@[^/]+\/post\/[^/]+$/.test(path)) return { url, linkKind: 'post' };
+      return /^\/@[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+    case 'tiktok':
+      if (!exactHost('tiktok.com', 'www.tiktok.com') || !noQuery()) return unavailable;
+      if (/^\/@[^/]+\/video\/\d+$/.test(path)) return { url, linkKind: 'post' };
+      return /^\/@[^/]+$/.test(path) ? { url, linkKind: 'profile' } : unavailable;
+    case 'x':
+      return exactHost('x.com', 'www.x.com') && noQuery() && /^\/(?:i\/web|[^/]+)\/status\/\d+$/.test(path)
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'youtube':
+      return exactHost('youtube.com', 'www.youtube.com') && path === '/watch'
+        && parsed.searchParams.size === 1 && !!parsed.searchParams.get('v')
+        ? { url, linkKind: 'post' } : unavailable;
+    case 'mastodon':
+      // Mastodon is decentralized: the posting server owns its HTTPS link. Credentials and fragments
+      // are still refused above, while the connector validates the server when it stores the result.
+      return { url, linkKind: 'post' };
+    default:
+      return unavailable;
   }
-  if (network === 'telegram' && parsed.hostname === 't.me' && /^\/c\/\d+\/\d+$/.test(path)) {
-    return { url, linkKind: 'members_only' };
-  }
-  const instagram = network === 'instagram' && /^(?:www\.)?instagram\.com$/.test(parsed.hostname);
-  const threads = network === 'threads' && /^(?:www\.)?threads\.(?:com|net)$/.test(parsed.hostname);
-  if ((instagram && !path) || (threads && path === '/@')) return unavailable;
-  if ((instagram && /^\/[^/]+$/.test(path))
-    || (threads && /^\/@[^/]+$/.test(path))
-    || (network === 'tiktok' && /^(?:www\.)?tiktok\.com$/.test(parsed.hostname) && /^\/@[^/]+$/.test(path))) {
-    return { url, linkKind: 'profile' };
-  }
-  return { url, linkKind: 'post' };
 }
 
 const displayState = {
