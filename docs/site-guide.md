@@ -90,7 +90,7 @@ Each template lists its purpose, its sections in order, its data, its components
 **Sections, in order**
 1. A headline and a choice between a sample assistant request and writing a post directly.
 2. Compare two versions of the photo walk invite. The most recent two choices stay visible when visitors follow the related guides and return in the same tab. On phones show the result before the example prompt. Only the selected example identifiers travel between routes.
-3. Under **Write your own**, start with a sample that fits all previews. Keep the long example under **Test limits**. **Try a schedule** lets visitors review and edit three versions locally. No account, saved draft or real delivery is involved.
+3. Under **Write your own**, start with a sample that fits all previews. Keep the long example under **Test limits**. **Try a schedule** lets visitors edit both selected versions locally when both destinations support scheduling. Changing modes keeps the pair and its edits. A preview-only destination still shows its preview and explains why scheduling is unavailable. No account, saved draft or real delivery is involved.
 4. Explain what the selected assistant can do with Drafts only or scheduling access. Link to the matching guides within the example.
    Keep the editor available even when there are no current assistant guides.
 5. See your whole week (the Calendar capture).
@@ -211,6 +211,8 @@ Regenerate the two text-only skill downloads with `python3 apps/web/scripts/buil
 5. One line on Builtiz, with links to the network pages it touches and to the launch form. The tool's own button is the page's main one; past it, the bar's button is (one orange button in view).
 
 **Data:** the registry and `lib/site-demo.ts` for the preview; for the Mastodon lookup, the server's instance information read by the API at `POST /api/tools/mastodon-limit` (20 lookups a minute from one address, 10 servers read at once, a 10-minute memory, only `https` addresses on public hosts, 5 seconds a server in all, only answers shaped like Mastodon's; the same reader as the assistants' `find_mastodon_limit`). What a visitor types goes in the body and is never saved. That address goes into `siteApiPaths` (`lib/site-host.ts`) and `lib/proxy-rules.ts`, with tests, or the site host answers not-found. The list beside the lookup (8 servers, `LISTED_SERVERS` in `apps/api/src/mastodon-limits.ts`) is the table `mastodon_server_limits`: the page reads it from `GET /api/tools/mastodon-limits` when it is drawn (every 10 minutes), and that call starts a refresh at most once a minute, which reads each server about once a day. Only a copy with public pages (`SITE_HOST`) asks, so a self-hosted API never reads these servers. A tool is a `tools` line in `SITE_PAGES`, so the footer and the sitemap list it; its words and rules are in `lib/site-tools.ts`.
+
+After checking a server, visitors can copy their Mastodon text into a separate Bluesky version. Compare counts locally using each network's rules. Hiding the second version keeps its edits until the page closes or reloads. A failed lookup identifies the last successful server and its limit. Only the server name goes to the lookup.
 
 **Components:** `Demo`, `PreviewCard`, a field and result card from the shared pieces.
 

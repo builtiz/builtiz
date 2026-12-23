@@ -3,12 +3,15 @@ import { HOSTED_NETWORKS } from './site-claims';
 import { demoNote, DEMO_MOMENTS, type DemoMoment, type DemoVersions } from './site-demo';
 
 export const SCHEDULE_NETWORKS = ['bluesky', 'linkedin', 'discord'] as const;
-export const showSchedule = SCHEDULE_NETWORKS.every((network) => HOSTED_NETWORKS[network] === 'live');
+export function canPreviewSchedule(destinations: readonly Network[] = SCHEDULE_NETWORKS): boolean {
+  return destinations.length > 0 && destinations.every((network) => HOSTED_NETWORKS[network] === 'live');
+}
+export const showSchedule = canPreviewSchedule();
 export type ScheduleNetwork = (typeof SCHEDULE_NETWORKS)[number];
 export const SAMPLE_TIMES = ['9:00 AM', '12:30 PM', '4:00 PM'] as const;
 
 // Only examples have prewritten versions. Typing a new post never rewrites it.
-const EXAMPLES: Record<DemoMoment['id'], Record<ScheduleNetwork, string>> = {
+const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
   event: {
     bluesky: 'Join our free photo walk Saturday morning. Meet at the library steps. Bring your phone.',
     linkedin: 'Join our free community photo walk this Saturday morning. We will meet at the library steps. First time taking photos? A phone is all you need.',
@@ -36,15 +39,15 @@ const EXAMPLES: Record<DemoMoment['id'], Record<ScheduleNetwork, string>> = {
   },
 };
 
-export function changeVersion(versions: DemoVersions, network: ScheduleNetwork, text: string | null, currentText = ''): DemoVersions {
+export function changeVersion(versions: DemoVersions, network: Network, text: string | null, currentText = ''): DemoVersions {
   const edit = versions[network];
   const previous = typeof edit === 'string' ? edit : edit?.previous ?? currentText;
   return { ...versions, [network]: text ?? { previous } };
 }
 
-export function schedulePosts(shared: string, versions: DemoVersions) {
+export function schedulePosts(shared: string, versions: DemoVersions, destinations: readonly Network[] = SCHEDULE_NETWORKS) {
   const moment = DEMO_MOMENTS.find((example) => example.text === shared);
-  return SCHEDULE_NETWORKS.map((network) => {
+  return destinations.map((network) => {
     const edit = versions[network];
     const example = moment ? EXAMPLES[moment.id][network] : undefined;
     const version = typeof edit === 'string' ? edit : edit === undefined ? example : undefined;
