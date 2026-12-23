@@ -397,6 +397,11 @@ describe('posting to Threads', () => {
     expect(movedToDrafts.body.message).toBe(
       'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
     );
+    const wholeMovedToDrafts = await person.agent.post(`/api/drafts/${before!.draftId}/cancel`).send({});
+    expectStatus(wholeMovedToDrafts, 400);
+    expect(wholeMovedToDrafts.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
     const draft = (await person.agent.get(`/api/drafts/${before!.draftId}`)).body;
     const scheduledElsewhere = await person.agent.post(`/api/drafts/${before!.draftId}/schedule`).send({
       revision: draft.revision,

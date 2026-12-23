@@ -391,7 +391,8 @@ export async function schedule(
         }
       }
       // A Threads container belongs to the account that created it. Until Builtiz settles that provider result,
-      // do not let the same draft start a second delivery on another Threads account.
+      // do not let the same draft start a second delivery on another Threads account. Include rows canceled by an
+      // older API instance during rollout: their provider operation may still finish.
       const startedThreads = await tx
         .select({ socialAccountId: posts.socialAccountId })
         .from(posts)
@@ -399,7 +400,7 @@ export async function schedule(
           eq(posts.draftId, draftId),
           eq(posts.accountId, accountId),
           eq(posts.network, 'threads'),
-          eq(posts.status, 'scheduled'),
+          inArray(posts.status, ['scheduled', 'canceled']),
           isNotNull(posts.postKey),
         ))
         .for('update');
