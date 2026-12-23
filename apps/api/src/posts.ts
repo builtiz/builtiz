@@ -392,7 +392,7 @@ export async function schedule(
       }
       // A Threads container belongs to the account that created it. Until Builtiz settles that provider result,
       // do not let the same draft start a second delivery on another Threads account.
-      const [startedThreads] = await tx
+      const startedThreads = await tx
         .select({ socialAccountId: posts.socialAccountId })
         .from(posts)
         .where(and(
@@ -403,8 +403,10 @@ export async function schedule(
           isNotNull(posts.postKey),
         ))
         .for('update');
-      if (startedThreads?.socialAccountId && places.some((place) =>
-        place?.network === 'threads' && place.id !== startedThreads.socialAccountId
+      if (startedThreads.some((started) =>
+        started.socialAccountId && places.some((place) =>
+          place?.network === 'threads' && place.id !== started.socialAccountId
+        )
       )) {
         return {
           kind: 'refused',
