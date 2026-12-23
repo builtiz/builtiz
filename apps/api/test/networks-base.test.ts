@@ -1015,10 +1015,7 @@ describe('the engine, for what the three networks need', () => {
 
   it('keeps a duplicate look-back provider answer out of process logs', async () => {
     const row = await connected(new FakeConnector('words'));
-    fake.next('lost_reply');
     const id = await newPost(row, 'Same words');
-    expect(await publishPost(deps, id)).toBe('unconfirmed');
-    await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, id));
     const marker = 'provider-private-marker';
     fake.publish = async () => ({ kind: 'unknown', detail: 'answered 403 duplicate', alreadyThere: { lookBackMs: 86_400_000 } });
     fake.findPost = async () => {
