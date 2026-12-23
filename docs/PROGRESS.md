@@ -23,7 +23,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local delivery check cancellation.** A result returned after its queue ceiling is discarded before changing delivery state. A retry checks the stored state again.
 
-- **Local held-network diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time.
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure records only the failed step, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 

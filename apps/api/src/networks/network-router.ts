@@ -666,7 +666,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
         const ask = () => new SendError('unknown', outcome.kind === 'unknown' ? outcome.detail : 'already there', undefined, { problem: 'unclear' });
         // Each fault that hands the post to the person is logged, so it leaves a trace (no sign-in or words in it).
         const askAfter = (step: string, error: unknown) => {
-          console.warn(`[publish] ${post.id} asked the person after a duplicate: ${step} failed: ${text(error)}`);
+          console.warn(`[publish] ${post.id} asked the person after a duplicate: ${step} failed`);
           return ask();
         };
         let earlierTry: boolean;

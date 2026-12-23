@@ -1013,6 +1013,28 @@ describe('the engine, for what the three networks need', () => {
     expect(await read(id)).toMatchObject({ status: 'failed', problem: 'not_found_after_check' });
   });
 
+  it('keeps a duplicate look-back provider answer out of process logs', async () => {
+    const row = await connected(new FakeConnector('words'));
+    fake.next('lost_reply');
+    const id = await newPost(row, 'Same words');
+    expect(await publishPost(deps, id)).toBe('unconfirmed');
+    await handle.db.update(posts).set({ status: 'scheduled' }).where(eq(posts.id, id));
+    const marker = 'provider-private-marker';
+    fake.publish = async () => ({ kind: 'unknown', detail: 'answered 403 duplicate', alreadyThere: { lookBackMs: 86_400_000 } });
+    fake.findPost = async () => {
+      throw new Error(marker);
+    };
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, id)).toBe('unconfirmed');
+      const written = warnings.mock.calls.flat().join(' ');
+      expect(written).toContain(`[publish] ${id} asked the person after a duplicate: the look-back read failed`);
+      expect(written).not.toContain(marker);
+    } finally {
+      warnings.mockRestore();
+    }
+  });
+
   it('a try after one that never reached the network sends at once, without reading the network first', async () => {
     // A network that refuses before writing (X): the limit stored nothing.
     const row = await connected(new FakeConnector('words', { refusesBeforeWriting: true }));
