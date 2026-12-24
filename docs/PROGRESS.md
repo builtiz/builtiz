@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Queue diagnostics.** A lost queue connection records only a bounded driver code and retry note; database addresses, query values and provider details stay out of process logs.
+- **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
