@@ -1,7 +1,7 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
-import type { Email, Mailer } from '../sign-in/mailer.js';
+import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
 
@@ -53,14 +53,12 @@ export function signInEndsEmail(input: {
  */
 export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: string, at?: Date): Promise<number> {
   let sent = 0;
-  try {
+  return privateMailResult('signInReminder', () => sent, async () => {
     const now = at ?? (await db.execute<{ now: string }>(sql`select now() as now`)).rows[0]?.now;
     if (!now) return 0;
     await remind(db, mailer, appUrl, new Date(now), (n) => (sent += n));
-  } catch (error) {
-    console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
-  }
-  return sent;
+    return sent;
+  });
 }
 
 /** The work of one sweep at `now`. `counted` hears each email sent, so a failure part way keeps the count. */
@@ -109,7 +107,7 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
     // given back, so the next sweep tries again. Sent to someone: it stays claimed, so no one gets it twice.
     let sentHere = 0;
     for (const owner of owners) {
-      try {
+      const delivered = await privateMailResult('signInReminder', () => false, async () => {
         await mailer.send(
           signInEndsEmail({
             to: owner.email,
@@ -122,11 +120,12 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
             link: `${appUrl}/social-accounts?reconnect=${row.id}`,
           }),
         );
+        return true;
+      });
+      if (delivered) {
         sent += 1;
         sentHere += 1;
         counted(1);
-      } catch (error) {
-        console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
       }
     }
     if (sentHere === 0 && owners.length > 0) {
