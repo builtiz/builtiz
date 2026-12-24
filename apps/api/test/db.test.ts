@@ -28,7 +28,7 @@ describe('database pool', () => {
       // Without an error handler the pool's 'error' event would have crashed the process by now.
       const result = await handle.pool.query('select 1 as ok');
       expect(result.rows[0].ok).toBe(1);
-      expect(lines.length).toBeGreaterThanOrEqual(3);
+      await expect.poll(() => lines.length).toBeGreaterThanOrEqual(3);
       expect(new Set(lines)).toEqual(new Set(['[db] idle connection lost; the pool will open another']));
       expect(lines.join('\n')).not.toContain(privateDetail);
     } finally {
