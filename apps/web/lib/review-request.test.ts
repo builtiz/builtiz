@@ -29,11 +29,13 @@ describe('a review opened from an assistant', () => {
     expect(matchesFreshReview({ ...fresh, destinations: destinations.slice(1) }, request)).toBe(false);
   });
 
-  it('keeps a refreshed scheduled review bound to the requested time', () => {
+  it('accepts a draft-owned time once, then keeps recovery bound to it', () => {
     const publishAt = '2027-01-01T17:00:00.000Z';
-    const request = reviewRequest(draftId, { ...params, mode: 'schedule', at: publishAt, revision: '3' })!;
+    const unbound = reviewRequest(draftId, { ...params, mode: 'schedule', revision: '3' })!;
+    const request = { ...unbound, publishAt };
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky' as const, name: null, handle: 'team', media: [], text: 'Latest words', formatted: false, blockers: [], youtube: null }));
     const fresh = { draftId, mode: 'schedule' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt, revision: 4, snapshot: 'b'.repeat(43), confirmation: 'fresh-signed', destinations, blockers: [] };
+    expect(matchesReview({ ...fresh, revision: 3, snapshot }, unbound)).toBe(true);
     expect(matchesFreshReview(fresh, request)).toBe(true);
     expect(matchesFreshReview({ ...fresh, publishAt: '2027-01-01T18:00:00.000Z' }, request)).toBe(false);
     expect(matchesFreshReview({ ...fresh, publishAt: null }, request)).toBe(false);
