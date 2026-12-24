@@ -852,7 +852,7 @@
       "allow": "ChatGPT",
       "returnTo": "https://chatgpt.com/connector_platform_oauth_redirect",
       "file": "apps/web/site-pictures/assistants/allow-chatgpt.webp",
-      "alt": "The top of Builtiz's own screen, Allow ChatGPT to use Builtiz?: the signed-in account, and what ChatGPT may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "alt": "The top of Builtiz's own screen, Allow ChatGPT to use Builtiz?: the signed-in account, and what ChatGPT may do, with \"Drafts only\" chosen. Sample account.",
       "sources": [
         "apps/web/components/assistant-allow.tsx",
         "apps/web/components/assistant-choices.tsx",
@@ -886,7 +886,7 @@
       "allow": "Claude",
       "returnTo": "https://claude.ai/api/mcp/auth_callback",
       "file": "apps/web/site-pictures/assistants/allow-claude.webp",
-      "alt": "The top of Builtiz's own screen, Allow Claude to use Builtiz?: the signed-in account, that Claude connects through claude.ai, and what Claude may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "alt": "The top of Builtiz's own screen, Allow Claude to use Builtiz?: the signed-in account, that Claude connects through claude.ai, and what Claude may do, with \"Drafts only\" chosen. Sample account.",
       "sources": [
         "apps/web/components/assistant-allow.tsx",
         "apps/web/components/assistant-choices.tsx",
@@ -920,7 +920,7 @@
       "allow": "Claude Code",
       "returnTo": "http://localhost:65453/callback",
       "file": "apps/web/site-pictures/assistants/allow-claude-code.webp",
-      "alt": "The top of Builtiz's own screen, Allow Claude Code to use Builtiz?: the signed-in account, that Claude Code connects through an app on this computer, and what Claude Code may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "alt": "The top of Builtiz's own screen, Allow Claude Code to use Builtiz?: the signed-in account, that Claude Code connects through an app on this computer, and what Claude Code may do, with \"Drafts only\" chosen. Sample account.",
       "sources": [
         "apps/web/components/assistant-allow.tsx",
         "apps/web/components/assistant-choices.tsx",
@@ -954,7 +954,7 @@
       "allow": "Codex",
       "returnTo": "http://127.0.0.1/callback",
       "file": "apps/web/site-pictures/assistants/allow-codex.webp",
-      "alt": "The top of Builtiz's own screen, Allow Codex to use Builtiz?: the signed-in account, that Codex connects through an app on this computer, and what Codex may do, with \"Schedule after you confirm in the chat\" chosen. Sample account.",
+      "alt": "The top of Builtiz's own screen, Allow Codex to use Builtiz?: the signed-in account, that Codex connects through an app on this computer, and what Codex may do, with \"Drafts only\" chosen. Sample account.",
       "sources": [
         "apps/web/components/assistant-allow.tsx",
         "apps/web/components/assistant-choices.tsx",

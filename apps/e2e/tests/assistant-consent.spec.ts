@@ -41,7 +41,7 @@ const flows = [
 ] as const;
 
 type Flow = (typeof flows)[number];
-type Scenario = 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
+type Scenario = 'new connection' | 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
 
 async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
   const connected = {
@@ -73,11 +73,12 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
     }
     descriptions += 1;
     const identity = stale ? flow.refreshedClient : flow.client;
+    const fresh = stale || scenario === 'new connection';
     const reviewed = scenario === 'older description' ? {} : {
       accountId,
-      accessVersion: stale ? 'absent:fixture' : 'active:fixture',
+      accessVersion: fresh ? 'absent:fixture' : 'active:fixture',
     };
-    return route.fulfill({ json: { ...identity, connected: stale ? null : connected, ...reviewed } });
+    return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed } });
   });
   await page.route(`**${flow.endpoint}/reviewed`, route => {
     reviewedWrites.push(route.request().postDataJSON());
@@ -104,6 +105,35 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
 }
 
 for (const flow of flows) {
+  test(`${flow.label} consent starts a new connection with Drafts only`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 840 });
+    const fixture = await consentFixture(page, flow, 'new connection');
+    const allow = page.getByRole('button', { name: 'Allow', exact: true });
+    const posting = page.getByRole('radio', { name: flow.posting });
+    const drafts = page.getByRole('radio', { name: /Drafts only/ });
+    const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
+    const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
+
+    await expect(drafts).toBeChecked();
+    await expect(page.getByText(`With either choice, ${flow.client.name} can see drafts, posts and connected accounts in Builtiz.`)).toBeVisible();
+    await expect(first).toHaveCount(0);
+    await posting.check();
+    await expect(first).not.toBeChecked();
+    await expect(second).not.toBeChecked();
+    await first.check();
+    await drafts.check();
+    await expect(first).toHaveCount(0);
+    expect(fixture.reviewedWrites).toHaveLength(0);
+
+    await allow.click();
+    await expect.poll(() => fixture.reviewedWrites.length).toBe(1);
+    expect(fixture.reviewedWrites[0]).toEqual({
+      ...flow.input, expectedAccountId: accountId, expectedVersion: 'absent:fixture',
+      expectedClient: flow.client, expectedAccess: null, canPost: false, socialAccountIds: [],
+    });
+    expect(fixture.legacyWrites).toEqual([]);
+  });
+
   test(`${flow.label} consent drops stale choices and waits for a fresh Allow`, async ({ page, traffic }) => {
     await page.setViewportSize({ width: 390, height: 840 });
     const fixture = await consentFixture(page, flow, 'stale');
