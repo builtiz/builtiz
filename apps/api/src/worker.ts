@@ -126,11 +126,11 @@ async function main(): Promise<void> {
   await queue.startPublishWorker(async ({ postId }, signal) => {
     // Only the stop's own abort goes unreported; any other error, even one thrown while stopping, is reported.
     const result = await reportedJob('publish', () => publishPost(deps, postId, signal), (error) => isStopAbort(stopping, error, signal));
-    if (result !== 'posted' && result !== 'skipped') console.log(workerJobLine('publish', result));
+    if (result !== 'posted' && result !== 'skipped') console.log(workerJobLine({ job: 'publish', outcome: result }));
   });
   await queue.startCheckWorker(async ({ postId }, signal) => {
     const result = await reportedJob('check', () => checkPost(deps, postId, { signal }), (error) => isStopAbort(stopping, error, signal));
-    console.log(workerJobLine('check', result));
+    console.log(workerJobLine({ job: 'check', outcome: result }));
   });
   // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
   if (storage) {
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
       // reported. What needs a person (a refused key, a second subscription, one with no account, an event set aside
       // for good, a price Builtiz does not sell) the job reports itself.
       const result = await reportedJob('billing', () => privateBillingOutcome(() => workBillingEvent(billingDeps, billingEventId)), endedByStop);
-      console.log(workerJobLine('billing', result.outcome));
+      console.log(workerJobLine({ job: 'billing', outcome: result.outcome }));
       if (result.retry) throw result.retry;
     });
   }
