@@ -36,6 +36,10 @@ describe('a review opened from an assistant', () => {
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky' as const, name: null, handle: 'team', media: [], text: 'Latest words', formatted: false, blockers: [], youtube: null }));
     const fresh = { draftId, mode: 'schedule' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt, revision: 4, snapshot: 'b'.repeat(43), confirmation: 'fresh-signed', destinations, blockers: [] };
     expect(matchesReview({ ...fresh, revision: 3, snapshot }, unbound)).toBe(true);
+    expect(matchesReview({
+      ...fresh, revision: 3, snapshot, ready: false, publishAt: null, confirmation: undefined,
+      blockers: ['Choose a time for this post.'],
+    }, unbound)).toBe(true);
     expect(matchesFreshReview(fresh, request)).toBe(true);
     expect(matchesFreshReview({ ...fresh, publishAt: '2027-01-01T18:00:00.000Z' }, request)).toBe(false);
     expect(matchesFreshReview({ ...fresh, publishAt: null }, request)).toBe(false);
