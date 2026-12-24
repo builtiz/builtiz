@@ -1,4 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { KeyNotInUseFilter } from '../src/key-not-in-use-filter.js';
+import { KeyNotInUse } from '../src/networks/secrets.js';
 import { networkFailureLine } from '../src/networks/private-log.js';
 
 describe('social account failure logs', () => {
@@ -39,5 +41,17 @@ describe('social account failure logs', () => {
     const marker = 'provider reply for private-user@example.test with private-password';
     const hostile = { kind: 'server_unreachable', network: 'mastodon', detail: marker } as const;
     expect(networkFailureLine(hostile)).not.toContain(marker);
+  });
+
+  it('drops private detail if the key-refusal response path itself fails', async () => {
+    const marker = 'private-key-id private-password';
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+    const response = { headersSent: true, status: () => { throw new Error(marker); } };
+    const host = { switchToHttp: () => ({ getResponse: () => response }) };
+    await new KeyNotInUseFilter({} as never).catch(new KeyNotInUse(marker), host as never);
+    said.mockRestore();
+    expect(lines.join(' ')).toContain('key refusal could not be answered');
+    expect(lines.join(' ')).not.toContain(marker);
   });
 });
