@@ -59,6 +59,16 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
     await expect(page.getByText('Short release note', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('A longer note for the community', { exact: true }).first()).toBeVisible();
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('0');
+    // A later edit expires the old link before it can schedule anything.
+    sql(`update drafts set title = 'Later title', revision = revision + 1 where id = '${draft}'`);
+    const expired = page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistants/confirm-review');
+    await page.getByRole('button', { name: 'Confirm schedule', exact: true }).click();
+    expect((await expired).status()).toBe(409);
+    await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('0');
+
+    await page.getByRole('button', { name: 'Review again' }).click();
+    await expect(page.getByRole('heading', { name: 'Later title' })).toBeFocused();
     const confirmed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistants/confirm-review');
     await page.getByRole('button', { name: 'Confirm schedule', exact: true }).click();
     expect((await confirmed).status()).toBe(200);
@@ -67,20 +77,13 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
       where draft_id = '${draft}' order by network`)).toBe(
       'bluesky|Short release note|scheduled|t\nmastodon|A longer note for the community|scheduled|t',
     );
-    // A later edit must require another review even if the person still has the link in chat.
-    sql(`update drafts set title = 'Later title', revision = revision + 1 where id = '${draft}'`);
-    await page.reload();
-    await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
-    await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
-    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
-    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
 
-    await page.getByRole('button', { name: 'Review again' }).click();
-    await expect(page.getByRole('heading', { name: 'Later title' })).toBeFocused();
+    // Reloading the refreshed link cannot create a duplicate for either account.
+    await page.reload();
     await expect(page.getByText('This draft already has a post for this account. Check its status in Builtiz before trying again.').first()).toBeVisible();
     await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
-    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
+    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(2);
   } finally {
     sql(`begin;
       delete from pgboss.job where name = 'publish-post' and data->>'postId' in (select id::text from posts where draft_id = '${draft}');
