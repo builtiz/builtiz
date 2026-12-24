@@ -320,7 +320,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     'review_draft',
     {
       title: 'Review a draft before posting',
-      description: "Shows the exact words, saved files and checks for each named destination. Give the account IDs the person wants to review. Choose now for Post now or schedule for a specific time. Schedule uses the draft's proposed time if no time is supplied. This read never schedules or posts anything. " + REVIEW_PRESENTATION + ' ' + AUDIENCE_PRESENTATION + " Preview parts are for the card.",
+      description: "Returns the exact words, saved files, audience labels, account checks and blockers for each named destination. The caller supplies the account IDs and selects Post now or a scheduled time; schedule mode uses the draft's proposed time when no time is supplied. This read-only tool never schedules or posts anything. previewParts contains the shared card data.",
       inputSchema: z.strictObject({
         draftId: z.string().uuid(),
         socialAccountIds: z.array(z.string().uuid()).min(1).max(50),
