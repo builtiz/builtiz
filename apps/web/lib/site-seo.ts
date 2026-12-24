@@ -43,6 +43,10 @@ export const SITE_SEO = {
     description:
       'A social media scheduler for multiple accounts. Write once, preview each version, schedule it and check delivery status by account.',
   },
+  '/support': {
+    title: 'Support',
+    description: 'Get help with a Builtiz account, AI assistant, social account or post, and learn what to include in a support request.',
+  },
   '/privacy': {
     title: 'Privacy policy',
     description: 'What Builtiz keeps about you, why, who else sees it, how long it stays, and how to delete it.',
