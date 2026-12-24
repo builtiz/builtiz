@@ -427,6 +427,44 @@ describe('posting to Threads', () => {
   });
 
 
+  it('refuses whole-draft Move to drafts atomically when one Threads container has started', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'atomic whole-draft move' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    }), 201).body;
+    const started = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === first);
+    const waiting = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === second);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, started.id));
+    stand.next('limited');
+    expect(await publishPost(deps, started.id)).toBe('limited');
+
+    const moved = await person.agent.post(`/api/drafts/${draft.id}/cancel`).send({});
+    expectStatus(moved, 400);
+    expect(moved.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === started.id)).toMatchObject({
+      status: 'scheduled',
+      socialAccountId: first,
+      postKey: expect.any(String),
+    });
+    expect(rows.find((row) => row.id === waiting.id)).toMatchObject({
+      status: 'scheduled',
+      socialAccountId: second,
+      postKey: null,
+    });
+  });
+
   it('keeps an unchanged set of started Threads accounts and refuses only a new account', async () => {
     const person = await api.person();
     const first = await connectThreads(person);
