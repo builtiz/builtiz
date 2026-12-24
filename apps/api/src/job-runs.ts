@@ -1,4 +1,4 @@
-import { jobRuns, logText, type Database } from '@builtiz/db';
+import { jobRuns, type Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 
 /** How often the worker says it is alive. The status check fails after 2 minutes of silence. */
@@ -68,7 +68,7 @@ export function startHeartbeat(
     if (stopped) return;
     const write: Promise<void> = record(db)
       .catch((error: unknown) => {
-        console.error(`[heartbeat] failed: ${logText(error)}`);
+        console.error('[heartbeat] failed; the next beat will retry');
       })
       .finally(() => inFlight.delete(write));
     inFlight.add(write);
