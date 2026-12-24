@@ -1,5 +1,5 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
-import { mailFailureLine, type Email, type Mailer } from '../sign-in/mailer.js';
+import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 
 /**
  * The email the owner of this copy of Builtiz gets, once per hold, when Builtiz's own account at a network cannot
@@ -21,11 +21,8 @@ export function heldNetworkEmail(input: { to: string; network: Network; detail: 
 
 /** Sends that email. A failure is logged and never thrown. */
 export async function emailHeldNetwork(mailer: Mailer, input: { to: string; network: Network; detail: string }): Promise<boolean> {
-  try {
+  return privateMailResult('heldNetwork', () => false, async () => {
     await mailer.send(heldNetworkEmail(input));
     return true;
-  } catch {
-    console.error(mailFailureLine('heldNetwork'));
-    return false;
-  }
+  });
 }
