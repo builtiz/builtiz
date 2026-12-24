@@ -32,14 +32,15 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
         ('${first}', '${owner}', 'bluesky', '${first}', 'review-bsky.test', 'Release profile'),
         ('${second}', '${owner}', 'mastodon', '${second}', 'review@mastodon.test', 'Community profile');
       insert into assistant_social_accounts (assistant_id, social_account_id) values ('${assistant}', '${first}'), ('${assistant}', '${second}');
-      insert into drafts (id, account_id, title) values ('${draft}', '${owner}', 'Assistant review sample');
+      insert into drafts (id, account_id, title, proposed_publish_at)
+        values ('${draft}', '${owner}', 'Assistant review sample', '${publishAt}'::timestamptz);
       insert into draft_texts (draft_id, text) values ('${draft}', 'Shared wording');
       insert into draft_versions (draft_id, network, text) values
         ('${draft}', 'bluesky', 'Short release note'), ('${draft}', 'mastodon', 'A longer note for the community');
       commit;`);
     const initial = await page.request.post('/api/assistants/review', {
       headers: { origin: E2E.appUrl, 'x-builtiz-client': 'web' },
-      data: { draftId: draft, assistant, mode: 'schedule', socialAccountIds: [first, second], publishAt },
+      data: { draftId: draft, assistant, mode: 'schedule', socialAccountIds: [first, second] },
     });
     expect(initial.status()).toBe(200);
     const proposal = await initial.json() as { link: string; ready: boolean };
