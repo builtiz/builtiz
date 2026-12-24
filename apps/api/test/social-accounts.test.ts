@@ -1,4 +1,4 @@
-import { connectors, SignInEnded } from '@builtiz/connectors';
+import { connectors, ConnectRefused, SignInEnded } from '@builtiz/connectors';
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
 import { connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -238,6 +238,29 @@ describe('connecting a Bluesky account', () => {
     const listed = await person.agent.get('/api/social-accounts').expect(200);
     expect(listed.body.accounts).toEqual([answer.body.account]);
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
+  });
+
+  it('keeps a connector refusal code but drops its free-form detail', async () => {
+    const marker = 'private-user@example.test private-password';
+    const broken: Networks = {
+      ...networks,
+      connectors: {
+        ...networks.connectors,
+        bluesky: { ...networks.connectors.bluesky, connect: async () => Promise.reject(new ConnectRefused('app_password_refused', marker)) },
+      },
+    };
+    const other = await testApp(handle, queue, { networks: broken });
+    try {
+      const person = await other.person();
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      await connect(person).expect(400);
+      said.mockRestore();
+      expect(lines.join(' ')).toContain('connect refused: app_password_refused');
+      expect(lines.join(' ')).not.toContain(marker);
+    } finally {
+      await other.close();
+    }
   });
 
   it('never stores the app password, stores the pass encrypted, and writes neither to the log', async () => {
