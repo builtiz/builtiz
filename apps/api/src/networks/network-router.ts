@@ -85,7 +85,7 @@ async function holdNetwork(db: Database, networks: Networks, network: SocialAcco
     const sent = await Promise.race([Promise.resolve().then(() => onHeld(network, detail)).catch(() => false), late]);
     clearTimeout(timer);
     if (!sent) await db.update(heldNetworks).set({ ownerToldAt: null }).where(and(eq(heldNetworks.network, network), eq(heldNetworks.ownerToldAt, toldAt)));
-  })().catch((error: unknown) => console.error(`[networks] telling the owner about ${network} failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
+  })().catch(() => console.error(`[networks] telling the owner about ${network} failed; private details omitted`));
   telling.add(tell);
   void tell.finally(() => telling.delete(tell));
 }

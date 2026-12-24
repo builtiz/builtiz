@@ -974,6 +974,36 @@ describe('the engine, for what the three networks need', () => {
     }
   });
 
+  it('keeps a failed owner-notification recovery write private', async () => {
+    const row = await connected(new FakeConnector('words'));
+    const privateDetail = 'postgres://owner:private-password@db.example recovery-query@example.test';
+    let heldUpdates = 0;
+    const broken = new Proxy(handle.db, {
+      get(target, prop) {
+        if (prop === 'update') return (table: unknown) => {
+          if (table === heldNetworks && ++heldUpdates === 2) throw new Error(privateDetail);
+          return target.update(table as never);
+        };
+        const value = Reflect.get(target, prop);
+        return typeof value === 'function' ? value.bind(target) : value;
+      },
+    });
+    sends = false;
+    deps = { ...deps, network: networkRouter(broken, routed, new FakeNetwork()) };
+    fake.next('held');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const id = await newPost(row);
+      expect(await publishPost(deps, id)).toBe('held');
+      await ownerTold();
+      expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+      expect(errors.mock.calls.flat().join(' ')).toContain('[networks] telling the owner about bluesky failed; private details omitted');
+      expect(errors.mock.calls.flat().join(' ')).not.toContain(privateDetail);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('the owner counts as told only once the email went: one that failed is sent again at the next hold', async () => {
     const row = await connected(new FakeConnector('words'));
     sends = false;
