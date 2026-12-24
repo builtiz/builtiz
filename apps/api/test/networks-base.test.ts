@@ -210,11 +210,11 @@ describe('connect by address', () => {
   it('a server that cannot be reached is named as the network asked about', async () => {
     const person = await api.person();
     const lines: string[] = [];
-    const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+    const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
     const answer = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@down.example' }), 400);
     said.mockRestore();
     expect(answer.body).toMatchObject({ problem: 'network_unreachable', message: "Builtiz couldn't reach Mastodon. Nothing was connected. Try again in 1 minute." });
-    expect(lines.join(' ')).toContain('mastodon server could not be reached');
+    expect(lines.join(' ')).toContain('mastodon address refused: network_unreachable');
     expect(lines.join(' ')).not.toContain('down.example');
     const shape = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: 'maya' }), 400);
     expect(shape.body.message).toBe('That is not a Mastodon address. Nothing was connected. Send `address` as your full address, like @name@mastodon.social.');
