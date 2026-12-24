@@ -30,6 +30,12 @@ describe('social account failure logs', () => {
     expect(networkFailureLine({ kind: 'renewal_deferred', network: 'linkedin' })).toBe(
       '[renew] a linkedin renewal was put off; private details omitted',
     );
+    expect(networkFailureLine({ kind: 'quiet_renewal_unreadable', network: 'linkedin' })).toBe(
+      '[social-accounts] a linkedin quiet renewal could not read the sign-in; private details omitted',
+    );
+    expect(networkFailureLine({ kind: 'quiet_renewal_failed', network: 'linkedin' })).toBe(
+      '[social-accounts] a linkedin quiet renewal failed and will be tried again in 1 day; private details omitted',
+    );
     const marker = 'provider reply for private-user@example.test with private-password';
     const hostile = { kind: 'server_unreachable', network: 'mastodon', detail: marker } as const;
     expect(networkFailureLine(hostile)).not.toContain(marker);
