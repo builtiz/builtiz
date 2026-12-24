@@ -1,4 +1,4 @@
-import { type ReviewAccessAction } from '../../../packages/contracts/src/index.js';
+import { type ReviewAccessAction, type SocialNetwork } from '../../../packages/contracts/src/index.js';
 import { expect, test, type Page } from '@playwright/test';
 import { draftReviewCardHtml, draftReviewParts } from '../../api/src/assistant-review-card.js';
 
@@ -46,7 +46,11 @@ const sample = {
 type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtLocal'> & {
   timeZone: string | null;
   publishAtLocal: string | null;
-  destinations: Array<(typeof sample.destinations)[number] & {
+  destinations: Array<Omit<(typeof sample.destinations)[number], 'network' | 'name' | 'handle' | 'text'> & {
+    network: SocialNetwork | null;
+    name: string | null;
+    handle: string | null;
+    text: string | null;
     socialAccountId?: string;
     accessActions?: ReviewAccessAction[];
     audience?: 'public' | 'members-only' | 'unlisted' | 'private' | 'Account default' | "We don't know yet";
