@@ -189,6 +189,18 @@ async function connectDiscord(person: Pick<TestPerson, 'agent'>, body: Record<st
 }
 
 function failMatchingUpdate(database: typeof handle.db, tableToFail: object, shouldFail: (values: Record<string, unknown>) => boolean, detail: string): typeof handle.db {
+  const failAtExecution = (query: object): object =>
+    new Proxy(query, {
+      get(target, step) {
+        if (step === 'then') return (fulfilled: (value: unknown) => unknown, rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).then(fulfilled, rejected);
+        const value = Reflect.get(target, step, target);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          const next = value.apply(target, args);
+          return typeof next === 'object' && next !== null ? failAtExecution(next) : next;
+        };
+      },
+    });
   return new Proxy(database, {
     get(target, prop) {
       if (prop !== 'update') {
@@ -203,8 +215,8 @@ function failMatchingUpdate(database: typeof handle.db, tableToFail: object, sho
             const value = Reflect.get(builder, step, builder);
             if (step !== 'set') return typeof value === 'function' ? value.bind(builder) : value;
             return (values: Record<string, unknown>) => {
-              if (shouldFail(values)) throw new Error(detail);
-              return (value as (next: Record<string, unknown>) => unknown).call(builder, values);
+              const query = (value as (next: Record<string, unknown>) => object).call(builder, values);
+              return shouldFail(values) ? failAtExecution(query) : query;
             };
           },
         });
@@ -473,6 +485,7 @@ describe('Discord, the cases the review asked for', () => {
     const postId = await scheduledPost(person, id, 'went elsewhere safely');
     stand.moveWebhooks(general.channelId);
     const broken = failMatchingUpdate(handle.db, socialAccounts, (values) => values.status === 'needs_reconnecting', privateDetail);
+    const normalDeps = deps;
     deps = { ...deps, network: networkRouter(broken, networks, new FakeNetwork()) };
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
@@ -486,6 +499,7 @@ describe('Discord, the cases the review asked for', () => {
       expect(await publishPost(deps, postId)).toBe('skipped');
       expect(stand.sends).toBe(1);
     } finally {
+      deps = normalDeps;
       errors.mockRestore();
     }
   });
