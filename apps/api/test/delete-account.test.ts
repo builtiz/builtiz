@@ -1055,6 +1055,7 @@ describe('delete-account while a video is uploading', () => {
       expect(errors).toHaveBeenCalledWith('[delete-account] a restored account could not be deleted; it is left for the next run.');
       const written = errors.mock.calls.flat().join(' ');
       expect(written).not.toContain(ada.accountId);
+      expect(written).not.toContain(open.media.id);
       expect((await handle.pool.query('select count(*) from accounts where id = $1', [ada.accountId])).rows[0].count).toBe('1');
       expect(await sendPart(open)).toBe(200);
     } finally {
