@@ -159,11 +159,34 @@ describe('the tool list', () => {
     // together are every tool, and each sits in the list its annotations say.
     expect([...ASSISTANT_TOOLS_THAT_CHANGE, ...ASSISTANT_TOOLS_THAT_READ].sort()).toEqual(tools.map((one) => one.name).sort());
     const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
+    const titles = new Map([
+      ['attach_draft_media', 'Add existing files to a draft'],
+      ['check_schedule_availability', 'Check schedule availability'],
+      ['create_draft', 'Write a draft'],
+      ['find_mastodon_limit', 'Find a Mastodon character limit'],
+      ['get_approve_link', 'Get the link to approve drafts'],
+      ['get_delivery', 'Check a delivery'],
+      ['get_draft', 'Read a draft'],
+      ['get_post', 'Read a post'],
+      ['get_post_performance', 'Get post performance'],
+      ['get_publishing_summary', 'Get publishing summary'],
+      ['list_draft_media', 'List files on a draft'],
+      ['list_drafts', 'List drafts'],
+      ['list_posts', 'List posts'],
+      ['list_social_accounts', 'List social accounts'],
+      ['post_now', 'Post now'],
+      ['preview_post', 'Check post text'],
+      ['review_draft', 'Review a draft before posting'],
+      ['schedule_post', 'Schedule a post'],
+      ['undo_delivery', 'Undo a delivery'],
+      ['unschedule_post', 'Unschedule a post'],
+      ['update_draft', 'Change a draft'],
+    ]);
     const destructive = new Set(['post_now', 'schedule_post', 'undo_delivery']);
     const openWorld = new Set(['find_mastodon_limit', 'get_post_performance', 'post_now', 'schedule_post']);
     for (const one of tools) {
-      expect(one.title, one.name).toBeTruthy();
-      expect(one.annotations?.title, one.name).toBe(one.title);
+      expect(one.title, one.name).toBe(titles.get(one.name));
+      expect(one.annotations?.title, one.name).toBe(titles.get(one.name));
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
       expect(one.annotations?.destructiveHint, one.name).toBe(destructive.has(one.name));
       expect(one.annotations?.openWorldHint, one.name).toBe(openWorld.has(one.name));
