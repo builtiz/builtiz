@@ -587,6 +587,7 @@ describe('reviewing a draft', () => {
       expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
       expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
       expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
+      expect(guidance).toContain('Include savedAccountType and audience when present.');
     }
   });
 
@@ -625,6 +626,34 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('reports only the audience Builtiz can prove for five different destinations', async () => {
+    const person = await api.person();
+    const [x, telegram, discord, mastodon, youtube] = await handle.db.insert(socialAccounts).values([
+      { accountId: person.accountId, network: 'x', networkAccountId: 'x:library', handle: 'library' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000110', handle: '', name: 'Library staff' },
+      { accountId: person.accountId, network: 'discord', networkAccountId: 'discord:staff-room', handle: 'staff-room' },
+      { accountId: person.accountId, network: 'mastodon', networkAccountId: 'mastodon:library', handle: 'library@mastodon.social' },
+      { accountId: person.accountId, network: 'youtube', networkAccountId: 'UC-library', handle: 'library' },
+    ]).returning();
+    const socialAccountIds = [x!.id, telegram!.id, discord!.id, mastodon!.id, youtube!.id];
+    const token = await connect(person, { socialAccountIds });
+    const made = await tool(token, 'create_draft', {
+      text: 'Library update', socialAccountIds, youtube: { videoTitle: 'Library update', visibility: 'private' },
+    });
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds, mode: 'now' });
+    expect(checked.data.destinations.map((destination: { network: string; audience: string }) => ({
+      network: destination.network, audience: destination.audience,
+    }))).toEqual([
+      { network: 'x', audience: 'public' },
+      { network: 'telegram', audience: 'members-only' },
+      { network: 'discord', audience: 'members-only' },
+      { network: 'mastodon', audience: 'account-default' },
+      { network: 'youtube', audience: 'private' },
+    ]);
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    expect(await handle.db.select().from(posts)).toEqual([]);
   });
 
   it('distinguishes drafts-only access from a granted account with a read-only sign-in', async () => {
