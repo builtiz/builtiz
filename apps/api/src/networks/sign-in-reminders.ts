@@ -57,8 +57,8 @@ export async function remindSignInsEnding(db: Database, mailer: Mailer, appUrl: 
     const now = at ?? (await db.execute<{ now: string }>(sql`select now() as now`)).rows[0]?.now;
     if (!now) return 0;
     await remind(db, mailer, appUrl, new Date(now), (n) => (sent += n));
-  } catch (error) {
-    console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  } catch {
+    console.error(mailFailureLine('signInReminder'));
   }
   return sent;
 }
