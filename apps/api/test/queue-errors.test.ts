@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { queueErrorLine } from '@builtiz/queue';
 
 describe('queue error logs', () => {
-  it('keeps a safe driver code without logging private connection or query details', () => {
+  it('omits connection, query and driver error details', () => {
     const privatePassword = 'private-database-password';
     const privatePostWords = 'private-post-words';
     const error = Object.assign(
