@@ -49,6 +49,7 @@ type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtL
   destinations: Array<(typeof sample.destinations)[number] & {
     socialAccountId?: string;
     accessActions?: ReviewAccessAction[];
+    audience?: 'public' | 'members-only' | 'unlisted' | 'private' | 'Account default' | "We don't know yet";
     previewParts?: ReturnType<typeof draftReviewParts>;
     youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
   }>;
@@ -109,6 +110,39 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await card.getByRole('button', { name: 'View media in Builtiz' }).press('Enter');
   await expect(page.locator('#opened')).toHaveText(draftUrl);
 });
+
+for (const width of [375, 1280]) {
+  test(`shows conservative audiences for five networks and an unavailable account at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 960 });
+    const base = { ...sample.destinations[0]!, media: [], blockers: [] };
+    const card = await showCard(page, {
+      ...sample,
+      ready: true,
+      destinations: [
+        { ...base, network: 'x', name: 'Maya', handle: 'maya_builds', text: 'X version', audience: 'Account default' },
+        { ...base, network: 'linkedin', name: 'Library', handle: '', text: 'LinkedIn version', audience: 'public' },
+        { ...base, network: 'telegram', name: 'Members', handle: '', text: 'Telegram version', audience: 'members-only' },
+        { ...base, network: 'discord', name: 'Staff', handle: '#staff', text: 'Discord version', audience: 'members-only' },
+        {
+          ...base, network: 'youtube', name: 'Builtiz', handle: 'builtiz', text: 'YouTube version', audience: 'private',
+          youtube: { videoTitle: 'Private walkthrough', visibility: 'private', madeForKids: false, madeWithAi: false },
+        },
+        { ...base, network: null, name: null, handle: null, text: null, audience: "We don't know yet" },
+      ],
+    }, true);
+
+    for (const network of ['X', 'LinkedIn', 'Telegram', 'Discord', 'YouTube']) {
+      await card.getByRole('button', { name: new RegExp('^' + network) }).click();
+    }
+    await card.getByRole('button', { name: 'Show all' }).click();
+    await expect(card.getByText('Audience · Account default', { exact: true })).toHaveCount(1);
+    await expect(card.getByText('Audience · public', { exact: true })).toHaveCount(1);
+    await expect(card.getByText('Audience · members-only', { exact: true })).toHaveCount(2);
+    await expect(card.getByText('Audience · private', { exact: true })).toHaveCount(1);
+    await expect(card.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(1);
+    expect(await card.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+}
 
 for (const openLinks of [true, false]) {
   test(`shows account-specific permission links when the host ${openLinks ? 'can' : 'cannot'} open links`, async ({ page }) => {
