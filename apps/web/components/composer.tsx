@@ -113,6 +113,7 @@ import { scheduledByLine } from '../lib/assistants';
 import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
 import { editScheduledTime, scheduledTimeFieldsOpen, type ScheduledTimeEdit } from '../lib/scheduled-time-edit';
 import { PostRowsPane } from './post-rows-pane';
+import { sameDelivery } from '../lib/delivery-row';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
 import { foldButton } from '../lib/draft-list';
@@ -1896,6 +1897,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             {rowsRepeatBar(settledKind, postRows(posts, { zone: zone.shown, now: Date.now() }), addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
+              accounts={social.accounts}
               zone={zone.shown}
               owner={owner}
               addable={addable}
@@ -1903,7 +1905,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               onTryAgain={(post) => {
                 const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
                 // Every press answers: an account no longer here says so instead of doing nothing.
-                if (account) void onOne(account, 'now', couldStillAppear(post));
+                const current = saver.snapshot().posts.find((one) => one.id === post.id);
+                if (account && sameDelivery(post, current)) void onOne(account, 'now', couldStillAppear(post));
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}

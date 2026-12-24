@@ -8,8 +8,16 @@ export function supportReference(value: unknown): string | null {
 }
 
 // Each destination has its own post. A second send or a different destination has a different reference.
-export function deliverySupportHref(post: Pick<Post, 'state' | 'id'>): string | null {
-  const reference = post.state === 'checking' ? supportReference(post.id) : null;
+type Delivery = Pick<Post, 'state' | 'id'> & Partial<Pick<Post, 'problem'>>;
+
+export function deliverySupportReference(post: Delivery): string | null {
+  const waitingForAnAnswer = post.state === 'checking' ||
+    (post.state === 'failed' && (post.problem === 'not_on_network' || post.problem === 'not_found_after_check'));
+  return waitingForAnAnswer ? supportReference(post.id) : null;
+}
+
+export function deliverySupportHref(post: Delivery): string | null {
+  const reference = deliverySupportReference(post);
   return reference ? `/settings/support?topic=publishing&ref=${reference}` : null;
 }
 

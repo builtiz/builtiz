@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { supportMessage, supportReference } from './support-message';
+import { deliverySupportReference, supportMessage, supportReference } from './support-message';
 
 describe('support email', () => {
   it('keeps entered content in the email body and escapes special characters', () => {
@@ -53,4 +53,11 @@ it('links only the unresolved destination, without the text or account', async (
   for (const state of ['scheduled', 'posting', 'posted', 'failed', 'on_hold'] as const) {
     expect(deliverySupportHref({ id, state })).toBeNull();
   }
+});
+
+it('keeps a delivery reference after a missing result while the post may still show up', () => {
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  expect(deliverySupportReference({ id, state: 'failed', problem: 'not_found_after_check' })).toBe(id);
+  expect(deliverySupportReference({ id, state: 'failed', problem: 'not_on_network' })).toBe(id);
+  expect(deliverySupportReference({ id, state: 'failed', problem: 'refused' })).toBeNull();
 });

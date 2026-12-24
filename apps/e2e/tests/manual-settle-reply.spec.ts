@@ -45,7 +45,7 @@ for (const posted of [true, false]) {
       await expect(page.getByText("Builtiz couldn't save your answer. Nothing was changed.", { exact: false })).toHaveCount(0);
       if (!posted) {
         await expect(page.getByText('It may still appear. Check Mastodon before trying again.', { exact: false })).toBeVisible();
-        await page.getByRole('button', { name: /Try again on Mastodon/ }).click();
+        await page.getByRole('button', { name: /Review before posting/ }).click();
         await expect(page.getByRole('dialog').getByRole('button', { name: /Post now on Mastodon/ })).toBeVisible();
         await page.keyboard.press('Escape');
         expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('1');
