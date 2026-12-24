@@ -85,7 +85,7 @@ async function holdNetwork(db: Database, networks: Networks, network: SocialAcco
     const sent = await Promise.race([Promise.resolve().then(() => onHeld(network, detail)).catch(() => false), late]);
     clearTimeout(timer);
     if (!sent) await db.update(heldNetworks).set({ ownerToldAt: null }).where(and(eq(heldNetworks.network, network), eq(heldNetworks.ownerToldAt, toldAt)));
-  })().catch((error: unknown) => console.error(`[networks] telling the owner about ${network} failed: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
+  })().catch(() => console.error(`[networks] telling the owner about ${network} failed; private details omitted`));
   telling.add(tell);
   void tell.finally(() => telling.delete(tell));
 }
@@ -103,8 +103,8 @@ export async function ownerTold(): Promise<void> {
 async function holdQuietly(db: Database, networks: Networks, network: SocialAccountRow['network'], retryAt: Date, detail: string): Promise<void> {
   try {
     await holdNetwork(db, networks, network, retryAt, detail);
-  } catch (error) {
-    console.error(`[networks] ${network} could not be marked held: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  } catch {
+    console.error(`[networks] ${network} could not be marked held; private details omitted`);
   }
 }
 
