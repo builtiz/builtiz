@@ -134,6 +134,33 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
   });
 }
 
+test('a scheduled review with no time shows its blocker', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const draftId = randomUUID();
+  const assistant = randomUUID();
+  const socialAccountId = randomUUID();
+  const snapshot = '9'.repeat(43);
+  const input = { draftId, assistant, mode: 'schedule' as const, snapshot, socialAccountIds: [socialAccountId] };
+  const params = new URLSearchParams({ assistant, mode: input.mode, snapshot, destination: socialAccountId });
+  await page.route('**/api/assistants/review', async route => {
+    expect(route.request().postDataJSON()).toEqual(input);
+    await route.fulfill({ json: {
+      draftId, snapshot, mode: input.mode, title: 'Untimed update', revision: 1, ready: false,
+      timeZone: 'America/Los_Angeles', publishAt: null, confirmation: undefined,
+      blockers: ['Choose a time for this post.'],
+      destinations: [{
+        socialAccountId, name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
+        text: 'The saved update.', formatted: false, media: [], youtube: null, blockers: [],
+      }],
+    } });
+  });
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  await expect(page.getByText('Choose a time for this post.', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+  await expect(page).toHaveURL(url => !url.searchParams.has('at'));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
 test('leaving during recovery keeps the destination address', async ({ page }) => {
   const draftId = randomUUID();
   const assistant = randomUUID();
