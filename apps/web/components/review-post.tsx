@@ -154,8 +154,13 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     void send('POST', 'assistants/review', (v): v is ReviewedPost => matchesReview(v, input), input).then(result => {
       if (!active || generation !== inputGeneration.current) return;
       if (result.kind === 'ok') {
+        const next = input.mode === 'schedule' && input.publishAt === undefined && result.value.publishAt
+          ? { ...input, publishAt: result.value.publishAt }
+          : input;
+        setCurrentInput(next);
         setReview(result.value);
         setCanReviewAgain(false);
+        if (next !== input) window.history.replaceState(null, '', reviewAddress(next));
       } else {
         setNotice(result.kind === 'refused' ? result.message : 'This review could not load. Open the draft to check it.');
         setCanReviewAgain(true);
