@@ -4,7 +4,9 @@ import { footerGroups } from '@/lib/site-map';
 
 /** Product navigation stays in the sticky header. Keep support and policies easy to find here. */
 export function SiteFooter() {
-  const policies = footerGroups().find(({ title }) => title === 'Legal')?.links ?? [];
+  const groups = footerGroups();
+  const support = groups.find(({ title }) => title === 'Support')?.links ?? [];
+  const policies = groups.find(({ title }) => title === 'Legal')?.links ?? [];
   const linkClass = 'inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline';
 
   return (
@@ -12,7 +14,7 @@ export function SiteFooter() {
       <nav aria-label="Footer" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-input-edge/40 pt-4 text-body text-ink-secondary">
         <a href={`mailto:${CONTACT_EMAIL}`} className={`${linkClass} font-semibold`}>{CONTACT_EMAIL}</a>
         <ul className="flex flex-wrap gap-x-5">
-          {policies.map(({ href, label }) => (
+          {[...support, ...policies].map(({ href, label }) => (
             <li key={href}><Link href={href} className={linkClass}>{label}</Link></li>
           ))}
         </ul>
