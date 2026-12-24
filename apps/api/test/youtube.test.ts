@@ -147,6 +147,32 @@ describe('YouTube posting, exactly once', () => {
   }
   const row = async (id: string) => (await handle.db.select().from(posts).where(eq(posts.id, id)))[0]!;
   /** Nothing Builtiz wrote or logged holds the address of an upload: whoever has it can send bytes into it. */
+
+function failMatchingUpdate(database: typeof handle.db, tableToFail: object, shouldFail: (values: Record<string, unknown>) => boolean, detail: string): typeof handle.db {
+  return new Proxy(database, {
+    get(target, prop) {
+      if (prop !== 'update') {
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return (table: object) => {
+        const update = target.update(table as never);
+        if (table !== tableToFail) return update;
+        return new Proxy(update, {
+          get(builder, step) {
+            const value = Reflect.get(builder, step, builder);
+            if (step !== 'set') return typeof value === 'function' ? value.bind(builder) : value;
+            return (values: Record<string, unknown>) => {
+              if (shouldFail(values)) throw new Error(detail);
+              return (value as (next: Record<string, unknown>) => unknown).call(builder, values);
+            };
+          },
+        });
+      };
+    },
+  }) as typeof handle.db;
+}
+
   async function noSessionShown(id: string) {
     const post = await row(id);
     const tries = await handle.db.select({ error: publishAttempts.error }).from(publishAttempts).where(eq(publishAttempts.postId, id));
@@ -300,6 +326,18 @@ describe('YouTube posting, exactly once', () => {
     await handle.db.update(posts).set({ attempts: MAX_RESUMES }).where(eq(posts.id, id));
     expect(await checkPost(deps, id)).toBe('failed');
     expect(await row(id)).toMatchObject({ status: 'failed', problem: 'network_unreachable', uploadSessionUrl: null });
+  });
+
+  it('keeps a failed ended-upload cleanup write private and leaves the post safe to retry', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example ended-upload-query@example.test';
+    const broken = failMatchingUpdate(handle.db, posts, (values) => values.uploadSessionUrl === null, privateDetail);
+    deps = { ...deps, network: networkRouter(broken, networks, fallback) };
+    const { id } = await videoPost();
+    yt.nextBytes('session_ends');
+    expect(await publishPost(deps, id)).toBe('not_sent');
+    expect(await row(id)).toMatchObject({ status: 'scheduled', uploadSessionUrl: expect.any(String) });
+    expect(logged.join(' ')).toContain(`[publish] ${id}: the ended upload was not forgotten; private details omitted`);
+    expect(logged.join(' ')).not.toContain(privateDetail);
   });
 
   it('never sends into an upload once the post was moved to drafts', async () => {

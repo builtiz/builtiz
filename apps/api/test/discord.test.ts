@@ -187,6 +187,32 @@ async function connectDiscord(person: Pick<TestPerson, 'agent'>, body: Record<st
   const landed = expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303);
   return { address: new URL(started.body.address), landed: new URL(landed.headers.location!) };
 }
+
+function failMatchingUpdate(database: typeof handle.db, tableToFail: object, shouldFail: (values: Record<string, unknown>) => boolean, detail: string): typeof handle.db {
+  return new Proxy(database, {
+    get(target, prop) {
+      if (prop !== 'update') {
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return (table: object) => {
+        const update = target.update(table as never);
+        if (table !== tableToFail) return update;
+        return new Proxy(update, {
+          get(builder, step) {
+            const value = Reflect.get(builder, step, builder);
+            if (step !== 'set') return typeof value === 'function' ? value.bind(builder) : value;
+            return (values: Record<string, unknown>) => {
+              if (shouldFail(values)) throw new Error(detail);
+              return (value as (next: Record<string, unknown>) => unknown).call(builder, values);
+            };
+          },
+        });
+      };
+    },
+  }) as typeof handle.db;
+}
+
 async function storedHook(id: string) {
   const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
   return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
@@ -438,6 +464,30 @@ describe('Discord, the cases the review asked for', () => {
     expect(post!.url).toContain(general.channelId);
     expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ id, state: 'needs_reconnecting' });
     expect(stand.sends).toBe(1);
+  });
+
+  it('keeps a moved-webhook reconnect write failure private and never sends twice', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example moved-webhook-query@example.test';
+    const person = await api.person();
+    const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
+    const postId = await scheduledPost(person, id, 'went elsewhere safely');
+    stand.moveWebhooks(general.channelId);
+    const broken = failMatchingUpdate(handle.db, socialAccounts, (values) => values.status === 'needs_reconnecting', privateDetail);
+    deps = { ...deps, network: networkRouter(broken, networks, new FakeNetwork()) };
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, postId)).toBe('posted');
+      expect(stand.messagesIn(general.channelId, 'went elsewhere safely')).toBe(1);
+      const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(account).toMatchObject({ status: 'connected' });
+      const written = errors.mock.calls.flat().join(' ');
+      expect(written).toContain(`[publish] ${postId}: the account that posted elsewhere was not marked; private details omitted`);
+      expect(written).not.toContain(privateDetail);
+      expect(await publishPost(deps, postId)).toBe('skipped');
+      expect(stand.sends).toBe(1);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('a moved Discord webhook with an incomplete image receipt asks for a manual check and a reconnect', async () => {
