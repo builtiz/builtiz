@@ -2804,6 +2804,38 @@ describe('the webhook and its job', () => {
     expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'active' });
   }, 30_000);
 
+  it('keeps a refused plan read free of provider detail and leaves the stored plan for recovery', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const gone = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const row = await stored(maya, gone);
+    const privateDetail = `provider reply https://private.example/${gone.id}?token=private-value`;
+    const refused: BillingDeps = {
+      ...deps,
+      provider: {
+        ...provider,
+        subscription: async () => {
+          throw new ProviderError('refused', privateDetail, 400);
+        },
+      },
+    };
+    const lines: string[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await reconcilePlans(refused, fresh())).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(lines).toContain('[billing] a stored plan could not be read from the provider; it stays as stored');
+    expect(lines.join('\n')).not.toContain(privateDetail);
+    expect(lines.join('\n')).not.toContain(gone.id);
+    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({
+      status: 'active',
+      providerSubscriptionId: gone.id,
+    });
+  });
+
   it('an alarm the per-minute limit did not send is not remembered as said: the sweep says it again', async () => {
     const maya = await api.person();
     listed(maya);
@@ -3398,11 +3430,24 @@ describe('the webhook and its job', () => {
     expect(await status()).toBe('active');
     // The cancel itself refused, for good: the plan is kept as stored, a person hears once, and it is asked again in an hour.
     alarms.length = 0;
-    const noCancel: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async () => { throw new ProviderError('refused', 'paddle POST 400 subscription_update_not_allowed', 400); } } };
+    const privateDetail = `provider reply https://private.example/${sub.id}?token=private-value`;
+    const noCancel: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async () => { throw new ProviderError('refused', privateDetail, 400); } } };
     const again = fresh();
-    expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
-    again.checked.set(row.id, Date.now() - 61 * 60_000);
-    expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    const lines: string[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+      again.checked.set(row.id, Date.now() - 61 * 60_000);
+      expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(lines).toEqual([
+      '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
+      '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
+    ]);
+    expect(lines.join('\n')).not.toContain(privateDetail);
+    expect(lines.join('\n')).not.toContain(sub.id);
     expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
     expect(await status()).toBe('active');
   });
