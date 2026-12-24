@@ -50,9 +50,9 @@ export function registerDraftReviewCard(server: McpServer, appUrl: string): void
       _meta: {
         ui: {
           prefersBorder: false,
-          domain: appOrigin,
           csp: { connectDomains: [], resourceDomains: [] },
         },
+        'openai/widgetDomain': appOrigin,
       },
     }] }),
   );
