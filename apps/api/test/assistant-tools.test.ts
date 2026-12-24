@@ -592,6 +592,7 @@ describe('reviewing a draft', () => {
     expect(instructions).toContain("When audience says We don't know yet or Account default");
 
     expect(review?.description).toContain('Returns the exact words, saved files, audience labels, account checks and blockers');
+    expect(review?.description).toContain('Use it when a person wants to inspect the saved per-account versions before deciding whether to approve posting.');
     expect(review?.description).toContain('This read-only tool never schedules or posts anything.');
     for (const directive of [
       'Briefly summarize',
