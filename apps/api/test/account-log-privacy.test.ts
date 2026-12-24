@@ -18,9 +18,8 @@ describe('social account failure logs', () => {
     expect(networkFailureLine({ kind: 'renewal_deferred', network: 'linkedin' })).toBe(
       '[renew] a linkedin renewal was put off; private details omitted',
     );
-    expect(JSON.stringify([
-      networkFailureLine({ kind: 'connect_refused', problem: 'network_unreachable' }),
-      networkFailureLine({ kind: 'server_unreachable', network: 'mastodon' }),
-    ])).not.toContain('private-password');
+    const marker = 'provider reply for private-user@example.test with private-password';
+    const hostile = { kind: 'server_unreachable', network: 'mastodon', detail: marker } as const;
+    expect(networkFailureLine(hostile)).not.toContain(marker);
   });
 });
