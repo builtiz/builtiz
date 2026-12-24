@@ -486,7 +486,7 @@ describe('recording runs', () => {
       await recordRun(db, 'worker', 30);
     });
     try {
-      await waitFor(() => (calls >= 2 ? true : undefined), 2_000, 20);
+      await waitFor(async () => (calls >= 2 ? true : undefined), 2_000, 20);
     } finally {
       await stop();
       error.mockRestore();
