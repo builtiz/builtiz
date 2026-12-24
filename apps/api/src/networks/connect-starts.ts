@@ -7,6 +7,7 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
+import { networkFailureLine } from './private-log.js';
 import { reportError } from '../error-reports.js';
 import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
 import { KeyNotInUse } from './secrets.js';
@@ -78,7 +79,7 @@ export type StartResult =
 
 /** A connect met a key this API may not store with: logged, reported, and said to the status check, within 2 seconds. */
 export async function noteKeyNotInUse(db: Database, error: KeyNotInUse): Promise<void> {
-  console.error(`[social-accounts] ${error.message}`);
+  console.error(networkFailureLine({ kind: 'key_not_in_use' }));
   reportError(error, { where: 'api', route: 'token-keys' });
   const told = await Promise.race([
     recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).then(() => true),
@@ -148,10 +149,10 @@ export async function startConnect(
       app = await serverAppFor(db, networks, network, serverUrl, returnTo);
     } catch (error) {
       if (error instanceof ConnectRefused) {
-        console.log(`[social-accounts] ${network} address refused: ${error.problem} (${logLine(error.message)})`);
+        console.log(networkFailureLine({ kind: 'address_refused', network, problem: error.problem }));
         return { kind: 'refused', problem: error.problem };
       }
-      console.error(`[social-accounts] ${network} server could not be reached: ${error instanceof Error ? logLine(error.message) : 'unknown'}`);
+      console.error(networkFailureLine({ kind: 'server_unreachable', network }));
       return { kind: 'refused', problem: 'network_unreachable' };
     }
   } else {
