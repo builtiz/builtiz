@@ -16,7 +16,7 @@ describe('mail failure logs', () => {
       '[social-accounts] a reminder before a sign-in ends was not sent; private details omitted',
     );
   });
-  it('drops a rejected transport error before logging and returns the caller's fallback', async () => {
+  it("drops a rejected transport error before logging and returns the caller's fallback", async () => {
     const marker = 'smtp://owner:private-password@mail.example recipient@example.test';
     const error = new Error(marker);
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
