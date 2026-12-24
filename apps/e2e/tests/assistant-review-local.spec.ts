@@ -79,9 +79,14 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
       'bluesky|Short release note|scheduled|t\nmastodon|A longer note for the community|scheduled|t',
     );
 
-    // Reloading the refreshed link cannot create a duplicate for either account.
+    // The signed snapshot predates the new posts. Reloading expires it first; a
+    // read-only refresh then shows both existing-post blockers without confirming again.
     await page.reload();
-    await expect(page.getByText('This draft already has a post for this account. Check its status in Builtiz before trying again.').first()).toBeVisible();
+    await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
+    await page.getByRole('button', { name: 'Review again' }).click();
+    await expect(page.getByText('This draft already has a post for this account. Check its status in Builtiz before trying again.')).toHaveCount(2);
     await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
     expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(2);
