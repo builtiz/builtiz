@@ -716,6 +716,22 @@ describe('the engine, for what the three networks need', () => {
       expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
     });
 
+    it('a failed quiet renewal keeps its retry behavior and drops provider and account detail', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      const marker = `private-user@example.test private-password ${row.id}`;
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: sql`now() - interval '31 days'` }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      fake.refreshFailsOnce = new Error(marker);
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0, unread: 0 });
+      said.mockRestore();
+      expect(lines.join(' ')).toContain('quiet renewal failed and will be tried again in 1 day');
+      expect(lines.join(' ')).not.toContain(marker);
+      expect(lines.join(' ')).not.toContain(row.id);
+      const [stored] = await handle.db.select({ renewedAt: socialAccountSecrets.renewedAt }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      expect(stored!.renewedAt.getTime()).toBeGreaterThan(Date.now() - 2 * 86_400_000);
+    });
+
     it('a renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
       // The renewal is held inside the network's call while a refusal marks the account: both take the account's
       // row before its sign-in, so the refusal waits, then finds the pass was replaced. A circle would abort one.
