@@ -153,11 +153,31 @@ test('Threads shows its preview and limits without offering a schedule', async (
   const field = page.getByLabel('Type your own post');
   await field.fill(Array.from({ length: 6 }, (_, n) => `https://example.org/${n}`).join(' '));
   const threads = page.locator('[data-network="threads"]:visible');
-  await expect(threads).toContainText('Preview only');
+  await expect(threads.getByText('Preview only', { exact: true })).toBeVisible();
   await expect(threads).toContainText('1 link over');
   await expect(threads).toContainText('Remove 1 link from the Threads version.');
   await expect(page.getByText(/^Over a limit on 1 of \d+ networks\.$/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Review schedule' })).toHaveCount(0);
   await expect(page.getByText('Scheduling is unavailable for this pair.', { exact: false })).toBeVisible();
+});
+
+test('extra cards disclose preview and paid access without changing the selected pair', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 840 });
+  await page.goto(E2E.siteUrl + '/#write');
+  const example = page.locator('#example');
+  const all = example.getByRole('button', { name: /^See all \d+ networks/ });
+  const inspect = async (name: RegExp) => {
+    if (await all.getAttribute('aria-expanded') === 'false') await all.click();
+    await example.locator('#demo-all').getByRole('button', { name }).click();
+  };
+  await inspect(/^Threads/);
+  await expect(example.locator('li[data-network="threads"]').getByText('Preview only', { exact: true })).toBeVisible();
+  await inspect(/^X\b/);
+  await expect(example.getByText(/Posting to X requires a paid plan/).filter({ visible: true })).toBeVisible();
+  await expect(example.getByRole('combobox', { name: 'First network' })).toHaveValue('linkedin');
+  await expect(example.getByRole('combobox', { name: 'Second network' })).toHaveValue('discord');
+  await example.getByRole('combobox', { name: 'Second network' }).selectOption('bluesky');
+  await inspect(/^Discord/);
+  await expect(example.getByText(/Connecting Discord requires Manage Server/).filter({ visible: true })).toBeVisible();
 });

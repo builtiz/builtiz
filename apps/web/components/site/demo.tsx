@@ -344,14 +344,14 @@ export function Demo({ intro }: { intro: ReactNode }) {
           <h2 className="text-step font-bold">Your post on each network</h2>
           {header?.pickers}
         </div>
-        {destinations?.includes('x') && (
+        {cardStates.some((card) => card.network === 'x') && (
           <p className="mt-2 text-body">
             Posting to X requires a paid plan. {header?.paidAvailable ? null : 'Paid plans aren’t available yet. '}
             <Link className="text-link underline" href="/pricing" target="_blank" rel="noopener">See pricing<span className="sr-only"> (opens in a new tab)</span></Link>
           </p>
         )}
         <p className="mt-2 text-body font-medium text-ink-secondary">{overview.line}</p>
-        {destinations?.includes('discord') ? (
+        {cardStates.some((card) => card.network === 'discord') ? (
           <p className="mt-1 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
         ) : null}
         {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
@@ -428,9 +428,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   extra={one.network === 'linkedin' ? <span className="text-body text-ink-secondary">Personal profile</span> : undefined}
                 />
                 {one.soon || note.tone === 'over' || note.note ? (
-                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && !note.note && 'lg:hidden')}>
+                  <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary">
                     {one.soon ? (
-                      <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
+                      <Badge variant="secondary" className="h-6 rounded-full bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
                         Preview only
                       </Badge>
                     ) : null}

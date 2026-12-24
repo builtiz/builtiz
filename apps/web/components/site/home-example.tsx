@@ -9,7 +9,7 @@ import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';
 import { DemoHeader, DemoDestinations } from './demo-destinations';
 import { demoNetworkFromHash, SAMPLE_POST } from '@/lib/site-demo';
-import { schedulePosts, setupTime, walkTime } from '@/lib/site-demo-schedule';
+import { photoWalk, setupTime, walkTime } from '@/lib/site-demo-schedule';
 
 const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
 const networks = {
@@ -62,41 +62,17 @@ function mark(n: Net) {
 function logo(id: App) {
   return <AssistantLogo id={id} size="home" />;
 }
-const [invitation, reminder] = schedulePosts(SAMPLE_POST, {}, ['linkedin', 'discord']);
-const sample: Record<Net, [string, string, string]> = {
-  linkedin: [
-    'Maya Chen',
-    'Organizer at City Walks · Personal profile',
-    invitation!.text,
-  ],
-  discord: [
-    'Maya',
-    '#crew · City Walks',
-    reminder!.text,
-  ],
-  bluesky: [
-    'Maya Chen',
-    '@maya.example',
-    'What can you capture in a single block? 📷 Join our free photo walk this Saturday morning. Meet at the library steps. A phone is plenty.',
-  ],
-  x: [
-    'Maya Chen',
-    '@maya_example',
-    'One block. One phone. A fresh look at the city. 📷\n\nFree photo walk this Saturday morning. Meet at the library steps.',
-  ],
-  mastodon: [
-    'Maya Chen',
-    '@maya@photos.example',
-    'Photographers of all levels are welcome on our free walk this Saturday. Meet at the library steps in the morning. Your phone is all you need.\n\n#Photography #PhotoWalk',
-  ],
-  telegram: [
-    'City Walks',
-    'Channel announcement',
-    '📷 Saturday photo walk\n\nMeet on the library steps in the morning. The walk is free. Bring your phone and a friend!',
-  ],
+const sample: Record<Net, [string, string]> = {
+  linkedin: ['Maya Chen', 'Organizer at City Walks · Personal profile'],
+  discord: ['Maya', '#crew · City Walks'],
+  bluesky: ['Maya Chen', '@maya.example'],
+  x: ['Maya Chen', '@maya_example'],
+  mastodon: ['Maya Chen', '@maya@photos.example'],
+  telegram: ['City Walks', 'Channel announcement'],
 };
 function ExamplePost({ net }: { net: Net }) {
-  const [who, meta, body] = sample[net];
+  const [who, meta] = sample[net];
+  const body = photoWalk[net];
   return (
     <article aria-label={networks[net] + ' sample'} className={css.post} data-network={net}>
       <div className={css.profile}>

@@ -3,9 +3,10 @@ import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import { TEXT_LINK } from '@/components/site/text-link';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { photoWalk, setupTime, walkTime } from '@/lib/site-demo-schedule';
 import { networkPage } from '@/lib/site-networks';
 
-const DRAFT_PROMPT = 'Save a draft in Builtiz for Saturday’s photo walk. Write a Bluesky invite and a Discord reminder. Meet at the library steps. A phone is all you need. Keep both versions in one draft.';
+const DRAFT_PROMPT = `Save a draft in Builtiz for Saturday’s free photo walk at the library steps. Write a Bluesky invite and a Discord reminder. The walk starts at ${walkTime}. A phone is all you need. Only on Discord, ask the crew to arrive at ${setupTime} with spare badges. Keep both versions in one draft.`;
 
 export function firstDraftNetworks() {
   const bluesky = networkPage('bluesky');
@@ -58,11 +59,11 @@ export function FirstDraftPreview({
       <div className="grid gap-2 sm:grid-cols-2">
         <div className="rounded-2xl bg-secondary p-3">
           <NetworkHeading href={guideHref(networks.bluesky.href)} label="Bluesky" mark={<BlueskyMark className="size-4 shrink-0" />} />
-          <p className="mt-1 text-body leading-5">Join our free photo walk on Saturday morning. Meet us at the library steps. A phone is all you need.</p>
+          <p className="mt-1 text-body leading-5">{photoWalk.bluesky}</p>
         </div>
         <div className="rounded-2xl bg-secondary p-3">
           <NetworkHeading href={guideHref(networks.discord.href)} label="Discord" mark={<DiscordMark className="size-4 shrink-0" />} />
-          <p className="mt-1 text-body leading-5">Saturday crew 📷 Meet at the library steps this Saturday morning. Bring your phone and a friend. Who’s in?</p>
+          <p className="mt-1 text-body leading-5">{photoWalk.discord}</p>
         </div>
       </div>
     </section>
