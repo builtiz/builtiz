@@ -68,7 +68,7 @@ function reviewAudience(destination: { network: SocialNetwork | null; handle: st
   if (destination.network === 'youtube') return destination.youtube?.visibility ?? "We don't know yet";
   if (destination.network === 'telegram') return destination.handle ? 'public' : 'members-only';
   if (destination.network === 'discord') return 'members-only';
-  if (destination.network === 'linkedin') return 'connections-only';
+  if (destination.network === 'linkedin') return 'public';
   if (destination.network && new Set<SocialNetwork>(['bluesky', 'instagram']).has(destination.network)) return 'public';
   return destination.network ? 'Account default' : "We don't know yet";
 }

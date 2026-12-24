@@ -823,7 +823,7 @@ describe('reviewing a draft', () => {
     expect(checked.isError).toBe(false);
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
     expect(checked.data.destinations).toMatchObject([
-      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile', audience: 'connections-only' },
+      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile', audience: 'public' },
       { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private', audience: 'members-only' },
       { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates', audience: 'public' },
     ]);
