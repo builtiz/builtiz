@@ -243,7 +243,7 @@ describe('editor links', () => {
   });
 });
 
-describe('moment chips', () => {
+describe('example picker', () => {
   it('starts with a photo walk that fits on every preview and offers the long example separately', () => {
     expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone']);
     expect(DEMO_MOMENTS[0]!.text).toBe(SAMPLE_POST);
@@ -285,21 +285,21 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
   const view = (box: DemoBox) => ({ ...box, kept: heldWords(box) });
   const run = (...actions: DemoBoxAction[]) => actions.reduce(demoBox, DEMO_BOX_START);
 
-  it('keeps typed words when a chip is pressed, and through more chips', () => {
+  it('keeps typed words across example changes', () => {
     const box = run({ type: 'typed', text: 'My post' }, { type: 'moment', moment: fix }, { type: 'moment', moment: launch });
     expect(view(box)).toMatchObject({ text: launch.text, kept: ['My post'] });
     expect(demoBoxLink(box)).toBe('putWordsBack');
     expect(view(demoBox(box, { type: 'putWordsBack' }))).toMatchObject({ text: 'My post', kept: [] });
   });
 
-  it('keeps an edited sample when another chip is pressed, beside the words held before', () => {
+  it('keeps an edited sample when another example is selected, beside the words held before', () => {
     const edited = run({ type: 'typed', text: 'My post' }, { type: 'moment', moment: fix }, { type: 'typed', text: `${fix.text}!` });
     expect(heldWords(edited)).toEqual(['My post']);
     expect(demoBoxLink(edited)).toBe('putOtherWordsBack');
-    const chip = demoBox(edited, { type: 'moment', moment: launch });
-    expect(view(chip)).toMatchObject({ text: launch.text, kept: ['My post', `${fix.text}!`] });
+    const selected = demoBox(edited, { type: 'moment', moment: launch });
+    expect(view(selected)).toMatchObject({ text: launch.text, kept: ['My post', `${fix.text}!`] });
     // The newest first, then the one before: both come back.
-    const back = demoBox(chip, { type: 'putWordsBack' });
+    const back = demoBox(selected, { type: 'putWordsBack' });
     expect(view(back)).toMatchObject({ text: `${fix.text}!`, kept: ['My post'] });
     expect(demoBoxLink(back)).toBe('putOtherWordsBack');
     expect(view(demoBox(back, { type: 'putWordsBack' }))).toMatchObject({ text: 'My post', kept: [`${fix.text}!`] });
@@ -351,7 +351,7 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
   });
 
   it('keeps held words while typing passes through the same words', () => {
-    // Type "Hi", press a chip (Hi is held), empty the box, then type "Hi, all": typing passes through "Hi" on the way.
+    // Type "Hi", choose an example (Hi is held), empty the box, then type "Hi, all": typing passes through "Hi" on the way.
     const box = run({ type: 'typed', text: 'Hi' }, { type: 'moment', moment: fix }, { type: 'typed', text: '' }, { type: 'typed', text: 'Hi' }, { type: 'typed', text: 'Hi, all' });
     expect(view(box)).toMatchObject({ text: 'Hi, all', kept: ['Hi'] });
     expect(demoBoxLink(box)).toBe('putOtherWordsBack');
@@ -389,7 +389,7 @@ describe('demoBox: the visitor\'s own words are never lost', () => {
 
   it('loses no words of the visitor\'s on any path of up to 5 steps', () => {
     // Every sequence of 5 actions from: typing one of two texts of the visitor's, typing a sample back as it was,
-    // emptying the box, each chip, and both links. Each set of the visitor's words that was ever in the box is in it,
+    // emptying the box, each example, and both links. Each set of the visitor's words that was ever in the box is in it,
     // or held, after every step.
     const actions: DemoBoxAction[] = [
       { type: 'typed', text: 'P' },

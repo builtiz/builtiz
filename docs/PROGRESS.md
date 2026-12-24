@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Two-audience walkthrough.** The home page opens with editable LinkedIn and Discord samples. Visitors can change the meeting point for selected samples, copy each version and check a simulated uncertain delivery. Network guides separate navigation from screenshot enlargement. Pricing estimates how many posts the selected accounts use. New assistant connections start with Drafts only. Delivery rows distinguish when to check a channel from when a post can be retried. The recorded time can include a manual check.
+- **Two-audience walkthrough.** The home page opens with editable LinkedIn and Discord samples. On phones, one example picker replaces the row of buttons and both posts appear before scheduling. Visitors can change the meeting point for selected samples, copy each version and check a simulated uncertain delivery. Network guides separate navigation from screenshot enlargement. Pricing estimates how many posts the selected accounts use. New assistant connections start with Drafts only. Delivery rows distinguish when to check a channel from when a post can be retried. The recorded time can include a manual check.
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.

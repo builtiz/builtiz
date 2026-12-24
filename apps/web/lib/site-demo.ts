@@ -256,7 +256,7 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
   return states.filter((one) => one.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(wanted)) || one.name.toLowerCase().startsWith(wanted));
 }
 
-/** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
+/** An example a visitor can choose in the demo editor. */
 export interface DemoMoment {
   id: 'event' | 'release' | 'fix' | 'launch' | 'milestone';
   label: string;

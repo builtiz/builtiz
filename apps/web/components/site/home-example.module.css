@@ -434,7 +434,6 @@
   .example .pair,
   .example button,
   .example [data-editor-input],
-  .example [aria-labelledby='demo-moments'],
   .example [data-editor-only] {
     display: none;
   }

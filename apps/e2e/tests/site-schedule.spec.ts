@@ -126,7 +126,7 @@ for (const width of [320, 375, 390, 1280]) {
     await field.press('Escape');
     await expect(edit).toBeFocused();
     await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
-    await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
+    await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'A fix' });
     await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
     // Typing through a held draft's exact words must not move its Discord version to this new draft.
     await shared.fill(first);
@@ -194,7 +194,7 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
 
   const shared = page.getByLabel('Type your own post');
   await expect(shared).toHaveValue(/free photo walk this Saturday morning/);
-  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fits 7 of 7 previews', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const pane = page.locator('#demo-schedule');
   await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
@@ -203,12 +203,12 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
 
   // Turn off the schedule variants to inspect the shared caption's limits.
   await pane.getByRole('button', { name: 'Close preview' }).click();
-  await page.getByRole('button', { name: 'Test limits', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'Test limits' });
   await expect(page.getByText('Too long for 2 of 7 networks.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bluesky · 3 characters over' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'X · 10 characters over' })).toBeVisible();
-  await page.getByRole('button', { name: 'Photo walk', exact: true }).click();
-  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'Photo walk' });
+  await expect(page.getByText('Fits 7 of 7 previews', { exact: true })).toBeVisible();
 });
 
 test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {

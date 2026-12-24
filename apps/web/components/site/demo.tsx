@@ -44,7 +44,7 @@ const PRESSABLE = 'transition-colors duration-150 hover:bg-secondary active:bg-a
 /**
  * A pressable pill sits on the grey canvas, where the canvas's grey would empty it: it stays white under the pointer
  * and its edge darkens (a ring, so it is named for the fade), which the note on a card never does; the hover grey
- * while pressed. The chosen chip keeps the hover grey and its tick, so a pointer over another chip never looks like a choice.
+ * while pressed. The chosen pill keeps its tick when the pointer moves away.
  */
 const PILL = 'transition-[background-color,box-shadow] duration-150 hover:ring-input-edge active:bg-accent active:ring-input-edge';
 
@@ -226,7 +226,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   }, [measure, flow]);
 
   // Every change to the box goes through `demoBox`. New words, new answer: the card follows the sentence again.
-  // `focus`: the links under the box put the cursor back in it; a moment chip leaves it, so a phone's keyboard does not
+  // `focus`: the links under the box put the cursor back in it; choosing an example leaves it, so a phone's keyboard does not
   // open over the cards.
   const act = (action: DemoBoxAction, focus = false) => {
     const next = demoBox(boxState, action);
@@ -240,18 +240,19 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (focus) box.current?.focus();
   };
   const link = demoBoxLink(boxState);
+  const example = DEMO_MOMENTS.find((moment) => moment.text === text);
 
   // Ink under the pointer and while pressed, as a link in a sentence (`TEXT_LINK`).
   const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 transition-colors duration-150 hover:text-foreground active:text-foreground pointer-coarse:min-h-11';
 
   return (
-    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-7 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] xl:gap-x-20">
+    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] xl:gap-x-20">
       <div className="flex min-w-0 flex-col">
         {header?.intro ?? intro}
         <div
           ref={writeCard}
           data-editor-input=""
-          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
+          className="mt-3 rounded-panel bg-card px-4 pt-3 pb-1 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
@@ -268,16 +269,34 @@ export function Demo({ intro }: { intro: ReactNode }) {
             maxLength={DEMO_TEXT_MAX}
             dir="auto"
             onFocus={() => setEngaged(true)}
-            rows={4}
+            rows={3}
             spellCheck
             autoComplete="off"
             placeholder="Write a post…"
             aria-describedby="demo-count demo-kept"
             onInput={(event) => act({ type: 'typed', text: event.currentTarget.value })}
-            className="mt-2 block max-h-42 min-h-22 w-full resize-none overflow-y-auto bg-transparent text-title leading-7 text-foreground [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
+            className="mt-2 block max-h-42 min-h-20 w-full resize-none overflow-y-auto bg-transparent text-title leading-6 text-foreground sm:leading-7 [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
           />
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-3 text-body text-muted-foreground">
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 border-t text-body text-muted-foreground">
             <span id="demo-count" data-numbers={engaged ? "" : undefined}>{demoCountLine(text)}</span>
+            <label className="relative inline-flex min-h-11 items-center gap-1 text-ink-secondary">
+              {example && <span aria-hidden="true" className="hidden min-[22rem]:inline">Example</span>}
+              <select
+                aria-label="Example post"
+                value={example?.id ?? ''}
+                onChange={(event) => {
+                  const moment = DEMO_MOMENTS.find((item) => item.id === event.currentTarget.value);
+                  if (moment) act({ type: 'moment', moment });
+                }}
+                className="min-h-11 cursor-pointer appearance-none rounded-lg bg-transparent pl-2 pr-7 text-base font-semibold text-foreground hover:bg-secondary"
+              >
+                {!example && <option value="" disabled>Examples</option>}
+                {DEMO_MOMENTS.map((moment) => (
+                  <option key={moment.id} value={moment.id}>{moment.label}</option>
+                ))}
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-1 size-4" />
+            </label>
             {link === 'putWordsBack' || link === 'putOtherWordsBack' ? (
               <button type="button" onClick={() => act({ type: 'putWordsBack' }, true)} className={footLink}>
                 {link === 'putOtherWordsBack' ? 'Put my other words back' : 'Put my words back'}
@@ -289,59 +308,14 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </div>
         </div>
-        <div role="group" aria-labelledby="demo-moments" className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1">
-          <span id="demo-moments" className="sr-only">
-            Examples
-          </span>
-          {DEMO_MOMENTS.map((moment) => (
-            <button
-              key={moment.id}
-              type="button"
-              aria-current={text === moment.text ? 'true' : undefined}
-              onClick={() => act({ type: 'moment', moment })}
-              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-ink-secondary aria-[current=true]:bg-card aria-[current=true]:text-foreground pointer-coarse:min-h-11', PILL)}
-            >
-              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-              {moment.label}
-            </button>
-          ))}
-        </div>
-        <p data-editor-only="" id="demo-kept" className="mt-4 text-body text-muted-foreground">
-          No account needed. Nothing you type here is sent or kept.
+        <p data-editor-only="" id="demo-kept" className="mt-2 text-sm text-ink-secondary sm:text-body">
+          No account needed. Your text stays in this tab.
         </p>
-        {/* Keep the same node for the site bar's intersection observer when a preview-only pair changes. */}
-        <div hidden={!canSchedule}>
-          <Button
-            size="hero"
-            type="button"
-            ref={toggleSchedule}
-            aria-expanded={scheduling}
-            aria-controls={scheduling ? 'demo-schedule' : undefined}
-            data-main=""
-            className="mt-4 w-fit gap-3 max-sm:w-full"
-            onClick={() => {
-              setFirstEdit(null);
-              setScheduledPair(scheduling ? null : pairKey);
-              setChosen(null);
-              setReviewing(false);
-              flow();
-            }}
-          >
-            <CalendarClock aria-hidden="true" className="size-5 shrink-0" />
-            {scheduling ? 'Hide schedule' : 'Try a schedule'}
-            <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
-          </Button>
-        </div>
-        {!canSchedule && (
-          <p className="mt-4 text-body text-muted-foreground">
-            Scheduling is unavailable for this pair. You can still preview the posts and check their limits.
-          </p>
-        )}
       </div>
 
-      <div className="min-w-0 rounded-panel bg-card p-4 shadow-lift ring-1 ring-input-edge/30 sm:p-6">
+      <div className="min-w-0 rounded-panel bg-card p-4 shadow-lift ring-1 ring-input-edge/30 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-step font-bold">Your post on each network</h2>
+          <h2 className="text-step font-bold">Compare previews</h2>
           {header?.pickers}
         </div>
         {cardStates.some((card) => card.network === 'x') && (
@@ -350,10 +324,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
             <Link className="text-link underline" href="/pricing" target="_blank" rel="noopener">See pricing<span className="sr-only"> (opens in a new tab)</span></Link>
           </p>
         )}
-        <p className="mt-2 text-body font-medium text-ink-secondary">{overview.line}</p>
-        {cardStates.some((card) => card.network === 'discord') ? (
-          <p className="mt-1 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
-        ) : null}
+        <p className={cn('mt-2 text-body font-medium text-ink-secondary', overview.fits === overview.all.length && 'hidden lg:block')}>
+          {overview.line}
+        </p>
         {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
         {overview.over.length > 0 ? (
           <ul className="mt-4 flex flex-wrap gap-2" aria-label="Networks over a limit">
@@ -389,9 +362,15 @@ export function Demo({ intro }: { intro: ReactNode }) {
                 ref={(node) => {
                   cards.current[index] = node;
                 }}
-                className="relative min-w-0 border-t pt-2"
+                className="relative flex min-w-0 flex-col border-t pt-2"
               >
-                <div className="flex flex-wrap items-center justify-between gap-x-1 text-sm">
+                <Preview
+                  network={one.network}
+                  item={{ key: one.network, network: one.network, account: sampleAccount(one.network, text), words: demoWords(one.network, version) }}
+                  className="gap-2 rounded-xl border-0 bg-secondary/50 p-4 text-base leading-6 shadow-none"
+                  extra={one.network === 'linkedin' ? <span className="text-body text-ink-secondary">Personal profile</span> : undefined}
+                />
+                <div className="flex flex-wrap items-center justify-between gap-x-1 text-sm sm:order-first">
                   <div className="flex min-h-10 flex-wrap items-center gap-x-2">
                     <span className={cn('size-2 shrink-0 rounded-full', DOT[note.tone])} />
                     {!one.soon ? (
@@ -421,12 +400,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   ) : null}
                 </div>
                 <p className="mb-2 text-body text-ink-secondary sm:hidden">{note.detail}</p>
-                <Preview
-                  network={one.network}
-                  item={{ key: one.network, network: one.network, account: sampleAccount(one.network, text), words: demoWords(one.network, version) }}
-                  className="gap-2 rounded-xl border-0 bg-secondary/50 p-4 text-base leading-6 shadow-none"
-                  extra={one.network === 'linkedin' ? <span className="text-body text-ink-secondary">Personal profile</span> : undefined}
-                />
+                {one.network === 'discord' && (
+                  <p className="mt-2 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
+                )}
                 {one.soon || note.tone === 'over' || note.note ? (
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary">
                     {one.soon ? (
@@ -496,6 +472,37 @@ export function Demo({ intro }: { intro: ReactNode }) {
         <p className="mt-3 text-xs text-muted-foreground">
           The preview cards use example accounts. {isSampleText(text) && 'Only samples have prewritten versions.'}
         </p>
+      </div>
+
+      <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+        {/* Keep the same node for the site bar's intersection observer when a preview-only pair changes. */}
+        <div hidden={!canSchedule}>
+          <Button
+            size="hero"
+            type="button"
+            ref={toggleSchedule}
+            aria-expanded={scheduling}
+            aria-controls={scheduling ? 'demo-schedule' : undefined}
+            data-main=""
+            className="w-full gap-3 lg:w-fit"
+            onClick={() => {
+              setFirstEdit(null);
+              setScheduledPair(scheduling ? null : pairKey);
+              setChosen(null);
+              setReviewing(false);
+              flow();
+            }}
+          >
+            <CalendarClock aria-hidden="true" className="size-5 shrink-0" />
+            {scheduling ? 'Hide schedule' : 'Try a schedule'}
+            <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
+          </Button>
+        </div>
+        {!canSchedule && (
+          <p className="text-body text-muted-foreground">
+            Scheduling is unavailable for this pair. You can still preview the posts and check their limits.
+          </p>
+        )}
       </div>
 
       {scheduling ? (

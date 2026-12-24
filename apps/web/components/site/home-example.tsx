@@ -248,7 +248,7 @@ export function HomeExample({
             <div className={css.speech}>
               <div className="mb-2 text-sm font-semibold text-ink-secondary">Example request for {app}</div>
               <p>
-                “Use Builtiz to draft a {networks[first]} post and a {networks[second]} post for our free Saturday photo walk.
+                “Use Builtiz to draft posts for {networks[first]} and {networks[second]} about our free Saturday photo walk.
                 Meet at the library steps at {walkTime}. Bring a phone.{[first, second].includes('discord') ? ` For Discord only, ask the crew to arrive at ${setupTime} with spare badges.` : ''} Show me both versions.”
               </p>
             </div>
