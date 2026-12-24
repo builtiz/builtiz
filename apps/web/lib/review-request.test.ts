@@ -29,6 +29,16 @@ describe('a review opened from an assistant', () => {
     expect(matchesFreshReview({ ...fresh, destinations: destinations.slice(1) }, request)).toBe(false);
   });
 
+  it('keeps a refreshed scheduled review bound to the requested time', () => {
+    const publishAt = '2027-01-01T17:00:00.000Z';
+    const request = reviewRequest(draftId, { ...params, mode: 'schedule', at: publishAt, revision: '3' })!;
+    const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky' as const, name: null, handle: 'team', media: [], text: 'Latest words', formatted: false, blockers: [], youtube: null }));
+    const fresh = { draftId, mode: 'schedule' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt, revision: 4, snapshot: 'b'.repeat(43), confirmation: 'fresh-signed', destinations, blockers: [] };
+    expect(matchesFreshReview(fresh, request)).toBe(true);
+    expect(matchesFreshReview({ ...fresh, publishAt: '2027-01-01T18:00:00.000Z' }, request)).toBe(false);
+    expect(matchesFreshReview({ ...fresh, publishAt: null }, request)).toBe(false);
+  });
+
   it('cannot show confirmation for a missing, changed or blocked account', () => {
     const request = reviewRequest(draftId, params)!;
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky', name: null, handle: 'team', media: [], text: 'Hello', formatted: false, blockers: [], youtube: null }));
