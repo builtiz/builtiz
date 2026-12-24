@@ -1,3 +1,4 @@
+import { networkFailureLine } from './networks/private-log.js';
 import { readDestinationDisplayName, telegramChatTitle } from './networks/destination-name.js';
 import { sendEvent } from '@builtiz/analytics';
 import { randomUUID } from 'node:crypto';
@@ -349,7 +350,7 @@ export class SocialAccountsController {
     } catch (failure) {
       // Anything unexpected (the database, an answer LinkedIn sent that could not be read): the person still comes
       // back to Builtiz, told plainly that nothing was connected, never to an error page.
-      console.error(`[social-accounts] a ${network} return could not be finished: ${failure instanceof Error ? failure.message.slice(0, 200) : 'unknown'}`);
+      console.error(networkFailureLine({ kind: 'return_unfinished', network: network as SocialNetwork }));
       return back('/social-accounts', { network, problem: 'network_unreachable' });
     }
     const { result, returnPath } = finished;

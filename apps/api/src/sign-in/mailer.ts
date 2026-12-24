@@ -33,6 +33,32 @@ export interface Mailer {
   send(email: Email): Promise<void>;
 }
 
+const MAIL_FAILURE_LINES = {
+  heldNetwork: '[networks] the email about a held network was not sent; private details omitted',
+  reconnect: '[social-accounts] the email about a reconnect was not sent; private details omitted',
+  latePosts: '[late-posts] the email about posts that were not posted was not sent; private details omitted',
+  signInReminder: '[social-accounts] a reminder before a sign-in ends was not sent; private details omitted',
+} as const;
+
+/** A mail transport error can carry an address, SMTP reply or credential. Log only the failed safe step. */
+export function mailFailureLine(kind: keyof typeof MAIL_FAILURE_LINES): string {
+  return MAIL_FAILURE_LINES[kind];
+}
+
+/** Runs a notification step without letting an unknown mail or database failure reach process logs. */
+export async function privateMailResult<T>(
+  kind: keyof typeof MAIL_FAILURE_LINES,
+  fallback: () => T,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch {
+    console.error(mailFailureLine(kind));
+    return fallback();
+  }
+}
+
 // Only an explicit negative reply for the single support recipient proves that the message
 // wasn't accepted. A dropped connection after DATA can mean the acknowledgment alone was lost.
 export class SupportMailRefused extends Error {
@@ -205,7 +231,7 @@ export function cappedMailer(
       { window: 'day', key: 'email-sign-in-day', cap: caps.signInPerDay, seconds: 86_400 },
     ],
   } as const;
-  const uncounted = (error: unknown) => log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  const uncounted = (_error: unknown) => log('[mail] the count of emails could not be made, so the email is sent uncounted; private details omitted');
   return {
     async send(email) {
       const support = email.verifiedReplyTo !== undefined;

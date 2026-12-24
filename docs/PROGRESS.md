@@ -6,6 +6,16 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Two-audience walkthrough.** The home page opens with editable LinkedIn and Discord samples. Visitors can change the meeting point for selected samples, copy each version and check a simulated uncertain delivery. Network guides separate navigation from screenshot enlargement. Pricing estimates how many posts the selected accounts use. New assistant connections start with Drafts only. Delivery rows distinguish when to check a channel from when a post can be retried. The recorded time can include a manual check.
 
+- **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
+- **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
+- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
+
+- **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
+
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
+
+- **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
+
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
 - **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.
@@ -33,7 +43,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
 
-- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold or resetting its owner-notification claim fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 

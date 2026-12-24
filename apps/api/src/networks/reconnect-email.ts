@@ -2,7 +2,7 @@ import { PLACE_MOVED } from './social-accounts.js';
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
-import type { Email, Mailer } from '../sign-in/mailer.js';
+import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail, placeNameForEmail } from './email-name.js';
 
@@ -72,7 +72,7 @@ export function needsReconnectingEmail(input: {
 
 /** Sends that email to every owner of the social account's account. A failure is logged and never thrown. */
 export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUrl: string, socialAccountId: string, now = new Date()): Promise<number> {
-  try {
+  return privateMailResult('reconnect', () => 0, async () => {
     const [account] = await db
       .select({ row: socialAccounts, timeZone: accounts.timeZone })
       .from(socialAccounts)
@@ -107,8 +107,5 @@ export async function emailNeedsReconnecting(db: Database, mailer: Mailer, appUr
       );
     }
     return owners.length;
-  } catch (error) {
-    console.error(`[social-accounts] the email about a reconnect was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
-    return 0;
-  }
+  });
 }

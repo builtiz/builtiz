@@ -1,7 +1,7 @@
 import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { emailLatePosts, latePostsEmail } from '../src/late-posts-email.js';
@@ -275,21 +275,30 @@ describe('24 hours late', () => {
     expect((await sweep(deps())).tooLate).toBe(1);
   });
 
-  it('a tell that fails does not stop the sweep, and the tell comes after every other step', async () => {
+  it('a tell that fails keeps private mail detail out of logs, does not stop the sweep, and runs after every other step', async () => {
     const place = await socialAccount();
     await latePost(place, 25 * 60);
     const drained = await latePost(place, 60);
+    const privateDetail = 'smtp://owner:private-password@mail.example recipient@example.test';
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
     let slotWhenTold: number | null = null;
-    const result = await sweep(
-      deps({
-        tellLate: async () => {
-          slotWhenTold = await slotMinutes(drained);
-          throw new Error('mail is down');
-        },
-      }),
-    );
-    expect(result).toMatchObject({ tooLate: 1, spaced: 1 });
+    try {
+      const result = await sweep(
+        deps({
+          tellLate: async () => {
+            slotWhenTold = await slotMinutes(drained);
+            throw new Error(privateDetail);
+          },
+        }),
+      );
+      expect(result).toMatchObject({ tooLate: 1, spaced: 1 });
+    } finally {
+      error.mockRestore();
+    }
     expect(slotWhenTold).not.toBeNull();
+    expect(lines).toEqual(['[sweep] an account was not told about its late posts; private details omitted']);
+    expect(lines.join('\n')).not.toContain(privateDetail);
   });
 
   it('a later step that fails does not lose the tell: the posts are stopped already, and the next sweep would tell nobody', async () => {
