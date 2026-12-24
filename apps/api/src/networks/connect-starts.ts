@@ -31,9 +31,6 @@ const hash = (state: string) => createHash('sha256').update(state).digest('hex')
 /** The S256 challenge of a PKCE verifier. */
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
 
-/** A network's words for the log: one line, at most 200 characters, so a server never writes lines of its own. */
-export const logLine = (text: string): string => text.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 200);
-
 /**
  * The page of Builtiz to go back to: a path on this site only, such as `/calendar?post=…`. Anything else (another
  * site, `//host`, a backslash, a scheme) goes back to Social accounts, so the return can never lead off Builtiz.
