@@ -1,7 +1,7 @@
 import type { DbHandle } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addressKey, callLimits } from '../src/call-limit.js';
 import { TOO_MANY_REQUESTS } from '../src/request-limit.js';
 import { HealthController, keptFor, READY_KEPT_MS, readyReader } from '../src/health.controller.js';
@@ -95,6 +95,34 @@ describe('The count of calls, in Postgres', () => {
     await handle.db.execute(sql`insert into call_limits (key, window_started_at, calls) values ('old', now() - interval '49 hours', 9), ('day', now() - interval '23 hours', 9)`);
     await callLimits(handle.db).take('k', 5, 60);
     await expect.poll(async () => (await rows()).map((row) => row.key)).toEqual(['day', 'k']);
+  });
+
+  it('keeps a failed cleanup free of private database detail and continues counting', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example/app?post=private-words';
+    let calls = 0;
+    const database = new Proxy(handle.db, {
+      get(target, name) {
+        if (name === 'execute') {
+          return (...args: Parameters<typeof target.execute>) => {
+            calls += 1;
+            if (calls === 1) return Promise.reject(new Error(privateDetail));
+            return target.execute(...args);
+          };
+        }
+        const value = Reflect.get(target, name, target) as unknown;
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await callLimits(database).take('cleanup-failure', 5, 60)).toEqual({ allowed: true });
+      await expect.poll(() => lines).toEqual(['[limits] old counts were not deleted; it will try again later']);
+      expect(lines.join('\n')).not.toContain(privateDetail);
+      expect(await rows()).toContainEqual({ key: 'cleanup-failure', calls: 1 });
+    } finally {
+      error.mockRestore();
+    }
   });
 
   it('keeps an address as a keyed hash, an IPv6 caller by its /64', () => {
