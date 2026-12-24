@@ -231,7 +231,7 @@ export function cappedMailer(
       { window: 'day', key: 'email-sign-in-day', cap: caps.signInPerDay, seconds: 86_400 },
     ],
   } as const;
-  const uncounted = (error: unknown) => log(`[mail] the count of emails could not be made, so the email is sent uncounted: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  const uncounted = (_error: unknown) => log('[mail] the count of emails could not be made, so the email is sent uncounted; private details omitted');
   return {
     async send(email) {
       const support = email.verifiedReplyTo !== undefined;
