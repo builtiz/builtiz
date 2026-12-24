@@ -7,6 +7,7 @@ import { and, eq, lt, sql } from 'drizzle-orm';
 import { onThisMachine } from './networks.js';
 import { readServerApp, serverAppFor } from './server-apps.js';
 import { verifierBinding } from './connect-start-keys.js';
+import { networkFailureLine } from './private-log.js';
 import { reportError } from '../error-reports.js';
 import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
 import { KeyNotInUse } from './secrets.js';
@@ -29,9 +30,6 @@ const hash = (state: string) => createHash('sha256').update(state).digest('hex')
 /** The PKCE verifier is kept encrypted, bound to its start's state hash. */
 /** The S256 challenge of a PKCE verifier. */
 const challengeOf = (verifier: string) => createHash('sha256').update(verifier).digest('base64url');
-
-/** A network's words for the log: one line, at most 200 characters, so a server never writes lines of its own. */
-export const logLine = (text: string): string => text.replace(/[\r\n\u2028\u2029]+/g, ' ').slice(0, 200);
 
 /**
  * The page of Builtiz to go back to: a path on this site only, such as `/calendar?post=…`. Anything else (another
@@ -78,7 +76,7 @@ export type StartResult =
 
 /** A connect met a key this API may not store with: logged, reported, and said to the status check, within 2 seconds. */
 export async function noteKeyNotInUse(db: Database, error: KeyNotInUse): Promise<void> {
-  console.error(`[social-accounts] ${error.message}`);
+  console.error(networkFailureLine({ kind: 'key_not_in_use' }));
   reportError(error, { where: 'api', route: 'token-keys' });
   const told = await Promise.race([
     recordRun(db, KEY_NOT_IN_USE_JOB, SWEEP_SECONDS).then(() => true),
@@ -148,10 +146,10 @@ export async function startConnect(
       app = await serverAppFor(db, networks, network, serverUrl, returnTo);
     } catch (error) {
       if (error instanceof ConnectRefused) {
-        console.log(`[social-accounts] ${network} address refused: ${error.problem} (${logLine(error.message)})`);
+        console.log(networkFailureLine({ kind: 'address_refused', network, problem: error.problem }));
         return { kind: 'refused', problem: error.problem };
       }
-      console.error(`[social-accounts] ${network} server could not be reached: ${error instanceof Error ? logLine(error.message) : 'unknown'}`);
+      console.error(networkFailureLine({ kind: 'server_unreachable', network }));
       return { kind: 'refused', problem: 'network_unreachable' };
     }
   } else {
@@ -228,8 +226,9 @@ export async function finishConnect(
   // A fresh, single-use start was scoped to this owner and network when the account was selected.
   repairAccount = start.socialAccountId;
   if (query.error) {
-    console.log(`[social-accounts] ${network} sign-in not finished: ${query.error.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}`);
-    return refused(CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed', back);
+    const problem = CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed';
+    console.log(networkFailureLine({ kind: 'sign_in_not_finished', network, problem }));
+    return refused(problem, back);
   }
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
@@ -263,7 +262,7 @@ export async function finishConnect(
     );
   } catch (error) {
     if (error instanceof ConnectRefused) {
-      console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${logLine(error.message)})`);
+      console.log(networkFailureLine({ kind: 'return_refused', network, problem: error.problem }));
       return refused(error.problem, back);
     }
     throw error;
