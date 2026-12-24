@@ -177,7 +177,7 @@ export function isQueueNotReady(error: unknown): boolean {
 }
 
 /** One bounded queue diagnostic: a driver error can include a database URL, query values or provider detail. */
-export function queueErrorLine(): string {
+export function queueErrorLine(_error: unknown): string {
   return '[queue] error; private details omitted';
 }
 
