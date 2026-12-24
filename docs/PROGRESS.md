@@ -12,7 +12,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
-- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Publish, delivery-check and billing job summaries omit queue-row identifiers; an expected billing retry keeps the original retry signal without logging the provider reply. Later steps and the next heartbeat still run.
 
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
 
