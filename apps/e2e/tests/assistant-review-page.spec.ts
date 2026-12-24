@@ -20,19 +20,20 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       destinations: [
         { socialAccountId: socialAccountIds[0], name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
           text: 'Which update got more replies? Compare two posts side by side in Builtiz.',
-          formatted: false, media: [], youtube: null, blockers: [] },
+          formatted: false, media: [], youtube: null, audience: 'public', blockers: [] },
         { socialAccountId: socialAccountIds[1], name: '#updates on Sample Studio', handle: '', network: 'discord',
           text: 'We added post comparisons! Open Analytics, pick two posts and tell us what you learn.',
-          formatted: false, media: [], youtube: null, blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [] },
+          formatted: false, media: [], youtube: null, audience: 'members-only', blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [] },
       ],
     };
     if (mode !== 'blocked') {
       for (const [network, handle, text] of [
         ['linkedin', '', 'We just added side-by-side post comparisons. Choose two posts from the same account to see what got people talking.'],
         ['mastodon', 'studio@example.social', 'Our new comparison view keeps replies, favourites and boosts separate. What would you compare first?'],
-        ['threads', 'sample.studio', 'Two posts. One audience. Which one started a conversation? You can compare them in Builtiz now.'],
+        ['x', 'maya_builds', 'X update: compare two saved versions without changing the other accounts.'],
       ] as const) {
-        review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
+        const audience = network === 'linkedin' ? 'public' : 'Account default';
+        review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text, audience });
       }
     }
     const submissions: unknown[] = [];
@@ -47,6 +48,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     });
     await page.goto('/drafts/' + draftId + '/review?' + params);
     for (const d of review.destinations) await expect(page.getByText(d.text, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(mode === 'blocked' ? 1 : 2);
+    await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(1);
+    if (mode !== 'blocked') await expect(page.getByText('Audience · Account default', { exact: true })).toHaveCount(2);
     expect(submissions).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (process.env.BUILTIZ_ANALYTICS_SCREENSHOTS && mode !== 'expired') {
@@ -75,6 +79,7 @@ test('Review shows the end of long posts and the audience for a video before app
     text: network === 'youtube' ? 'A video walkthrough' : 'An update. '.repeat(50) + 'Final line on ' + network,
     media: network === 'youtube' ? [{ kind: 'video', id: randomUUID() }] : [],
     youtube: network === 'youtube' ? { videoTitle: 'A quick tour', madeForKids: false, madeWithAi: true, visibility: 'public' } : null,
+    audience: network === 'youtube' || network === 'linkedin' ? 'public' : 'Account default',
     blockers: [],
   }));
   for (const row of destinations) params.append('destination', row.socialAccountId);

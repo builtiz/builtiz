@@ -388,6 +388,7 @@ export function draftReviewCardHtml(appUrl: string): string {
         add(label, feed ? 'span' : 'p', handle).className = 'handle';
       }
       if (accountType) add(label, 'p', accountType).className = 'handle';
+      add(label, 'p', 'Audience · ' + text(destination.audience)).className = 'handle';
       const badge = add(top, 'div');
       badge.className = 'badge';
       mark(badge, key, 'post-' + index);

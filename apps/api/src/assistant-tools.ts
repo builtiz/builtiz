@@ -67,16 +67,6 @@ const PREVIEWED = NETWORKS.filter((network) => network !== 'tiktok');
 
 export const FREE_TOOLS: ReadonlySet<string> = new Set(['preview_post', 'find_mastodon_limit']);
 
-/** A review says only the reach Builtiz can prove. Provider defaults are never guessed. */
-function reviewAudience(destination: { network: SocialNetwork | null; handle: string | null; youtube: YoutubeDetailsDraft | null }): string {
-  if (destination.network === 'youtube') return destination.youtube?.visibility ?? "We don't know yet";
-  if (destination.network === 'telegram') return destination.handle ? 'public' : 'members-only';
-  if (destination.network === 'discord') return 'members-only';
-  if (destination.network === 'linkedin') return 'public';
-  if (destination.network && new Set<SocialNetwork>(['bluesky', 'instagram']).has(destination.network)) return 'public';
-  return destination.network ? 'Account default' : "We don't know yet";
-}
-
 export { requestHash };
 
 /** Tools that schedule, post or unschedule: they need the `posts` scope, which "Drafts only" does not grant. */
@@ -342,10 +332,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         if (destination.network === 'telegram') return { ...destination, savedAccountType: 'Private' };
         return destination;
       });
-      const destinationsWithAudience = savedDestinations.map((destination) => ({
-        ...destination, audience: reviewAudience(destination),
-      }));
-      const destinations = destinationsWithAudience.map((destination) => {
+      const destinations = savedDestinations.map((destination) => {
         const previewParts = draftReviewParts(destination.network, destination.text, destination.formatted);
         return previewParts ? { ...destination, previewParts } : destination;
       });
@@ -357,7 +344,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         return destination.accessActions.map(action => `\n${who} · ${REVIEW_ACCESS_LABELS[action.kind]}: ${action.link}`);
       }).join('');
       return {
-        ...answer(`${message} Nothing was scheduled or posted.${wait} Review in Builtiz: ${review.link}${repairs}`, { ...review, destinations: destinationsWithAudience }),
+        ...answer(`${message} Nothing was scheduled or posted.${wait} Review in Builtiz: ${review.link}${repairs}`, { ...review, destinations: savedDestinations }),
         structuredContent: { ...review, destinations },
       };
     }),

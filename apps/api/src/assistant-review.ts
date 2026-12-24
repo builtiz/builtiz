@@ -22,6 +22,24 @@ export interface DraftReviewArgs {
   publishAt?: string | undefined;
 }
 
+export type ReviewAudience = 'public' | 'members-only' | 'unlisted' | 'private' | 'Account default' | "We don't know yet";
+
+/** A review says only the reach Builtiz can prove. Provider defaults are never guessed. */
+export function reviewAudience(destination: {
+  network: SocialNetwork | null;
+  handle: string | null;
+  youtube: { visibility?: string } | null;
+}): ReviewAudience {
+  if (destination.network === 'youtube') {
+    const visibility = destination.youtube?.visibility;
+    return visibility === 'public' || visibility === 'unlisted' || visibility === 'private' ? visibility : "We don't know yet";
+  }
+  if (destination.network === 'telegram') return destination.handle ? 'public' : 'members-only';
+  if (destination.network === 'discord') return 'members-only';
+  if (destination.network && ['bluesky', 'instagram', 'linkedin'].includes(destination.network)) return 'public';
+  return destination.network ? 'Account default' : "We don't know yet";
+}
+
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export async function draftProposedTime(db: Pick<Database, 'select'>, accountId: string, draftId: string) {
@@ -95,7 +113,11 @@ export async function reviewAssistantDraftIn(
   const byId = new Map(places.map((entry) => [entry.place.id, entry]));
   const destinations = ids.map((socialAccountId) => {
     const entry = byId.get(socialAccountId);
-    if (!entry) return { socialAccountId, network: null, handle: null, name: null, text: null, formatted: false, media: [], youtube: null, blockers: ['This social account is unavailable. Check the connected accounts in Builtiz.'] };
+    if (!entry) return {
+      socialAccountId, network: null, handle: null, name: null, text: null, formatted: false, media: [], youtube: null,
+      audience: "We don't know yet" as const,
+      blockers: ['This social account is unavailable. Check the connected accounts in Builtiz.'],
+    };
     const { place, displayName, allowed } = entry;
     const { network } = place;
     const text = draft.versions[network] ?? draft.text;
@@ -124,10 +146,13 @@ export async function reviewAssistantDraftIn(
     const earlier = draft.posts.find((post) => post.socialAccount?.id === socialAccountId && (post.state !== 'failed' || post.earlierMayPost));
     if (earlier) blockers.push('This draft already has a post for this account. Check its status in Builtiz before trying again.');
 
+    const youtube = network === 'youtube' ? draft.networkDetails?.youtube ?? null : null;
+    const handle = place.handle || null;
     return {
-      socialAccountId, network, handle: place.handle || null, name: displayName || null, text, formatted, media,
+      socialAccountId, network, handle, name: displayName || null, text, formatted, media,
       ...(network === 'telegram' && displayName !== place.name ? { telegramChatTitle: telegramChatTitle(place) } : {}),
-      youtube: network === 'youtube' ? draft.networkDetails?.youtube ?? null : null,
+      youtube,
+      audience: reviewAudience({ network, handle, youtube }),
       blockers,
     };
   });

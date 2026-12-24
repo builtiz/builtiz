@@ -73,6 +73,7 @@ function DestinationPreview({ destination: d, assistantId }: { destination: Revi
           {d.network === 'telegram' && !d.handle ? ' · Private' : null}
         </span>
       </h3>
+      <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Audience · {d.audience}</p>
       {d.telegramChatTitle ? (
         <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Title in Telegram · {d.telegramChatTitle}</p>
       ) : null}

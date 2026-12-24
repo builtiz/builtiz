@@ -48,6 +48,7 @@ describe('draft review card resource', () => {
       _meta: { ui: { prefersBorder: false } },
     }]);
     expect(resource.result.contents[0].text).not.toContain('tools/call');
+    expect(resource.result.contents[0].text).toContain('Audience · ');
   });
 });
 
