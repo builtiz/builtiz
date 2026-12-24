@@ -9,7 +9,9 @@ export type NetworkFailure =
   | { kind: 'return_unfinished'; network: Network }
   | { kind: 'address_refused'; network: Network; problem: ConnectRefused['problem'] }
   | { kind: 'server_unreachable'; network: Network }
-  | { kind: 'renewal_deferred'; network: Network };
+  | { kind: 'renewal_deferred'; network: Network }
+  | { kind: 'quiet_renewal_unreadable'; network: Network }
+  | { kind: 'quiet_renewal_failed'; network: Network };
 
 /** Provider and encryption errors can carry account text, replies or tokens. Keep only structured safe fields. */
 export function networkFailureLine(failure: NetworkFailure): string {
@@ -32,5 +34,9 @@ export function networkFailureLine(failure: NetworkFailure): string {
       return `[social-accounts] ${failure.network} server could not be reached; private details omitted`;
     case 'renewal_deferred':
       return `[renew] a ${failure.network} renewal was put off; private details omitted`;
+    case 'quiet_renewal_unreadable':
+      return `[social-accounts] a ${failure.network} quiet renewal could not read the sign-in; private details omitted`;
+    case 'quiet_renewal_failed':
+      return `[social-accounts] a ${failure.network} quiet renewal failed and will be tried again in 1 day; private details omitted`;
   }
 }
