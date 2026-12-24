@@ -629,16 +629,17 @@ describe('reviewing a draft', () => {
     expect(row).toBeUndefined();
   });
 
-  it('reports only the audience Builtiz can prove for five different destinations', async () => {
+  it('reports only the audience Builtiz can prove for six different destinations', async () => {
     const person = await api.person();
-    const [x, telegram, discord, mastodon, youtube] = await handle.db.insert(socialAccounts).values([
+    const [x, telegram, discord, mastodon, threads, youtube] = await handle.db.insert(socialAccounts).values([
       { accountId: person.accountId, network: 'x', networkAccountId: 'x:library', handle: 'library' },
       { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000110', handle: '', name: 'Library staff' },
       { accountId: person.accountId, network: 'discord', networkAccountId: 'discord:staff-room', handle: 'staff-room' },
       { accountId: person.accountId, network: 'mastodon', networkAccountId: 'mastodon:library', handle: 'library@mastodon.social' },
+      { accountId: person.accountId, network: 'threads', networkAccountId: 'threads:library', handle: 'library' },
       { accountId: person.accountId, network: 'youtube', networkAccountId: 'UC-library', handle: 'library' },
     ]).returning();
-    const socialAccountIds = [x!.id, telegram!.id, discord!.id, mastodon!.id, youtube!.id];
+    const socialAccountIds = [x!.id, telegram!.id, discord!.id, mastodon!.id, threads!.id, youtube!.id];
     const token = await connect(person, { socialAccountIds });
     const made = await tool(token, 'create_draft', {
       text: 'Library update', socialAccountIds, youtube: { videoTitle: 'Library update', visibility: 'private' },
@@ -651,6 +652,7 @@ describe('reviewing a draft', () => {
       { network: 'telegram', audience: 'members-only' },
       { network: 'discord', audience: 'members-only' },
       { network: 'mastodon', audience: 'Account default' },
+      { network: 'threads', audience: 'Account default' },
       { network: 'youtube', audience: 'private' },
     ]);
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
