@@ -12,10 +12,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     const socialAccountIds = Array.from({ length: mode === 'blocked' ? 2 : 5 }, () => randomUUID());
     const publishAt = '2027-01-04T17:00:00.000Z';
     const reviewMode = mode === 'expired' ? 'schedule' as const : 'now' as const;
-    const input = { draftId, assistant, mode: reviewMode, snapshot, socialAccountIds, revision: 3,
-      ...(mode === 'expired' ? { publishAt } : {}) };
+    const input = { draftId, assistant, mode: reviewMode, snapshot, socialAccountIds, revision: 3 };
+    const resolvedInput = mode === 'expired' ? { ...input, publishAt } : input;
     const params = new URLSearchParams({ assistant, mode: input.mode, snapshot, revision: '3' });
-    if (mode === 'expired') params.set('at', publishAt);
     for (const id of socialAccountIds) params.append('destination', id);
     const review = {
       draftId, snapshot, mode: input.mode, title: 'A new way to compare posts', revision: 3,
@@ -60,7 +59,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       const body = route.request().postDataJSON();
       reviewRequests.push(body);
       if (mode === 'expired' && (reviewRequests.length === 2 || reviewRequests.length === 3)) {
-        const { snapshot: _snapshot, revision: _revision, ...fresh } = input;
+        const { snapshot: _snapshot, revision: _revision, ...fresh } = resolvedInput;
         expect(body).toEqual(fresh);
         await route.fulfill({ json: reviewRequests.length === 2
           ? { ...freshReview, publishAt: '2027-01-04T18:00:00.000Z' }
@@ -93,7 +92,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     await confirm.focus();
     await page.keyboard.press('Enter');
     await expect(page.getByText(mode === 'expired' ? 'This review has expired.' : 'Scheduled for five accounts.')).toBeVisible();
-    expect(submissions).toEqual([{ ...input, snapshot: 'signed-review' }]);
+    expect(submissions).toEqual([{ ...resolvedInput, snapshot: 'signed-review' }]);
     if (mode === 'expired') {
       await expect(confirm).toHaveCount(0);
       const again = page.getByRole('button', { name: 'Review again' });
@@ -124,7 +123,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       expect(submissions).toHaveLength(1);
       await freshConfirm.click();
       await expect.poll(() => submissions.length).toBe(2);
-      expect(submissions[1]).toEqual({ ...input, revision: 4, snapshot: 'fresh-signed-review' });
+      expect(submissions[1]).toEqual({ ...resolvedInput, revision: 4, snapshot: 'fresh-signed-review' });
       await expect(page.getByText('Scheduled for five accounts.')).toBeVisible();
       await expect(freshConfirm).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Review again' })).toHaveCount(0);
