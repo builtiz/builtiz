@@ -8,7 +8,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
-- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
+- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs. A post whose stored sign-in cannot be read records only the network and a fixed safe step before it waits for a later retry.
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
