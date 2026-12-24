@@ -7,7 +7,7 @@ import { waitForMigrations } from './migrations-gate.js';
 // migrations this build ships, or fail so the host keeps the running worker.
 const { db, pool } = createDb(requireEnv('DATABASE_URL'), 1, 'builtiz-await-migrations');
 
-// Drizzle's query error carries the statement. Keep only its safe type and code before the gate handles the outage.
+// Drizzle's query error carries the statement. The gate discards that driver detail and records only that the database did not answer.
 waitForMigrations({
   applied: () =>
     migrationsApplied(db).catch((error: unknown) => {
