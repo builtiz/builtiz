@@ -188,44 +188,6 @@ async function connectDiscord(person: Pick<TestPerson, 'agent'>, body: Record<st
   return { address: new URL(started.body.address), landed: new URL(landed.headers.location!) };
 }
 
-function failMatchingUpdate(database: typeof handle.db, tableToFail: object, shouldFail: (values: Record<string, unknown>) => boolean, detail: string): typeof handle.db {
-  const failAtExecution = (query: object): object =>
-    new Proxy(query, {
-      get(target, step) {
-        if (step === 'then') return (fulfilled: (value: unknown) => unknown, rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).then(fulfilled, rejected);
-        if (step === 'catch') return (rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).catch(rejected);
-        const value = Reflect.get(target, step, target);
-        if (typeof value !== 'function') return value;
-        return (...args: unknown[]) => {
-          const next = value.apply(target, args);
-          return typeof next === 'object' && next !== null ? failAtExecution(next) : next;
-        };
-      },
-    });
-  return new Proxy(database, {
-    get(target, prop) {
-      if (prop !== 'update') {
-        const value = Reflect.get(target, prop, target);
-        return typeof value === 'function' ? value.bind(target) : value;
-      }
-      return (table: object) => {
-        const update = target.update(table as never);
-        if (table !== tableToFail) return update;
-        return new Proxy(update, {
-          get(builder, step) {
-            const value = Reflect.get(builder, step, builder);
-            if (step !== 'set') return typeof value === 'function' ? value.bind(builder) : value;
-            return (values: Record<string, unknown>) => {
-              const query = (value as (next: Record<string, unknown>) => object).call(builder, values);
-              return shouldFail(values) ? failAtExecution(query) : query;
-            };
-          },
-        });
-      };
-    },
-  }) as typeof handle.db;
-}
-
 async function storedHook(id: string) {
   const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
   return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
@@ -485,9 +447,17 @@ describe('Discord, the cases the review asked for', () => {
     const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
     const postId = await scheduledPost(person, id, 'went elsewhere safely');
     stand.moveWebhooks(general.channelId);
-    const broken = failMatchingUpdate(handle.db, socialAccounts, (values) => values.status === 'needs_reconnecting', privateDetail);
-    const normalDeps = deps;
-    deps = { ...deps, network: networkRouter(broken, networks, new FakeNetwork()) };
+    await handle.pool.query(`
+      create or replace function test_fail_reconnect_mark() returns trigger language plpgsql as $$
+      begin
+        if old.id = '${id}'::uuid and new.status = 'needs_reconnecting' then
+          raise exception '${privateDetail}';
+        end if;
+        return new;
+      end $$;
+      drop trigger if exists test_fail_reconnect_mark on social_accounts;
+      create trigger test_fail_reconnect_mark before update on social_accounts for each row execute function test_fail_reconnect_mark();
+    `);
     const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       expect(await publishPost(deps, postId)).toBe('posted');
@@ -500,8 +470,8 @@ describe('Discord, the cases the review asked for', () => {
       expect(await publishPost(deps, postId)).toBe('skipped');
       expect(stand.sends).toBe(1);
     } finally {
-      deps = normalDeps;
       errors.mockRestore();
+      await handle.pool.query('drop trigger if exists test_fail_reconnect_mark on social_accounts; drop function if exists test_fail_reconnect_mark();');
     }
   });
 
