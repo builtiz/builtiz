@@ -400,6 +400,46 @@ test('an active subscriber keeps access to past invoices after returning to Free
   }
 });
 
+for (const width of [375, 1280]) {
+  test(`an active plan refreshes after returning from Paddle at ${width}px without a new checkout`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
+    let checkoutCalls = 0;
+    let cancelAt: string | null = null;
+    const endsAt = new Date(Date.now() + 31_536_000_000).toISOString();
+    await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
+    await page.route('**/api/plan', route => route.fulfill({ json: {
+      plan: 'pro', checkoutAvailable: false,
+      subscription: {
+        status: 'active', billingInterval: 'year', periodEndsAt: endsAt, cancelAt,
+      },
+    } }));
+    await page.route(PORTAL_URL, route => route.fulfill({ contentType: 'text/html', body: '<h1>Manage renewal</h1>' }));
+    await page.goto('/settings/plan');
+    await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+    const portal = page.getByRole('link', { name: PORTAL_LABEL });
+    await portal.press('Enter');
+    await expect(page.getByRole('heading', { name: 'Manage renewal' })).toBeVisible();
+
+    cancelAt = endsAt;
+    await page.goBack();
+    await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+    await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
+    expect(checkoutCalls).toBe(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    // The signed-in fixture contains only synthetic plan data. Keep evidence scoped to the main region so no account
+    // chrome or provider page reaches the revision-bound artifact.
+    const evidence = page.locator('main');
+    await expect(evidence).toBeVisible();
+    const billingAccount = evidence.locator('p').filter({ hasText: /^Billing account · / });
+    await expect(billingAccount).toBeVisible();
+    const evidencePath = testInfo.outputPath(`plan-return-${width}.png`);
+    await evidence.screenshot({ path: evidencePath, mask: [billingAccount], maskColor: '#111827' });
+    await testInfo.attach(`plan-return-${width}`, {
+      path: evidencePath,
+      contentType: 'image/png',
+    });
+  });
+}
 test('a failed renewal explains the X cutoff and rechecks after returning from Paddle without a new checkout', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   let checkoutCalls = 0;

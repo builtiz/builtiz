@@ -250,6 +250,16 @@ jobs:
       - run: pnpm --filter "@builtiz/api..." run build
       - run: pnpm --filter @builtiz/e2e exec playwright install --with-deps chromium
       - run: pnpm e2e
+      # The billing regression attaches only its synthetic Plan & billing main region. Keep the exact-revision
+      # evidence briefly for release review; no account chrome, provider page or live data is included.
+      - name: Upload sanitized plan-return evidence
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 293 }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: plan-return-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          path: apps/e2e/test-results/**/plan-return-*.png
+          if-no-files-found: error
+          retention-days: 1
 
   secrets:
     # Scans every commit on the branch for keys and passwords, because the repo is public with its history.
