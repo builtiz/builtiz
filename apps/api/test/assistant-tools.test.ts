@@ -588,6 +588,7 @@ describe('reviewing a draft', () => {
       expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
       expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
       expect(guidance).toContain('Include savedAccountType and audience when present.');
+      expect(guidance).toContain("When audience says We don't know yet or Account default");
     }
   });
 
@@ -646,10 +647,10 @@ describe('reviewing a draft', () => {
     expect(checked.data.destinations.map((destination: { network: string; audience: string }) => ({
       network: destination.network, audience: destination.audience,
     }))).toEqual([
-      { network: 'x', audience: 'public' },
+      { network: 'x', audience: 'Account default' },
       { network: 'telegram', audience: 'members-only' },
       { network: 'discord', audience: 'members-only' },
-      { network: 'mastodon', audience: 'account-default' },
+      { network: 'mastodon', audience: 'Account default' },
       { network: 'youtube', audience: 'private' },
     ]);
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
@@ -820,9 +821,9 @@ describe('reviewing a draft', () => {
     expect(checked.isError).toBe(false);
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
     expect(checked.data.destinations).toMatchObject([
-      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile' },
-      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private' },
-      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates' },
+      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile', audience: 'connections-only' },
+      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private', audience: 'members-only' },
+      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates', audience: 'public' },
     ]);
     expect(checked.data.destinations[2]).not.toHaveProperty('savedAccountType');
   });
