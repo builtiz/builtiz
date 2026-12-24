@@ -1213,6 +1213,21 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
       .where(and(eq(drafts.id, draftId), eq(drafts.accountId, accountId), isNull(drafts.deletedAt)))
       .for('update');
     if (!draft) return { kind: 'not_found' };
+    // Lock every destination before changing any of them. A started Threads container makes the whole action
+    // refuse atomically, so another still-waiting destination is never moved while Threads may still finish.
+    const draftPosts = await tx
+      .select({ network: posts.network, status: posts.status, postKey: posts.postKey })
+      .from(posts)
+      .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId)))
+      .for('update');
+    const startedThreads = draftPosts.some((post) =>
+      post.network === 'threads' && post.status === 'scheduled' && post.postKey !== null
+    );
+    if (startedThreads) return {
+      kind: 'refused',
+      reason: 'Builtiz has already started posting this.',
+      more: 'Leave it scheduled until Builtiz confirms what happened.',
+    };
     const moved = await tx
       .update(posts)
       .set({ status: 'canceled', canceledAt: sql`now()` })
@@ -1238,21 +1253,6 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     const kept = await readPostsOfDraft(tx, accountId, draftId);
     if (canceled.length > 0) return { kind: 'done', canceled, kept };
     if (kept.length === 0) return { kind: 'not_found' };
-    const [startedThreads] = await tx
-      .select({ id: posts.id })
-      .from(posts)
-      .where(and(
-        eq(posts.draftId, draftId),
-        eq(posts.accountId, accountId),
-        eq(posts.network, 'threads'),
-        eq(posts.status, 'scheduled'),
-        isNotNull(posts.postKey),
-      ));
-    if (startedThreads) return {
-      kind: 'refused',
-      reason: 'Builtiz has already started posting this.',
-      more: 'Leave it scheduled until Builtiz confirms what happened.',
-    };
     const anyStarted = kept.some((post) => post.state === 'posting' || post.state === 'checking' || post.state === 'posted');
     return { kind: 'nothing', kept, notYet: kept.some((post) => post.state === 'on_hold' || (post.state === 'failed' && !anyStarted)) };
   });
