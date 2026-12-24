@@ -153,6 +153,7 @@ function failMatchingUpdate(database: typeof handle.db, tableToFail: object, sho
     new Proxy(query, {
       get(target, step) {
         if (step === 'then') return (fulfilled: (value: unknown) => unknown, rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).then(fulfilled, rejected);
+        if (step === 'catch') return (rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).catch(rejected);
         const value = Reflect.get(target, step, target);
         if (typeof value !== 'function') return value;
         return (...args: unknown[]) => {
