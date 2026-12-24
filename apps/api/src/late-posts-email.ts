@@ -2,7 +2,7 @@ import { RULES, type PostNetwork } from '@builtiz/connectors';
 import { authUsers, memberships, type Database } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import type { LateTold } from './publisher.js';
-import type { Email, Mailer } from './sign-in/mailer.js';
+import { mailFailureLine, type Email, type Mailer } from './sign-in/mailer.js';
 
 const posts = (count: number) => (count === 1 ? '1 post' : `${count} posts`);
 /**
@@ -71,8 +71,8 @@ export async function emailLatePosts(db: Database, mailer: Mailer, appUrl: strin
       .where(and(eq(memberships.accountId, late.accountId), eq(memberships.role, 'owner')));
     for (const owner of owners) await mailer.send(latePostsEmail({ to: owner.email, tooLate: late.tooLate, unreachable: late.unreachable, ...(late.limitedOn ? { limitedOn: late.limitedOn } : {}), unclear: late.unclear, appUrl }));
     return owners.length;
-  } catch (error) {
-    console.error(`[late-posts] the email about posts that were not posted was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+  } catch {
+    console.error(mailFailureLine('latePosts'));
     return 0;
   }
 }
