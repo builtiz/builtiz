@@ -159,7 +159,7 @@ describe('the tool list', () => {
     // together are every tool, and each sits in the list its annotations say.
     expect([...ASSISTANT_TOOLS_THAT_CHANGE, ...ASSISTANT_TOOLS_THAT_READ].sort()).toEqual(tools.map((one) => one.name).sort());
     const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
-    const destructive = new Set(['post_now', 'schedule_post']);
+    const destructive = new Set(['post_now', 'schedule_post', 'undo_delivery']);
     const openWorld = new Set(['find_mastodon_limit', 'get_post_performance', 'post_now', 'schedule_post']);
     for (const one of tools) {
       expect(one.title, one.name).toBeTruthy();
