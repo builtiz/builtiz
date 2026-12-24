@@ -946,12 +946,13 @@ describe('the engine, for what the three networks need', () => {
     expect(judge(await readSnapshot(handle.db)).heldNetworks).toEqual(['bluesky']);
   });
 
-  it('a hold that cannot be written down still answers the hold, never an unclear post', async () => {
+  it('a hold that cannot be written down keeps database detail private and still answers the hold', async () => {
     const row = await connected(new FakeConnector('words'));
+    const privateDetail = 'postgres://owner:private-password@db.example query-value@example.test';
     const broken = new Proxy(handle.db, {
       get(target, prop) {
         if (prop === 'insert') return (table: unknown) => {
-          if (table === heldNetworks) throw new Error('the connection was lost');
+          if (table === heldNetworks) throw new Error(privateDetail);
           return target.insert(table as never);
         };
         const value = Reflect.get(target, prop);
@@ -960,10 +961,17 @@ describe('the engine, for what the three networks need', () => {
     });
     deps = { ...deps, network: networkRouter(broken, routed, new FakeNetwork()) };
     fake.next('held');
-    const id = await newPost(row);
-    expect(await publishPost(deps, id)).toBe('held');
-    expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
-    expect(fake.creates).toBe(1);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const id = await newPost(row);
+      expect(await publishPost(deps, id)).toBe('held');
+      expect(await read(id)).toMatchObject({ status: 'scheduled', problem: 'held_by_builtiz' });
+      expect(fake.creates).toBe(1);
+      expect(errors.mock.calls.flat().join(' ')).toContain('[networks] bluesky could not be marked held; private details omitted');
+      expect(errors.mock.calls.flat().join(' ')).not.toContain(privateDetail);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('the owner counts as told only once the email went: one that failed is sent again at the next hold', async () => {
