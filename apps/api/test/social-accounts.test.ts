@@ -491,6 +491,32 @@ describe('disconnecting and reconnecting', () => {
     expect(stand.records).toHaveLength(2);
   });
 
+  it('a failed network sign-out keeps the disconnect recovery and omits provider and account detail from logs', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const id = body.account.id as string;
+    const waiting = expectStatus(await schedule(person, 'waiting after a failed sign-out'), 201);
+    const marker = 'private-provider-token';
+    const failure = new Error('provider refusal');
+    failure.name = marker;
+    const ended = vi.spyOn(networks.connectors.bluesky, 'signOut').mockRejectedValueOnce(failure);
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+    try {
+      const gone = await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      expect(gone.body).toEqual({ onHold: 1, accessEnded: false });
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);
+      expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body).toMatchObject({ state: 'on_hold', problem: 'disconnected' });
+    } finally {
+      said.mockRestore();
+      ended.mockRestore();
+    }
+    expect(lines.join(' ')).toContain('a bluesky sign-in was not ended at the network');
+    expect(lines.join(' ')).not.toContain(marker);
+    expect(lines.join(' ')).not.toContain(id);
+  });
+
   it('a disconnected account with nothing on hold leaves the list', async () => {
     const person = await api.person();
     const { body } = await connect(person).expect(200);
