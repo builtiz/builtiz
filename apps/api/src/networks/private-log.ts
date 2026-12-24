@@ -2,7 +2,11 @@ import type { ConnectRefused, Network } from '@builtiz/connectors';
 
 export type NetworkFailure =
   | { kind: 'key_not_in_use' }
+  | { kind: 'key_refusal_response' }
   | { kind: 'connect_refused'; problem: ConnectRefused['problem'] }
+  | { kind: 'sign_in_not_finished'; network: Network; problem: 'canceled' | 'posting_not_allowed' }
+  | { kind: 'return_refused'; network: Network; problem: ConnectRefused['problem'] }
+  | { kind: 'return_unfinished'; network: Network }
   | { kind: 'address_refused'; network: Network; problem: ConnectRefused['problem'] }
   | { kind: 'server_unreachable'; network: Network }
   | { kind: 'renewal_deferred'; network: Network };
@@ -12,8 +16,16 @@ export function networkFailureLine(failure: NetworkFailure): string {
   switch (failure.kind) {
     case 'key_not_in_use':
       return '[social-accounts] a token key could not be used; private details omitted';
+    case 'key_refusal_response':
+      return '[api] a key refusal could not be answered; private details omitted';
     case 'connect_refused':
       return `[social-accounts] connect refused: ${failure.problem}; private details omitted`;
+    case 'sign_in_not_finished':
+      return `[social-accounts] ${failure.network} sign-in not finished: ${failure.problem}; private details omitted`;
+    case 'return_refused':
+      return `[social-accounts] ${failure.network} connect refused: ${failure.problem}; private details omitted`;
+    case 'return_unfinished':
+      return `[social-accounts] a ${failure.network} return could not be finished; private details omitted`;
     case 'address_refused':
       return `[social-accounts] ${failure.network} address refused: ${failure.problem}; private details omitted`;
     case 'server_unreachable':
