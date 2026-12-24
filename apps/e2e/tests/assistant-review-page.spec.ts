@@ -10,13 +10,17 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     const assistant = randomUUID();
     const snapshot = 'a'.repeat(43);
     const socialAccountIds = Array.from({ length: mode === 'blocked' ? 2 : 5 }, () => randomUUID());
-    const input = { draftId, assistant, mode: 'now', snapshot, socialAccountIds, revision: 3 };
+    const publishAt = '2027-01-04T17:00:00.000Z';
+    const reviewMode = mode === 'expired' ? 'schedule' as const : 'now' as const;
+    const input = { draftId, assistant, mode: reviewMode, snapshot, socialAccountIds, revision: 3,
+      ...(mode === 'expired' ? { publishAt } : {}) };
     const params = new URLSearchParams({ assistant, mode: input.mode, snapshot, revision: '3' });
+    if (mode === 'expired') params.set('at', publishAt);
     for (const id of socialAccountIds) params.append('destination', id);
     const review = {
       draftId, snapshot, mode: input.mode, title: 'A new way to compare posts', revision: 3,
       ready: mode !== 'blocked', confirmation: mode === 'blocked' ? undefined : 'signed-review',
-      timeZone: 'America/Los_Angeles', publishAt: null, blockers: [],
+      timeZone: 'America/Los_Angeles', publishAt: mode === 'expired' ? publishAt : null, blockers: [],
       destinations: [
         { socialAccountId: socialAccountIds[0], name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
           text: 'Which update got more replies? Compare two posts side by side in Builtiz.',
@@ -58,7 +62,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       if (mode === 'expired' && (reviewRequests.length === 2 || reviewRequests.length === 3)) {
         const { snapshot: _snapshot, revision: _revision, ...fresh } = input;
         expect(body).toEqual(fresh);
-        await route.fulfill({ json: reviewRequests.length === 2 ? { ...freshReview, revision: 2 } : freshReview });
+        await route.fulfill({ json: reviewRequests.length === 2
+          ? { ...freshReview, publishAt: '2027-01-04T18:00:00.000Z' }
+          : freshReview });
         return;
       }
       expect(body).toEqual(input);
@@ -77,7 +83,8 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     if (process.env.BUILTIZ_ANALYTICS_SCREENSHOTS && mode !== 'expired') {
       await page.screenshot({ path: join(process.env.BUILTIZ_ANALYTICS_SCREENSHOTS, 'review-' + width + '.png'), fullPage: true });
     }
-    const confirm = page.getByRole('button', { name: 'Confirm and post' });
+    const confirmationName = mode === 'expired' ? 'Confirm schedule' : 'Confirm and post';
+    const confirm = page.getByRole('button', { name: confirmationName });
     if (mode === 'blocked') {
       await expect(confirm).toHaveCount(0);
       await expect(page.getByText('Reconnect Discord in Social accounts.')).toBeVisible();
@@ -101,9 +108,10 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       await expect(again).toBeVisible();
       expect(reviewRequests).toHaveLength(2);
       await again.click();
-      const freshConfirm = page.getByRole('button', { name: 'Confirm and post' });
+      const freshConfirm = page.getByRole('button', { name: confirmationName });
       await expect(freshConfirm).toBeVisible();
-      await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot && url.searchParams.get('revision') === '4');
+      await expect(page).toHaveURL(url => url.searchParams.get('snapshot') === freshReview.snapshot &&
+        url.searchParams.get('revision') === '4' && url.searchParams.get('at') === publishAt);
       await expect(page.getByText('Review updated. Check the latest version before confirming.')).toBeVisible();
       await expect(page.getByRole('heading', { name: refreshedTitle })).toBeFocused();
       await expect(page.getByRole('heading', { name: 'A new way to compare posts' })).toHaveCount(0);
