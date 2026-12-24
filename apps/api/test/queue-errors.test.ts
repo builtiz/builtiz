@@ -12,7 +12,7 @@ describe('queue error logs', () => {
 
     const line = queueErrorLine(error);
 
-    expect(line).toBe('[queue] error ECONNRESET; pg-boss will try again');
+    expect(line).toBe('[queue] error; private details omitted');
     expect(line).not.toContain(privatePassword);
     expect(line).not.toContain(privatePostWords);
     expect(line).not.toContain('postgresql://');
@@ -21,8 +21,11 @@ describe('queue error logs', () => {
   it('drops untrusted codes and never stringifies an unknown value', () => {
     const marker = 'private-token';
     expect(queueErrorLine({ code: `BAD ${marker}`, message: marker })).toBe(
-      '[queue] error; pg-boss will try again',
+      '[queue] error; private details omitted',
     );
-    expect(queueErrorLine({ toString: () => marker })).toBe('[queue] error; pg-boss will try again');
+    expect(queueErrorLine({ code: 'PRIVATE_TOKEN_123', message: marker })).toBe(
+      '[queue] error; private details omitted',
+    );
+    expect(queueErrorLine({ toString: () => marker })).toBe('[queue] error; private details omitted');
   });
 });
