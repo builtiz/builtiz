@@ -45,7 +45,7 @@ export const SITE_SEO = {
   },
   '/support': {
     title: 'Support',
-    description: 'Get help with a Builtiz account, AI assistant, social account or post, and learn what to include in a support request.',
+    description: 'Get help with a Builtiz account, assistant, social account or post, and learn what to include when asking for support.',
   },
   '/privacy': {
     title: 'Privacy policy',
