@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { H2_REFERENCE } from '@/components/site/site-pieces';
 import { TEXT_LINK } from '@/components/site/text-link';
 import { CONTACT_EMAIL } from '@/lib/site-claims';
 import { pageMetadata } from '@/lib/site-map';
@@ -26,7 +27,7 @@ export default function SupportPage() {
       </section>
 
       <section aria-labelledby="before-writing" className="mt-12">
-        <h2 id="before-writing" className="text-section-phone font-bold sm:text-section">Before you write</h2>
+        <h2 id="before-writing" className={H2_REFERENCE}>Before you write</h2>
         <ul className="mt-4 flex list-disc flex-col gap-3 pl-6 text-title leading-7 marker:text-muted-foreground">
           <li>Check the post or draft in Builtiz for its latest status and account-specific next step.</li>
           <li>If a delivery result is unclear, check the social network before trying again. A blind retry can create a duplicate.</li>
@@ -35,7 +36,7 @@ export default function SupportPage() {
       </section>
 
       <section aria-labelledby="data-help" className="mt-12">
-        <h2 id="data-help" className="text-section-phone font-bold sm:text-section">Privacy and data requests</h2>
+        <h2 id="data-help" className={H2_REFERENCE}>Privacy and data requests</h2>
         <p className="mt-4 text-title leading-7">
           The <a className={TEXT_LINK} href="/privacy">privacy policy</a> explains what Builtiz keeps. The <a className={TEXT_LINK} href="/data-deletion">data deletion page</a> explains how to remove your account and data.
         </p>
