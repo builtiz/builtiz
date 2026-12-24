@@ -58,7 +58,7 @@ describe('the steps after the sweep for stuck posts', () => {
     expect(await names()).toEqual([]);
   });
 
-  it('keeps a failed step's private detail out of logs and still reports it', async () => {
+  it("keeps a failed step's private detail out of logs and still reports it", async () => {
     const privateDetail = 'postgresql://owner:private-password@db.example/app?post=private-words';
     const broken = new Error(privateDetail);
     const reported: unknown[] = [];
