@@ -389,7 +389,7 @@ export async function saveConnection(
   }
   if (result.kind === 'refused') {
     // Nothing was saved: the sign-in the network gave is ended there, so Builtiz keeps none nobody can use.
-    await networks.connectors[network].signOut(account, secrets, networks.base).catch((error: unknown) => console.log(`[social-accounts] ${network} sign-in of a refused connect not ended: ${error instanceof Error ? error.name : 'error'}`));
+    await networks.connectors[network].signOut(account, secrets, networks.base).catch(() => console.log(networkFailureLine({ kind: 'refused_sign_out', network })));
     return result;
   }
   if (result.replaced) await endReplacedSignIn(db, networks, result.row, result.replaced, secrets);
@@ -480,7 +480,7 @@ export async function signOutAtNetwork(db: Database, networks: Networks, row: So
     await networks.connectors[row.network].signOut(asNetworkAccount(row), secrets, await contextFor(db, networks, row));
     return true;
   } catch (error) {
-    console.error(`[social-accounts] a ${row.network} sign-in was not ended at the network: ${error instanceof Error ? error.name : 'error'}`);
+    console.error(networkFailureLine({ kind: 'sign_out_failed', network: row.network }));
     reportError(error, { where: 'api', route: 'sign-out-at-network', network: row.network });
     return false;
   }
