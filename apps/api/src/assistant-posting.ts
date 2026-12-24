@@ -935,7 +935,7 @@ async function undoInOne(db: Database, id: string, token: string, of: (accountId
     for (const postId of used.postIds) {
       const result = await cancel(tx as unknown as Database, used.accountId, postId);
       if (result.kind === 'done') moved += 1;
-      else if (result.kind === 'too_late') kept += 1;
+      else if (result.kind === 'too_late' || result.kind === 'refused') kept += 1;
       // A send whose reply was lost: it may still turn out posted, so it is neither moved nor said to have started.
       else if (result.kind === 'not_yet' || result.kind === 'needs_read') checking += 1;
       // not_found: already moved back in Builtiz, which is what the person wanted.
