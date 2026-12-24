@@ -45,6 +45,20 @@ export function mailFailureLine(kind: keyof typeof MAIL_FAILURE_LINES): string {
   return MAIL_FAILURE_LINES[kind];
 }
 
+/** Runs a notification step without letting an unknown mail or database failure reach process logs. */
+export async function privateMailResult<T>(
+  kind: keyof typeof MAIL_FAILURE_LINES,
+  fallback: () => T,
+  run: () => Promise<T>,
+): Promise<T> {
+  try {
+    return await run();
+  } catch {
+    console.error(mailFailureLine(kind));
+    return fallback();
+  }
+}
+
 // Only an explicit negative reply for the single support recipient proves that the message
 // wasn't accepted. A dropped connection after DATA can mean the acknowledgment alone was lost.
 export class SupportMailRefused extends Error {
