@@ -974,7 +974,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
         continue;
       }
       if (attemptedSignIn === undefined) {
-        console.error(`[social-accounts] a quiet renewal could not read the sign-in: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
+        console.error(networkFailureLine({ kind: 'quiet_renewal_unreadable', network }));
         continue;
       }
       // A reconnect can commit after rollback. Each sign-in save encrypts it anew, even with the same credentials.
@@ -989,7 +989,7 @@ export async function renewQuietSignIns(db: Database, networks: Networks, limit 
           .where(and(eq(socialAccountSecrets.socialAccountId, id), eq(socialAccountSecrets.secrets, attemptedSignIn)))
           .returning({ id: socialAccountSecrets.socialAccountId });
         if (updated.length === 0) continue;
-        console.error(`[social-accounts] a quiet renewal failed and will be tried again in 1 day: ${error instanceof Error ? error.message.slice(0, 300) : 'unknown'}`);
+        console.error(networkFailureLine({ kind: 'quiet_renewal_failed', network }));
       }
     }
   }
