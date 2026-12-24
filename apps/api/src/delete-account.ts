@@ -338,8 +338,8 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
     }, options, async () => (await db.execute(sql`select 1 where
       exists (select 1 from subscriptions where account_id = ${accountId} and status <> 'canceled')
       or exists (select 1 from sandbox_checkouts where account_id = ${accountId})`)).rows.length > 0).catch((error: unknown) => {
-      // Counted and named by its code only: the error's words can carry the account's addresses.
-      console.error(`[delete-account] Account ${accountId} failed: code ${codeOf(error) ?? 'none'}.`);
+      // The restored row stays for the next run. Its identifier and the error's words stay out of process logs.
+      console.error('[delete-account] a restored account could not be deleted; it is left for the next run.');
       return undefined;
     });
     if (!report) tally.failed += 1;
