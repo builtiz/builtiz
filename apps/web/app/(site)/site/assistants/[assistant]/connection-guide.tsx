@@ -36,7 +36,7 @@ function Permissions({ name }: { name: string }) {
       <dl className="my-4 space-y-3 border-l-2 border-input-edge/50 pl-4 text-lead leading-6">
         <div>
           <dt className="font-bold">{CHOICES[0].label}</dt>
-          <dd className="text-ink-secondary">Choose which accounts {name} can post to.</dd>
+          <dd className="text-ink-secondary">Check each account you want {name} to schedule, post or cancel posts for.</dd>
         </div>
         <div>
           <dt className="font-bold">{CHOICES[1].label}</dt>
@@ -67,8 +67,9 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
       </GuideIntro>
       <FirstDraftPreview linkToGuides assistant={id} />
       <div className="mt-4 rounded-2xl border border-input-edge/40 px-4 py-3 text-lead leading-6">
-        <p><strong>Drafts only</strong> lets you schedule and post each draft yourself.</p>
-        <p className="mt-1"><strong>Allow scheduling</strong> lets {name} post to the accounts you select. Builtiz can’t see what you agreed to in chat.</p>
+        <p>New connections start with <strong>Drafts only</strong>. You review drafts in Approvals and schedule or post them in Builtiz.</p>
+        <p className="mt-1">If you allow scheduling, {name} can schedule, post and cancel posts for the accounts you select. Builtiz can’t see what you agreed to in chat.</p>
+        <p className="mt-1">Change access or disconnect in <strong>Settings</strong> under <strong>AI assistants</strong>.</p>
       </div>
 
       <section id="connect" aria-label={`Connect in ${steps.length} steps`} className="mt-6 scroll-mt-24 overflow-hidden rounded-3xl border border-input-edge/25 bg-card shadow-card sm:mt-8">
@@ -99,7 +100,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
           {permissionScreen ? (
             <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
               <GuideImage image={permissionScreen} capture={`allow-${id}`} label="Enlarge the permissions screenshot" />
-              <figcaption className="text-center text-body leading-5 text-ink-secondary">New connections start with scheduling enabled. Choose “Drafts only” to approve every post yourself.<br />Existing connections use your saved choice.</figcaption>
+              <figcaption className="text-center text-body leading-5 text-ink-secondary">Existing connections use your saved choice.</figcaption>
             </figure>
           ) : null}
         </div>

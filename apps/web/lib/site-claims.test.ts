@@ -182,8 +182,8 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
     const { marketingHeadline: headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
     expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
-      headline: 'One update. A different post for each network.',
-      subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
+      headline: 'Write once. Tailor each post to its audience.',
+      subline: 'Preview and schedule posts across your social accounts, here or with your AI assistant.',
       weekTitle: 'See your whole week.',
       deliveryTitle: 'What happened to my post?',
       promisesTitle: 'You choose who can post',

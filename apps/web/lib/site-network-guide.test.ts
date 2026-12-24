@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { networkPages } from './site-networks';
 import { PLANS } from './site-prices';
 import * as pricing from './site-pricing';
-import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { CLOSED_WORDS } from './site-claims';
 
 vi.mock('../app/(site)/site/networks/[network]/pictures', async () => {
@@ -69,15 +69,47 @@ describe('network guides', () => {
     }
   });
 
-  it('explains the first week separately from the monthly X allowance', () => {
+  it('shows the monthly X limits before setup and explains the first week separately', async () => {
     const x = networkPages().find((page) => page.slug === 'x')!;
-    const answer = x.faq.find(({ q }) => q === 'How many posts can I schedule on X?')!.a;
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'x' }) }));
+    const intro = renderedText(html.split('id="steps"')[0]!);
+    const answer = x.faq.find(({ q }) => q === 'How does Builtiz count posts toward my X limits?')!.a;
     for (const plan of [PLANS.builder, PLANS.pro]) {
-      expect(answer).toContain(String(plan.xPostsPerMonth));
-      expect(answer).toContain(`up to ${plan.xLinkPostsPerMonth} with links or images`);
+      expect(intro).toContain(`${plan.xPostsPerMonth} X posts a month, up to ${plan.xLinkPostsPerMonth} with links or images`);
     }
-    expect(answer).toContain('A post with both counts once.');
+    expect(answer).toContain('A post with both a link and an image uses one of the posts with links or images.');
     expect(answer).toContain(`${X_FIRST_WEEK.postsPerDay} posts a day during its first week`);
+  });
+
+  it.each([['x', 'linkedin', 'LinkedIn'], ['linkedin', 'x', 'X']])('links from %s to the %s guide without relying on the screenshot', async (slug, destination, name) => {
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: slug }) }));
+    const example = html.split('id="example"')[1]!.split('</figure>')[0]!;
+    expect(example).toContain(`href="/networks/${destination}"`);
+    expect(renderedText(example)).toContain(`Compare with ${name}`);
+
+    const setup = html.split('id="steps"')[1]!.split('id="limits"')[0]!.split('<dialog')[0]!;
+    const zoomLink = setup.match(/<a [^>]*href="\/site\/connect-[^"]+"[^>]*>([\s\S]*?)<\/a>/g);
+    expect(zoomLink).toHaveLength(1);
+    expect(zoomLink![0]).toContain('Enlarge the ');
+    expect(zoomLink![0]).not.toContain('<img');
+  });
+
+  it('explains the account and format requirements before LinkedIn and Discord setup', async () => {
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const intro = async (network: string) => {
+      const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network }) }));
+      return renderedText(html.split('id="steps"')[0]!);
+    };
+    const linkedin = await intro('linkedin');
+    const discord = await intro('discord');
+    expect(linkedin).toContain('personal LinkedIn profile');
+    expect(linkedin).toContain('doesn’t support company pages');
+    expect(linkedin).toContain('For now, use text.');
+    expect(discord).toContain('“Manage Server” permission');
+    expect(discord).toContain('mentions don’t notify anyone');
+    expect(discord).toContain('check your Discord channel before sending again');
   });
 
   it.each([
@@ -132,7 +164,9 @@ describe('network guides', () => {
       expect(visible).not.toContain(CLOSED_WORDS);
     } else {
       expect(visible).toContain(CLOSED_WORDS);
-      expect(main).toContain('A post holds up to');
+      expect(main).toContain(page.slug === 'linkedin'
+        ? `Builtiz allows up to ${DRAFT_IMAGES_MAX} images in a draft`
+        : 'A post holds up to');
     }
   });
 });

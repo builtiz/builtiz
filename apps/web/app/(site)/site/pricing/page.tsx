@@ -8,8 +8,10 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { buttonVariants } from '@/components/ui/button';
 import { PlanTable } from '@/components/site/plan-table';
+import { PlanFit } from '@/components/site/plan-fit';
 import { H2, H2_REFERENCE } from '@/components/site/site-pieces';
-import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { emailListOpen, liveNetworks, phaseFrom } from '@/lib/site-claims';
+import { PLANS } from '@/lib/site-prices';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { type BillingPeriod, dailyAssistantExample, freeNetworks, monthlyPostingExample, periodAnnouncement, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, yearlyLabel } from '@/lib/site-pricing';
@@ -88,6 +90,14 @@ export default function PricingPage() {
             <Either first={periodAnnouncement('month')} second={periodAnnouncement('year')} />
           </p>
         </section>
+
+        <PlanFit
+          networks={liveNetworks().map(({ network, name }) => ({ network, name }))}
+          plans={columns.map((column) => ({ ...column, limits: PLANS[column.name] }))}
+          prelaunch={prelaunch}
+          paidAvailable={checkoutOpen}
+          xFirstWeek={words.xFirstWeek}
+        />
 
         <section aria-labelledby="counting-example" className="mt-6">
           <h2 id="counting-example" className="text-step">How posting limits work</h2>

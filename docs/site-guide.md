@@ -6,7 +6,7 @@ This guide says which pages the site has, what each kind of page holds and in wh
 
 Decided 2 Dec 2026 (the growth research, approved as recommended): search basics and real pages now; search and AI-answer views read-only after launch; ads never. A page exists because a person looks for it and Builtiz can answer truthfully, never to fill a sitemap.
 
-**Public walkthrough, 21 Dec 2026.** The home page shows a comparison and an editable demo. Network and assistant guides start with a concrete result, then explain setup. Keep the directory and individual guide links in the sticky header. Keep the technical load test separate from examples of what happened to a post.
+**Public walkthrough, 23 Dec 2026.** The home page opens on the editor with two editable versions. The free comparison tool uses the same demo at `/#write`. The assistant path starts at `/#example`. A guide can select a pair of supported networks by public identifier. Keep visitor text in the editor, out of URLs and analytics. Sample-only location corrections must be explicit and undoable. Keep the sample delivery check independent of real account actions. The pricing calculator estimates per-account monthly usage from the same plan limits as the comparison. Network and assistant guides start with a concrete result, then explain setup. Keep the directory and individual guide links in the sticky header. Keep the technical load test separate from examples of what happened to a post.
 
 ## The rules every page keeps
 

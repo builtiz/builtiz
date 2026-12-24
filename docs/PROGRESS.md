@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Two-audience walkthrough.** The home page opens with editable LinkedIn and Discord samples. Visitors can change the meeting point for selected samples, copy each version and check a simulated uncertain delivery. Network guides separate navigation from screenshot enlargement. Pricing estimates how many posts the selected accounts use. New assistant connections start with Drafts only. Delivery rows distinguish when to check a channel from when a post can be retried. The recorded time can include a manual check.
+
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
 - **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.

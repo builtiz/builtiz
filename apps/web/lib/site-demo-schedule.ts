@@ -11,11 +11,13 @@ export type ScheduleNetwork = (typeof SCHEDULE_NETWORKS)[number];
 export const SAMPLE_TIMES = ['9:00 AM', '12:30 PM', '4:00 PM'] as const;
 
 // Only examples have prewritten versions. Typing a new post never rewrites it.
+export const walkTime = '10 am';
+export const setupTime = '9:30 am';
 const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
   event: {
     bluesky: 'Join our free photo walk Saturday morning. Meet at the library steps. Bring your phone.',
-    linkedin: 'Join our free community photo walk this Saturday morning. We will meet at the library steps. First time taking photos? A phone is all you need.',
-    discord: 'Saturday crew 📷 Meet at the library steps in the morning. Bring your phone and a friend. Who’s in?',
+    linkedin: `Join our free photo walk this Saturday at ${walkTime}. Meet at the library steps. All you need is your phone.`,
+    discord: `Saturday crew 📷 Meet at the library steps at ${setupTime} to set up. Bring the spare badges.`,
   },
   release: {
     bluesky: 'Builtiz now posts to Telegram and Discord. Which network should we add next?',

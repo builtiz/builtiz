@@ -198,7 +198,7 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const pane = page.locator('#demo-schedule');
   await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
-  await expect(pane.getByText(/Saturday crew/)).toBeVisible();
+  await expect(pane.getByRole('paragraph').filter({ hasText: /Saturday crew/ })).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Review schedule' })).toBeEnabled();
 
   // Turn off the schedule variants to inspect the shared caption's limits.

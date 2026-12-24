@@ -1,10 +1,10 @@
 import { GuideDraftExampleLink, GuideSwitch } from '@/components/site/home-example';
 import type { Metadata } from 'next';
-import { ChevronDown } from 'lucide-react';
+import { ArrowRight, ChevronDown } from 'lucide-react';
 import { countText } from '@builtiz/connectors/rules';
 import { GuideImage } from '@/components/site/guide-image';
 import { HelpRow } from '@/components/site/guide-help';
-import { TextLink } from '@/components/site/text-link';
+import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 import styles from '@/components/site/draft-example.module.css';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
@@ -46,6 +46,8 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   const xNotice = page.slug === 'x' && pricingStatus() === 'before'
     ? pricingNotice({ prelaunch: false, emailList: false }).strong
     : null;
+  const relatedSlug = page.slug === 'x' ? 'linkedin' : page.slug === 'linkedin' ? 'x' : null;
+  const relatedGuide = relatedSlug ? networkPage(relatedSlug) : null;
   const draftNetworks = firstDraftNetworks();
   const [firstGuide, ...otherGuides] = (page.slug === draftNetworks?.bluesky.slug || page.slug === draftNetworks?.discord.slug)
     && serverAddress(appUrl ?? '').startsWith('http')
@@ -64,7 +66,7 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
         ))}
       </ol>
       <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
-        <GuideImage image={picture} capture={page.capture} label={`Enlarge the ${page.name} setup screenshot`} />
+        <GuideImage image={picture} capture={page.capture} label={`Enlarge the ${page.name} setup screenshot`} explicitLink />
         {page.captureNote ? <figcaption className="text-center text-body leading-5 text-ink-secondary">{page.captureNote}</figcaption> : null}
       </figure>
     </div>
@@ -82,6 +84,16 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             <p className={`mt-2 ${LEAD}`}>{page.line}</p>
             {xNotice ? <p className="mt-2 text-lead font-semibold">{xNotice}</p> : null}
             {page.inReview ? null : <ClosedLine />}
+            {page.beforeSetup ? (
+              <ul className="mt-4 space-y-2 border-t border-input-edge/40 pt-3 text-body leading-6 text-ink-secondary">
+                {page.beforeSetup.map((line) => <li key={line}>{line}</li>)}
+              </ul>
+            ) : null}
+            {page.slug === 'x' ? (
+              <Link className={`inline-flex min-h-11 items-center text-body ${TEXT_LINK}`} href="/pricing">
+                Compare X posting limits by plan
+              </Link>
+            ) : null}
           </div>
           <figure id="example" className="min-w-0 scroll-mt-24 rounded-2xl border border-input-edge/30 bg-card p-4 shadow-card sm:p-5">
             <p className="flex items-center gap-2 text-lead font-semibold">
@@ -94,7 +106,14 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
             {page.example.title ? <p className="mt-3 text-title font-semibold">{page.example.title}</p> : null}
             <blockquote className="mt-3 text-lead leading-6">{page.example.text}</blockquote>
             {page.example.details ? <p className="mt-2 text-body font-semibold text-ink-secondary">{page.example.details}</p> : null}
-            {page.slug === 'x' ? <p className="mt-2 text-body"><TextLink href="/pricing">Compare X posting limits by plan</TextLink></p> : null}
+            {relatedGuide && !relatedGuide.inReview ? (
+              <figcaption className="mt-2 border-t border-input-edge/30 pt-1 text-body">
+                <Link className={`inline-flex min-h-11 items-center gap-2 ${TEXT_LINK}`} href={relatedGuide.href}>
+                  Compare with {relatedGuide.name}
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </Link>
+              </figcaption>
+            ) : null}
             {firstGuide ? (
               <figcaption className="mt-2 text-body">
                 <GuideDraftExampleLink network={page.slug} guides={[firstGuide, ...otherGuides]} />

@@ -3,8 +3,11 @@
 import { cn } from '@/lib/utils';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Check, ChevronDown } from 'lucide-react';
-import { DemoSchedule } from './demo-schedule';
-import { DemoDestinations } from './demo-destinations';
+import { Button } from '@/components/ui/button';
+import { DemoSchedule, CopyDemoPost } from './demo-schedule';
+import Link from 'next/link';
+import { applyDemoVenueChange } from '@/lib/site-demo-venue';
+import { DemoHeader, DemoDestinations } from './demo-destinations';
 import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, canPreviewSchedule } from '@/lib/site-demo-schedule';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -22,6 +25,12 @@ const DOT: Record<NoteTone, string> = {
   folds: 'bg-scheduled-foreground',
   over: 'bg-not-posted-foreground',
 };
+
+function sampleAccount(network: Network, shared: string) {
+  if (network === 'linkedin') return { name: 'Maya Chen', handle: '', avatarUrl: null };
+  if (shared === SAMPLE_POST && network === 'discord') return { name: '#crew · City Walks', handle: '', avatarUrl: null };
+  return SAMPLE_ACCOUNTS[network] ?? null;
+}
 
 const BOX_ID = 'demo-post';
 
@@ -64,6 +73,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
   const { text, versions } = boxState;
   const destinations = useContext(DemoDestinations);
+  const header = useContext(DemoHeader);
+  const [engaged, setEngaged] = useState(false);
+  const [firstEdit, setFirstEdit] = useState<Network | null>(null);
   // Pair identity ignores order: choosing the same two destinations in the other order keeps the open preview.
   const pairKey = destinations ? [...destinations].sort().join(',') : '';
   const [scheduledPair, setScheduledPair] = useState<string | null>(null);
@@ -72,10 +84,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
   const toggleSchedule = useRef<HTMLButtonElement>(null);
   const [reviewing, setReviewing] = useState(false);
-  const posts = scheduling ? schedulePosts(text, versions, destinations ?? undefined) : [];
-  const versionPreviews = scheduling ? posts : schedulePosts(
-    text, versions, (destinations ?? []).filter((network) => versions[network] !== undefined),
-  );
+  const posts = schedulePosts(text, versions, destinations ?? undefined);
+  // Show the same two tailored samples before and during review. Never rewrite typed text.
+  const versionPreviews = scheduling || text === SAMPLE_POST || Object.keys(versions).length > 0 ? posts : [];
   const [said, setSaid] = useState('');
   // Nothing is read aloud until the visitor changes the words: the page itself says what the cards show.
   const changed = useRef(false);
@@ -108,7 +119,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const [query, setQuery] = useState('');
   const states = demoStates(text, networks, versionPreviews);
   const overview = demoOverview(states);
-  const scheduleNote = overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
+  const scheduleNote = scheduling && overview.over.length > 0 && posts.length > 0 && posts.every((post) => !post.problem)
     ? 'All posts in your schedule preview fit.'
     : '';
   const summary = [demoTextLimitNotice(text), demoSummary(text, states), scheduleNote].filter(Boolean).join(' ');
@@ -220,6 +231,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const act = (action: DemoBoxAction, focus = false) => {
     const next = demoBox(boxState, action);
     if (action.type !== 'typed' && box.current) box.current.value = next.text;
+    setEngaged(true);
     if (action.type === 'typed') countTyped();
     changed.current = true;
     setReviewing(false);
@@ -233,35 +245,19 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 transition-colors duration-150 hover:text-foreground active:text-foreground pointer-coarse:min-h-11';
 
   return (
-    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">
+    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-7 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] xl:gap-x-20">
       <div className="flex min-w-0 flex-col">
-        {intro}
-        <div role="group" aria-labelledby="demo-moments" className="mt-8 flex flex-wrap items-center gap-2 sm:mt-10">
-          <span id="demo-moments" className="mr-1 text-body text-ink-secondary">
-            Start from a sample:
-          </span>
-          {DEMO_MOMENTS.map((moment) => (
-            <button
-              key={moment.id}
-              type="button"
-              aria-current={text === moment.text ? 'true' : undefined}
-              onClick={() => act({ type: 'moment', moment })}
-              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11', PILL)}
-            >
-              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-              {moment.label}
-            </button>
-          ))}
-        </div>
+        {header?.intro ?? intro}
         <div
           ref={writeCard}
-          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-7 sm:pt-6 sm:pb-4"
+          data-editor-input=""
+          className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
               Type your own post
             </label>
-            <span aria-hidden="true" className="text-body font-medium text-ink-secondary lg:hidden" data-numbers="">
+            <span aria-hidden="true" className="text-body font-medium text-ink-secondary lg:hidden" data-numbers={engaged ? "" : undefined}>
               {text.trim() ? `Fits ${overview.fits} of ${overview.all.length} previews` : null}
             </span>
           </div>
@@ -270,16 +266,18 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ref={box}
             defaultValue={SAMPLE_POST}
             maxLength={DEMO_TEXT_MAX}
-            rows={8}
+            dir="auto"
+            onFocus={() => setEngaged(true)}
+            rows={4}
             spellCheck
             autoComplete="off"
             placeholder="Write a post…"
             aria-describedby="demo-count demo-kept"
             onInput={(event) => act({ type: 'typed', text: event.currentTarget.value })}
-            className="mt-2 block max-h-42 min-h-35 w-full resize-none overflow-y-auto bg-transparent text-title leading-7 text-foreground [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
+            className="mt-2 block max-h-42 min-h-22 w-full resize-none overflow-y-auto bg-transparent text-title leading-7 text-foreground [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
           />
           <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t pt-3 text-body text-muted-foreground">
-            <span id="demo-count" data-numbers="">{demoCountLine(text)}</span>
+            <span id="demo-count" data-numbers={engaged ? "" : undefined}>{demoCountLine(text)}</span>
             {link === 'putWordsBack' || link === 'putOtherWordsBack' ? (
               <button type="button" onClick={() => act({ type: 'putWordsBack' }, true)} className={footLink}>
                 {link === 'putOtherWordsBack' ? 'Put my other words back' : 'Put my words back'}
@@ -288,22 +286,41 @@ export function Demo({ intro }: { intro: ReactNode }) {
               <button type="button" onClick={() => act({ type: 'putSampleBack' }, true)} className={footLink}>
                 Put the sample back
               </button>
-            ) : (
-              <span className="hidden lg:inline">{`${networks.length} network previews`}</span>
-            )}
+            ) : null}
           </div>
         </div>
-        <p id="demo-kept" className="mt-4 text-body text-muted-foreground">
+        <div role="group" aria-labelledby="demo-moments" className="mt-3 flex flex-wrap items-center gap-x-1 gap-y-1">
+          <span id="demo-moments" className="sr-only">
+            Examples
+          </span>
+          {DEMO_MOMENTS.map((moment) => (
+            <button
+              key={moment.id}
+              type="button"
+              aria-current={text === moment.text ? 'true' : undefined}
+              onClick={() => act({ type: 'moment', moment })}
+              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-lg px-2 text-sm font-medium text-ink-secondary aria-[current=true]:bg-card aria-[current=true]:text-foreground pointer-coarse:min-h-11', PILL)}
+            >
+              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
+              {moment.label}
+            </button>
+          ))}
+        </div>
+        <p data-editor-only="" id="demo-kept" className="mt-4 text-body text-muted-foreground">
           No account needed. Nothing you type here is sent or kept.
         </p>
-        {canSchedule ? (
-          <button
+        {/* Keep the same node for the site bar's intersection observer when a preview-only pair changes. */}
+        <div hidden={!canSchedule}>
+          <Button
+            size="hero"
             type="button"
             ref={toggleSchedule}
             aria-expanded={scheduling}
             aria-controls={scheduling ? 'demo-schedule' : undefined}
-            className={cn('mt-4 flex min-h-12 w-full items-center gap-3 rounded-2xl bg-card px-4 py-2 text-left text-lead font-semibold shadow-card ring-1 ring-input-edge/40', PRESSABLE)}
+            data-main=""
+            className="mt-4 w-fit gap-3 max-sm:w-full"
             onClick={() => {
+              setFirstEdit(null);
               setScheduledPair(scheduling ? null : pairKey);
               setChosen(null);
               setReviewing(false);
@@ -313,37 +330,31 @@ export function Demo({ intro }: { intro: ReactNode }) {
             <CalendarClock aria-hidden="true" className="size-5 shrink-0" />
             {scheduling ? 'Hide schedule' : 'Try a schedule'}
             <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
-          </button>
-        ) : (
+          </Button>
+        </div>
+        {!canSchedule && (
           <p className="mt-4 text-body text-muted-foreground">
             Scheduling is unavailable for this pair. You can still preview the posts and check their limits.
           </p>
         )}
       </div>
 
-      <div className="min-w-0 lg:pt-2">
-        <h2 className="sr-only">Your post on each network</h2>
-        <p className="text-promise font-bold text-foreground sm:text-statement">{overview.line}</p>
-        {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
-        {destinations && (
-          <div role="group" aria-label="Selected network previews" className="mt-4 flex flex-wrap gap-2">
-            {destinations.map((network) => {
-              const name = networks.find((one) => one.network === network)?.name ?? network;
-              return (
-                <button
-                  key={network}
-                  type="button"
-                  aria-pressed={network === shownFirst}
-                  className={cn('inline-flex min-h-11 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold ring-1 ring-input-edge/60 aria-pressed:bg-accent', PILL)}
-                  onClick={() => choose(network)}
-                >
-                  {network === shownFirst && <Check aria-hidden="true" className="size-4" />}
-                  {name}
-                </button>
-              );
-            })}
-          </div>
+      <div className="min-w-0 rounded-panel bg-card p-4 shadow-lift ring-1 ring-input-edge/30 sm:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-step font-bold">Your post on each network</h2>
+          {header?.pickers}
+        </div>
+        {destinations?.includes('x') && (
+          <p className="mt-2 text-body">
+            Posting to X requires a paid plan. {header?.paidAvailable ? null : 'Paid plans aren’t available yet. '}
+            <Link className="text-link underline" href="/pricing" target="_blank" rel="noopener">See pricing<span className="sr-only"> (opens in a new tab)</span></Link>
+          </p>
         )}
+        <p className="mt-2 text-body font-medium text-ink-secondary">{overview.line}</p>
+        {destinations?.includes('discord') ? (
+          <p className="mt-1 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
+        ) : null}
+        {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}
         {overview.over.length > 0 ? (
           <ul className="mt-4 flex flex-wrap gap-2" aria-label="Networks over a limit">
             {overview.over.slice(0, DEMO_PILLS).map((one) => (
@@ -367,7 +378,71 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </ul>
         ) : null}
-        <div className="mt-4 rounded-2xl bg-card shadow-card ring-1 ring-input-edge/40">
+        <ul className="mt-3 flex flex-col gap-4">
+          {cardStates.map((one, index) => {
+            const note = one.note;
+            const version = previewText(one.network, text, versionPreviews);
+            return (
+              <li
+                key={one.network}
+                data-network={one.network}
+                ref={(node) => {
+                  cards.current[index] = node;
+                }}
+                className="relative min-w-0 border-t pt-2"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-x-1 text-sm">
+                  <div className="flex min-h-10 flex-wrap items-center gap-x-2">
+                    <span className={cn('size-2 shrink-0 rounded-full', DOT[note.tone])} />
+                    {!one.soon ? (
+                      <Link href={'/networks/' + one.network} target="_blank" rel="noopener" className="inline-flex min-h-11 items-center gap-1 font-semibold hover:underline">
+                        {one.name} guide <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
+                      </Link>
+                    ) : <strong>{one.name}</strong>}
+                    <span className="hidden text-ink-secondary sm:inline">{note.detail}</span>
+                  </div>
+                  {destinations?.includes(one.network) && canSchedule && !scheduling ? (
+                    <div className="flex items-center gap-1">
+                      {version.trim() ? <CopyDemoPost name={one.name} text={version} /> : null}
+                      <button
+                        type="button"
+                        aria-label={'Edit ' + one.name + ' version'}
+                        className="min-h-11 px-2 font-semibold text-link underline underline-offset-4 hover:text-foreground"
+                        onClick={() => {
+                          setFirstEdit(one.network);
+                          setScheduledPair(pairKey);
+                          setChosen(one.network);
+                          setReviewing(false);
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                <p className="mb-2 text-body text-ink-secondary sm:hidden">{note.detail}</p>
+                <Preview
+                  network={one.network}
+                  item={{ key: one.network, network: one.network, account: sampleAccount(one.network, text), words: demoWords(one.network, version) }}
+                  className="gap-2 rounded-xl border-0 bg-secondary/50 p-4 text-base leading-6 shadow-none"
+                  extra={one.network === 'linkedin' ? <span className="text-body text-ink-secondary">Personal profile</span> : undefined}
+                />
+                {one.soon || note.tone === 'over' || note.note ? (
+                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && !note.note && 'lg:hidden')}>
+                    {one.soon ? (
+                      <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
+                        Preview only
+                      </Badge>
+                    ) : null}
+                    {note.note ? <span>{note.note}</span> : null}
+                    {note.tone === 'over' ? <span>{overAdvice(one.network, note)}</span> : null}
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
+        </ul>
+        <div data-editor-only="" className="mt-4 rounded-2xl bg-card shadow-card ring-1 ring-input-edge/40">
           <button
             type="button"
             aria-expanded={open}
@@ -376,8 +451,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
             className={cn('flex min-h-12 w-full items-center gap-3 rounded-2xl px-4 text-left text-body aria-expanded:rounded-b-none', PRESSABLE)}
           >
             <span className="font-semibold text-foreground">{`See all ${overview.all.length} networks`}</span>
-            <span className="flex-1 text-muted-foreground" data-numbers="">
-              {demoFoldLine(overview)}
+            <span className="flex-1 text-muted-foreground" data-numbers={engaged ? "" : undefined}>
+              {overview.over.length > 0 ? demoFoldLine(overview) : null}
             </span>
             <span aria-hidden="true" className="font-semibold text-link underline underline-offset-4">
               {open ? 'Hide' : 'Show'}
@@ -418,56 +493,16 @@ export function Demo({ intro }: { intro: ReactNode }) {
             {findNetworks(overview.all, query).length === 0 ? <p className="py-3 text-body text-muted-foreground">No network by that name.</p> : null}
           </div>
         </div>
-        <ul className="mt-10 flex flex-col gap-8 lg:gap-10">
-          {cardStates.map((one, index) => {
-            const note = one.note;
-            return (
-              <li
-                key={one.network}
-                data-network={one.network}
-                ref={(node) => {
-                  cards.current[index] = node;
-                }}
-                className={cn('relative', index > 0 && 'hidden lg:block')}
-              >
-                {/* On a phone the note sits above its card and may wrap; from 640 px it hangs on the card's corner. */}
-                <div className="mb-2 flex items-center justify-end gap-1.5 sm:absolute sm:-top-4 sm:right-4 sm:z-10 sm:mb-0">
-                  {/* From 1024 px the preview label sits beside the note; narrower, under the card, where the pair has room. */}
-                  {one.soon ? (
-                    <Badge variant="secondary" className="hidden h-7 rounded-full bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border lg:inline-flex">
-                      Preview only
-                    </Badge>
-                  ) : null}
-                  <span className="inline-flex min-h-8 items-center gap-2 rounded-full bg-card py-1 pr-3 pl-2.5 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 sm:whitespace-nowrap">
-                    <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT[note.tone])} />
-                    {note.words}
-                  </span>
-                </div>
-                <Preview
-                  network={one.network}
-                  item={{ key: one.network, network: one.network, account: SAMPLE_ACCOUNTS[one.network] ?? null, words: demoWords(one.network, previewText(one.network, text, versionPreviews)) }}
-                  className="gap-3.5 rounded-2xl border-0 p-5 text-(length:--text-lead) leading-6 shadow-lift sm:p-6 sm:pt-7"
-                />
-                {one.soon || note.tone === 'over' || note.note ? (
-                  <div className={cn('mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary', note.tone !== 'over' && !note.note && 'lg:hidden')}>
-                    {one.soon ? (
-                      <Badge variant="secondary" className="h-6 rounded-full lg:hidden bg-card text-(length:--text-xs) text-ink-secondary ring-1 ring-border">
-                        Preview only
-                      </Badge>
-                    ) : null}
-                    {note.note ? <span>{note.note}</span> : null}
-                    {note.tone === 'over' ? <span>{overAdvice(one.network, note)}</span> : null}
-                  </div>
-                ) : null}
-              </li>
-            );
-          })}
-        </ul>
-        <p className="mt-8 text-xs text-muted-foreground lg:text-right">The preview cards use example accounts.</p>
+        <p className="mt-3 text-xs text-muted-foreground">
+          The preview cards use example accounts. {isSampleText(text) && 'Only samples have prewritten versions.'}
+        </p>
       </div>
 
       {scheduling ? (
         <DemoSchedule
+          initialEdit={firstEdit}
+          photoWalk={text === SAMPLE_POST}
+          onVenueChange={(changes, direction) => setBoxState((current) => applyDemoVenueChange(current, changes, direction))}
           onClose={() => {
             setScheduledPair(null);
             setReviewing(false);
@@ -524,7 +559,7 @@ function NotePill({ state, current, onPress }: { state: DemoState; current: bool
 }
 
 /** Each network drawn by its own preview, as in the app: X's link cut and @name, Mastodon's address. */
-function Preview({ network, item, className }: { network: Network; item: PreviewItem; className?: string }) {
+function Preview({ network, item, className, extra }: { network: Network; item: PreviewItem; className?: string; extra?: ReactNode }) {
   const Own = previewFor(network);
-  return <Own item={item} className={className} />;
+  return <Own item={item} className={className} extra={extra} />;
 }

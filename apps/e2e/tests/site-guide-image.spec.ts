@@ -4,6 +4,29 @@ import { expect, test } from './traffic.ts';
 const guide = `${E2E.siteUrl}/networks/bluesky`;
 const screenshot = /Enlarge the Bluesky setup screenshot/;
 
+for (const width of [375, 1280]) {
+  test(`X and LinkedIn guides offer direct navigation and a separate screenshot control at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${E2E.siteUrl}/networks/x`);
+    const dialog = page.getByRole('dialog', { name: 'Screenshot' });
+    const setup = page.getByRole('region', { name: 'Setup' });
+    await setup.getByRole('img').click();
+    await expect(dialog).toBeHidden();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/networks/x`);
+
+    const comparison = page.getByRole('link', { name: 'Compare with LinkedIn' });
+    await comparison.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(`${E2E.siteUrl}/networks/linkedin`);
+    await expect(page.getByRole('heading', { level: 1 })).toContainText('Connect LinkedIn');
+    await expect(dialog).toBeHidden();
+
+    await page.getByRole('link', { name: 'Compare with X', exact: true }).click();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/networks/x`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
 test('a guide screenshot opens in place, closes with Escape and restores focus', async ({ page }) => {
   await page.goto(guide);
   const opener = page.getByRole('link', { name: screenshot });

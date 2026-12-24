@@ -126,7 +126,10 @@ test('the public pages show one orange button in view while a visitor moves betw
   const launch = page.getByRole('banner').getByRole('link', { name: 'Email me at launch' });
   await expect(launch).toBeVisible();
   // The launch form's own button in view: the bar's turns quiet.
-  const form = page.locator('[data-main]');
+  const preview = page.getByRole('button', { name: 'Try a schedule' });
+  await preview.scrollIntoViewIfNeeded();
+  await expect.poll(() => orangeInView(page)).toBe(1);
+  const form = page.locator('form [data-main]');
   await form.scrollIntoViewIfNeeded();
   await expect.poll(() => orangeInView(page)).toBe(1);
   // To a page with no main button of its own: the bar's is orange again, never none.
@@ -162,12 +165,12 @@ test('the public pages show one orange button in view while a visitor moves betw
     requestAnimationFrame(sample);
   });
   await launch.click();
-  await expect(page.locator('[data-main]')).toBeInViewport();
+  await expect(form).toBeInViewport();
   await page.waitForTimeout(2100);
   expect(await page.evaluate(() => (window as unknown as { mostOrange: { value: number } }).mostOrange.value)).toBe(1);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(new RegExp(`${E2E.siteUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
-  await page.locator('[data-main]').scrollIntoViewIfNeeded();
+  await form.scrollIntoViewIfNeeded();
   await expect.poll(() => orangeInView(page)).toBe(1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(() => orangeInView(page)).toBe(1);

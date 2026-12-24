@@ -202,8 +202,8 @@ export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; email
  */
 export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
-  marketingHeadline: 'One update. A different post for each network.',
-  subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
+  marketingHeadline: 'Write once. Tailor each post to its audience.',
+  subline: 'Preview and schedule posts across your social accounts, here or with your AI assistant.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
   freeTool: 'Free tool:',
   weekTitle: 'See your whole week.',
@@ -220,19 +220,6 @@ export const HOME_WORDS = {
   cost: { q: 'What does Builtiz cost?', link: 'See the plans' },
   launchTitle: 'Get an email when Builtiz opens.',
   launchLine: CLOSED_WORDS,
-  /** The sample posts beside "What happened to my post?", shown with the app's own state badges. */
-  sample: {
-    rows: [
-      { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' },
-      { when: 'Today, 4:30 PM', words: 'Preview your update for Telegram and Discord', state: 'checking' },
-      { when: 'Today, 9:00 AM', words: 'With Drafts only, you schedule the posts yourself', state: 'posted' },
-    ],
-    failedAt: 'Yesterday, 6:15 PM',
-    refused: (network: string) => `${network} refused this post. Nothing was posted.`,
-    tryAgain: (network: string) => `Try again on ${network}`,
-    caption: 'Sample posts.',
-    captionForReaders: 'Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.',
-  },
 } as const;
 
 /**

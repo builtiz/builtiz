@@ -28,6 +28,8 @@ export interface NetworkPage {
   steps: { title: string; body: string }[];
   /** The kind of account or channel to choose in the directory. */
   destination: string;
+  /** Restrictions that can affect the decision to connect and should be visible before setup. */
+  beforeSetup?: string[];
   /** A fictional example of a post tailored to this destination. */
   example: {
     text: string;
@@ -247,7 +249,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz shows the character count as you type.`,
       `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
-      imagesLimit(linkedin),
+      `Builtiz allows up to ${DRAFT_IMAGES_MAX} images in a draft. Use text for LinkedIn until we confirm image delivery.`,
     ],
     access: [
       linkedin.beforeLeaving ?? '',
@@ -278,7 +280,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'Can Builtiz post to my company page?',
-        a: 'No. LinkedIn lets an app like Builtiz post only on your personal profile.',
+        a: 'Builtiz supports personal profiles. To post to a company page, open LinkedIn.',
       },
     ],
     checkedOn: '2026-12-07',
@@ -292,6 +294,10 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     },
     counts: `${number(x.text.max)} characters · Each link counts as 23`,
     destination: 'X account · Paid plan',
+    beforeSetup: [
+      `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images.`,
+      `Pro includes ${PLANS.pro.xPostsPerMonth} X posts a month, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images.`,
+    ],
     steps: [
       { title: 'Choose X', body: OPEN_SOCIAL_ACCOUNTS('X') },
       { title: 'Approve access', body: 'Sign in to X if asked. Review the permissions and allow Builtiz to post for you.' },
@@ -322,8 +328,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     },
     faq: [
       {
-        q: 'How many posts can I schedule on X?',
-        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images. Pro includes ${PLANS.pro.xPostsPerMonth}, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images. A post with both counts once. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
+        q: 'How does Builtiz count posts toward my X limits?',
+        a: `All your X accounts share the monthly limits. A post with both a link and an image uses one of the posts with links or images. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
       },
       {
         q: 'Why does a short link count as 23 characters?',
@@ -410,6 +416,10 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     },
     counts: `${number(discord.text.max)} characters · Each emoji counts as two`,
     destination: 'Text or announcement channel',
+    beforeSetup: [
+      'Discord mentions don’t notify anyone when sent through Builtiz, including @everyone.',
+      'If delivery is unclear, check your Discord channel before sending again. Builtiz can post there but can’t read the channel.',
+    ],
     steps: [
       { title: 'Choose Discord', body: OPEN_SOCIAL_ACCOUNTS('Discord') },
       { title: 'Review permissions', body: 'Check what Builtiz is asking for. Press "Continue to Discord".' },
