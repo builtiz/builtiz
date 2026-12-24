@@ -149,7 +149,7 @@ describe('what a tool that failed says', () => {
 });
 
 describe('the tool list', () => {
-  it('gives every tool a title; read tools say so; no tool that changes something says it is safe to repeat', async () => {
+  it('gives every tool complete and accurate host annotations', async () => {
     const { message } = await rpc(undefined, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((one) => one.name).sort()).toEqual(
@@ -159,10 +159,14 @@ describe('the tool list', () => {
     // together are every tool, and each sits in the list its annotations say.
     expect([...ASSISTANT_TOOLS_THAT_CHANGE, ...ASSISTANT_TOOLS_THAT_READ].sort()).toEqual(tools.map((one) => one.name).sort());
     const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
+    const destructive = new Set(['post_now', 'schedule_post']);
+    const openWorld = new Set(['find_mastodon_limit', 'get_post_performance', 'post_now', 'schedule_post']);
     for (const one of tools) {
       expect(one.title, one.name).toBeTruthy();
       expect(one.annotations?.title, one.name).toBe(one.title);
       expect(one.annotations?.readOnlyHint, one.name).toBe(!writes.has(one.name));
+      expect(one.annotations?.destructiveHint, one.name).toBe(destructive.has(one.name));
+      expect(one.annotations?.openWorldHint, one.name).toBe(openWorld.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }
   });
