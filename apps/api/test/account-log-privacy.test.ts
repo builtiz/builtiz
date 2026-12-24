@@ -29,6 +29,12 @@ describe('social account failure logs', () => {
     expect(networkFailureLine({ kind: 'server_unreachable', network: 'mastodon' })).toBe(
       '[social-accounts] mastodon server could not be reached; private details omitted',
     );
+    expect(networkFailureLine({ kind: 'refused_sign_out', network: 'linkedin' })).toBe(
+      '[social-accounts] a linkedin sign-in from a refused connect was not ended; private details omitted',
+    );
+    expect(networkFailureLine({ kind: 'sign_out_failed', network: 'linkedin' })).toBe(
+      '[social-accounts] a linkedin sign-in was not ended at the network; private details omitted',
+    );
     expect(networkFailureLine({ kind: 'renewal_deferred', network: 'linkedin' })).toBe(
       '[renew] a linkedin renewal was put off; private details omitted',
     );
