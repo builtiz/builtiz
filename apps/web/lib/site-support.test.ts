@@ -6,7 +6,7 @@ import { SITE_SEO } from './site-seo';
 
 describe('the public support page', () => {
   it('is listed for people and directory reviewers, with public search details and a real route', () => {
-    expect(SITE_PAGES).toContainEqual({ href: '/support', label: 'Support', group: 'builtiz' });
+    expect(SITE_PAGES).toContainEqual({ href: '/support', label: 'Support', group: 'support' });
     expect(SITE_SEO['/support']).toMatchObject({ title: 'Support' });
     expect(existsSync(join(__dirname, '../app/(site)/site/support/page.tsx'))).toBe(true);
   });
