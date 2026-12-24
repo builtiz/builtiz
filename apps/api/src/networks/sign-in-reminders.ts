@@ -1,7 +1,7 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
-import type { Email, Mailer } from '../sign-in/mailer.js';
+import { mailFailureLine, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
 
@@ -125,8 +125,8 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
         sent += 1;
         sentHere += 1;
         counted(1);
-      } catch (error) {
-        console.error(`[social-accounts] a reminder before a sign-in ends was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+      } catch {
+        console.error(mailFailureLine('signInReminder'));
       }
     }
     if (sentHere === 0 && owners.length > 0) {
