@@ -573,7 +573,7 @@ describe('without sign-in', () => {
 });
 
 describe('reviewing a draft', () => {
-  it('publishes the review presentation guidance at initialization and in the tool list', async () => {
+  it('keeps presentation guidance in server instructions and the tool description functional', async () => {
     const initialized = await rpc(undefined, 'initialize', {
       protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
     });
@@ -581,14 +581,28 @@ describe('reviewing a draft', () => {
     const review = (message.result.tools as Array<{ name: string; description: string; _meta?: unknown }>)
       .find((one) => one.name === 'review_draft');
     expect(review?._meta).toMatchObject({ ui: { resourceUri: 'ui://builtiz/draft-review.html' } });
-    for (const guidance of [initialized.message.result.instructions, review?.description]) {
-      expect(guidance).toContain('Briefly summarize the review status and any blockers in plain text.');
-      expect(guidance).toContain('If you cannot tell whether the card appeared, use the same summary.');
-      expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
-      expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
-      expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
-      expect(guidance).toContain('Include savedAccountType and audience when present.');
-      expect(guidance).toContain("When audience says We don't know yet or Account default");
+
+    const instructions = initialized.message.result.instructions;
+    expect(instructions).toContain('Briefly summarize the review status and any blockers in plain text.');
+    expect(instructions).toContain('If you cannot tell whether the card appeared, use the same summary.');
+    expect(instructions).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
+    expect(instructions).toContain('In a known text-only client, show the exact words from each destination’s text field.');
+    expect(instructions).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
+    expect(instructions).toContain('Include savedAccountType and audience when present.');
+    expect(instructions).toContain("When audience says We don't know yet or Account default");
+
+    expect(review?.description).toContain('Returns the exact words, saved files, audience labels, account checks and blockers');
+    expect(review?.description).toContain('This read-only tool never schedules or posts anything.');
+    for (const directive of [
+      'Briefly summarize',
+      'Do not say',
+      'Do not create',
+      'Before asking',
+      'always show',
+      'Include savedAccountType',
+      'Check the network',
+    ]) {
+      expect(review?.description, directive).not.toContain(directive);
     }
   });
 
