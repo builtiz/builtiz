@@ -38,6 +38,7 @@ import { KeyNotInUse, KeysCannotRead, type TokenKeys } from './secrets.js';
 import { overCount, type CheckPlace, type Refusal } from './schedule-checks.js';
 import { reencryptUploadSessions } from './upload-session.js';
 import { contextFor, reencryptServerApps } from './server-apps.js';
+import { networkFailureLine } from './private-log.js';
 
 /**
  * Social accounts: a person's account on a network, connected so Builtiz can
@@ -151,7 +152,7 @@ export async function connect(
     connection = await connector.connect(input, networks.base);
   } catch (error) {
     if (error instanceof ConnectRefused) {
-      console.log(`[social-accounts] connect refused: ${error.problem} (${error.message})`);
+      console.log(networkFailureLine({ kind: 'connect_refused', problem: error.problem }));
       return { kind: 'refused', problem: error.problem, retryAfterSeconds: error.retryAfterSeconds };
     }
     throw error;
@@ -860,7 +861,7 @@ export async function freshSecrets(db: Database, networks: Networks, row: Social
       // (`RenewalDeferred`): the post goes with it, and the renewal is tried again next time. Anything else, or a
       // renewal because the network just refused this sign-in, is said.
       if (after === undefined && error instanceof RenewalDeferred) {
-        console.error(when ? `[renew] a ${row.network} renewal was put off` : `[renew] ${row.id} put off: ${error.message}`);
+        console.error(networkFailureLine({ kind: 'renewal_deferred', network: row.network }));
         return secrets;
       }
       throw error;
