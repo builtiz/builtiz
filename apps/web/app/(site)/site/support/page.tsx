@@ -21,7 +21,7 @@ export default function SupportPage() {
           Write to <a className={TEXT_LINK} href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</a>. Include what you were trying to do, the network or assistant involved, and any reference Builtiz showed.
         </p>
         <p className="mt-4 text-title leading-7">
-          Do not send passwords, sign-in codes, access tokens or payment details.
+          Do not send passwords, sign-in codes, secret account access or payment details.
         </p>
       </section>
 
