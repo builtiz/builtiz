@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { jobRuns, type DbHandle } from '@builtiz/db';
 import { STOP_TIMEOUT_MS } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { billingModesSeen, markBillingMode } from '../src/billing/billing-agree.js';
 import { readPaused } from '../src/startup.js';
 import { SWEEP_EXPIRE_SECONDS } from '@builtiz/queue';
@@ -56,6 +56,26 @@ describe('the steps after the sweep for stuck posts', () => {
     expect(reported).toEqual([['second', broken]]);
     expect(failed).toEqual({ failed: ['second'], notStarted: [] });
     expect(await names()).toEqual([]);
+  });
+
+  it("keeps a failed step's private detail out of logs and still reports it", async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example/app?post=private-words';
+    const broken = new Error(privateDetail);
+    const reported: unknown[] = [];
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await runSweepSteps(
+        handle.db,
+        [{ name: 'media cleanup', run: async () => Promise.reject(broken) }],
+        (_step, failure) => void reported.push(failure),
+      )).toEqual({ failed: ['media cleanup'], notStarted: [] });
+    } finally {
+      error.mockRestore();
+    }
+    expect(reported).toEqual([broken]);
+    expect(lines).toEqual(['[worker] sweep step "media cleanup" failed; it will try again later']);
+    expect(lines.join('\n')).not.toContain(privateDetail);
   });
 
   it('records the steps as run only when each of them finished', async () => {
