@@ -9,6 +9,8 @@ export type NetworkFailure =
   | { kind: 'return_unfinished'; network: Network }
   | { kind: 'address_refused'; network: Network; problem: ConnectRefused['problem'] }
   | { kind: 'server_unreachable'; network: Network }
+  | { kind: 'refused_sign_out'; network: Network }
+  | { kind: 'sign_out_failed'; network: Network }
   | { kind: 'renewal_deferred'; network: Network }
   | { kind: 'quiet_renewal_unreadable'; network: Network }
   | { kind: 'quiet_renewal_failed'; network: Network };
@@ -32,6 +34,10 @@ export function networkFailureLine(failure: NetworkFailure): string {
       return `[social-accounts] ${failure.network} address refused: ${failure.problem}; private details omitted`;
     case 'server_unreachable':
       return `[social-accounts] ${failure.network} server could not be reached; private details omitted`;
+    case 'refused_sign_out':
+      return `[social-accounts] a ${failure.network} sign-in from a refused connect was not ended; private details omitted`;
+    case 'sign_out_failed':
+      return `[social-accounts] a ${failure.network} sign-in was not ended at the network; private details omitted`;
     case 'renewal_deferred':
       return `[renew] a ${failure.network} renewal was put off; private details omitted`;
     case 'quiet_renewal_unreadable':
