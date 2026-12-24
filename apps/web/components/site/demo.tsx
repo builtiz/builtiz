@@ -324,7 +324,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
             <Link className="text-link underline" href="/pricing" target="_blank" rel="noopener">See pricing<span className="sr-only"> (opens in a new tab)</span></Link>
           </p>
         )}
-        <p className={cn('mt-2 text-body font-medium text-ink-secondary', overview.fits === overview.all.length && 'hidden lg:block')}>
+        {/* The compact count in the editor is visual only. Keep this summary available to screen readers. */}
+        <p className={cn('text-body font-medium text-ink-secondary', overview.fits === overview.all.length ? 'sr-only lg:not-sr-only lg:mt-2' : 'mt-2')}>
           {overview.line}
         </p>
         {scheduleNote ? <p className="mt-2 text-body text-ink-secondary">{scheduleNote}</p> : null}

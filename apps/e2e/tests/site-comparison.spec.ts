@@ -94,7 +94,9 @@ test('Home presents the tailored posts sooner and keeps example choices and edit
   const schedule = example.getByRole('button', { name: 'Try a schedule' });
 
   await expect(invitation).toBeVisible();
-  await expect(invitation).toBeInViewport();
+  await expect(invitation).toBeInViewport({ ratio: 1 });
+  // The compact visual count must not replace the screen reader summary.
+  expect(await example.ariaSnapshot()).toContain('Fits on all 7 networks.');
   await expect(reminder).toBeVisible();
   await expect(schedule).toBeVisible();
 
