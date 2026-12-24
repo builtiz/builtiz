@@ -37,6 +37,7 @@ export function draftReviewParts(network: PostNetwork | null, value: string | nu
 
 /** One static template. The host supplies the signed-in review result after initialization. */
 export function registerDraftReviewCard(server: McpServer, appUrl: string): void {
+  const appOrigin = new URL(appUrl).origin;
   server.server.registerCapabilities({ extensions: { 'io.modelcontextprotocol/ui': {} } });
   server.registerResource(
     'builtiz_draft_review',
@@ -46,7 +47,13 @@ export function registerDraftReviewCard(server: McpServer, appUrl: string): void
       uri: DRAFT_REVIEW_RESOURCE_URI,
       mimeType: DRAFT_REVIEW_MIME_TYPE,
       text: draftReviewCardHtml(appUrl),
-      _meta: { ui: { prefersBorder: false } },
+      _meta: {
+        ui: {
+          prefersBorder: false,
+          domain: appOrigin,
+          csp: { connectDomains: [], resourceDomains: [] },
+        },
+      },
     }] }),
   );
 }

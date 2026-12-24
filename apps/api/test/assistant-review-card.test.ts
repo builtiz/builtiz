@@ -45,7 +45,13 @@ describe('draft review card resource', () => {
       uri: DRAFT_REVIEW_RESOURCE_URI,
       mimeType: 'text/html;profile=mcp-app',
       text: expect.stringContaining('<!doctype html>'),
-      _meta: { ui: { prefersBorder: false } },
+      _meta: {
+        ui: {
+          prefersBorder: false,
+          domain: 'https://app.builtiz.test',
+          csp: { connectDomains: [], resourceDomains: [] },
+        },
+      },
     }]);
     expect(resource.result.contents[0].text).not.toContain('tools/call');
   });
