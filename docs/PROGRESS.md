@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Mail failure diagnostics.** Held-network, reconnect, late-post and sign-in-reminder failures record only the failed safe step; SMTP replies, addresses, credentials and other transport details stay out of process logs.
+- **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
