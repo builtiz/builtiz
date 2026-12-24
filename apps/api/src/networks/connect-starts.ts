@@ -229,8 +229,9 @@ export async function finishConnect(
   // A fresh, single-use start was scoped to this owner and network when the account was selected.
   repairAccount = start.socialAccountId;
   if (query.error) {
-    console.log(`[social-accounts] ${network} sign-in not finished: ${query.error.replace(/[^A-Za-z0-9_.-]/g, '').slice(0, 60)}`);
-    return refused(CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed', back);
+    const problem = CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed';
+    console.log(networkFailureLine({ kind: 'sign_in_not_finished', network, problem }));
+    return refused(problem, back);
   }
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
@@ -264,7 +265,7 @@ export async function finishConnect(
     );
   } catch (error) {
     if (error instanceof ConnectRefused) {
-      console.log(`[social-accounts] ${network} connect refused: ${error.problem} (${logLine(error.message)})`);
+      console.log(networkFailureLine({ kind: 'return_refused', network, problem: error.problem }));
       return refused(error.problem, back);
     }
     throw error;
