@@ -106,6 +106,8 @@ describe('which networks are offered', () => {
 describe('connect by address', () => {
   it('refuses an address it cannot use, in plain words, and connects nothing', async () => {
     const person = await api.person();
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
     for (const [address, problem] of [
       ['', 'address_shape'],
       ['maya', 'address_shape'],
@@ -115,7 +117,10 @@ describe('connect by address', () => {
       expect(answer.body).toMatchObject({ problem });
       expect(answer.body.message).toMatch(/Nothing was connected\./);
     }
+    said.mockRestore();
     expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
+    expect(lines.join(' ')).toContain('address refused: address_not_found');
+    expect(lines.join(' ')).not.toContain('@nobody@one.example');
   });
 
   it('two people from one server connecting at the same moment end with one app there, used by both, and its secret kept encrypted', async () => {
@@ -204,8 +209,13 @@ describe('connect by address', () => {
 
   it('a server that cannot be reached is named as the network asked about', async () => {
     const person = await api.person();
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
     const answer = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: '@maya@down.example' }), 400);
+    said.mockRestore();
     expect(answer.body).toMatchObject({ problem: 'network_unreachable', message: "Builtiz couldn't reach Mastodon. Nothing was connected. Try again in 1 minute." });
+    expect(lines.join(' ')).toContain('mastodon address refused: network_unreachable');
+    expect(lines.join(' ')).not.toContain('down.example');
     const shape = expectStatus(await person.agent.post('/api/social-accounts/mastodon/start').send({ address: 'maya' }), 400);
     expect(shape.body.message).toBe('That is not a Mastodon address. Nothing was connected. Send `address` as your full address, like @name@mastodon.social.');
   });
@@ -706,6 +716,23 @@ describe('the engine, for what the three networks need', () => {
       expect(await renewNow(row)).toEqual({ pass: 'fake-pass-3' });
     });
 
+    it('a failed quiet renewal keeps its retry behavior and drops provider and account detail', async () => {
+      const row = await connected(new FakeConnector('exact'));
+      const marker = `private-user@example.test private-password ${row.id}`;
+      const before = new Date(Date.now() - 31 * 86_400_000);
+      await handle.db.update(socialAccountSecrets).set({ renewedAt: before }).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      fake.refreshFailsOnce = new Error(marker);
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      expect(await renewQuietSignIns(handle.db, routed)).toEqual({ renewed: 0, ended: 0, unread: 0 });
+      said.mockRestore();
+      expect(lines.join(' ')).toContain('quiet renewal failed and will be tried again in 1 day');
+      expect(lines.join(' ')).not.toContain(marker);
+      expect(lines.join(' ')).not.toContain(row.id);
+      const [stored] = await handle.db.select({ renewedAt: socialAccountSecrets.renewedAt }).from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, row.id));
+      expect(stored!.renewedAt).toEqual(new Date(before.getTime() + 86_400_000));
+    });
+
     it('a renewal and a refusal of the same account at the same moment never wait on each other in a circle', async () => {
       // The renewal is held inside the network's call while a refusal marks the account: both take the account's
       // row before its sign-in, so the refusal waits, then finds the pass was replaced. A circle would abort one.
@@ -777,8 +804,15 @@ describe('the engine, for what the three networks need', () => {
       const keys = readTokenKeys(TEST_TOKEN_KEYS)!;
       // About to end (the fake's "ended" pass), and the network asks Builtiz to wait at the renewal.
       await handle.db.update(socialAccountSecrets).set({ secrets: keys.encrypt(JSON.stringify({ pass: 'ended' }), `social_account_secrets:${row.id}:secrets`) }).where(eq(socialAccountSecrets.socialAccountId, row.id));
-      fake.refreshFailsOnce = new RenewalDeferred('the network asked Builtiz to wait');
+      const marker = `private-user@example.test private-password ${row.id}`;
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      fake.refreshFailsOnce = new RenewalDeferred(marker);
       expect(await freshSecrets(handle.db, routed, await readRow(row.id))).toEqual({ pass: 'ended' });
+      said.mockRestore();
+      expect(lines.join(' ')).toContain('renewal was put off');
+      expect(lines.join(' ')).not.toContain(marker);
+      expect(lines.join(' ')).not.toContain(row.id);
       // Any other failure is not known to leave a usable sign-in: it stops the post, to be tried again.
       fake.refreshFailsOnce = new Error('something else went wrong');
       await expect(freshSecrets(handle.db, routed, await readRow(row.id))).rejects.toThrow('something else');
