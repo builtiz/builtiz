@@ -6,8 +6,20 @@ describe('social account failure logs', () => {
     expect(networkFailureLine({ kind: 'key_not_in_use' })).toBe(
       '[social-accounts] a token key could not be used; private details omitted',
     );
+    expect(networkFailureLine({ kind: 'key_refusal_response' })).toBe(
+      '[api] a key refusal could not be answered; private details omitted',
+    );
     expect(networkFailureLine({ kind: 'connect_refused', problem: 'network_unreachable' })).toBe(
       '[social-accounts] connect refused: network_unreachable; private details omitted',
+    );
+    expect(networkFailureLine({ kind: 'sign_in_not_finished', network: 'linkedin', problem: 'canceled' })).toBe(
+      '[social-accounts] linkedin sign-in not finished: canceled; private details omitted',
+    );
+    expect(networkFailureLine({ kind: 'return_refused', network: 'linkedin', problem: 'posting_not_allowed' })).toBe(
+      '[social-accounts] linkedin connect refused: posting_not_allowed; private details omitted',
+    );
+    expect(networkFailureLine({ kind: 'return_unfinished', network: 'linkedin' })).toBe(
+      '[social-accounts] a linkedin return could not be finished; private details omitted',
     );
     expect(networkFailureLine({ kind: 'address_refused', network: 'mastodon', problem: 'address_not_found' })).toBe(
       '[social-accounts] mastodon address refused: address_not_found; private details omitted',
