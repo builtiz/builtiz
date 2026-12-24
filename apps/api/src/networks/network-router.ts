@@ -649,8 +649,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // forgotten, so the next try uploads again. Not forgotten (the database went away): the next try is refused
       // the same way and forgets them then.
       if (outcome.kind === 'not_sent' && outcome.staleMedia) {
-        await forgetUploads(db, post.id).catch((error: unknown) => console.error(`[publish] ${post.id}: the saved uploads were not forgotten: ${text(error).slice(0, 200)}`));
-        await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch((error: unknown) => console.error(`[publish] ${post.id}: the ended upload was not forgotten: ${text(error).slice(0, 200)}`));
+        await forgetUploads(db, post.id).catch(() => console.error(`[publish] ${post.id}: the saved uploads were not forgotten; private details omitted`));
+        await db.update(posts).set({ uploadSessionUrl: null }).where(and(eq(posts.id, post.id), isNotNull(posts.uploadSessionUrl))).catch(() => console.error(`[publish] ${post.id}: the ended upload was not forgotten; private details omitted`));
       }
       if (outcome.kind === 'unknown' && outcome.alreadyThere) {
         await db
@@ -702,8 +702,8 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       }
       // A moved webhook must stop receiving posts even if the message or its attachments need confirmation.
       if ((outcome.kind === 'posted' || outcome.kind === 'unknown') && outcome.thenReconnect && networks.keys) {
-        await markNeedsReconnecting(db, ready.account.id, 'needs_reconnecting', { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting, false, PLACE_MOVED).catch((error: unknown) =>
-          console.error(`[publish] ${post.id}: the account that posted elsewhere was not marked: ${text(error).slice(0, 200)}`),
+        await markNeedsReconnecting(db, ready.account.id, 'needs_reconnecting', { secrets: used, keys: networks.keys }, networks.onNeedsReconnecting, false, PLACE_MOVED).catch(() =>
+          console.error(`[publish] ${post.id}: the account that posted elsewhere was not marked; private details omitted`),
         );
       }
       if (outcome.kind === 'posted') {
