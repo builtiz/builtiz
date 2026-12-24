@@ -176,13 +176,16 @@ export function isQueueNotReady(error: unknown): boolean {
   return message === 'pg-boss is not installed' || message === 'pg-boss database requires migrations';
 }
 
+/** One bounded queue diagnostic: a driver message can include a database URL, query values or provider detail. */
+export function queueErrorLine(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? (error as { code?: unknown }).code : undefined;
+  const safeCode = typeof code === 'string' && /^[A-Z0-9_]{1,32}$/i.test(code) ? code : undefined;
+  return `[queue] error${safeCode ? ` ${safeCode}` : ''}; pg-boss will try again`;
+}
+
 function logErrors(boss: PgBoss): void {
   // pg-boss reports lost connections and failed polls here and carries on.
-  // Log the message and code only: the full error holds connection internals.
-  boss.on('error', (error: unknown) => {
-    const { message, code } = error as { message?: string; code?: string };
-    console.error(`[queue] error${code ? ` ${code}` : ''}: ${message ?? String(error)}`);
-  });
+  boss.on('error', (error: unknown) => console.error(queueErrorLine(error)));
 }
 
 /**
