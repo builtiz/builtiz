@@ -30,7 +30,7 @@ export default function SupportPage() {
         <h2 id="before-writing" className={H2_REFERENCE}>Before you write</h2>
         <ul className="mt-4 flex list-disc flex-col gap-3 pl-6 text-title leading-7 marker:text-muted-foreground">
           <li>Check the post or draft in Builtiz for its latest status and account-specific next step.</li>
-          <li>If a delivery result is unclear, check the social network before trying again. A blind retry can create a duplicate.</li>
+          <li>If a delivery result is unclear, check the social network before trying again. Trying again without checking can create a duplicate.</li>
           <li>Share screenshots only after hiding names, email addresses, account handles and private post text.</li>
         </ul>
       </section>
