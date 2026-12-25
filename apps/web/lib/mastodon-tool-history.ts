@@ -1,7 +1,9 @@
 import { MASTODON_LOOKUP_MAX, mastodonHost, type MastodonLimit } from '@builtiz/contracts';
 import { POST_CHECK_MAX } from './site-tools';
 
-const HISTORY_KEY = 'builtizMastodonTool';
+const ENTRY_STATE_KEY = 'builtizMastodonToolEntry';
+const ENTRY_PREFIX = 'mastodon:';
+const ENTRY_LIMIT = 16;
 const READ_ON_MAX = 100;
 const LIMIT_MAX = 1_000_000;
 
@@ -18,6 +20,13 @@ export type MastodonToolHistory = {
   comparing: boolean;
   shown: MastodonShown | null;
   lastRead: MastodonLimit | null;
+};
+
+export type MastodonToolEntryTarget = {
+  state: unknown;
+  navigationKey?: unknown;
+  createKey: () => string;
+  replaceState: (state: Record<string, unknown>) => void;
 };
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -49,10 +58,7 @@ function shownOf(value: unknown): MastodonShown | null | undefined {
   return { limit, own: value.own, ...(value.readOn === undefined ? {} : { readOn: value.readOn }) };
 }
 
-/** Restore only validated local text and results attached to this navigation entry. */
-export function mastodonToolFromHistory(state: unknown): MastodonToolHistory | null {
-  if (!object(state)) return null;
-  const value = state[HISTORY_KEY];
+function validSnapshot(value: unknown): MastodonToolHistory | null {
   if (!object(value) || !text(value.server, MASTODON_LOOKUP_MAX) ||
       !text(value.post, POST_CHECK_MAX) ||
       !(value.blueskyPost === null || text(value.blueskyPost, POST_CHECK_MAX)) ||
@@ -70,10 +76,66 @@ export function mastodonToolFromHistory(state: unknown): MastodonToolHistory | n
   };
 }
 
-/** Preserve Next.js's private fields while keeping post text out of URLs, requests and Web Storage. */
-export function mastodonToolHistoryState(state: unknown, value: MastodonToolHistory): Record<string, unknown> {
+const snapshots = new Map<string, MastodonToolHistory>();
+
+function touch(key: string, value: MastodonToolHistory) {
+  snapshots.delete(key);
+  snapshots.set(key, value);
+  while (snapshots.size > ENTRY_LIMIT) snapshots.delete(snapshots.keys().next().value!);
+}
+
+function fallbackKey(value: unknown): string | null {
+  if (!object(value)) return null;
+  const key = value[ENTRY_STATE_KEY];
+  return typeof key === 'string' && key.startsWith(ENTRY_PREFIX) && key.length <= 200 ? key : null;
+}
+
+/** Resolve one opaque key for this navigation entry without putting draft text in browser history. */
+export function mastodonToolEntryKey(target: MastodonToolEntryTarget): string {
+  if (typeof target.navigationKey === 'string' && target.navigationKey) {
+    return `navigation:${target.navigationKey}`;
+  }
+  const existing = fallbackKey(target.state);
+  if (existing) return existing;
+  const key = `${ENTRY_PREFIX}${target.createKey()}`;
+  try {
+    target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
+  } catch {
+    // A denied history write only removes cross-mount restoration in older browsers. The open tool still works.
+  }
+  return key;
+}
+
+/** Store a validated copy in bounded per-tab memory. */
+export function rememberMastodonTool(key: string, value: MastodonToolHistory) {
+  const valid = validSnapshot(value);
+  if (valid) touch(key, valid);
+}
+
+/** Restore only this navigation entry. */
+export function mastodonToolFromEntry(key: string): MastodonToolHistory | null {
+  const value = snapshots.get(key);
+  const valid = validSnapshot(value);
+  if (!valid) return null;
+  touch(key, valid);
+  return valid;
+}
+
+/** Reconcile a saved entry with text typed into the server-rendered fields before hydration. */
+export function mastodonToolOpening(
+  saved: MastodonToolHistory,
+  live: { server: string; post: string },
+  defaults: { server: string; post: string },
+) {
+  const restoreServer = live.server === defaults.server;
+  const restorePost = live.post === defaults.post;
   return {
-    ...(object(state) ? state : {}),
-    [HISTORY_KEY]: value,
+    value: {
+      ...saved,
+      server: restoreServer ? saved.server : live.server,
+      post: restorePost ? saved.post : live.post,
+    },
+    restoreServer,
+    restorePost,
   };
 }

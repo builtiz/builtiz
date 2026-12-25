@@ -6,8 +6,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { blueskyComparisonCount, mastodonComparisonCount } from '@/lib/mastodon-comparison';
 import {
-  mastodonToolFromHistory,
-  mastodonToolHistoryState,
+  mastodonToolEntryKey,
+  mastodonToolFromEntry,
+  mastodonToolOpening,
+  rememberMastodonTool,
   type MastodonShown,
   type MastodonToolHistory,
 } from '@/lib/mastodon-tool-history';
@@ -45,6 +47,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   const [lastRead, setLastRead] = useState<MastodonLimit | null>(null);
   const restoredFromHistory = useRef(false);
   const historyValue = useRef<MastodonToolHistory | null>(null);
+  const entryKey = useRef<string | null>(null);
   // One lookup at a time, even for two presses in the same moment. A shared lookup (a `#server=` link opened on the
   // page) takes over from one that runs, so the field and the answer never name two servers.
   const busy = useRef(false);
@@ -52,10 +55,24 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   const run = useRef(0);
 
   useLayoutEffect(() => {
-    const restored = mastodonToolFromHistory(window.history.state);
-    const initial: MastodonToolHistory = restored ?? {
+    const navigationKey = (window as Window & { navigation?: { currentEntry?: { key?: unknown } } }).navigation?.currentEntry?.key;
+    const key = mastodonToolEntryKey({
+      state: window.history.state,
+      navigationKey,
+      createKey: () => window.crypto.randomUUID(),
+      replaceState: state => window.history.replaceState(state, ''),
+    });
+    entryKey.current = key;
+    const restored = mastodonToolFromEntry(key);
+    const live = {
       server: field.current?.value ?? '',
       post: postBox.current?.value ?? '',
+    };
+    const opening = restored && field.current && postBox.current
+      ? mastodonToolOpening(restored, live, { server: field.current.defaultValue, post: postBox.current.defaultValue })
+      : null;
+    const initial: MastodonToolHistory = opening?.value ?? {
+      ...live,
       blueskyPost: null,
       comparing: false,
       shown: initialShown.current,
@@ -64,25 +81,24 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     historyValue.current = initial;
     if (restored) {
       restoredFromHistory.current = true;
-      if (field.current) field.current.value = restored.server;
-      if (postBox.current) postBox.current.value = restored.post;
+      if (field.current && opening?.restoreServer) field.current.value = restored.server;
+      if (postBox.current && opening?.restorePost) postBox.current.value = restored.post;
       setBlueskyPost(restored.blueskyPost);
       setComparing(restored.comparing);
       setShown(restored.shown);
       setLastRead(restored.lastRead);
     }
     setPost(initial.post);
-    // Capture words typed before hydration too. Next's own fields stay on the entry.
-    window.history.replaceState(mastodonToolHistoryState(window.history.state, initial), '', window.location.href);
+    rememberMastodonTool(key, initial);
     setHistoryReady(true);
   }, []);
 
   const saveHistory = useCallback((
     overrides: Partial<MastodonToolHistory> = {},
-    address = window.location.pathname + window.location.search + window.location.hash,
+    address?: string,
   ) => {
     const current = historyValue.current;
-    if (!current) return;
+    if (!current || !entryKey.current) return;
     const value: MastodonToolHistory = {
       ...current,
       server: field.current?.value ?? current.server,
@@ -90,7 +106,14 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       ...overrides,
     };
     historyValue.current = value;
-    window.history.replaceState(mastodonToolHistoryState(window.history.state, value), '', address);
+    rememberMastodonTool(entryKey.current, value);
+    if (address !== undefined) {
+      try {
+        window.history.replaceState(window.history.state, '', address);
+      } catch {
+        // The result and editor remain usable when an embedded client denies address updates.
+      }
+    }
   }, []);
 
   const lookUp = useCallback(async (typed: string, shared = false) => {

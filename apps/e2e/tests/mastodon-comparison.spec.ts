@@ -217,6 +217,9 @@ test("keeps this entry's private drafts through delayed and hash lookups, then s
   const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
   await bluesky.fill(privateBluesky.slice(0, -1));
   await bluesky.pressSequentially(privateBluesky.at(-1)!);
+  const entryState = await page.evaluate(() => JSON.stringify(window.history.state));
+  expect(entryState).not.toContain(privateDraft);
+  expect(entryState).not.toContain(privateBluesky);
   releaseLookup();
   await expect(page.getByText(`characters in a post on ${delayedServer}`)).toBeVisible();
 
@@ -260,4 +263,29 @@ test("keeps this entry's private drafts through delayed and hash lookups, then s
     expect(request.body ?? '').not.toContain(privateDraft);
     expect(request.body ?? '').not.toContain(privateBluesky);
   }
+});
+
+
+test('keeps editing and lookup usable when a client denies the tool address write', async ({ page }) => {
+  await page.addInitScript(() => {
+    const replace = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (state, title, url) => {
+      if (typeof url === 'string' && url.includes('#server=denied.example')) {
+        throw new DOMException('Denied', 'SecurityError');
+      }
+      return replace(state, title, url);
+    };
+  });
+  await page.route('**/api/tools/mastodon-limit', async (route) => {
+    await route.fulfill({ json: { server: 'denied.example', maxCharacters: 650, stated: true } });
+  });
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const mastodon = page.locator('#mastodon-post');
+  await mastodon.fill('Draft survives a denied history write');
+  await page.locator('#mastodon-server').fill('denied.example');
+  await page.getByRole('button', { name: 'Look up', exact: true }).click();
+  await expect(page.getByText('characters in a post on denied.example')).toBeVisible();
+  await expect(mastodon).toHaveValue('Draft survives a denied history write');
+  await page.getByRole('button', { name: 'Compare with Bluesky' }).click();
+  await expect(page.getByRole('textbox', { name: 'Bluesky version' })).toHaveValue('Draft survives a denied history write');
 });
