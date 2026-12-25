@@ -265,17 +265,31 @@ describe('analytics starts outside the page load work', () => {
     expect(waiting.source.cancelIdleCallback).toHaveBeenCalledWith(7);
   });
 
-  it('uses the same bounded delay without requestIdleCallback and cancels it on unmount', () => {
+  it('uses the next task without requestIdleCallback and cancels it on unmount', () => {
     const run = vi.fn();
     const fallback = browser('complete', false);
     const cancel = scheduleAnalyticsStart(run, fallback.source);
-    expect(fallback.source.setTimeout).toHaveBeenCalledWith(expect.any(Function), ANALYTICS_IDLE_TIMEOUT_MS);
+    expect(fallback.source.setTimeout).toHaveBeenCalledWith(expect.any(Function), 0);
     expect(run).not.toHaveBeenCalled();
 
     cancel();
     fallback.timer();
     expect(run).not.toHaveBeenCalled();
     expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
+  });
+
+  it('flushes an event queued before the fallback task starts analytics', async () => {
+    const { client, sent } = fakeClient();
+    const fallback = browser('complete', false);
+    scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
+    }, fallback.source);
+    siteEvent(SITE_EVENTS.demoTyped);
+    expect(sent).toEqual([]);
+    fallback.timer();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent).toEqual(['site_demo_typed']);
   });
 
   it('cancels before load without scheduling the analytics import', () => {
