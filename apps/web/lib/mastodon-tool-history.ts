@@ -70,7 +70,7 @@ export function mastodonToolFromHistory(state: unknown): MastodonToolHistory | n
   };
 }
 
-/** Preserve Next.js's private fields while keeping post text out of URLs and browser storage. */
+/** Preserve Next.js's private fields while keeping post text out of URLs, requests and Web Storage. */
 export function mastodonToolHistoryState(state: unknown, value: MastodonToolHistory): Record<string, unknown> {
   return {
     ...(object(state) ? state : {}),
