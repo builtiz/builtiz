@@ -9,7 +9,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     const draftId = randomUUID();
     const assistant = randomUUID();
     const snapshot = 'a'.repeat(43);
-    const socialAccountIds = Array.from({ length: mode === 'blocked' ? 2 : 5 }, () => randomUUID());
+    const socialAccountIds = Array.from({ length: 5 }, () => randomUUID());
     const input = { draftId, assistant, mode: 'now', snapshot, socialAccountIds, revision: 3 };
     const params = new URLSearchParams({ assistant, mode: input.mode, snapshot, revision: '3' });
     for (const id of socialAccountIds) params.append('destination', id);
@@ -23,17 +23,16 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
           formatted: false, media: [], youtube: null, blockers: [] },
         { socialAccountId: socialAccountIds[1], name: '#updates on Sample Studio', handle: '', network: 'discord',
           text: 'We added post comparisons! Open Analytics, pick two posts and tell us what you learn.',
-          formatted: false, media: [], youtube: null, blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [] },
+          formatted: false, media: [], youtube: null, blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [],
+          accessActions: mode === 'blocked' ? [{ kind: 'assistant' as const }] : undefined },
       ],
     };
-    if (mode !== 'blocked') {
-      for (const [network, handle, text] of [
+    for (const [network, handle, text] of [
         ['linkedin', '', 'We just added side-by-side post comparisons. Choose two posts from the same account to see what got people talking.'],
         ['mastodon', 'studio@example.social', 'Our new comparison view keeps replies, favourites and boosts separate. What would you compare first?'],
         ['threads', 'sample.studio', 'Two posts. One audience. Which one started a conversation? You can compare them in Builtiz now.'],
-      ] as const) {
-        review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
-      }
+    ] as const) {
+      review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
     }
     const submissions: unknown[] = [];
     await page.route('**/api/assistants/review', async route => {
@@ -56,6 +55,11 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     if (mode === 'blocked') {
       await expect(confirm).toHaveCount(0);
       await expect(page.getByText('Reconnect Discord in Social accounts.')).toBeVisible();
+      await expect(page.getByText('5 accounts · Post after a 5-minute undo period')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Manage assistant access' })).toHaveAttribute(
+        'href', `/settings?assistant=${assistant}&account=${socialAccountIds[1]}#ai-assistants`,
+      );
+      expect(submissions).toEqual([]);
       return;
     }
     await confirm.focus();
