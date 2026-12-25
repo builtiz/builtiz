@@ -159,8 +159,8 @@ export function createDb(connectionString: string, max = 5, applicationName?: st
   // An idle connection the database drops (a restart, a pooler failover) is reported here.
   // The pool discards it and opens a new one on the next query; without a listener the
   // process would crash instead.
-  pool.on('error', (error) => {
-    console.error(`[db] idle connection lost: ${error.message}`);
+  pool.on('error', () => {
+    console.error('[db] idle connection lost; the pool will open another');
   });
   return { db: drizzle(pool, { schema }), pool };
 }
