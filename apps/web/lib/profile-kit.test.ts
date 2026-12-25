@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLANK, MAX_FILE, currentBio, readKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
+import { BLANK, MAX_FILE, currentBio, profileKitFromHistory, profileKitHistoryState, readKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
 import { BIO_DESTINATIONS } from './site-bio-destinations';
 
 const destination = (id: Id) => BIO_DESTINATIONS.find((d) => d.id === id)!;
@@ -94,5 +94,20 @@ describe('portable profile kits', () => {
     const padded = file({ brief: BLANK, edits: {}, language: '' }).padEnd(MAX_FILE);
     expect(readKit(padded)).not.toBeNull();
     expect(readKit(padded + ' ')).toBeNull();
+  });
+});
+
+
+describe('Profile Kit browser-history entries', () => {
+  it('preserves router state and restores the active selected bio', () => {
+    const state = profileKitHistoryState({ __NA: true, tree: ['site'] }, kit, 'bluesky');
+    expect(state).toMatchObject({ __NA: true, tree: ['site'] });
+    expect(profileKitFromHistory(state)).toStrictEqual({ kit, active: 'bluesky' });
+  });
+
+  it('does not restore another shape, an invalid kit, or an inactive destination', () => {
+    expect(profileKitFromHistory(null)).toBeNull();
+    expect(profileKitFromHistory({ builtizProfileKit: { kit: '{}', active: 'bluesky' } })).toBeNull();
+    expect(profileKitFromHistory(profileKitHistoryState({}, kit, 'mastodon'))).toBeNull();
   });
 });
