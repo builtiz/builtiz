@@ -303,6 +303,11 @@ export function readSiteEventContext(): SiteEventContext {
   return properties;
 }
 
+function captureSiteEvent(client: AnalyticsClient, event: SiteEvent, properties: SiteEventContext): void {
+  if (Object.keys(properties).length > 0) client.capture(event, properties);
+  else client.capture(event);
+}
+
 /** Whether an interaction is waiting for the deferred client; used only to finish a pending start on route exit. */
 export function hasWaitingSiteEvent(): boolean {
   return started === null && waiting.length > 0;
@@ -332,7 +337,7 @@ export function startAnalytics(input: {
     .load()
     .then((client) => {
       client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event, pages) });
-      for (const { event, properties } of early) client.capture(event, properties);
+      for (const { event, properties } of early) captureSiteEvent(client, event, properties);
       return client;
     })
     .catch(() => null);
@@ -345,7 +350,7 @@ export function siteEvent(event: SiteEvent, properties: SiteEventContext = readS
     if (!waiting.some((one) => one.event === event)) waiting.push({ event, properties });
     return;
   }
-  void started.then((client) => client?.capture(event, properties)).catch(() => undefined);
+  void started.then((client) => { if (client) captureSiteEvent(client, event, properties); }).catch(() => undefined);
 }
 
 /** For tests only: forget the started client. */
