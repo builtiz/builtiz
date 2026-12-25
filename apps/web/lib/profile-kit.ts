@@ -52,3 +52,26 @@ export function readKit(raw: string): Kit | null {
   }
   return { selected, brief: fields, edits: checked, tone, language };
 }
+
+
+const HISTORY_KEY = 'builtizProfileKit';
+
+export type ProfileKitHistory = { kit: Kit; active: Id };
+
+/** Read only this browser-history entry. A separate visit starts without another entry's work. */
+export function profileKitFromHistory(state: unknown): ProfileKitHistory | null {
+  if (!object(state)) return null;
+  const value = state[HISTORY_KEY];
+  if (!object(value) || typeof value.kit !== 'string' || !known(value.active)) return null;
+  const kit = readKit(value.kit);
+  if (!kit || !kit.selected.includes(value.active)) return null;
+  return { kit, active: value.active };
+}
+
+/** Keep Next.js's private history fields while attaching local, validated Profile Kit text. */
+export function profileKitHistoryState(state: unknown, kit: Kit, active: Id): Record<string, unknown> {
+  return {
+    ...(object(state) ? state : {}),
+    [HISTORY_KEY]: { kit: saveKit(kit), active },
+  };
+}
