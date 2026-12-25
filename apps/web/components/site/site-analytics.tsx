@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
-import { analyticsKey, hasWaitingSiteEvent, readBrowserPrivacy, scheduleAnalyticsStart, startAnalytics, type AnalyticsClient } from '@/lib/site-analytics';
+import { usePathname } from 'next/navigation';
+import { analyticsKey, hasWaitingSiteEvent, readBrowserPrivacy, scheduleAnalyticsStart, sitePageView, startAnalytics, type AnalyticsClient } from '@/lib/site-analytics';
 
 /** Read at build: the key is public, as every page that loads it shows it. Unset, analytics is off. */
 const KEY = analyticsKey(process.env.NEXT_PUBLIC_POSTHOG_KEY);
@@ -12,6 +13,12 @@ const KEY = analyticsKey(process.env.NEXT_PUBLIC_POSTHOG_KEY);
  * PostHog's code is never fetched.
  */
 export function SiteAnalytics({ pages }: { pages: readonly string[] }) {
+  const pathname = usePathname();
+
+  useEffect(() => {
+    sitePageView();
+  }, [pathname]);
+
   useEffect(() => scheduleAnalyticsStart(() => {
     void startAnalytics({
       pages,
