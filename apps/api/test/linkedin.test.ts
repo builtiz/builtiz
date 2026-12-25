@@ -1,10 +1,11 @@
+import { ConnectRefused } from '@builtiz/connectors';
 import { startLinkedInStandIn, type LinkedInStandIn } from '@builtiz/connectors/testing';
 import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
-import { logLine, noteKeyNotInUse, safeReturnPath } from '../src/networks/connect-starts.js';
+import { noteKeyNotInUse, safeReturnPath } from '../src/networks/connect-starts.js';
 import { KeyNotInUse } from '../src/networks/secrets.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -229,8 +230,13 @@ describe('connecting LinkedIn', () => {
     await handle.db.delete(connectStarts);
     const started = (await person.agent.post('/api/social-accounts/linkedin/start').send({})).body.address as string;
     const fresh = new URL(started).searchParams.get('state')!;
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
     const canceled = await comeBack(person, `/api/social-accounts/linkedin/return?error=user_cancelled_authorize&state=${encodeURIComponent(fresh)}`);
+    said.mockRestore();
     expect(canceled.searchParams.get('problem')).toBe('canceled');
+    expect(lines.join(' ')).toContain('sign-in not finished: canceled');
+    expect(lines.join(' ')).not.toContain('user_cancelled_authorize');
     expect(canceled.searchParams.get('newConnect')).toBe('1');
     expect(state).toBeTruthy();
 
@@ -349,12 +355,6 @@ describe('connecting LinkedIn', () => {
     for (const bad of ['//evil.test', 'https://evil.test', '/\\evil.test', 'javascript:alert(1)', '/a b', '', 7, null, '/'.padEnd(400, 'a'), '/.//evil.test', '/calendar//evil.test', '/../calendar', '/calendar/./x']) {
       expect(safeReturnPath(bad)).toBe('/social-accounts');
     }
-  });
-
-  it('writes a network\'s words to the log as one short line, so a server never writes lines of its own', () => {
-    expect(logLine('refused\n[social-accounts] bluesky connected: forged')).toBe('refused [social-accounts] bluesky connected: forged');
-    expect(logLine('a\r\nb\u2028c')).toBe('a b c');
-    expect(logLine('x'.repeat(1000))).toHaveLength(200);
   });
 
   it('Bluesky has no sign-in page to start', async () => {
@@ -560,10 +560,42 @@ describe('a return that fails in an unexpected way', () => {
     try {
       const person = await other.person();
       const { back } = await startAndAllow(person, { returnPath: '/social-accounts?newConnect=1' });
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
       const answer = expectStatus(await person.agent.get(`${back}&newConnect=1`), 303);
+      said.mockRestore();
       const landed = new URL(answer.headers.location!);
       expect(landed.pathname).toBe('/social-accounts');
       expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'linkedin', problem: 'network_unreachable' });
+      expect(lines.join(' ')).toContain('return could not be finished');
+      expect(lines.join(' ')).not.toContain('the answer could not be read');
+    } finally {
+      await other.close();
+    }
+  });
+});
+
+describe('a return the provider refuses', () => {
+  it('keeps the structured problem and drops the provider detail', async () => {
+    const marker = 'private-user@example.test private-password';
+    const broken: Networks = {
+      ...networks,
+      connectors: {
+        ...networks.connectors,
+        linkedin: { ...networks.connectors.linkedin, finishConnect: async () => Promise.reject(new ConnectRefused('network_unreachable', marker)) },
+      },
+    };
+    const other = await testApp(handle, queue, { networks: broken });
+    try {
+      const person = await other.person();
+      const { back } = await startAndAllow(person);
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      const landed = await comeBack(person, back);
+      said.mockRestore();
+      expect(landed.searchParams.get('problem')).toBe('network_unreachable');
+      expect(lines.join(' ')).toContain('connect refused: network_unreachable');
+      expect(lines.join(' ')).not.toContain(marker);
     } finally {
       await other.close();
     }

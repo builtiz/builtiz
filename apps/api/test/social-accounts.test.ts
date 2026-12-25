@@ -1,4 +1,4 @@
-import { connectors, SignInEnded } from '@builtiz/connectors';
+import { connectors, ConnectRefused, SignInEnded } from '@builtiz/connectors';
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
 import { connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
@@ -240,6 +240,29 @@ describe('connecting a Bluesky account', () => {
     expect(JSON.stringify([answer.body, listed.body])).not.toMatch(/stand\.|Jwt|password/i);
   });
 
+  it('keeps a connector refusal code but drops its free-form detail', async () => {
+    const marker = 'private-user@example.test private-password';
+    const broken: Networks = {
+      ...networks,
+      connectors: {
+        ...networks.connectors,
+        bluesky: { ...networks.connectors.bluesky, connect: async () => Promise.reject(new ConnectRefused('app_password_refused', marker)) },
+      },
+    };
+    const other = await testApp(handle, queue, { networks: broken });
+    try {
+      const person = await other.person();
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+      await connect(person).expect(400);
+      said.mockRestore();
+      expect(lines.join(' ')).toContain('connect refused: app_password_refused');
+      expect(lines.join(' ')).not.toContain(marker);
+    } finally {
+      await other.close();
+    }
+  });
+
   it('never stores the app password, stores the pass encrypted, and writes neither to the log', async () => {
     const lines: string[] = [];
     const spies = (['log', 'error', 'warn', 'info'] as const).map((method) => vi.spyOn(console, method).mockImplementation((...args) => void lines.push(args.map(String).join(' '))));
@@ -466,6 +489,32 @@ describe('disconnecting and reconnecting', () => {
     expect(back.body.nextAt).toBe((await person.agent.get(`/api/posts/${waiting.body.id}`)).body.publishAt);
     expect(await post(waiting.body.id)).toBe('posted');
     expect(stand.records).toHaveLength(2);
+  });
+
+  it('a failed network sign-out keeps the disconnect recovery and omits provider and account detail from logs', async () => {
+    const person = await api.person();
+    const { body } = await connect(person).expect(200);
+    const id = body.account.id as string;
+    const waiting = expectStatus(await schedule(person, 'waiting after a failed sign-out'), 201);
+    const marker = 'private-provider-token';
+    const failure = new Error('provider refusal');
+    failure.name = marker;
+    const ended = vi.spyOn(networks.connectors.bluesky, 'signOut').mockRejectedValueOnce(failure);
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+    try {
+      const gone = await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      expect(gone.body).toEqual({ onHold: 1, accessEnded: false });
+      expect(ended).toHaveBeenCalledTimes(1);
+      expect(await handle.db.select().from(socialAccountSecrets)).toHaveLength(0);
+      expect((await person.agent.get(`/api/posts/${waiting.body.id}`)).body).toMatchObject({ state: 'on_hold', problem: 'disconnected' });
+    } finally {
+      said.mockRestore();
+      ended.mockRestore();
+    }
+    expect(lines.join(' ')).toContain('a bluesky sign-in was not ended at the network');
+    expect(lines.join(' ')).not.toContain(marker);
+    expect(lines.join(' ')).not.toContain(id);
   });
 
   it('a disconnected account with nothing on hold leaves the list', async () => {
