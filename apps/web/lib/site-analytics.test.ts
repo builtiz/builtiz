@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANALYTICS_IDLE_TIMEOUT_MS,
   analyticsKey,
   browserSaysNo,
   keepOnly,
   POSTHOG_HOST,
   POSTHOG_SETTINGS,
   resetAnalyticsForTests,
+  scheduleAnalyticsStart,
   SENT_FIELDS,
   SITE_EVENTS,
   siteEvent,
@@ -224,5 +226,66 @@ describe('what leaves the page', () => {
         '$viewport_width', '$viewport_height', '$browser_language', '$timezone', '$time', '$insert_id',
       ].sort(),
     );
+  });
+});
+
+
+describe('analytics starts outside the page load work', () => {
+  function browser(readyState: string, idle = true) {
+    let load: (() => void) | undefined;
+    let idleCallback: (() => void) | undefined;
+    let timerCallback: (() => void) | undefined;
+    const source = {
+      document: { readyState },
+      addEventListener: vi.fn((_type: 'load', listener: () => void) => { load = listener; }),
+      removeEventListener: vi.fn(),
+      requestIdleCallback: idle ? vi.fn((callback: () => void) => { idleCallback = callback; return 7; }) : undefined,
+      cancelIdleCallback: idle ? vi.fn() : undefined,
+      setTimeout: vi.fn((callback: () => void) => { timerCallback = callback; return 11 as unknown as ReturnType<typeof setTimeout>; }),
+      clearTimeout: vi.fn(),
+    };
+    return { source, load: () => load?.(), idle: () => idleCallback?.(), timer: () => timerCallback?.() };
+  }
+
+  it('waits for load and an idle window, with a bounded timeout', () => {
+    const run = vi.fn();
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(run, waiting.source);
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+
+    waiting.load();
+    expect(waiting.source.requestIdleCallback).toHaveBeenCalledWith(expect.any(Function), { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
+    expect(run).not.toHaveBeenCalled();
+    waiting.idle();
+    expect(run).toHaveBeenCalledTimes(1);
+
+    cancel();
+    expect(waiting.source.removeEventListener).toHaveBeenCalledWith('load', expect.any(Function));
+    expect(waiting.source.cancelIdleCallback).toHaveBeenCalledWith(7);
+  });
+
+  it('uses the same bounded delay without requestIdleCallback and cancels it on unmount', () => {
+    const run = vi.fn();
+    const fallback = browser('complete', false);
+    const cancel = scheduleAnalyticsStart(run, fallback.source);
+    expect(fallback.source.setTimeout).toHaveBeenCalledWith(expect.any(Function), ANALYTICS_IDLE_TIMEOUT_MS);
+    expect(run).not.toHaveBeenCalled();
+
+    cancel();
+    fallback.timer();
+    expect(run).not.toHaveBeenCalled();
+    expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
+  });
+
+  it('cancels before load without scheduling the analytics import', () => {
+    const run = vi.fn();
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(run, waiting.source);
+    cancel();
+    waiting.load();
+    waiting.idle();
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 });
