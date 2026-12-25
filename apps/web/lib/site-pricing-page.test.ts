@@ -51,11 +51,12 @@ describe('pricing before checkout', () => {
       expect(comparison).toContain(year.price);
     }
     expect(html).not.toContain('What counts as one post?');
-    expect(html).toContain('Monthly account deliveries');
+    expect(html).toContain('Monthly posts');
     expect(html.split(monthlyPostingExample())).toHaveLength(2);
     expect(html.split(dailyAssistantExample())).toHaveLength(2);
-    expect(html).not.toContain('15 posts a month');
+    expect(html).toContain('15 posts a month');
     expect(html).not.toContain('post at most 10 times a day');
+    expect(html).not.toContain('account deliveries');
     expect(html).toContain('role="status"');
     expect(html.match(/type="radio"/g)).toHaveLength(2);
     expect(html.match(/scope="col"/g)).toHaveLength(planColumns().length);
