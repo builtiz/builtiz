@@ -87,6 +87,12 @@ function touch(key: string, value: MastodonToolHistory) {
   while (snapshots.size > ENTRY_LIMIT) snapshots.delete(snapshots.keys().next().value!);
 }
 
+function touchFallbackUrl(key: string, url: string) {
+  fallbackUrls.delete(key);
+  fallbackUrls.set(key, url);
+  while (fallbackUrls.size > ENTRY_LIMIT) fallbackUrls.delete(fallbackUrls.keys().next().value!);
+}
+
 function fallbackKey(value: unknown): string | null {
   if (!object(value)) return null;
   const key = value[ENTRY_STATE_KEY];
@@ -102,7 +108,7 @@ export function mastodonToolEntryKey(target: MastodonToolEntryTarget): string {
   const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
   const existing = carried ?? current;
   if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
-    fallbackUrls.set(existing, target.url);
+    touchFallbackUrl(existing, target.url);
     return existing;
   }
   const key = `${ENTRY_PREFIX}${target.createKey()}`;
@@ -111,13 +117,13 @@ export function mastodonToolEntryKey(target: MastodonToolEntryTarget): string {
   } catch {
     // A denied history write only removes cross-mount restoration in older browsers. The open tool still works.
   }
-  fallbackUrls.set(key, target.url);
+  touchFallbackUrl(key, target.url);
   return key;
 }
 
 /** Keep a guarded same-entry address replacement associated with the existing opaque fallback. */
 export function mastodonToolEntryUrl(key: string, url: string) {
-  if (key.startsWith(ENTRY_PREFIX)) fallbackUrls.set(key, url);
+  if (key.startsWith(ENTRY_PREFIX)) touchFallbackUrl(key, url);
 }
 
 /** Store a validated copy in bounded per-tab memory. */
