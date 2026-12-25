@@ -155,6 +155,49 @@ export function readBrowserPrivacy(): BrowserPrivacy | undefined {
   return { doNotTrack: nav.doNotTrack, windowDoNotTrack: win?.doNotTrack ?? null, msDoNotTrack: nav.msDoNotTrack ?? null, globalPrivacyControl: nav.globalPrivacyControl === true };
 }
 
+/** At most this long after load before analytics starts when the browser never becomes idle. */
+export const ANALYTICS_IDLE_TIMEOUT_MS = 2_000;
+
+/** The small browser surface used to move the analytics import out of the page's load work. */
+export interface AnalyticsBrowser {
+  document: { readyState: string };
+  addEventListener(type: 'load', listener: () => void, options?: { once: boolean }): void;
+  removeEventListener(type: 'load', listener: () => void): void;
+  requestIdleCallback?: (callback: () => void, options: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+  setTimeout(callback: () => void, timeout: number): ReturnType<typeof setTimeout>;
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
+}
+
+/**
+ * Run analytics only after the page load and an idle window. The timeout keeps the page view bounded on a busy page;
+ * the fallback gives browsers without requestIdleCallback the same delay. Unmounting cancels every pending path.
+ */
+export function scheduleAnalyticsStart(
+  run: () => void,
+  browser: AnalyticsBrowser = window as unknown as AnalyticsBrowser,
+): () => void {
+  let stopped = false;
+  let idleHandle: number | undefined;
+  let timerHandle: ReturnType<typeof setTimeout> | undefined;
+  const start = () => {
+    if (stopped) return;
+    if (browser.requestIdleCallback) {
+      idleHandle = browser.requestIdleCallback(() => { if (!stopped) run(); }, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
+    } else {
+      timerHandle = browser.setTimeout(() => { if (!stopped) run(); }, ANALYTICS_IDLE_TIMEOUT_MS);
+    }
+  };
+  if (browser.document.readyState === 'complete') start();
+  else browser.addEventListener('load', start, { once: true });
+  return () => {
+    stopped = true;
+    browser.removeEventListener('load', start);
+    if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
+    if (timerHandle !== undefined) browser.clearTimeout(timerHandle);
+  };
+}
+
 /** The address with no query or fragment, so nothing typed after a question mark is sent. */
 export function pagePath(url: unknown): string | undefined {
   if (typeof url !== 'string') return undefined;
