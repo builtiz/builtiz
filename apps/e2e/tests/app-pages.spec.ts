@@ -270,9 +270,10 @@ test('a queued launch click starts before exit and keeps its original route', as
 
   // A real conversion starts the client before idle or a cross-document exit can discard it.
   await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(2);
-  expect(await page.evaluate(() =>
-    (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace.released,
-  )).toBe(false);
+  expect(await page.evaluate(() => {
+    const trace = (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace;
+    return { canceled: trace.canceled, released: trace.released };
+  })).toEqual({ canceled: true, released: false });
 
   await banner.getByRole('link', { name: 'Pricing', exact: true }).click();
   await expect(page).toHaveURL(/\/pricing$/);
