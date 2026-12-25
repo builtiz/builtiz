@@ -54,7 +54,12 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
     await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
     await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(link.href);
+    // The signed-in review pins the draft's saved time before confirmation.
+    // Sign-in itself preserves the original query and both reviewed destinations.
+    expect(link.searchParams.has('at')).toBe(false);
+    const pinnedLink = new URL(link.href);
+    pinnedLink.searchParams.set('at', publishAt);
+    await expect(page).toHaveURL(pinnedLink.href);
     await expect(page.getByRole('heading', { name: 'Review post', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Assistant review sample', exact: true })).toBeVisible();
     await expect(page.getByText('Short release note', { exact: true }).first()).toBeVisible();
