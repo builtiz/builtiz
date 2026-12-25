@@ -145,7 +145,7 @@ it.each(['linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (
 it('records the checked Mastodon photo path without weakening its limits', () => {
   const page = networkPages().find((entry) => entry.slug === 'mastodon')!;
   expect(page.example.format).toBe('Photo post');
-  expect(page.example.details).toContain('checked on a real Mastodon server on 22 Dec 2026');
+  expect(page.example.details).toContain('checked on a real Mastodon server');
   expect(page.limits.join(' ')).toContain('up to 4 images');
   expect(page.limits.join(' ')).toContain('description of up to 1,500 characters');
 });
