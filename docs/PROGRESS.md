@@ -10,6 +10,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
 - **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
 
+- **Media cleanup diagnostics.** Storage refusal details stay out of process logs while unfinished video uploads, stored-file deletions and backup deletion retries remain recoverable.
+
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
 - **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
