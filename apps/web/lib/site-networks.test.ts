@@ -58,6 +58,9 @@ describe('which network pages exist', () => {
       expect(overLimit(page.slug, page.example.text), page.slug).toBe(0);
     }
     expect(networkPage('telegram')?.example.details).toContain('private Telegram channel');
+    const telegramSteps = networkPage('telegram')?.steps.map(({ title, body }) => `${title} ${body}`).join(' ') ?? '';
+    expect(telegramSteps).toContain('For a channel, add your bot as an admin');
+    expect(telegramSteps).toContain('For a group, add the bot and allow members to send messages');
     expect(networkPage('discord')?.example.details).toContain('private channel');
     expect(networkPage('youtube')?.example.details).toBe('Visibility: Private');
   });
