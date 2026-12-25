@@ -45,6 +45,25 @@ describe('a review opened from an assistant', () => {
     expect(matchesFreshReview({ ...fresh, publishAt: null }, request)).toBe(false);
   });
 
+  it('matches normalized times in both original and refreshed reviews', () => {
+    const publishAt = '2027-01-04T18:00:00.000Z';
+    const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky' as const, name: null, handle: 'team', media: [], text: 'Hello', formatted: false, blockers: [], youtube: null }));
+    const original = { draftId, mode: 'schedule' as const, ready: true, title: 'News', timeZone: 'UTC', publishAt, revision: 3, snapshot, confirmation: 'signed', destinations, blockers: [] };
+    const fresh = { ...original, revision: 4, snapshot: 'b'.repeat(43) };
+    for (const at of ['2027-01-04T10:00:00-08:00', '2027-01-04T18:00:00Z', publishAt]) {
+      const request = reviewRequest(draftId, { ...params, mode: 'schedule', revision: '3', at })!;
+      expect(matchesReview(original, request)).toBe(true);
+      expect(matchesFreshReview(fresh, request)).toBe(true);
+      expect(matchesReview({ ...original, publishAt: '2027-01-04T18:01:00.000Z' }, request)).toBe(false);
+      expect(matchesFreshReview({ ...fresh, publishAt: '2027-01-04T18:01:00.000Z' }, request)).toBe(false);
+      expect(matchesFreshReview({ ...fresh, publishAt: 'invalid' }, request)).toBe(false);
+      expect(matchesFreshReview({ ...fresh, ready: false, publishAt: null }, request)).toBe(false);
+    }
+    const invalid = reviewRequest(draftId, { ...params, mode: 'schedule', at: 'invalid' })!;
+    expect(matchesReview(original, invalid)).toBe(false);
+    expect(matchesFreshReview(fresh, invalid)).toBe(false);
+  });
+
   it('cannot show confirmation for a missing, changed or blocked account', () => {
     const request = reviewRequest(draftId, params)!;
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky', name: null, handle: 'team', media: [], text: 'Hello', formatted: false, blockers: [], youtube: null }));

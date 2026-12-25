@@ -196,7 +196,12 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
     const result = await send('POST', 'assistants/review', (v): v is ReviewedPost => matchesFreshReview(v, recoveryInput), fresh);
     if (!mounted.current || generation !== inputGeneration.current) return;
     if (result.kind === 'ok') {
-      const next = { ...currentInput, snapshot: result.value.snapshot, revision: result.value.revision };
+      const next = {
+        ...recoveryInput, snapshot: result.value.snapshot, revision: result.value.revision,
+        ...(recoveryInput.mode === 'schedule' && recoveryInput.publishAt === undefined && result.value.publishAt
+          ? { publishAt: result.value.publishAt }
+          : {}),
+      };
       lock.current = false;
       focusAfterRefresh.current = true;
       setCurrentInput(next);

@@ -63,7 +63,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
         expect(body).toEqual(fresh);
         await route.fulfill({ json: reviewRequests.length === 2
           ? { ...freshReview, publishAt: '2027-01-04T18:00:00.000Z' }
-          : freshReview });
+          : { ...freshReview, publishAt: '2027-01-04T09:00:00-08:00' } });
         return;
       }
       expect(body).toEqual(input);
@@ -159,6 +159,49 @@ test('a scheduled review with no time shows its blocker', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
   await expect(page).toHaveURL(url => !url.searchParams.has('at'));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+});
+
+test('an expired review without a time binds the recovered time before confirmation', async ({ page }) => {
+  const draftId = randomUUID();
+  const assistant = randomUUID();
+  const socialAccountId = randomUUID();
+  const snapshot = 'a'.repeat(43);
+  const publishAt = '2027-01-04T17:00:00.000Z';
+  const params = new URLSearchParams({ assistant, mode: 'schedule', snapshot, revision: '1', destination: socialAccountId });
+  const review = {
+    draftId, snapshot: 'b'.repeat(43), mode: 'schedule', title: 'Saved update', revision: 2, ready: true,
+    confirmation: 'signed-recovery', timeZone: 'America/Los_Angeles', publishAt, blockers: [],
+    destinations: [{
+      socialAccountId, name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
+      text: 'The saved update.', formatted: false, media: [], youtube: null, blockers: [],
+    }],
+  };
+  const inputs: unknown[] = [];
+  await page.route('**/api/assistants/review', async route => {
+    inputs.push(route.request().postDataJSON());
+    await route.fulfill(inputs.length === 1
+      ? { status: 409, json: { message: 'This review has expired.' } }
+      : { json: review });
+  });
+  const submissions: unknown[] = [];
+  await page.route('**/api/assistants/confirm-review', async route => {
+    submissions.push(route.request().postDataJSON());
+    await route.fulfill({ json: { sentence: 'Scheduled for one account.' } });
+  });
+
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  await expect(page.getByText('This review has expired.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Review again' }).click();
+  await expect(page).toHaveURL(url => url.searchParams.get('at') === publishAt);
+  expect(inputs[1]).toEqual({ assistant, draftId, mode: 'schedule', socialAccountIds: [socialAccountId] });
+  expect(submissions).toHaveLength(0);
+  await page.getByRole('button', { name: 'Confirm schedule' }).click();
+  await expect(page.getByText('Scheduled for one account.')).toBeVisible();
+  expect(submissions).toEqual([{
+    assistant, draftId, mode: 'schedule', socialAccountIds: [socialAccountId], publishAt,
+    revision: 2, snapshot: review.confirmation,
+  }]);
 });
 
 test('leaving during recovery keeps the destination address', async ({ page }) => {

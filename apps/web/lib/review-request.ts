@@ -61,7 +61,7 @@ function matchesReviewShape(value: unknown, input: ReviewRequest, exactVersion: 
     (v.publishAt === null || (typeof v.publishAt === 'string' && Number.isFinite(Date.parse(v.publishAt)))) &&
     (input.mode === 'now' ? v.publishAt === null :
       input.publishAt === undefined ? v.publishAt === null || typeof v.publishAt === 'string' :
-        v.publishAt === input.publishAt) &&
+        v.publishAt !== null && Date.parse(v.publishAt) === Date.parse(input.publishAt)) &&
     strings(v.blockers) && Array.isArray(v.destinations) && v.destinations.length === input.socialAccountIds.length &&
     v.destinations.every((d, i) => isDestination(d, input.socialAccountIds[i])) &&
     (!v.ready || (input.scope !== '0' && typeof v.confirmation === 'string' && !!v.confirmation &&
