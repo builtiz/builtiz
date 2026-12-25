@@ -203,7 +203,7 @@ export function scheduleAnalyticsStart(
   return () => {
     // A real conversion is more important than keeping the deferred import pending. Start before the route entry
     // disappears; the queued event carries its original, sanitized attribution even if the import resolves later.
-    if ((idleHandle !== undefined || timerHandle !== undefined) && shouldFinish()) runOnce();
+    if (shouldFinish()) runOnce();
     stopped = true;
     browser.removeEventListener('load', start);
     if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
@@ -292,20 +292,32 @@ let started: Promise<AnalyticsClient | null> | null = null;
 /** Events counted before `startAnalytics` ran, with the route attribution from the moment they happened. */
 let waiting: WaitingEvent[] = [];
 
+/** Reduce attribution before it enters the memory-only queue, not only immediately before network send. */
+function sanitizeSiteEventContext(input: SiteEventContext): SiteEventContext {
+  const properties: SiteEventContext = {};
+  const currentUrl = pagePath(input.$current_url);
+  if (currentUrl) properties.$current_url = currentUrl;
+  if (typeof input.$pathname === 'string') properties.$pathname = input.$pathname;
+  if ('$referrer' in input) properties.$referrer = referrerHost(input.$referrer);
+  for (const [field, labels] of CAMPAIGN_LABELS) {
+    const value = input[field];
+    if (typeof value === 'string' && labels.has(value)) properties[field] = value;
+  }
+  return properties;
+}
+
 /** Public route and allowlisted campaign labels at the instant an event happened; no arbitrary query value survives. */
 export function readSiteEventContext(): SiteEventContext {
   if (typeof window === 'undefined') return {};
   const url = new URL(window.location.href);
-  const properties: SiteEventContext = {
+  return sanitizeSiteEventContext({
     $current_url: url.href,
     $pathname: url.pathname,
     $referrer: document.referrer,
-  };
-  for (const field of CAMPAIGN_LABELS.keys()) {
-    const value = url.searchParams.get(field);
-    if (value) properties[field as keyof Pick<SiteEventContext, 'utm_source' | 'utm_medium' | 'utm_campaign'>] = value;
-  }
-  return properties;
+    utm_source: url.searchParams.get('utm_source') ?? undefined,
+    utm_medium: url.searchParams.get('utm_medium') ?? undefined,
+    utm_campaign: url.searchParams.get('utm_campaign') ?? undefined,
+  });
 }
 
 function captureSiteEvent(client: AnalyticsClient, event: CapturedEvent, properties: SiteEventContext): void {
@@ -351,6 +363,7 @@ export function startAnalytics(input: {
 
 /** Counts one sanitized page view for the current Next route, even when the client is still deferred. */
 export function sitePageView(properties: SiteEventContext = readSiteEventContext()): void {
+  properties = sanitizeSiteEventContext(properties);
   if (!started) {
     const last = waiting.at(-1);
     if (last?.event !== '$pageview' || last.properties.$current_url !== properties.$current_url) {
@@ -363,6 +376,7 @@ export function sitePageView(properties: SiteEventContext = readSiteEventContext
 
 /** Counts one site event, if analytics started. Never waits for it and never fails the page. */
 export function siteEvent(event: SiteEvent, properties: SiteEventContext = readSiteEventContext()): void {
+  properties = sanitizeSiteEventContext(properties);
   if (!started) {
     if (!waiting.some((one) => one.event === event)) waiting.push({ event, properties });
     return;
