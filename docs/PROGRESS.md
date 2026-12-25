@@ -67,7 +67,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local monitoring.** The API host’s `/api/status/publishing` checks for an active publisher even with no queued posts. Deployment checks still work during an intentional pause. A missed checkout alert can be traced to its support reference through the worker log. Hosted alert delivery remains unverified.
 
-- **Local delivery support.** From a post that Builtiz is checking or that needs confirmation, each destination opens Help with its own post reference. Opening Help leaves the delivery unchanged. Existing checkout links still select Billing.
+- **Local delivery support.** From a post that Builtiz is checking or that needs confirmation, each destination opens Help with its own post reference. Opening Help leaves the delivery unchanged. An on-hold delivery names the exact social account and opens that account's reconnect form without changing delivery. Existing checkout links still select Billing.
 
 - **Local sandbox checkout.** Customers can return to an open order, explicitly change the plan or period, and check a pending payment again. If confirmation is still pending, Tab goes from the status check to support. Settings shows a plan link only for eligible accounts. An unfinished checkout with payer details requires confirmation to close it and start again. Builtiz checks pending payments automatically and blocks a second checkout while confirmation is missing. A new checkout keeps one support reference through reload, help and verified activation. Account deletion requires evidence that the payment and subscription have ended. A subscription supplies renewal or access-end dates. Payers can reach the configured Paddle portal for invoices even after returning to Free. To start a new checkout after a completed payment, the original transaction must match the customer and an ended, canceled subscription on that account. Public sales and signups remain closed.
 
@@ -121,6 +121,10 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 - **Hosting:** API, worker and video worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
 ## Done
+
+- **23 Dec · Matching Profile Kit editors to the text direction.** Description and network-version editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. The preview already followed the text; browser checks cover phone and desktop widths and preserve a custom Arabic version across network changes.
+
+- **23 Dec · Matching character-limit editors to the text direction.** The Mastodon and Bluesky comparison editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. Browser checks cover phone and desktop widths, keyboard expansion, overflow and an independently edited comparison draft across hide and show.
 
 - **18 Dec · Confirming delivery.** Bluesky checks the record address before confirming a post. Mastodon checks the author and uploads. Discord checks the webhook, channel and attached files. If a receipt conflicts with the intended post, Builtiz checks the original record or asks the person to check.
 - **18 Dec · Keeping a canceled post in drafts.** If an assistant schedules a post and moves it back to drafts while a duplicate request is waiting, the waiting request now stops. A fresh request after the assistant canceled the post can still schedule it.
