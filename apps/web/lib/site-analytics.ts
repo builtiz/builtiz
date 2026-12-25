@@ -272,7 +272,7 @@ export interface AnalyticsClient {
   capture(event: string, properties?: Record<string, unknown>): unknown;
 }
 
-export interface SiteEventContext {
+export interface SiteEventContext extends Record<string, unknown> {
   $current_url?: string;
   $pathname?: string;
   $referrer?: string;
