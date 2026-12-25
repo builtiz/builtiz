@@ -56,6 +56,14 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   await expect(description).toHaveCSS('direction', 'rtl');
   await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
 
+  // A same-document anchor is its own entry and keeps the current kit on a later Back.
+  await editor.getByRole('link', { name: 'See my bios' }).click();
+  await expect(page).toHaveURL(`${address}#versions`);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(`${address}#versions`);
+  await expect(description).toHaveValue(finalText);
+
   // Keep Next's own history entries usable in both directions.
   await page.goForward();
   await expect(page).toHaveURL(`${E2E.siteUrl}/`);

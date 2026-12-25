@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, Check, Copy, Download, Eye, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
@@ -79,26 +79,37 @@ export function ProfileKit() {
   const readId = useRef(0);
   const [historyReady, setHistoryReady] = useState(false);
   const entryKey = useRef<string | null>(null);
-  useLayoutEffect(() => {
+  const resolveEntryKey = useCallback(() => {
     const navigationKey = (window as Window & { navigation?: { currentEntry?: { key?: unknown } } }).navigation?.currentEntry?.key;
     const key = profileKitEntryKey({
       state: window.history.state,
       navigationKey,
+      currentKey: entryKey.current,
+      url: window.location.href,
       createKey: () => window.crypto.randomUUID(),
       replaceState: state => window.history.replaceState(state, ''),
     });
     entryKey.current = key;
-    const saved = profileKitFromEntry(key);
+    return key;
+  }, []);
+  useLayoutEffect(() => {
+    const saved = profileKitFromEntry(resolveEntryKey());
     if (saved) {
       setKit(saved.kit);
       setActive(saved.active);
     }
     setHistoryReady(true);
-  }, []);
+  }, [resolveEntryKey]);
   useLayoutEffect(() => {
-    if (!historyReady || !entryKey.current) return;
-    rememberProfileKit(entryKey.current, kit, active);
-  }, [historyReady, kit, active]);
+    if (!historyReady) return;
+    rememberProfileKit(resolveEntryKey(), kit, active);
+  }, [historyReady, kit, active, resolveEntryKey]);
+  useEffect(() => {
+    if (!historyReady) return;
+    const saveHashEntry = () => rememberProfileKit(resolveEntryKey(), kit, active);
+    window.addEventListener('hashchange', saveHashEntry);
+    return () => window.removeEventListener('hashchange', saveHashEntry);
+  }, [historyReady, kit, active, resolveEntryKey]);
   const enabled = interactive && historyReady;
   const sample = !Object.values(kit.brief).some(value => value.trim()) && !Object.keys(kit.edits).length;
   const hasWork = !sample || !!kit.tone || !!kit.language || kit.selected.join() !== start.selected.join();

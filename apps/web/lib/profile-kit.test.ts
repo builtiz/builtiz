@@ -105,6 +105,7 @@ describe('Profile Kit browser entries', () => {
     const key = profileKitEntryKey({
       state: { __NA: true },
       navigationKey: 'native-entry',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
       createKey: () => 'unused',
       replaceState: state => writes.push(state),
     });
@@ -116,6 +117,7 @@ describe('Profile Kit browser entries', () => {
     const writes: Record<string, unknown>[] = [];
     const first = profileKitEntryKey({
       state: { __NA: true, tree: ['site'] },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
       createKey: () => 'entry-one',
       replaceState: state => writes.push(state),
     });
@@ -127,15 +129,37 @@ describe('Profile Kit browser entries', () => {
     const secondWrites: unknown[] = [];
     expect(profileKitEntryKey({
       state: writes[0],
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
       createKey: () => 'unused',
       replaceState: state => secondWrites.push(state),
     })).toBe(first);
     expect(secondWrites).toEqual([]);
   });
 
+  it('rotates the opaque fallback when an anchor creates another entry', () => {
+    const firstWrites: Record<string, unknown>[] = [];
+    const first = profileKitEntryKey({
+      state: { __NA: true },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'first',
+      replaceState: state => firstWrites.push(state),
+    });
+    const secondWrites: Record<string, unknown>[] = [];
+    const second = profileKitEntryKey({
+      state: firstWrites[0],
+      currentKey: first,
+      url: 'https://builtiz.test/tools/social-media-bio-generator#versions',
+      createKey: () => 'second',
+      replaceState: state => secondWrites.push(state),
+    });
+    expect(second).toBe('profile:second');
+    expect(secondWrites[0]).toMatchObject({ __NA: true, builtizProfileKitEntry: second });
+  });
+
   it('keeps editing and restoration in memory when history writes are denied', () => {
     const key = profileKitEntryKey({
       state: { __NA: true },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
       createKey: () => 'denied',
       replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
     });

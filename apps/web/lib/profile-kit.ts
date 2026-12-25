@@ -59,14 +59,23 @@ const ENTRY_STATE_KEY = 'builtizProfileKitEntry';
 const ENTRY_PREFIX = 'profile:';
 const ENTRY_LIMIT = 16;
 const snapshots = new Map<string, { kit: string; active: Id }>();
+const fallbackUrls = new Map<string, string>();
 
 export type ProfileKitHistory = { kit: Kit; active: Id };
 export type ProfileKitEntryTarget = {
   state: unknown;
   navigationKey?: unknown;
+  currentKey?: string | null;
+  url: string;
   createKey: () => string;
   replaceState: (state: Record<string, unknown>) => void;
 };
+
+function touchFallbackUrl(key: string, url: string) {
+  fallbackUrls.delete(key);
+  fallbackUrls.set(key, url);
+  while (fallbackUrls.size > ENTRY_LIMIT) fallbackUrls.delete(fallbackUrls.keys().next().value!);
+}
 
 function fallbackKey(value: unknown): string | null {
   if (!object(value)) return null;
@@ -79,14 +88,20 @@ export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
   if (typeof target.navigationKey === 'string' && target.navigationKey) {
     return `navigation:${target.navigationKey}`;
   }
-  const existing = fallbackKey(target.state);
-  if (existing) return existing;
+  const carried = fallbackKey(target.state);
+  const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
+  const existing = carried ?? current;
+  if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
+    touchFallbackUrl(existing, target.url);
+    return existing;
+  }
   const key = `${ENTRY_PREFIX}${target.createKey()}`;
   try {
     target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
   } catch {
     // A browser or embedded client may deny history writes. This mount can still use its in-memory key.
   }
+  touchFallbackUrl(key, target.url);
   return key;
 }
 
