@@ -243,9 +243,10 @@ test('public analytics waits for load and idle before it sends a page view', asy
   const captures = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview'));
   await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(1);
   expect(captures()[0]!.body).toContain('/networks/x');
+  expect(captures()[0]!.body).toContain(E2E.posthogKey);
 });
 
-test('a queued launch click keeps its original route through fast navigation', async ({ page, traffic }) => {
+test('a queued launch click starts before exit and keeps its original route', async ({ page, traffic }) => {
   await holdAnalyticsIdle(page);
   await page.goto(
     E2E.siteUrl + '/networks/x?utm_source=threads&utm_medium=social&utm_campaign=build-in-public&utm_content=private-visitor',
@@ -254,29 +255,41 @@ test('a queued launch click keeps its original route through fast navigation', a
   await expect.poll(() => page.evaluate(() =>
     (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace.milestones,
   )).toEqual(['load', 'idle scheduled']);
+  expect(traffic.sent.filter(isPostHog)).toEqual([]);
 
   // Keep the launch click on this page while still exercising its real React handler.
   await page.evaluate(() => document.addEventListener('click', (event) => {
     const link = (event.target as Element | null)?.closest('a');
     if (link?.textContent?.includes('Email me')) event.preventDefault();
   }, { capture: true, once: true }));
-  await page.getByRole('link', { name: /Email me/ }).click();
-  await page.getByRole('link', { name: 'Pricing', exact: true }).click();
-  await expect(page).toHaveURL(/\/pricing$/);
-  expect(traffic.sent.filter(isPostHog)).toEqual([]);
-
-  await releaseAnalyticsIdle(page);
+  const banner = page.getByRole('banner');
   const captures = () => traffic.sent.filter((sent) =>
     isPostHog(sent) && (sent.body.includes('$pageview') || sent.body.includes('site_launch_clicked')),
   );
+  await banner.getByRole('link', { name: /Email me/ }).click();
+
+  // A real conversion starts the client before idle or a cross-document exit can discard it.
+  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(2);
+  expect(await page.evaluate(() =>
+    (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace.released,
+  )).toBe(false);
+
+  await banner.getByRole('link', { name: 'Pricing', exact: true }).click();
+  await expect(page).toHaveURL(/\/pricing$/);
   await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(3);
+
+  const origin = new URL(E2E.siteUrl).origin;
   const [firstView, launch, laterView] = captures();
   expect(firstView!.body).toContain('$pageview');
-  expect(firstView!.body).toContain('/networks/x');
+  expect(firstView!.body).toContain('"$current_url":"' + origin + '/networks/x"');
+  expect(firstView!.body).toContain('"$pathname":"/networks/x"');
   expect(launch!.body).toContain('site_launch_clicked');
-  expect(launch!.body).toContain('/networks/x');
+  expect(launch!.body).toContain('"$current_url":"' + origin + '/networks/x"');
+  expect(launch!.body).toContain('"$pathname":"/networks/x"');
   expect(laterView!.body).toContain('$pageview');
-  expect(laterView!.body).toContain('/pricing');
+  expect(laterView!.body).toContain('"$current_url":"' + origin + '/pricing"');
+  expect(laterView!.body).toContain('"$pathname":"/pricing"');
+  for (const sent of [firstView!, launch!, laterView!]) expect(sent.body).toContain(E2E.posthogKey);
   for (const sent of [firstView!, launch!]) {
     expect(sent.body).toContain('"utm_source":"threads"');
     expect(sent.body).toContain('"utm_medium":"social"');
@@ -284,16 +297,15 @@ test('a queued launch click keeps its original route through fast navigation', a
     expect(sent.body).toContain('"$referring_domain":"news.example"');
     expect(sent.body).toContain('"$referrer":"http://news.example/"');
   }
-  const bodies = captures().map((sent) => sent.body).join('\n');
-  expect(bodies).not.toContain('private-visitor');
-  expect(bodies).not.toContain('private/item');
-  expect(bodies).not.toContain('id=secret');
+  const allPostHogBodies = traffic.sent.filter(isPostHog).map((sent) => sent.body).join('\n');
+  expect(allPostHogBodies).not.toContain('private-visitor');
+  expect(allPostHogBodies).not.toContain('private/item');
+  expect(allPostHogBodies).not.toContain('id=secret');
   expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
   expect(await page.context().cookies(E2E.siteUrl)).toEqual([]);
 
-  // A stale callback cannot send either the route or the conversion twice.
+  // Releasing the now-stale idle callback cannot duplicate the route or conversion.
   await releaseAnalyticsIdle(page);
-  await page.waitForTimeout(50);
   expect(captures()).toHaveLength(3);
 });
 
