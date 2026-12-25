@@ -179,7 +179,6 @@ export interface AnalyticsBrowser {
 export function scheduleAnalyticsStart(
   run: () => void,
   browser: AnalyticsBrowser = window as unknown as AnalyticsBrowser,
-  shouldFinish: () => boolean = () => false,
 ): () => void {
   let stopped = false;
   let began = false;
@@ -188,6 +187,7 @@ export function scheduleAnalyticsStart(
   const runOnce = () => {
     if (stopped || began) return;
     began = true;
+    if (finishDeferredStart === runOnce) finishDeferredStart = null;
     run();
   };
   const start = () => {
@@ -198,12 +198,11 @@ export function scheduleAnalyticsStart(
       timerHandle = browser.setTimeout(runOnce, 0);
     }
   };
+  finishDeferredStart = runOnce;
   if (browser.document.readyState === 'complete') start();
   else browser.addEventListener('load', start, { once: true });
   return () => {
-    // A real conversion is more important than keeping the deferred import pending. Start before the route entry
-    // disappears; the queued event carries its original, sanitized attribution even if the import resolves later.
-    if (shouldFinish()) runOnce();
+    if (finishDeferredStart === runOnce) finishDeferredStart = null;
     stopped = true;
     browser.removeEventListener('load', start);
     if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
@@ -291,6 +290,8 @@ interface WaitingEvent {
 let started: Promise<AnalyticsClient | null> | null = null;
 /** Events counted before `startAnalytics` ran, with the route attribution from the moment they happened. */
 let waiting: WaitingEvent[] = [];
+/** Starts a deferred client immediately when a real conversion is queued, so an early document exit cannot lose it. */
+let finishDeferredStart: (() => void) | null = null;
 
 /** Reduce attribution before it enters the memory-only queue, not only immediately before network send. */
 function sanitizeSiteEventContext(input: SiteEventContext): SiteEventContext {
@@ -323,11 +324,6 @@ export function readSiteEventContext(): SiteEventContext {
 function captureSiteEvent(client: AnalyticsClient, event: CapturedEvent, properties: SiteEventContext): void {
   if (Object.keys(properties).length > 0) client.capture(event, properties);
   else client.capture(event);
-}
-
-/** Whether an interaction is waiting for the deferred client; used only to finish a pending start on route exit. */
-export function hasWaitingSiteEvent(): boolean {
-  return started === null && waiting.some((one) => one.event !== '$pageview');
 }
 
 /**
@@ -379,6 +375,8 @@ export function siteEvent(event: SiteEvent, properties: SiteEventContext = readS
   properties = sanitizeSiteEventContext(properties);
   if (!started) {
     if (!waiting.some((one) => one.event === event)) waiting.push({ event, properties });
+    // A conversion may be followed by a cross-document exit, where React cleanup is not guaranteed to run.
+    finishDeferredStart?.();
     return;
   }
   void started.then((client) => { if (client) captureSiteEvent(client, event, properties); }).catch(() => undefined);
@@ -388,4 +386,5 @@ export function siteEvent(event: SiteEvent, properties: SiteEventContext = readS
 export function resetAnalyticsForTests(): void {
   started = null;
   waiting = [];
+  finishDeferredStart = null;
 }
