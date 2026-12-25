@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ANALYTICS_IDLE_TIMEOUT_MS,
   analyticsKey,
@@ -12,6 +12,7 @@ import {
   SENT_FIELDS,
   SITE_EVENTS,
   siteEvent,
+  sitePageView,
   startAnalytics,
   type AnalyticsClient,
 } from './site-analytics';
@@ -39,6 +40,7 @@ function fakeClient() {
 }
 
 beforeEach(() => resetAnalyticsForTests());
+afterEach(() => vi.unstubAllGlobals());
 
 describe('analytics is off until the key is set', () => {
   it('reads only a PostHog project key', () => {
@@ -121,6 +123,7 @@ describe('the decided settings', () => {
       disable_surveys: true,
       advanced_disable_flags: true,
       disable_external_dependency_loading: true,
+      capture_pageview: false,
       // Where a visit came from rides on each event only when this is on; it is kept in memory, never in storage.
       save_referrer: true,
     });
@@ -293,15 +296,32 @@ describe('analytics starts outside the page load work', () => {
     expect(sent).toEqual(['site_demo_typed']);
   });
 
-  it('finishes a pending start on route exit and keeps the conversion's original route and campaign', async () => {
+  it('keeps the original page view, campaign and conversion when the route changes before import', async () => {
     const { client } = fakeClient();
     let finishLoad: ((value: AnalyticsClient) => void) | undefined;
     const load = vi.fn(() => new Promise<AnalyticsClient>((resolve) => { finishLoad = resolve; }));
+    const location = {
+      href: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
+    };
+    vi.stubGlobal('window', { location });
+    vi.stubGlobal('document', { referrer: 'https://example.test/from?visitor=42' });
+
     const waiting = browser('complete');
     const cancel = scheduleAnalyticsStart(() => {
       void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
     }, waiting.source, hasWaitingSiteEvent);
 
+    sitePageView();
+    siteEvent(SITE_EVENTS.launchClicked);
+    location.href = 'https://builtiz.com/pricing';
+    sitePageView();
+    cancel();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // The import finishes on the later route, but both original captures retain their own sanitized attribution.
+    finishLoad?.(client);
+    await Promise.resolve();
+    await Promise.resolve();
     const original = {
       $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
       $pathname: '/networks/x',
@@ -310,21 +330,21 @@ describe('analytics starts outside the page load work', () => {
       utm_medium: 'social',
       utm_campaign: 'launch',
     };
-    siteEvent(SITE_EVENTS.launchClicked, original);
-    cancel();
-    expect(load).toHaveBeenCalledTimes(1);
-
-    // The import may finish after the browser has moved to another route; the queued event must not read that route.
-    finishLoad?.(client);
-    await Promise.resolve();
-    await Promise.resolve();
-    expect(client.capture).toHaveBeenCalledWith(SITE_EVENTS.launchClicked, original);
+    expect(vi.mocked(client.capture).mock.calls).toEqual([
+      ['$pageview', original],
+      [SITE_EVENTS.launchClicked, original],
+      ['$pageview', {
+        $current_url: 'https://builtiz.com/pricing',
+        $pathname: '/pricing',
+        $referrer: 'https://example.test/from?visitor=42',
+      }],
+    ]);
 
     const beforeSend = client.settings?.before_send as (event: {
       event: string;
       properties: Record<string, unknown>;
     }) => { properties: Record<string, unknown> } | null;
-    expect(beforeSend({ event: SITE_EVENTS.launchClicked, properties: original })?.properties).toEqual({
+    expect(beforeSend({ event: '$pageview', properties: original })?.properties).toEqual({
       $current_url: 'https://builtiz.com/networks/x',
       $pathname: '/networks/x',
       $referrer: 'https://example.test/',
