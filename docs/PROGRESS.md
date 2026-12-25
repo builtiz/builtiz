@@ -120,6 +120,8 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
+- **23 Dec · Matching Profile Kit editors to the text direction.** Description and network-version editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. The preview already followed the text; browser checks cover phone and desktop widths and preserve a custom Arabic version across network changes.
+
 - **23 Dec · Matching character-limit editors to the text direction.** The Mastodon and Bluesky comparison editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. Browser checks cover phone and desktop widths, keyboard expansion, overflow and an independently edited comparison draft across hide and show.
 
 - **18 Dec · Confirming delivery.** Bluesky checks the record address before confirming a post. Mastodon checks the author and uploads. Discord checks the webhook, channel and attached files. If a receipt conflicts with the intended post, Builtiz checks the original record or asks the person to check.
