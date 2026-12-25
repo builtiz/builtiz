@@ -129,3 +129,51 @@ test('reflows long RTL labels at 200% zoom and keeps the comparison keyboard rea
   const widths = await page.locator('html').evaluate((html) => ({ client: html.clientWidth, scroll: html.scrollWidth }));
   expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
 });
+
+for (const width of [375, 1280]) {
+  test(`post editors follow their text direction at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 375 ? 844 : 800 });
+    await page.route('**/api/tools/mastodon-limit', async (route) => {
+      await route.fulfill({ json: { server: 'mastodon.example', maxCharacters: 500, stated: true } });
+    });
+    await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+
+    const server = page.locator('#mastodon-server');
+    const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+    const mastodon = page.locator('#mastodon-post');
+    const compare = page.getByRole('button', { name: 'Compare with Bluesky' });
+    const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
+    const arabic = 'مرحبا بالعالم — إطلاق جديد مع تفاصيل واضحة وخطوات تالية غدا.';
+
+    await server.fill('mastodon.example');
+    await lookup.focus();
+    await lookup.press('Enter');
+    await mastodon.fill(arabic);
+    await expect(mastodon).toHaveCSS('direction', 'rtl');
+    await compare.focus();
+    await compare.press('Enter');
+    await expect(bluesky).toHaveValue(arabic);
+    await expect(bluesky).toHaveCSS('direction', 'rtl');
+
+    for (const leftToRight of [
+      'Passeios fotográficos comunitários gratuitos todos os domingos, com instruções claras para participantes iniciantes.',
+      'नए सदस्यों के लिए स्पष्ट निर्देशों के साथ रविवार को निःशुल्क सामुदायिक फोटो वॉक।',
+      '初心者向けのわかりやすい案内付きで、毎週日曜日に無料の地域写真ウォークを開催します。',
+    ]) {
+      await mastodon.fill(leftToRight);
+      await bluesky.fill(leftToRight);
+      await expect(mastodon).toHaveCSS('direction', 'ltr');
+      await expect(bluesky).toHaveCSS('direction', 'ltr');
+    }
+
+    await bluesky.fill(arabic);
+    const hide = page.getByRole('button', { name: 'Hide Bluesky version' });
+    await hide.focus();
+    await hide.press('Enter');
+    await expect(bluesky).toBeHidden();
+    await compare.press('Enter');
+    await expect(bluesky).toHaveValue(arabic);
+    await expect(bluesky).toHaveCSS('direction', 'rtl');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
