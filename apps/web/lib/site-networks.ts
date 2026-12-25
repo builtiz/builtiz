@@ -476,7 +476,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     destination: 'YouTube channel',
     steps: [
       { title: 'Choose YouTube', body: OPEN_SOCIAL_ACCOUNTS('YouTube') },
-      { title: 'Review Google permissions', body: 'Choose the Google account that manages your channel. Review access to your YouTube account and video uploads.' },
+      { title: 'Use the channel owner', body: 'Choose the Google account that owns your YouTube channel. Invited managers and editors cannot connect it. Leave both permissions on: upload videos and see your YouTube channel.' },
       { title: 'Check the channel', body: 'Back in Builtiz, look for your YouTube channel in Social accounts.' },
     ],
     capture: 'connect-youtube',
