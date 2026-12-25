@@ -35,6 +35,27 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
     }
     const submissions: unknown[] = [];
+    const accessWrites: unknown[] = [];
+    if (mode === 'blocked') {
+      const connectedAt = '2026-12-25T18:00:00Z';
+      await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+        accounts: [{
+          id: socialAccountIds[1], network: 'discord', networkAccountId: 'fixture-discord',
+          handle: 'updates', name: 'Sample Studio', state: 'connected', problem: null,
+          signInEndsAt: null, textMax: null, senderName: null, avatarUrl: null, connectedAt, onHold: 0,
+        }],
+        turnedOn: true, offered: ['discord'], onTestNetwork: 0, counted: [],
+      } }));
+      await page.route('**/api/assistants', route => route.fulfill({ json: [{
+        id: assistant, name: 'Review helper', address: 'review-helper.example.test', canPost: true,
+        socialAccountIds: socialAccountIds.filter(id => id !== socialAccountIds[1]),
+        connectedAt, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+      }] }));
+      await page.route(`**/api/assistants/${assistant}/access`, route => {
+        accessWrites.push(route.request().postDataJSON());
+        return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+      });
+    }
     await page.route('**/api/assistants/review', async route => {
       expect(route.request().postDataJSON()).toEqual(input);
       await route.fulfill({ json: review });
@@ -45,6 +66,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
         { json: { sentence: 'Scheduled for five accounts.' } });
     });
     await page.goto('/drafts/' + draftId + '/review?' + params);
+    const reviewUrl = page.url();
     for (const d of review.destinations) await expect(page.getByText(d.text, { exact: true }).first()).toBeVisible();
     expect(submissions).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -56,10 +78,28 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       await expect(confirm).toHaveCount(0);
       await expect(page.getByText('Reconnect Discord in Social accounts.')).toBeVisible();
       await expect(page.getByText('5 accounts · Post after a 5-minute undo period')).toBeVisible();
-      await expect(page.getByRole('link', { name: 'Manage assistant access' })).toHaveAttribute(
-        'href', `/settings?assistant=${assistant}&account=${socialAccountIds[1]}#ai-assistants`,
-      );
+      const repair = page.getByRole('link', { name: 'Manage assistant access' });
+      const repairUrl = `/settings?assistant=${assistant}&account=${socialAccountIds[1]}#ai-assistants`;
+      await expect(repair).toHaveAttribute('href', repairUrl);
+      await repair.click();
+      await expect(page).toHaveURL(repairUrl);
+      const dialog = page.getByRole('dialog', { name: 'Manage posting access for Review helper' });
+      const permission = dialog.getByRole('checkbox');
+      await expect(permission).toBeFocused();
+      await expect(permission).not.toBeChecked();
+      await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
+      expect(accessWrites).toEqual([]);
+
+      await page.goBack();
+      await expect(page).toHaveURL(reviewUrl);
+      for (const destination of review.destinations) {
+        await expect(page.getByText(destination.text, { exact: true }).first()).toBeVisible();
+      }
+      await expect(page.getByText('5 accounts · Post after a 5-minute undo period')).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Manage assistant access' })).toHaveAttribute('href', repairUrl);
+      await expect(page.getByRole('button', { name: 'Confirm and post' })).toHaveCount(0);
       expect(submissions).toEqual([]);
+      expect(accessWrites).toEqual([]);
       return;
     }
     await confirm.focus();
