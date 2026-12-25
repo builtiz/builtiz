@@ -33,6 +33,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     example ? { limit: { server: example.server, maxCharacters: example.maxCharacters, stated: true }, readOn: dayWords(example.readAt), own: false } : null,
   );
   // The server being looked up while no number shows: named in the answer's place.
+  const initialShown = useRef(shown);
   const [waitingFor, setWaitingFor] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   // "Check a post": a plain box, drawn by the server and never filled from code, so words typed before the code loads stay.
@@ -57,7 +58,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       post: postBox.current?.value ?? '',
       blueskyPost: null,
       comparing: false,
-      shown,
+      shown: initialShown.current,
       lastRead: null,
     };
     historyValue.current = initial;
@@ -124,6 +125,11 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     }
   };
 
+  const lookUpRef = useRef(lookUp);
+  useLayoutEffect(() => {
+    lookUpRef.current = lookUp;
+  }, [lookUp]);
+
   useEffect(() => {
     setReady(true);
     // A shared lookup: when the page opens, and when a link to another one is opened on this page (only the `#`
@@ -137,7 +143,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       const same = mastodonHost(box.value) === shared;
       if (opening && box.value !== box.defaultValue && !same) return;
       if (!same) box.value = shared;
-      void lookUp(box.value, true);
+      void lookUpRef.current(box.value, true);
     };
     const onHashChange = () => openShared(false);
     if (!restoredFromHistory.current) openShared(true);
