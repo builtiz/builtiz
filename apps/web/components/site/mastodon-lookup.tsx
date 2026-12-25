@@ -42,7 +42,8 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   const [comparing, setComparing] = useState(false);
   const blueskyBox = useRef<HTMLTextAreaElement>(null);
   const [lastRead, setLastRead] = useState<MastodonLimit | null>(null);
-  const restoredFromHistory = useRef(false);\n  const historyValue = useRef<MastodonToolHistory | null>(null);
+  const restoredFromHistory = useRef(false);
+  const historyValue = useRef<MastodonToolHistory | null>(null);
   // One lookup at a time, even for two presses in the same moment. A shared lookup (a `#server=` link opened on the
   // page) takes over from one that runs, so the field and the answer never name two servers.
   const busy = useRef(false);
@@ -98,7 +99,8 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     setState({ kind: 'looking' });
     // Another server's number never stays beside this lookup: it gives way to "Looking up {server}…".
     const asked = mastodonHost(typed) ?? null;
-    const currentShown = historyValue.current?.shown ?? null;\n    const nextShown = currentShown && currentShown.limit.server === asked ? currentShown : null;
+    const currentShown = historyValue.current?.shown ?? null;
+    const nextShown = currentShown && currentShown.limit.server === asked ? currentShown : null;
     setShown(nextShown);
     saveHistory({ server: typed, shown: nextShown });
     setWaitingFor(asked);
@@ -124,7 +126,6 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
 
   useEffect(() => {
     setReady(true);
-    if (!restoredFromHistory.current) setPost(postBox.current?.value ?? '');
     // A shared lookup: when the page opens, and when a link to another one is opened on this page (only the `#`
     // changes, so the page does not load again). The page's own `replaceState` never fires `hashchange`.
     const openShared = (opening: boolean) => {
