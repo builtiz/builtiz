@@ -92,7 +92,7 @@ export default function PricingPage() {
         <section aria-labelledby="counting-example" className="mt-6">
           <h2 id="counting-example" className="text-step">How posting limits work</h2>
           <dl className="mt-3 grid gap-x-6 gap-y-1 sm:gap-y-2 text-lead text-ink-secondary sm:grid-cols-[auto_1fr]">
-            <dt className="font-semibold text-foreground">Monthly account deliveries</dt>
+            <dt className="font-semibold text-foreground">Monthly posts</dt>
             <dd>{monthlyPostingExample()}</dd>
             {hasAssistants ? (
               <>
