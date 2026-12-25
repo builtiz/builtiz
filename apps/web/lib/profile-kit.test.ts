@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLANK, MAX_FILE, currentBio, profileKitFromHistory, profileKitHistoryState, readKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
+import { BLANK, MAX_FILE, currentBio, profileKitEntryKey, profileKitFromEntry, readKit, rememberProfileKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
 import { BIO_DESTINATIONS } from './site-bio-destinations';
 
 const destination = (id: Id) => BIO_DESTINATIONS.find((d) => d.id === id)!;
@@ -98,16 +98,59 @@ describe('portable profile kits', () => {
 });
 
 
-describe('Profile Kit browser-history entries', () => {
-  it('preserves router state and restores the active selected bio', () => {
-    const state = profileKitHistoryState({ __NA: true, tree: ['site'] }, kit, 'bluesky');
-    expect(state).toMatchObject({ __NA: true, tree: ['site'] });
-    expect(profileKitFromHistory(state)).toStrictEqual({ kit, active: 'bluesky' });
+
+describe('Profile Kit browser entries', () => {
+  it('uses the Navigation API key without writing browser history', () => {
+    const writes: unknown[] = [];
+    const key = profileKitEntryKey({
+      state: { __NA: true },
+      navigationKey: 'native-entry',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('navigation:native-entry');
+    expect(writes).toEqual([]);
   });
 
-  it('does not restore another shape, an invalid kit, or an inactive destination', () => {
-    expect(profileKitFromHistory(null)).toBeNull();
-    expect(profileKitFromHistory({ builtizProfileKit: { kit: '{}', active: 'bluesky' } })).toBeNull();
-    expect(profileKitFromHistory(profileKitHistoryState({}, kit, 'mastodon'))).toBeNull();
+  it('writes one opaque fallback, preserves router state and keeps all text out of history', () => {
+    const writes: Record<string, unknown>[] = [];
+    const first = profileKitEntryKey({
+      state: { __NA: true, tree: ['site'] },
+      createKey: () => 'entry-one',
+      replaceState: state => writes.push(state),
+    });
+    expect(first).toBe('profile:entry-one');
+    expect(writes).toEqual([{ __NA: true, tree: ['site'], builtizProfileKitEntry: first }]);
+    expect(JSON.stringify(writes)).not.toContain(kit.brief.description);
+    expect(JSON.stringify(writes)).not.toContain(kit.edits.bluesky!);
+
+    const secondWrites: unknown[] = [];
+    expect(profileKitEntryKey({
+      state: writes[0],
+      createKey: () => 'unused',
+      replaceState: state => secondWrites.push(state),
+    })).toBe(first);
+    expect(secondWrites).toEqual([]);
+  });
+
+  it('keeps editing and restoration in memory when history writes are denied', () => {
+    const key = profileKitEntryKey({
+      state: { __NA: true },
+      createKey: () => 'denied',
+      replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
+    });
+    rememberProfileKit(key, kit, 'bluesky');
+    expect(profileKitFromEntry(key)).toStrictEqual({ kit, active: 'bluesky' });
+  });
+
+  it('keeps entries separate, validates the active bio and bounds tab memory', () => {
+    rememberProfileKit('entry:old', kit, 'bluesky');
+    expect(profileKitFromEntry('entry:fresh')).toBeNull();
+    for (let index = 0; index < 16; index++) rememberProfileKit(`entry:${index}`, kit, 'linkedin');
+    expect(profileKitFromEntry('entry:old')).toBeNull();
+    expect(profileKitFromEntry('entry:15')).toStrictEqual({ kit, active: 'linkedin' });
+
+    rememberProfileKit('entry:inactive', kit, 'mastodon');
+    expect(profileKitFromEntry('entry:inactive')).toBeNull();
   });
 });

@@ -44,6 +44,9 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   await editor.getByRole('textbox', { name: 'Name or brand' }).fill(longName);
   // Navigate on the next discrete action after the final character; it must not restore a stale draft.
   await description.pressSequentially('؟');
+  const entryState = await page.evaluate(() => JSON.stringify(window.history.state));
+  expect(entryState).not.toContain(finalText);
+  expect(entryState).not.toContain(longName);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(`${E2E.siteUrl}/`);
   await page.goBack();

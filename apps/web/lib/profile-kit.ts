@@ -54,24 +54,59 @@ export function readKit(raw: string): Kit | null {
 }
 
 
-const HISTORY_KEY = 'builtizProfileKit';
+
+const ENTRY_STATE_KEY = 'builtizProfileKitEntry';
+const ENTRY_PREFIX = 'profile:';
+const ENTRY_LIMIT = 16;
+const snapshots = new Map<string, { kit: string; active: Id }>();
 
 export type ProfileKitHistory = { kit: Kit; active: Id };
+export type ProfileKitEntryTarget = {
+  state: unknown;
+  navigationKey?: unknown;
+  createKey: () => string;
+  replaceState: (state: Record<string, unknown>) => void;
+};
 
-/** Read only this browser-history entry. A separate visit starts without another entry's work. */
-export function profileKitFromHistory(state: unknown): ProfileKitHistory | null {
-  if (!object(state)) return null;
-  const value = state[HISTORY_KEY];
-  if (!object(value) || typeof value.kit !== 'string' || !known(value.active)) return null;
-  const kit = readKit(value.kit);
-  if (!kit || !kit.selected.includes(value.active)) return null;
-  return { kit, active: value.active };
+function fallbackKey(value: unknown): string | null {
+  if (!object(value)) return null;
+  const key = value[ENTRY_STATE_KEY];
+  return typeof key === 'string' && key.startsWith(ENTRY_PREFIX) && key.length <= 200 ? key : null;
 }
 
-/** Keep Next.js's private history fields while attaching local, validated Profile Kit text. */
-export function profileKitHistoryState(state: unknown, kit: Kit, active: Id): Record<string, unknown> {
-  return {
-    ...(object(state) ? state : {}),
-    [HISTORY_KEY]: { kit: saveKit(kit), active },
-  };
+/** Resolve one opaque key for this entry without putting Profile Kit text in browser history. */
+export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
+  if (typeof target.navigationKey === 'string' && target.navigationKey) {
+    return `navigation:${target.navigationKey}`;
+  }
+  const existing = fallbackKey(target.state);
+  if (existing) return existing;
+  const key = `${ENTRY_PREFIX}${target.createKey()}`;
+  try {
+    target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
+  } catch {
+    // A browser or embedded client may deny history writes. This mount can still use its in-memory key.
+  }
+  return key;
+}
+
+function touch(key: string, value: { kit: string; active: Id }) {
+  snapshots.delete(key);
+  snapshots.set(key, value);
+  while (snapshots.size > ENTRY_LIMIT) snapshots.delete(snapshots.keys().next().value!);
+}
+
+/** Keep this entry's validated work in this tab only. */
+export function rememberProfileKit(key: string, kit: Kit, active: Id) {
+  touch(key, { kit: saveKit(kit), active });
+}
+
+/** Restore only this entry. A different entry or a fresh visit starts blank. */
+export function profileKitFromEntry(key: string): ProfileKitHistory | null {
+  const value = snapshots.get(key);
+  if (!value || !known(value.active)) return null;
+  const kit = readKit(value.kit);
+  if (!kit || !kit.selected.includes(value.active)) return null;
+  touch(key, value);
+  return { kit, active: value.active };
 }

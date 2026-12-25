@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
 import { lengthNote } from '@/lib/profile-length';
 import { EXAMPLE, promptFor, type Brief } from '@/lib/profile-copy';
-import { BLANK, MAX_FILE, currentBio, profileKitFromHistory, profileKitHistoryState, readKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
+import { BLANK, MAX_FILE, currentBio, profileKitEntryKey, profileKitFromEntry, readKit, rememberProfileKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
 import { ProfileImages } from './profile-images';
 import { NetworkIcon } from './network-icon';
 import { STANDALONE_LINK } from './site-pieces';
@@ -78,17 +78,26 @@ export function ProfileKit() {
   const [pictureSession, setPictureSession] = useState(0);
   const readId = useRef(0);
   const [historyReady, setHistoryReady] = useState(false);
+  const entryKey = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const saved = profileKitFromHistory(window.history.state);
+    const navigationKey = (window as Window & { navigation?: { currentEntry?: { key?: unknown } } }).navigation?.currentEntry?.key;
+    const key = profileKitEntryKey({
+      state: window.history.state,
+      navigationKey,
+      createKey: () => window.crypto.randomUUID(),
+      replaceState: state => window.history.replaceState(state, ''),
+    });
+    entryKey.current = key;
+    const saved = profileKitFromEntry(key);
     if (saved) {
       setKit(saved.kit);
       setActive(saved.active);
     }
     setHistoryReady(true);
   }, []);
-  useEffect(() => {
-    if (!historyReady) return;
-    window.history.replaceState(profileKitHistoryState(window.history.state, kit, active), '');
+  useLayoutEffect(() => {
+    if (!historyReady || !entryKey.current) return;
+    rememberProfileKit(entryKey.current, kit, active);
   }, [historyReady, kit, active]);
   const enabled = interactive && historyReady;
   const sample = !Object.values(kit.brief).some(value => value.trim()) && !Object.keys(kit.edits).length;
