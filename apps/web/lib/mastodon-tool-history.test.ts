@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { MASTODON_LOOKUP_MAX } from '@builtiz/contracts';\nimport { describe, expect, it } from 'vitest';
 import {
   mastodonToolFromHistory,
   mastodonToolHistoryState,
   type MastodonToolHistory,
-} from './mastodon-tool-history';
+} from './mastodon-tool-history';\nimport { POST_CHECK_MAX } from './site-tools';
 
 const limit = { server: 'mastodon.example', maxCharacters: 503, stated: true };
 const value: MastodonToolHistory = {
