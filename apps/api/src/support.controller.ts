@@ -75,12 +75,14 @@ export class SupportController {
     const uncertain = (receipt?: string) => new ConflictException({
       code: 'support_unconfirmed', message: WAIT, ...(receipt ? { reference: receipt } : {}),
     });
-    // Use the existing short-lived counter table. Here 1 means reserved or uncertain, and 2 means the
-    // mailer returned successfully. The database claim survives a server restart and concurrent clicks.
+    // Use the existing short-lived counter table. Here 0 is a known-unsent claim whose delete failed,
+    // 1 means reserved or uncertain, and 2 means the mailer returned successfully. The database claim
+    // survives a server restart and concurrent clicks.
     const claim = await this.db.execute<{ mark: string; epoch: string }>(sql`
       insert into call_limits (key, window_started_at, calls) values (${key}, now(), 1)
       on conflict (key) do update set window_started_at = now(), calls = 1
-      where call_limits.window_started_at <= now() - make_interval(secs => ${HOUR})
+      where call_limits.calls = 0
+         or call_limits.window_started_at <= now() - make_interval(secs => ${HOUR})
       returning window_started_at::text as mark, extract(epoch from window_started_at)::text as epoch`);
     const reservation = claim.rows[0];
     if (!reservation) {
@@ -102,7 +104,16 @@ export class SupportController {
       return uncertain(receipt);
     };
     const release = async () => {
-      await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
+      try {
+        await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
+      } catch {
+        // Keep a truthful, immediately reclaimable state if deleting the known-unsent claim fails.
+        // Do not include the database error: it can contain private connection or query details.
+        await this.db.execute(sql`
+          update call_limits set calls = 0
+          where key = ${key} and window_started_at = ${mark}::timestamptz and calls = 1`);
+        console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'release_recovered' }));
+      }
     };
     const limited = (seconds?: number) => {
       if (seconds !== undefined) response.setHeader('Retry-After', String(seconds));
