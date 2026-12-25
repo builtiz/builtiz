@@ -270,7 +270,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens to my posts if the sign-in ends?',
-        a: 'Posts due after it ends wait, on hold. When you reconnect, Builtiz schedules the ones still ahead again.',
+        a: 'Posts due after it ends wait, on hold. When you reconnect, Builtiz schedules the ones still ahead again. A post whose time passed stays on hold. Open it and schedule it again, or move it to drafts.',
       },
       {
         q: 'What happens if LinkedIn does not answer when a post is due?',
