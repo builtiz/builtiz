@@ -5,7 +5,7 @@ import { accounts, media, postMedia, posts, publishAttempts, socialAccounts, typ
 import { createQueue, type Queue } from '@builtiz/queue';
 import { asc, eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { fitImage } from '../src/media/send-media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
@@ -33,7 +33,7 @@ let fake: FakeConnector;
 const TAKES: ImageRules = { max: 4, maxBytes: 1_000_000, descriptionMax: 1000, gif: 'no' };
 const KEEPS: ImageRules = { ...TAKES, keptSeconds: 3600 };
 
-async function connected(check: 'exact' | 'words' | 'none', options: FakeOptions, more: Partial<Networks> = {}) {
+async function connected(check: 'exact' | 'words' | 'none', options: FakeOptions, more: Partial<Networks> = {}, routerDb: typeof handle.db = handle.db) {
   fake = new FakeConnector(check, options);
   const routed: Networks = {
     keys: readTokenKeys(TEST_TOKEN_KEYS),
@@ -43,7 +43,7 @@ async function connected(check: 'exact' | 'words' | 'none', options: FakeOptions
     storage,
     ...more,
   };
-  deps = { db: handle.db, network: networkRouter(handle.db, routed, new FakeNetwork()), queue };
+  deps = { db: handle.db, network: networkRouter(routerDb, routed, new FakeNetwork()), queue };
   const [account] = await handle.db.insert(accounts).values({}).returning();
   const result = await saveConnection(handle.db, queue, routed, account!.id, 'bluesky', await fake.connect({ handle: 'fake.test' }));
   if (result.kind !== 'connected') throw new Error(result.kind);
@@ -86,6 +86,44 @@ const again = async (id: string) => {
   return publishPost(deps, id);
 };
 const reads = () => stand.calls.filter((line) => line.startsWith('GET ')).length;
+
+function failMatchingUpdate(database: typeof handle.db, tableToFail: object, shouldFail: (values: Record<string, unknown>) => boolean, detail: string): typeof handle.db {
+  const failAtExecution = (query: object): object =>
+    new Proxy(query, {
+      get(target, step) {
+        if (step === 'then') return (fulfilled: (value: unknown) => unknown, rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).then(fulfilled, rejected);
+        if (step === 'catch') return (rejected: (reason: unknown) => unknown) => Promise.reject(new Error(detail)).catch(rejected);
+        const value = Reflect.get(target, step, target);
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) => {
+          const next = value.apply(target, args);
+          return typeof next === 'object' && next !== null ? failAtExecution(next) : next;
+        };
+      },
+    });
+  return new Proxy(database, {
+    get(target, prop) {
+      if (prop !== 'update') {
+        const value = Reflect.get(target, prop, target);
+        return typeof value === 'function' ? value.bind(target) : value;
+      }
+      return (table: object) => {
+        const update = target.update(table as never);
+        if (table !== tableToFail) return update;
+        return new Proxy(update, {
+          get(builder, step) {
+            const value = Reflect.get(builder, step, builder);
+            if (step !== 'set') return typeof value === 'function' ? value.bind(builder) : value;
+            return (values: Record<string, unknown>) => {
+              const query = (value as (next: Record<string, unknown>) => object).call(builder, values);
+              return shouldFail(values) ? failAtExecution(query) : query;
+            };
+          },
+        });
+      };
+    },
+  }) as typeof handle.db;
+}
 
 beforeAll(async () => {
   handle = await freshDb();
@@ -342,6 +380,30 @@ describe('an upload the network keeps', () => {
     expect(await again(post.id)).toBe('posted');
     expect([fake.uploads.length, fake.posts.length]).toEqual([4, 1]);
     expect(fake.posts[0]!.images).toEqual(['fake-media-3', 'fake-media-4']);
+  });
+
+  it('keeps a stale-image cleanup database failure private and leaves the post safe to retry', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example stale-image-query@example.test';
+    const broken = failMatchingUpdate(
+      handle.db,
+      postMedia,
+      (values) => values.networkMediaId === null && values.networkMediaSavedAt === null,
+      privateDetail,
+    );
+    const row = await connected('exact', { images: KEEPS }, {}, broken);
+    const post = await postWith(row, 2);
+    fake.next('stale_media');
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, post.id)).toBe('not_sent');
+      expect(await read(post.id)).toMatchObject({ status: 'scheduled' });
+      expect((await saved(post.id)).every((one) => one.networkMediaId !== null)).toBe(true);
+      const written = errors.mock.calls.flat().join(' ');
+      expect(written).toContain(`[publish] ${post.id}: the saved uploads were not forgotten; private details omitted`);
+      expect(written).not.toContain(privateDetail);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it('where the network states no time, nothing is saved and every try uploads again', async () => {
