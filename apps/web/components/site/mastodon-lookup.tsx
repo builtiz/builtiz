@@ -42,7 +42,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   const [comparing, setComparing] = useState(false);
   const blueskyBox = useRef<HTMLTextAreaElement>(null);
   const [lastRead, setLastRead] = useState<MastodonLimit | null>(null);
-  const restoredFromHistory = useRef(false);
+  const restoredFromHistory = useRef(false);\n  const historyValue = useRef<MastodonToolHistory | null>(null);
   // One lookup at a time, even for two presses in the same moment. A shared lookup (a `#server=` link opened on the
   // page) takes over from one that runs, so the field and the answer never name two servers.
   const busy = useRef(false);
@@ -71,7 +71,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     }
     setPost(initial.post);
     // Capture words typed before hydration too. Next's own fields stay on the entry.
-    window.history.replaceState(mastodonToolHistoryState(window.history.state, initial), '');
+    window.history.replaceState(mastodonToolHistoryState(window.history.state, initial), '', window.location.href);
     setHistoryReady(true);
   }, []);
 
