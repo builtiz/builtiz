@@ -27,15 +27,16 @@ export type ReviewAudience = 'public' | 'members-only' | 'unlisted' | 'private' 
 /** A review says only the reach Builtiz can prove. Provider defaults are never guessed. */
 export function reviewAudience(destination: {
   network: SocialNetwork | null;
-  handle: string | null;
   youtube: { visibility?: string } | null;
 }): ReviewAudience {
   if (destination.network === 'youtube') {
     const visibility = destination.youtube?.visibility;
     return visibility === 'public' || visibility === 'unlisted' || visibility === 'private' ? visibility : "We don't know yet";
   }
-  if (destination.network === 'telegram') return destination.handle ? 'public' : 'members-only';
-  if (destination.network === 'discord') return 'members-only';
+  // The saved Telegram username may be stale, and a channel can change its visibility.
+  if (destination.network === 'telegram') return "We don't know yet";
+  // A bot can access a channel without knowing who else can view it.
+  if (destination.network === 'discord') return "We don't know yet";
   if (destination.network && ['bluesky', 'instagram', 'linkedin'].includes(destination.network)) return 'public';
   return destination.network ? 'Account default' : "We don't know yet";
 }
@@ -152,7 +153,7 @@ export async function reviewAssistantDraftIn(
       socialAccountId, network, handle, name: displayName || null, text, formatted, media,
       ...(network === 'telegram' && displayName !== place.name ? { telegramChatTitle: telegramChatTitle(place) } : {}),
       youtube,
-      audience: reviewAudience({ network, handle, youtube }),
+      audience: reviewAudience({ network, youtube }),
       blockers,
     };
   });

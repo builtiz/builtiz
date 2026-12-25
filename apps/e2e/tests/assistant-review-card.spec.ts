@@ -126,7 +126,7 @@ for (const width of [375, 1280]) {
       destinations: [
         { ...base, network: 'x', name: 'Maya', handle: 'maya_builds', text: 'X version', audience: 'Account default' },
         { ...base, network: 'linkedin', name: 'Library', handle: '', text: 'LinkedIn version', audience: 'public' },
-        { ...base, network: 'telegram', name: 'Members', handle: '', text: 'Telegram version', audience: 'members-only' },
+        { ...base, network: 'telegram', name: 'Members', handle: '', text: 'Telegram version', audience: "We don't know yet" },
         { ...base, network: 'discord', name: 'Staff', handle: '#staff', text: 'Discord version', audience: 'members-only' },
         {
           ...base, network: 'youtube', name: 'Builtiz', handle: 'builtiz', text: 'YouTube version', audience: 'private',
@@ -142,9 +142,11 @@ for (const width of [375, 1280]) {
     await card.getByRole('button', { name: 'Show all' }).click();
     await expect(card.getByText('Audience · Account default', { exact: true })).toHaveCount(1);
     await expect(card.getByText('Audience · public', { exact: true })).toHaveCount(1);
-    await expect(card.getByText('Audience · members-only', { exact: true })).toHaveCount(2);
+    await expect(card.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
     await expect(card.getByText('Audience · private', { exact: true })).toHaveCount(1);
-    await expect(card.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(1);
+    await expect(card.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(3);
+    await expect(card.getByText('Check current visibility in Telegram.', { exact: true })).toBeVisible();
+    await expect(card.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
     expect(await card.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   });
 }
@@ -394,10 +396,14 @@ test('shows network formatting and identifies where the post goes', async ({ pag
     ],
   }, true);
   await card.getByRole('button', { name: 'Show all' }).click();
-  const privateChannel = card.getByRole('article', { name: 'Telegram · Members · Private preview' });
-  await expect(privateChannel.getByText('Private', { exact: true })).toBeVisible();
+  const privateChannel = card.getByRole('article', { name: 'Telegram · Members · Saved as private preview' });
+  await expect(privateChannel.getByText('Saved as private', { exact: true })).toBeVisible();
   const publicChannel = card.getByRole('article', { name: 'Telegram · Updates · @updates preview' });
   await expect(publicChannel.locator('.version')).toHaveText(words);
+  for (const channel of [privateChannel, publicChannel]) {
+    await expect(channel.getByText("Audience · We don't know yet", { exact: true })).toBeVisible();
+    await expect(channel.getByText('Check current visibility in Telegram.', { exact: true })).toBeVisible();
+  }
   for (const preview of [privateChannel, card.getByRole('article', { name: 'Discord · Announcements · #announcements preview' })]) {
     await expect(preview.locator('.version strong')).toHaveText('Hours');
     await expect(preview.locator('.version em')).toHaveText('details');

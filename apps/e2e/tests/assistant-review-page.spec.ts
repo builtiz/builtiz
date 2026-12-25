@@ -49,7 +49,9 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     await page.goto('/drafts/' + draftId + '/review?' + params);
     for (const d of review.destinations) await expect(page.getByText(d.text, { exact: true }).first()).toBeVisible();
     await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(mode === 'blocked' ? 1 : 2);
-    await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(1);
+    await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(1);
+    await expect(page.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
     if (mode !== 'blocked') await expect(page.getByText('Audience · Account default', { exact: true })).toHaveCount(2);
     expect(submissions).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -158,4 +160,32 @@ test('signed-in review shows ordered attachment previews and keeps a file link w
   await expect(page.getByText('The full announcement.')).toBeVisible();
   await expect(page.getByText('The video description.')).toBeVisible();
   await expect(page.getByText('private', { exact: true })).toBeVisible();
+});
+
+test('distinguishes a saved Telegram connection from its current audience', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const draftId = randomUUID();
+  const assistant = randomUUID();
+  const snapshot = 'a'.repeat(43);
+  const ids = [randomUUID(), randomUUID()];
+  const params = new URLSearchParams({ assistant, mode: 'now', snapshot });
+  for (const id of ids) params.append('destination', id);
+  const destinations = [
+    { socialAccountId: ids[0], network: 'telegram', name: 'Staff', handle: null, audience: 'members-only' },
+    { socialAccountId: ids[1], network: 'telegram', name: 'Updates', handle: 'updates', audience: 'public' },
+  ].map(destination => ({
+    ...destination, text: 'Library news', formatted: false, media: [], youtube: null, blockers: [],
+  }));
+  await page.route('**/api/assistants/review', route => route.fulfill({ json: {
+    draftId, snapshot, destinations, title: 'Library news', mode: 'now', timeZone: null, revision: 1,
+    ready: true, blockers: [], publishAt: null, confirmation: 'sample-review',
+  } }));
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  await expect(page.getByRole('heading', { name: /Staff.*Saved as private/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Updates/ })).toBeVisible();
+  await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Check current visibility in Telegram.', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });

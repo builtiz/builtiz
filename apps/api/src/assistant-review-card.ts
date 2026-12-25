@@ -353,7 +353,7 @@ export function draftReviewCardHtml(appUrl: string): string {
       const rawHandle = text(destination.handle).trim();
       const handle = rawHandle && ['bluesky', 'x', 'threads', 'instagram', 'tiktok', 'mastodon', 'telegram', 'youtube'].includes(key)
         && !rawHandle.startsWith('@') ? '@' + rawHandle : rawHandle;
-      const accountType = !handle && key === 'telegram' ? 'Private' : !handle && key === 'linkedin' ? 'Personal profile' : '';
+      const accountType = !handle && key === 'telegram' ? 'Saved as private' : !handle && key === 'linkedin' ? 'Personal profile' : '';
       const destinationName = (name !== rawHandle && name) || handle || network;
       const author = (key === 'telegram' && text(destination.telegramChatTitle).trim()) || destinationName;
       const identity = [network, destinationName === network ? '' : destinationName, handle === destinationName ? '' : handle, accountType].filter(Boolean).join(' · ');
@@ -390,7 +390,9 @@ export function draftReviewCardHtml(appUrl: string): string {
         add(label, feed ? 'span' : 'p', handle).className = 'handle';
       }
       if (accountType) add(label, 'p', accountType).className = 'handle';
-      add(label, 'p', 'Audience · ' + audience(destination.audience)).className = 'handle';
+      add(label, 'p', 'Audience · ' + (['telegram', 'discord'].includes(key) ? "We don't know yet" : audience(destination.audience))).className = 'handle';
+      if (key === 'telegram') add(label, 'p', 'Check current visibility in Telegram.').className = 'handle';
+      if (key === 'discord') add(label, 'p', 'Check who can view this channel in Discord.').className = 'handle';
       const badge = add(top, 'div');
       badge.className = 'badge';
       mark(badge, key, 'post-' + index);

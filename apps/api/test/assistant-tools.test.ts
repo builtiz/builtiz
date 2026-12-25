@@ -616,6 +616,7 @@ describe('reviewing a draft', () => {
     expect(instructions).toContain('In a known text-only client, show the exact words from each destination’s text field.');
     expect(instructions).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
     expect(instructions).toContain('Include savedAccountType and audience when present.');
+    expect(instructions).toContain('For Discord, ask the person to check who can view the channel in Discord.');
     expect(instructions).toContain("When audience says We don't know yet or Account default");
 
     expect(review?.description).toContain('Returns the exact words, saved files, audience labels, account checks and blockers');
@@ -691,12 +692,13 @@ describe('reviewing a draft', () => {
       network: destination.network, audience: destination.audience,
     }))).toEqual([
       { network: 'x', audience: 'Account default' },
-      { network: 'telegram', audience: 'members-only' },
-      { network: 'discord', audience: 'members-only' },
+      { network: 'telegram', audience: "We don't know yet" },
+      { network: 'discord', audience: "We don't know yet" },
       { network: 'mastodon', audience: 'Account default' },
       { network: 'threads', audience: 'Account default' },
       { network: 'youtube', audience: 'private' },
     ]);
+    expect(checked.text.split('\n\n')[0]).toContain('Check who can view this channel in Discord.');
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
     expect(await handle.db.select().from(posts)).toEqual([]);
   });
@@ -866,10 +868,11 @@ describe('reviewing a draft', () => {
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
     expect(checked.data.destinations).toMatchObject([
       { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile', audience: 'public' },
-      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private', audience: 'members-only' },
-      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates', audience: 'public' },
+      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private', audience: "We don't know yet" },
+      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates', audience: "We don't know yet" },
     ]);
     expect(checked.data.destinations[2]).not.toHaveProperty('savedAccountType');
+    expect(checked.text.split('\n\n')[0]).toContain('Check current visibility in Telegram.');
   });
 
   it('reports foreign destinations without revealing anything about them', async () => {

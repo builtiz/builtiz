@@ -52,7 +52,9 @@ const REVIEW_PRESENTATION =
 
 const AUDIENCE_PRESENTATION =
   "Include savedAccountType and audience when present. These labels describe the saved connection and Builtiz's conservative view of who can see the post. " +
-  "When audience says We don't know yet or Account default, the reach is not settled. Check the network before saying exactly who can see the post.";
+  "When audience says We don't know yet or Account default, the reach is not settled. Check the network before saying exactly who can see the post. " +
+  'Telegram visibility can change. Say that Private describes the saved connection and ask the person to check current visibility in Telegram. ' +
+  'For Discord, ask the person to check who can view the channel in Discord.';
 
 /** What the server says about itself when an assistant connects. */
 const INSTRUCTIONS =
@@ -337,6 +339,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         return previewParts ? { ...destination, previewParts } : destination;
       });
       const wait = review.mode === 'now' ? ` ${POST_NOW_REVIEW_NOTE}` : '';
+      const telegramNote = review.destinations.some(destination => destination.network === 'telegram')
+        ? ' Check current visibility in Telegram.' : '';
+      const discordNote = review.destinations.some(destination => destination.network === 'discord')
+        ? ' Check who can view this channel in Discord.' : '';
       const repairs = review.destinations.flatMap(destination => {
         if (!destination.network || !('accessActions' in destination)) return [];
         const accountName = (destination.handle || destination.name || '').replace(/\s+/g, ' ').trim();
@@ -344,7 +350,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
         return destination.accessActions.map(action => `\n${who} · ${REVIEW_ACCESS_LABELS[action.kind]}: ${action.link}`);
       }).join('');
       return {
-        ...answer(`${message} Nothing was scheduled or posted.${wait} Review in Builtiz: ${review.link}${repairs}`, { ...review, destinations: savedDestinations }),
+        ...answer(`${message} Nothing was scheduled or posted.${wait}${telegramNote}${discordNote} Review in Builtiz: ${review.link}${repairs}`, { ...review, destinations: savedDestinations }),
         structuredContent: { ...review, destinations },
       };
     }),
