@@ -1,22 +1,22 @@
 'use client';
 
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MASTODON_LOOKUP_MAX, mastodonHost, type ListedMastodonServer, type MastodonLimit } from '@builtiz/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { blueskyComparisonCount, mastodonComparisonCount } from '@/lib/mastodon-comparison';
+import {
+  mastodonToolFromHistory,
+  mastodonToolHistoryState,
+  type MastodonShown,
+  type MastodonToolHistory,
+} from '@/lib/mastodon-tool-history';
 import { TextLink } from './text-link';
 import { dayWords, hashOf, lookUpMastodon, lookupLine, MASTODON_TOOL_WORDS as WORDS, POST_CHECK_MAX, serverInHash, type LookupState } from '@/lib/site-tools';
 
 const FIELD_ID = 'mastodon-server';
 const BLUESKY_PANEL_ID = 'bluesky-comparison';
 const POST_BOX = 'mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border bg-card px-4 py-2 text-title leading-7 [field-sizing:content] placeholder:text-muted-foreground';
-
-/**
- * The result drawn under the field: a server's limit, and how Builtiz knows it. `own` is false for the example the
- * page opens on: "Check a post" judges a post only against a server the person looked up.
- */
-type Shown = { limit: MastodonLimit; readOn?: string; own: boolean };
 
 /**
  * "Mastodon character limit by server": one field, one button, and the result as one large number. It opens filled
@@ -27,8 +27,9 @@ type Shown = { limit: MastodonLimit; readOn?: string; own: boolean };
  */
 export function MastodonLookup({ example, listed }: { example: ListedMastodonServer | null; listed: boolean }) {
   const [ready, setReady] = useState(false);
+  const [historyReady, setHistoryReady] = useState(false);
   const [state, setState] = useState<LookupState>({ kind: 'ready' });
-  const [shown, setShown] = useState<Shown | null>(
+  const [shown, setShown] = useState<MastodonShown | null>(
     example ? { limit: { server: example.server, maxCharacters: example.maxCharacters, stated: true }, readOn: dayWords(example.readAt), own: false } : null,
   );
   // The server being looked up while no number shows: named in the answer's place.
@@ -41,11 +42,43 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   const [comparing, setComparing] = useState(false);
   const blueskyBox = useRef<HTMLTextAreaElement>(null);
   const [lastRead, setLastRead] = useState<MastodonLimit | null>(null);
+  const restoredFromHistory = useRef(false);
   // One lookup at a time, even for two presses in the same moment. A shared lookup (a `#server=` link opened on the
   // page) takes over from one that runs, so the field and the answer never name two servers.
   const busy = useRef(false);
   // Which lookup is the latest: an answer counts only while its lookup is, and while the page is open.
   const run = useRef(0);
+
+  useLayoutEffect(() => {
+    const restored = mastodonToolFromHistory(window.history.state);
+    if (restored) {
+      restoredFromHistory.current = true;
+      if (field.current) field.current.value = restored.server;
+      if (postBox.current) postBox.current.value = restored.post;
+      setPost(restored.post);
+      setBlueskyPost(restored.blueskyPost);
+      setComparing(restored.comparing);
+      setShown(restored.shown);
+      setLastRead(restored.lastRead);
+    }
+    setHistoryReady(true);
+  }, []);
+
+  const saveHistory = (
+    overrides: Partial<MastodonToolHistory> = {},
+    address = window.location.pathname + window.location.search + window.location.hash,
+  ) => {
+    const value: MastodonToolHistory = {
+      server: field.current?.value ?? '',
+      post: postBox.current?.value ?? '',
+      blueskyPost,
+      comparing,
+      shown,
+      lastRead,
+      ...overrides,
+    };
+    window.history.replaceState(mastodonToolHistoryState(window.history.state, value), '', address);
+  };
 
   const lookUp = async (typed: string, shared = false) => {
     if (busy.current && !shared) return;
@@ -54,30 +87,33 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     setState({ kind: 'looking' });
     // Another server's number never stays beside this lookup: it gives way to "Looking up {server}…".
     const asked = mastodonHost(typed) ?? null;
-    setShown((now) => (now && now.limit.server === asked ? now : null));
+    const nextShown = shown && shown.limit.server === asked ? shown : null;
+    setShown(nextShown);
+    saveHistory({ server: typed, shown: nextShown });
     setWaitingFor(asked);
     const found = await lookUpMastodon(typed);
     if (mine !== run.current) return;
     busy.current = false;
     setWaitingFor(null);
     setState(found);
-    // `null` as the history state: Next.js copies its own in and learns the new address (it skips a state that is already its own).
     if (found.kind === 'found') {
-      setShown({ limit: found.limit, own: true });
+      const nextShown: MastodonShown = { limit: found.limit, own: true };
+      setShown(nextShown);
       setLastRead(found.limit);
       // The address now names the server, after the `#`: shared, it opens on the same lookup.
-      window.history.replaceState(null, '', hashOf(found.limit.server));
+      saveHistory({ server: found.limit.server, shown: nextShown, lastRead: found.limit }, hashOf(found.limit.server));
     } else {
       setShown(null);
       // The address no longer names a lookup the page shows, so a shared link never opens on an older one.
-      if (window.location.hash) window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      const address = window.location.hash ? window.location.pathname + window.location.search : undefined;
+      saveHistory({ server: typed, shown: null }, address);
       field.current?.focus();
     }
   };
 
   useEffect(() => {
     setReady(true);
-    setPost(postBox.current?.value ?? '');
+    if (!restoredFromHistory.current) setPost(postBox.current?.value ?? '');
     // A shared lookup: when the page opens, and when a link to another one is opened on this page (only the `#`
     // changes, so the page does not load again). The page's own `replaceState` never fires `hashchange`.
     const openShared = (opening: boolean) => {
@@ -92,7 +128,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       void lookUp(box.value, true);
     };
     const onHashChange = () => openShared(false);
-    openShared(true);
+    if (!restoredFromHistory.current) openShared(true);
     window.addEventListener('hashchange', onHashChange);
     return () => {
       window.removeEventListener('hashchange', onHashChange);
@@ -118,8 +154,11 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   }, [comparing]);
 
   const toggleCompare = () => {
-    if (!comparing) setBlueskyPost((draft) => draft ?? post);
-    setComparing(!comparing);
+    const nextComparing = !comparing;
+    const nextDraft = !comparing ? blueskyPost ?? post : blueskyPost;
+    if (!comparing) setBlueskyPost(nextDraft);
+    setComparing(nextComparing);
+    saveHistory({ blueskyPost: nextDraft, comparing: nextComparing });
   };
 
   return (
@@ -144,9 +183,10 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
             aria-invalid={state.kind === 'empty' || state.kind === 'refused' ? true : undefined}
             aria-describedby={line ? 'mastodon-lookup-line' : undefined}
             onFocus={(event) => event.currentTarget.select()}
+            onInput={(event) => saveHistory({ server: event.currentTarget.value })}
             className="h-12 rounded-xl px-4 text-title md:text-title"
           />
-          <Button type="submit" size="hero" data-main="" disabled={!ready} aria-disabled={looking ? true : undefined} className="shadow-main transition-colors sm:w-auto sm:min-w-36">
+          <Button type="submit" size="hero" data-main="" disabled={!ready || !historyReady} aria-disabled={looking ? true : undefined} className="shadow-main transition-colors sm:w-auto sm:min-w-36">
             {looking ? WORDS.looking : WORDS.button}
           </Button>
         </div>
@@ -202,7 +242,10 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           maxLength={POST_CHECK_MAX}
           placeholder={WORDS.checkPlaceholder}
           aria-describedby="mastodon-post-hint mastodon-post-count"
-          onInput={(event) => setPost(event.currentTarget.value)}
+          onInput={(event) => {
+            setPost(event.currentTarget.value);
+            saveHistory({ post: event.currentTarget.value });
+          }}
           className={`${POST_BOX} ${checked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
         />
         <p id="mastodon-post-count" aria-live="polite" className={`[overflow-wrap:anywhere] text-body font-medium ${checked ? 'mt-2' : ''} ${checked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
@@ -234,7 +277,10 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
             maxLength={POST_CHECK_MAX}
             value={blueskyPost ?? ''}
             aria-describedby="bluesky-post-hint bluesky-post-count"
-            onChange={(event) => setBlueskyPost(event.currentTarget.value)}
+            onChange={(event) => {
+              setBlueskyPost(event.currentTarget.value);
+              saveHistory({ blueskyPost: event.currentTarget.value });
+            }}
             className={`${POST_BOX} ${blueskyChecked?.over ? 'border-not-posted-foreground' : 'border-input-edge'}`}
           />
           <p id="bluesky-post-count" aria-live="polite" className={`mt-2 text-body font-medium ${blueskyChecked?.over ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>
