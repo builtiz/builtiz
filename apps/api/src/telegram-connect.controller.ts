@@ -12,7 +12,7 @@ const NOTHING = 'Nothing was connected.';
 export const TELEGRAM_REFUSALS: Record<Extract<ConnectProblem, 'bot_token_refused' | 'chat_shape' | 'chat_not_found' | 'bot_cannot_post' | 'bot_in_use'>, string> = {
   bot_token_refused: `Telegram doesn't know this bot token. ${NOTHING} Copy the token BotFather gave your bot, and send it as \`botToken\`.`,
   chat_shape: `That is not a Telegram channel or group. ${NOTHING} Send \`handle\` as its @name, like @my_channel, or as its ID.`,
-  chat_not_found: `Your bot can't see that channel or group. ${NOTHING} Add it to the channel as an admin, or add it to the group and make it an admin only if members cannot send. Then try again.`,
+  chat_not_found: `Your bot can't see that channel or group. ${NOTHING} Add it to a channel as an admin. For a group, add it and make it an admin only if members cannot send. Then try again.`,
   bot_cannot_post: `Your bot can't post in that channel or group. ${NOTHING} For a channel, make it an admin with "Post messages" on. For a group, allow members to send or make the bot an admin.`,
   bot_in_use: `Builtiz can't list the chats of this bot, because another app gets its updates. ${NOTHING} Type the channel's @name, or make a new bot for Builtiz.`,
 };
