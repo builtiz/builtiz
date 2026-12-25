@@ -201,7 +201,9 @@ export function scheduleAnalyticsStart(
     }
   };
   finishDeferredStart = runOnce;
-  if (browser.document.readyState === 'complete') start();
+  // A conversion may already be waiting before the layout effect registered its scheduler.
+  if (waiting.some(({ event }) => event !== '$pageview')) runOnce();
+  else if (browser.document.readyState === 'complete') start();
   else browser.addEventListener('load', start, { once: true });
   return () => {
     if (finishDeferredStart === runOnce) finishDeferredStart = null;

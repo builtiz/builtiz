@@ -354,6 +354,45 @@ describe('analytics starts outside the page load work', () => {
     });
   });
 
+  it('starts already queued conversions as soon as the scheduler registers', async () => {
+    const { client, sent } = fakeClient();
+    const load = vi.fn(async () => client);
+    const context = { $pathname: '/networks/x', $current_url: 'https://builtiz.com/networks/x' };
+
+    // The page view and a click can be queued before the layout's passive effect registers.
+    sitePageView(context);
+    siteEvent(SITE_EVENTS.launchClicked, context);
+    const source = browser('loading');
+    const cancel = scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, source.source);
+
+    expect(load).toHaveBeenCalledTimes(1);
+    cancel();
+    source.load();
+    source.idle();
+    await Promise.resolve();
+    expect(sent).toEqual(['$pageview', SITE_EVENTS.launchClicked]);
+    expect(source.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { key: null, privacy: BROWSER },
+    { key: PROJECT, privacy: { doNotTrack: '1' } },
+    { key: PROJECT, privacy: { globalPrivacyControl: true } },
+  ])('keeps the privacy gate when a conversion predates the scheduler: %j', async ({ key, privacy }) => {
+    siteEvent(SITE_EVENTS.launchClicked);
+    const load = vi.fn();
+    const run = vi.fn(() => startAnalytics({ pages: [...PAGES], key, browser: privacy, load }));
+    const source = browser('complete');
+    scheduleAnalyticsStart(run, source.source);
+    expect(run).toHaveBeenCalledTimes(1);
+    await expect(run.mock.results[0]?.value).resolves.toBeNull();
+    expect(source.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
   it('starts a queued conversion immediately, before document load or exit', async () => {
     const { client } = fakeClient();
     const load = vi.fn(async () => client);

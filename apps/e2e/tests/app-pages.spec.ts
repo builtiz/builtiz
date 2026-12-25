@@ -246,7 +246,7 @@ test('public analytics waits for load and idle before it sends a page view', asy
   expect(captures()[0]!.body).toContain(E2E.posthogKey);
 });
 
-test('a queued launch click starts before exit and keeps its original route', async ({ page, traffic }) => {
+test('a queued launch click navigates immediately and keeps its original route', async ({ page, traffic }) => {
   await holdAnalyticsIdle(page);
   await page.goto(
     E2E.siteUrl + '/networks/x?utm_source=threads&utm_medium=social&utm_campaign=build-in-public&utm_content=private-visitor',
@@ -257,27 +257,19 @@ test('a queued launch click starts before exit and keeps its original route', as
   )).toEqual(['load', 'idle scheduled']);
   expect(traffic.sent.filter(isPostHog)).toEqual([]);
 
-  // Keep the launch click on this page while still exercising its real React handler.
-  await page.evaluate(() => document.addEventListener('click', (event) => {
-    const link = (event.target as Element | null)?.closest('a');
-    if (link?.textContent?.includes('Email me')) event.preventDefault();
-  }, { capture: true, once: true }));
   const banner = page.getByRole('banner');
   const captures = () => traffic.sent.filter((sent) =>
     isPostHog(sent) && (sent.body.includes('$pageview') || sent.body.includes('site_launch_clicked')),
   );
+  // Follow the real launch link straight to the form, with no wait for the analytics request.
   await banner.getByRole('link', { name: /Email me/ }).click();
-
-  // A real conversion starts the client before idle or a cross-document exit can discard it.
-  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(2);
+  await expect(page).toHaveURL(/\/#early-access$/);
+  await expect(page.locator('#early-access')).toBeInViewport();
+  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(3);
   expect(await page.evaluate(() => {
     const trace = (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace;
     return { canceled: trace.canceled, released: trace.released };
   })).toEqual({ canceled: true, released: false });
-
-  await banner.getByRole('link', { name: 'Pricing', exact: true }).click();
-  await expect(page).toHaveURL(/\/pricing$/);
-  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(3);
 
   const origin = new URL(E2E.siteUrl).origin;
   const [firstView, launch, laterView] = captures();
@@ -288,8 +280,8 @@ test('a queued launch click starts before exit and keeps its original route', as
   expect(launch!.body).toContain('"$current_url":"' + origin + '/networks/x"');
   expect(launch!.body).toContain('"$pathname":"/networks/x"');
   expect(laterView!.body).toContain('$pageview');
-  expect(laterView!.body).toContain('"$current_url":"' + origin + '/pricing"');
-  expect(laterView!.body).toContain('"$pathname":"/pricing"');
+  expect(laterView!.body).toContain('"$current_url":"' + origin + '/"');
+  expect(laterView!.body).toContain('"$pathname":"/"');
   for (const sent of [firstView!, launch!, laterView!]) expect(sent.body).toContain(E2E.posthogKey);
   for (const sent of [firstView!, launch!]) {
     expect(sent.body).toContain('"utm_source":"threads"');
