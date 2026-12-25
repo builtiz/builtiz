@@ -175,8 +175,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'mastodon',
     example: {
       text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
-      format: 'Text post',
-      details: 'For now, use text. Builtiz hasn’t confirmed image posts on Mastodon yet.',
+      format: 'Photo post',
+      details: 'A photo post with its image description was checked on a real Mastodon server on 22 Dec 2026.',
     },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
     destination: 'Mastodon account',
@@ -225,7 +225,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
         a: 'Builtiz reads your newest posts to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again.',
       },
     ],
-    checkedOn: '2026-12-07',
+    checkedOn: '2026-12-22',
   },
   linkedin: {
     slug: 'linkedin',
