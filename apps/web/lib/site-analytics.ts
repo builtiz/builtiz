@@ -105,7 +105,9 @@ export const POSTHOG_SETTINGS = {
   capture_heatmaps: false,
   capture_exceptions: false,
   capture_performance: false,
-  capture_pageview: 'history_change',
+  // The site queues one sanitized page view per Next route. This preserves the route that existed before a deferred
+  // import resolves; SiteAnalytics follows later history changes with usePathname.
+  capture_pageview: false,
   capture_pageleave: false,
   // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
   request_batching: false,
@@ -171,7 +173,8 @@ export interface AnalyticsBrowser {
 
 /**
  * Run analytics only after the page load and an idle window. The timeout keeps the page view bounded on a busy page;
- * browsers without requestIdleCallback start in the next task after load. Unmounting cancels every pending path.
+ * browsers without requestIdleCallback start in the next task after load. Unmounting cancels pending work unless a
+ * real conversion is already queued, in which case it starts the import before the route entry disappears.
  */
 export function scheduleAnalyticsStart(
   run: () => void,
@@ -278,8 +281,10 @@ export interface SiteEventContext {
   utm_campaign?: string;
 }
 
+type CapturedEvent = '$pageview' | SiteEvent;
+
 interface WaitingEvent {
-  event: SiteEvent;
+  event: CapturedEvent;
   properties: SiteEventContext;
 }
 
@@ -303,14 +308,14 @@ export function readSiteEventContext(): SiteEventContext {
   return properties;
 }
 
-function captureSiteEvent(client: AnalyticsClient, event: SiteEvent, properties: SiteEventContext): void {
+function captureSiteEvent(client: AnalyticsClient, event: CapturedEvent, properties: SiteEventContext): void {
   if (Object.keys(properties).length > 0) client.capture(event, properties);
   else client.capture(event);
 }
 
 /** Whether an interaction is waiting for the deferred client; used only to finish a pending start on route exit. */
 export function hasWaitingSiteEvent(): boolean {
-  return started === null && waiting.length > 0;
+  return started === null && waiting.some((one) => one.event !== '$pageview');
 }
 
 /**
@@ -342,6 +347,18 @@ export function startAnalytics(input: {
     })
     .catch(() => null);
   return started;
+}
+
+/** Counts one sanitized page view for the current Next route, even when the client is still deferred. */
+export function sitePageView(properties: SiteEventContext = readSiteEventContext()): void {
+  if (!started) {
+    const last = waiting.at(-1);
+    if (last?.event !== '$pageview' || last.properties.$current_url !== properties.$current_url) {
+      waiting.push({ event: '$pageview', properties });
+    }
+    return;
+  }
+  void started.then((client) => { if (client) captureSiteEvent(client, '$pageview', properties); }).catch(() => undefined);
 }
 
 /** Counts one site event, if analytics started. Never waits for it and never fails the page. */
