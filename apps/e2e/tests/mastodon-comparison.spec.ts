@@ -177,3 +177,66 @@ for (const width of [375, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 }
+
+
+test('keeps this entry\'s private drafts on browser return and starts a fresh visit clean', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const traffic: { url: string; body: string | null }[] = [];
+  page.on('request', (request) => traffic.push({ url: request.url(), body: request.postData() }));
+  await page.route('**/api/tools/mastodon-limit', async (route) => {
+    const { server } = route.request().postDataJSON();
+    await route.fulfill({ json: { server, maxCharacters: 650, stated: true } });
+  });
+
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const server = page.locator('#mastodon-server');
+  const mastodon = page.locator('#mastodon-post');
+  const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+  const privateServer = 'return-check.example';
+  const privateDraft = 'عودة آمنة لمسودة طويلة باسم Community Photography Collective — final';
+  const privateBluesky = 'Separate Bluesky copy for a very long community name — final';
+
+  await server.fill(privateServer);
+  await lookup.focus();
+  await lookup.press('Enter');
+  await expect(page.getByText(`characters in a post on ${privateServer}`)).toBeVisible();
+  await mastodon.fill(privateDraft.slice(0, -1));
+  await mastodon.press(privateDraft.at(-1)!);
+  await page.getByRole('button', { name: 'Compare with Bluesky' }).focus();
+  await page.getByRole('button', { name: 'Compare with Bluesky' }).press('Enter');
+  const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
+  await bluesky.fill(privateBluesky.slice(0, -1));
+  await bluesky.press(privateBluesky.at(-1)!);
+
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit#server=return-check\\.example$'));
+  await expect(server).toHaveValue(privateServer);
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(mastodon).toHaveCSS('direction', 'rtl');
+  await expect(bluesky).toHaveValue(privateBluesky);
+  await expect(bluesky).toBeVisible();
+  await expect(page.locator('#mastodon-post-count')).toContainText('650 characters');
+
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  await page.getByRole('link', { name: 'Free tools', exact: true }).first().click();
+  await page.getByRole('link', { name: /Mastodon character limit/i }).first().click();
+  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit$'));
+  await expect(server).not.toHaveValue(privateServer);
+  await expect(mastodon).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Compare with Bluesky' })).toBeHidden();
+
+  for (const request of traffic) {
+    expect(request.url).not.toContain(encodeURIComponent(privateDraft));
+    expect(request.url).not.toContain(encodeURIComponent(privateBluesky));
+    expect(request.body ?? '').not.toContain(privateDraft);
+    expect(request.body ?? '').not.toContain(privateBluesky);
+  }
+});
