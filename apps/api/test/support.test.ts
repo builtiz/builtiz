@@ -284,10 +284,10 @@ describe('sending support from a signed-in account', () => {
     const person = await api.person();
     await handle.pool.query(`
       drop trigger if exists refuse_support_claim_release on call_limits;
-      create or replace function refuse_support_claim_release() returns trigger language plpgsql as $
+      create or replace function refuse_support_claim_release() returns trigger language plpgsql as $support_release$
       begin
         raise exception 'private release detail';
-      end $;
+      end $support_release$;
       create trigger refuse_support_claim_release before delete on call_limits for each row
       when (old.key like 'support-message:%')
       execute function refuse_support_claim_release();
