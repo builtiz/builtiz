@@ -36,22 +36,37 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   const editor = page.getByRole('region', { name: 'Write bios' });
   const description = editor.getByRole('textbox', { name: 'Your description' });
   const arabic = 'مرحبا بكم في جولات التصوير المجانية كل يوم أحد — 東京の友だちも歓迎します';
+  const finalText = arabic + '؟';
   const longName = 'مبادرة جولات التصوير المجتمعية ذات الاسم الطويل جدًا جدًا';
 
   await description.fill(arabic);
   await editor.getByText('Add details (optional)', { exact: true }).click();
   await editor.getByRole('textbox', { name: 'Name or brand' }).fill(longName);
+  // Navigate on the next discrete action after the final character; it must not restore a stale draft.
+  await description.pressSequentially('؟');
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(`${E2E.siteUrl}/`);
   await page.goBack();
 
   await expect(page).toHaveURL(address);
-  await expect(description).toHaveValue(arabic);
+  await expect(description).toHaveValue(finalText);
   await expect(description).toHaveCSS('direction', 'rtl');
   await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
 
-  // A separate direct navigation creates a fresh history entry, not a shared browser-session draft.
-  await page.goto(address);
+  // Keep Next's own history entries usable in both directions.
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(description).toHaveValue(finalText);
+
+  // A real client-side revisit creates a fresh entry, not a shared browser-session draft.
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  const menu = page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText('Menu', { exact: true }),
+  });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Social media bio generator' }).click();
+  await expect(page).toHaveURL(address);
   await expect(description).toHaveValue('');
   expect(traffic.sent.some(request => request.url.includes(encodeURIComponent(arabic)) || request.body.includes(arabic))).toBe(false);
 });
