@@ -1,9 +1,11 @@
-import { MASTODON_LOOKUP_MAX } from '@builtiz/contracts';\nimport { describe, expect, it } from 'vitest';
+import { MASTODON_LOOKUP_MAX } from '@builtiz/contracts';
+import { describe, expect, it } from 'vitest';
 import {
   mastodonToolFromHistory,
   mastodonToolHistoryState,
   type MastodonToolHistory,
-} from './mastodon-tool-history';\nimport { POST_CHECK_MAX } from './site-tools';
+} from './mastodon-tool-history';
+import { POST_CHECK_MAX } from './site-tools';
 
 const limit = { server: 'mastodon.example', maxCharacters: 503, stated: true };
 const value: MastodonToolHistory = {
@@ -34,12 +36,12 @@ describe('Mastodon tool navigation history', () => {
   });
 
   it('rejects oversized text and invalid comparison flags', () => {
-    const state = mastodonToolHistoryState({}, value) as Record<string, any>;
-    const saved = state.builtizMastodonTool;
+    const state = mastodonToolHistoryState({}, value);
+    const saved = state.builtizMastodonTool as Record<string, unknown>;
     for (const changes of [
-      { server: 'a'.repeat(254) },
-      { post: 'a'.repeat(10001) },
-      { blueskyPost: 'a'.repeat(10001) },
+      { server: 'a'.repeat(MASTODON_LOOKUP_MAX + 1) },
+      { post: 'a'.repeat(POST_CHECK_MAX + 1) },
+      { blueskyPost: 'a'.repeat(POST_CHECK_MAX + 1) },
       { blueskyPost: false },
       { comparing: 'yes' },
     ]) {
@@ -48,8 +50,8 @@ describe('Mastodon tool navigation history', () => {
   });
 
   it('rejects unnormalized and impossible measured limits', () => {
-    const state = mastodonToolHistoryState({}, value) as Record<string, any>;
-    const saved = state.builtizMastodonTool;
+    const state = mastodonToolHistoryState({}, value);
+    const saved = state.builtizMastodonTool as Record<string, unknown>;
     for (const badLimit of [
       { ...limit, server: 'MASTODON.EXAMPLE' },
       { ...limit, server: 'https://mastodon.example' },
@@ -67,8 +69,8 @@ describe('Mastodon tool navigation history', () => {
   });
 
   it('rejects invalid shown metadata without coercion', () => {
-    const state = mastodonToolHistoryState({}, value) as Record<string, any>;
-    const saved = state.builtizMastodonTool;
+    const state = mastodonToolHistoryState({}, value);
+    const saved = state.builtizMastodonTool as Record<string, unknown>;
     for (const shown of [
       {},
       { limit, own: 'yes' },
