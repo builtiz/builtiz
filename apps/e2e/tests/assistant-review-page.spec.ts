@@ -162,17 +162,18 @@ test('signed-in review shows ordered attachment previews and keeps a file link w
   await expect(page.getByText('private', { exact: true })).toBeVisible();
 });
 
-test('distinguishes a saved Telegram connection from its current audience', async ({ page }) => {
+test('distinguishes saved channel connections from their current audiences', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 800 });
   const draftId = randomUUID();
   const assistant = randomUUID();
   const snapshot = 'a'.repeat(43);
-  const ids = [randomUUID(), randomUUID()];
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
   const params = new URLSearchParams({ assistant, mode: 'now', snapshot });
   for (const id of ids) params.append('destination', id);
   const destinations = [
     { socialAccountId: ids[0], network: 'telegram', name: 'Staff', handle: null, audience: 'members-only' },
     { socialAccountId: ids[1], network: 'telegram', name: 'Updates', handle: 'updates', audience: 'public' },
+    { socialAccountId: ids[2], network: 'discord', name: 'Planning', handle: '#planning', audience: 'members-only' },
   ].map(destination => ({
     ...destination, text: 'Library news', formatted: false, media: [], youtube: null, blockers: [],
   }));
@@ -182,9 +183,11 @@ test('distinguishes a saved Telegram connection from its current audience', asyn
   } }));
   await page.goto('/drafts/' + draftId + '/review?' + params);
   await expect(page.getByRole('heading', { name: /Staff.*Saved as private/ })).toBeVisible();
-  await expect(page.getByRole('heading', { name: /Updates/ })).toBeVisible();
-  await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(2);
+  await expect(page.getByRole('heading', { name: 'Telegram · @updates', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Discord.*#planning/ })).toBeVisible();
+  await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(3);
   await expect(page.getByText('Check current visibility in Telegram.', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
   await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
   await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
