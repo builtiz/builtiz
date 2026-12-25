@@ -173,6 +173,8 @@ export function draftReviewCardHtml(appUrl: string): string {
   }
 
   const text = value => typeof value === 'string' ? value : '';
+  const audience = value => ['public', 'members-only', 'unlisted', 'private', 'Account default', "We don't know yet"].includes(value)
+    ? value : "We don't know yet";
   const items = value => Array.isArray(value) ? value : [];
   const add = (parent, tag, value = '') => {
     const child = document.createElement(tag);
@@ -388,7 +390,7 @@ export function draftReviewCardHtml(appUrl: string): string {
         add(label, feed ? 'span' : 'p', handle).className = 'handle';
       }
       if (accountType) add(label, 'p', accountType).className = 'handle';
-      add(label, 'p', 'Audience · ' + text(destination.audience)).className = 'handle';
+      add(label, 'p', 'Audience · ' + audience(destination.audience)).className = 'handle';
       const badge = add(top, 'div');
       badge.className = 'badge';
       mark(badge, key, 'post-' + index);

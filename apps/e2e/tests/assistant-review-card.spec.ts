@@ -103,6 +103,7 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await expect(card.getByRole('heading', { level: 1 })).toHaveText(sample.title);
   await expect(card.locator('img, b')).toHaveCount(0);
   await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+  await expect(card.getByText("Audience · We don't know yet", { exact: true })).toBeVisible();
   await expect(card.getByText(/Dec 22, 2026.*9:30:00 AM PST/)).toBeVisible();
   await expect(card.getByText('Connect this account again.')).toBeVisible();
   await card.getByRole('button', { name: 'Bluesky · Builtiz · @builtiz.test' }).click();
