@@ -40,7 +40,7 @@ export const BILLING_ALARMS = {
   BILLING_EVENT_STUCK: 'a webhook event is still not applied 2 hours after it came: its job keeps failing, and is tried for a day',
   BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way. Paddle sends a refused body again, so one such event is reported once per delivery',
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
-  BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
+  BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account needs attention at Paddle: verify cancellation and refund status in the dashboard',
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
   BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, a refund with no transaction ID, or Paddle refused or does not have what it names): check the payment and plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
@@ -100,7 +100,8 @@ export const reportBillingAlarm = (
 };
 
 const BILLING_DIAGNOSTICS = {
-  second_subscription_canceled: '[billing] a second subscription was canceled at the provider; refund it by hand',
+  second_subscription_needs_review: '[billing] a second subscription needs attention at the provider. Verify cancellation and refund status',
+  event_set_aside: '[billing] a payment event was set aside',
   plan_recovered: '[billing] a stored plan was behind the provider and was brought up to date',
   plan_read_failed: '[billing] a stored plan could not be read from the provider; it stays as stored',
   refund_read_failed: '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
@@ -191,7 +192,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       // A subscription the provider does not have, or an answer it refused: final, and logged. For a real event that
       // needs a person (Register 13 Dec 2026, 18): someone may be paying, and a key of another Paddle account answers
       // this for every event. A simulated event names a sample the provider never has: expected, so not reported.
-      console.log(`[billing] event ${event.eventType} set aside: ${error.message}`);
+      console.log(billingDiagnostic('event_set_aside'));
       if (!detail.simulated) (deps.alarm ?? reportBillingAlarm)('BILLING_SET_ASIDE');
       return finish('refused');
     }
@@ -529,9 +530,9 @@ async function applyState(
       else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
       return applyState(deps, state, from, depth + 1, onWrite, checkoutBinding);
     }
-    // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
-    // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
-    console.error(billingDiagnostic('second_subscription_canceled'));
+    // Two checkouts at once may both have paid. Report the duplicate before trying to cancel it, since the
+    // cancellation can fail. A person needs to verify cancellation and refund status in Paddle's dashboard.
+    console.error(billingDiagnostic('second_subscription_needs_review'));
     alarm('BILLING_SECOND_SUBSCRIPTION');
     const ended = state.status === 'canceled' ? state : await canceled(provider, state.id);
     await applyState(deps, ended, null, depth + 1, undefined, checkoutBinding);

@@ -2067,6 +2067,42 @@ describe('the webhook and its job', () => {
     expect(alarms).toEqual(['BILLING_UNMATCHED']);
   });
 
+  it('a refused duplicate cancellation reports a review, and logs no provider detail or false success', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const first = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const second = standInSubscription(PRICES.proMonth, maya.accountId);
+    stand.subscriptions.set(first.id, first);
+    stand.subscriptions.set(second.id, second);
+    await workBillingEvent(deps, (await recorded('subscription.created', first.id)).id);
+    expect(alarms).toEqual([]);
+
+    const privateDetail = `provider reply https://private.example/${second.id}?token=private-value`;
+    const cancelNow = vi.fn(async () => { throw new ProviderError('refused', privateDetail, 400); });
+    const refused: BillingDeps = { ...deps, provider: { ...provider, cancelNow } };
+    const lines: string[] = [];
+    const recordLine = (...parts: unknown[]) => { lines.push(parts.map(String).join(' ')); };
+    const errors = vi.spyOn(console, 'error').mockImplementation(recordLine);
+    const logs = vi.spyOn(console, 'log').mockImplementation(recordLine);
+    try {
+      expect(await workBillingEvent(refused, (await recorded('subscription.created', second.id)).id)).toBe('refused');
+    } finally {
+      errors.mockRestore();
+      logs.mockRestore();
+    }
+    expect(cancelNow).toHaveBeenCalledExactlyOnceWith(second.id);
+    expect(alarms).toEqual(['BILLING_SECOND_SUBSCRIPTION', 'BILLING_SET_ASIDE']);
+    expect(lines).toContain('[billing] a second subscription needs attention at the provider. Verify cancellation and refund status');
+    expect(lines).toContain('[billing] a payment event was set aside');
+    expect(lines.join('\n')).not.toMatch(/was canceled|refund it by hand|private\.example|private-value/);
+    expect(lines.join('\n')).not.toContain(second.id);
+    expect(lines.join('\n')).not.toContain(first.id);
+    expect(stand.subscriptions.get(first.id)!.status).toBe('active');
+    expect(stand.subscriptions.get(second.id)!.status).toBe('active');
+    expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, maya.accountId)))
+      .toMatchObject([{ providerSubscriptionId: first.id, status: 'active' }]);
+  });
+
   it('the sweep reports an event stuck 2 hours once, and one stuck 4 days once, by age, however late the worker came', async () => {
     const seen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
     const sweep = () => sweepBillingEvents(handle.db, queue, (code) => alarms.push(code), seen, deps.provider);
