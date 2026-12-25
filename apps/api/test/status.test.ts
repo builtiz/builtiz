@@ -4,7 +4,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { recordRun, recordWorkerHeartbeat, startHeartbeat, startRun } from '../src/job-runs.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
@@ -473,6 +473,27 @@ describe('recording runs', () => {
     await new Promise((resolve) => setTimeout(resolve, 200));
     const after = await handle.pool.query(`select last_run_at from job_runs where name = 'worker'`);
     expect(after.rows[0].last_run_at.getTime()).toBe(stopped.rows[0].last_run_at.getTime());
+  });
+
+  it('keeps a heartbeat failure private and retries the next beat', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example/app?post=private-words';
+    const lines: string[] = [];
+    const error = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    let calls = 0;
+    const stop = startHeartbeat(handle.db, 20, async (db) => {
+      calls += 1;
+      if (calls === 1) throw new Error(privateDetail);
+      await recordRun(db, 'worker', 30);
+    });
+    try {
+      await waitFor(async () => (calls >= 2 ? true : undefined), 2_000, 20);
+    } finally {
+      await stop();
+      error.mockRestore();
+    }
+    expect(lines).toEqual(['[heartbeat] failed; the next beat will retry']);
+    expect(lines.join('\n')).not.toContain(privateDetail);
+    expect((await handle.pool.query(`select 1 from job_runs where name = 'worker'`)).rows).toHaveLength(1);
   });
 
   it('waits, when stopped, for a beat already on its way, and starts none after', async () => {

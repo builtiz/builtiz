@@ -1,3 +1,4 @@
+import { networkFailureLine } from './networks/private-log.js';
 import { Catch, type ArgumentsHost, type ExceptionFilter } from '@nestjs/common';
 import type { Response } from 'express';
 import type { Database } from '@builtiz/db';
@@ -24,7 +25,7 @@ export class KeyNotInUseFilter implements ExceptionFilter {
       await noteKeyNotInUse(this.db, exception);
       response.status(500).json({ message: CANNOT_SAVE_SIGN_IN });
     } catch (failure) {
-      console.error(`[api] a key refusal could not be answered: ${failure instanceof Error ? failure.message.slice(0, 200) : 'unknown'}`);
+      console.error(networkFailureLine({ kind: 'key_refusal_response' }));
       // Never left without an answer, and never a throw from here: that would stop the API.
       try {
         if (!response.headersSent) response.status(500).json({ message: CANNOT_SAVE_SIGN_IN });
