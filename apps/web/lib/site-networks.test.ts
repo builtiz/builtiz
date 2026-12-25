@@ -61,6 +61,7 @@ describe('which network pages exist', () => {
     const telegramSteps = networkPage('telegram')?.steps.map(({ title, body }) => `${title} ${body}`).join(' ') ?? '';
     expect(telegramSteps).toContain('For a channel, add your bot as an admin');
     expect(telegramSteps).toContain('For a group, add the bot and allow members to send messages');
+    expect(telegramSteps).toContain('make it an admin only when the group restricts members');
     expect(networkPage('discord')?.example.details).toContain('private channel');
     expect(networkPage('youtube')?.example.details).toBe('Visibility: Private');
   });
