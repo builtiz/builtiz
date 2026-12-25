@@ -39,14 +39,17 @@ async function attempts(id: string) {
 }
 
 describe('the claim', () => {
-  it('records the post and attempt without logging the external ID', async () => {
+  it('records the post and attempt without logging private delivery identifiers', async () => {
     const id = await newPost();
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     try {
       expect(await publishPost(deps(new FakeNetwork()), id)).toBe('posted');
       const [attempt] = await attempts(id);
-      expect(log).toHaveBeenCalledWith(`[publish] ${id} attempt=${attempt!.id} posted`);
-      expect(JSON.stringify(log.mock.calls)).not.toContain(`fake-${id}`);
+      expect(log).toHaveBeenCalledWith('[publish] posted after sending; private details omitted');
+      const lines = JSON.stringify(log.mock.calls);
+      expect(lines).not.toContain(id);
+      expect(lines).not.toContain(attempt!.id);
+      expect(lines).not.toContain(`fake-${id}`);
     } finally {
       log.mockRestore();
     }
@@ -250,17 +253,28 @@ describe('a try that fails before sending', () => {
     expect(network.records(id)).toBe(1);
   });
 
-  it('records a failure before sending as nothing sent, and never arms the try', async () => {
+  it('records a failure before sending as nothing sent, and never logs its private details', async () => {
     const id = await newPost();
     const network = new FakeNetwork();
+    const marker = 'https://provider.example.test/failure?token=private';
     const failing: PublisherDeps = {
       ...deps(network),
-      network: { name: 'failing', prepare: async () => Promise.reject(new Error('a page could not be read')), publish: (post) => network.publish(post) },
+      network: { name: 'failing', prepare: async () => Promise.reject(new Error(marker)), publish: (post) => network.publish(post) },
     };
-    expect(await publishPost(failing, id)).toBe('not_sent');
-    expect(network.calls).toBe(0);
-    const [attempt] = await attempts(id);
-    expect(attempt).toMatchObject({ phase: 'done', outcome: 'not_sent', armedAt: null });
-    expect((await row(id)).status).toBe('scheduled');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    try {
+      expect(await publishPost(failing, id)).toBe('not_sent');
+      expect(network.calls).toBe(0);
+      const [attempt] = await attempts(id);
+      expect(attempt).toMatchObject({ phase: 'done', outcome: 'not_sent', armedAt: null });
+      expect((await row(id)).status).toBe('scheduled');
+      expect(log).toHaveBeenCalledWith('[publish] not_sent before sending; private details omitted');
+      const lines = JSON.stringify(log.mock.calls);
+      expect(lines).not.toContain(id);
+      expect(lines).not.toContain(attempt!.id);
+      expect(lines).not.toContain(marker);
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -903,7 +903,10 @@ describe('keys that cannot read a stored sign-in (a wrong or missing TOKEN_KEYS)
       try {
         const lost: PublisherDeps = { ...deps, network: networkRouter(handle.db, { ...networks, keys: readTokenKeys(wrong)! }, new FakeNetwork()) };
         expect(await publishPost(lost, scheduled.body.id)).toBe('not_sent');
-        expect(said.mock.calls.flat().join('\n')).toContain('TOKEN_KEYS');
+        const log = said.mock.calls.flat().join('\n');
+        expect(log).toContain('[publish] a bluesky sign-in could not be read; private details omitted');
+        expect(log).not.toContain('TOKEN_KEYS');
+        expect(log).not.toContain(body.account.id);
       } finally {
         said.mockRestore();
       }
