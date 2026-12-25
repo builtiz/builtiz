@@ -18,6 +18,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
 
+- **Local public support.** Builtiz has a public support page for account, assistant, social-account and post help. It tells people what evidence helps, what secrets never to send and how to avoid duplicate delivery after an unclear result. The directory domain challenge is not configured.
+
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
 - **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.
