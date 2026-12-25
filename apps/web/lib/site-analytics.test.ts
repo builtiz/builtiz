@@ -299,6 +299,7 @@ describe('analytics starts outside the page load work', () => {
   it('keeps the original page view, campaign and conversion when the route changes before import', async () => {
     const { client } = fakeClient();
     let finishLoad: ((value: AnalyticsClient) => void) | undefined;
+    let start!: ReturnType<typeof startAnalytics>;
     const load = vi.fn(() => new Promise<AnalyticsClient>((resolve) => { finishLoad = resolve; }));
     const location = {
       href: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
@@ -308,7 +309,7 @@ describe('analytics starts outside the page load work', () => {
 
     const waiting = browser('complete');
     const cancel = scheduleAnalyticsStart(() => {
-      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+      start = startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
     }, waiting.source);
 
     sitePageView();
@@ -320,8 +321,7 @@ describe('analytics starts outside the page load work', () => {
 
     // The import finishes on the later route, but both original captures retain their own sanitized attribution.
     finishLoad?.(client);
-    await Promise.resolve();
-    await Promise.resolve();
+    await start;
     const original = {
       $current_url: 'https://builtiz.com/networks/x',
       $pathname: '/networks/x',
