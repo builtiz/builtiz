@@ -4,11 +4,19 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
+
 - **Local assistant review audiences.** Reviews label the conservative audience for every destination: public, members-only, saved YouTube visibility, or account-default/unknown when Builtiz cannot prove reach.
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
+- **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
+- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
+
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
+
+- **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
@@ -37,7 +45,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
 
-- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold, resetting its owner-notification claim, clearing stale media or marking a moved destination for reconnect fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 

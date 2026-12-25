@@ -263,7 +263,22 @@ describe('plans through the API and the worker', () => {
     const connection = (id: string) => ({ account: { networkAccountId: id, handle: id, name: '', serverUrl: 'https://bsky.social' }, secrets: { pass: 'x' }, signInEndsAt: null });
     const first = await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:one'));
     expect(first.kind).toBe('connected');
-    expect(await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:two'))).toEqual({ kind: 'refused', problem: 'plan_accounts_used' });
+    const marker = 'private-provider-token';
+    const failure = new Error('provider refusal');
+    failure.name = marker;
+    const ended = vi.spyOn(networks.connectors.bluesky, 'signOut').mockRejectedValueOnce(failure);
+    const lines: string[] = [];
+    const said = vi.spyOn(console, 'log').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+    try {
+      expect(await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:two'))).toEqual({ kind: 'refused', problem: 'plan_accounts_used' });
+      expect(ended).toHaveBeenCalledTimes(1);
+    } finally {
+      said.mockRestore();
+      ended.mockRestore();
+    }
+    expect(lines.join(' ')).toContain('a bluesky sign-in from a refused connect was not ended');
+    expect(lines.join(' ')).not.toContain(marker);
+    expect(lines.join(' ')).not.toContain('did:plc:two');
     // The same Bluesky account again is a reconnect, never a new one.
     expect((await saveConnection(handle.db, queue, networks, maya.accountId, 'bluesky', connection('did:plc:one'))).kind).toBe('connected');
     // Another network has its own count.
