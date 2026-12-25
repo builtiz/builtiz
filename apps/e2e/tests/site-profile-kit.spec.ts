@@ -28,6 +28,34 @@ test('profile text stays local and never inherits the sample from a tone or netw
   expect(errors).toEqual([]);
 });
 
+
+test('a phone visitor returns to the same local kit without leaking it into a new visit', async ({ page, traffic }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  const address = `${E2E.siteUrl}/tools/social-media-bio-generator`;
+  await page.goto(address);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  const arabic = 'مرحبا بكم في جولات التصوير المجانية كل يوم أحد — 東京の友だちも歓迎します';
+  const longName = 'مبادرة جولات التصوير المجتمعية ذات الاسم الطويل جدًا جدًا';
+
+  await description.fill(arabic);
+  await editor.getByText('Add details (optional)', { exact: true }).click();
+  await editor.getByRole('textbox', { name: 'Name or brand' }).fill(longName);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+
+  await expect(page).toHaveURL(address);
+  await expect(description).toHaveValue(arabic);
+  await expect(description).toHaveCSS('direction', 'rtl');
+  await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
+
+  // A separate direct navigation creates a fresh history entry, not a shared browser-session draft.
+  await page.goto(address);
+  await expect(description).toHaveValue('');
+  expect(traffic.sent.some(request => request.url.includes(encodeURIComponent(arabic)) || request.body.includes(arabic))).toBe(false);
+});
+
 test('a phone visitor can reach a bio, choose another network and reopen an edit', async ({ page, traffic }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
