@@ -13,7 +13,6 @@ function sql(statement: string): string {
   return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', statement]).toString().trim();
 }
 
-
 test('a lost manual answer stays scoped to the exact account among two on the same network', async ({ page }) => {
   const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
   if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
