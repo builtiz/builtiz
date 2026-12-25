@@ -12,6 +12,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
+- **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
+
 - **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
 
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
@@ -55,7 +57,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
-- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable without exposing database detail or reporting false delivery uncertainty. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable. If both release writes fail, Builtiz keeps the claim reserved, returns the same safe reference and logs only a bounded recovery stage. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
 
