@@ -114,13 +114,13 @@ test('signed-in review shows ordered attachment previews and keeps a file link w
   params.append('destination', threads);
   const destinations = [
     { socialAccountId: sky, network: 'bluesky', name: 'Studio', handle: 'studio.example', text: 'The full announcement.',
-      formatted: false, blockers: [], youtube: null,
+      formatted: false, blockers: [], youtube: null, audience: 'public',
       media: [{ id: second, kind: 'image', alt: 'A blue logo' }, { id: first, kind: 'image', alt: 'A red logo' }] },
     { socialAccountId: video, network: 'youtube', name: 'Studio', handle: '@studio', text: 'The video description.',
-      formatted: false, blockers: [], youtube: { videoTitle: 'The video', visibility: 'private', madeForKids: false },
+      formatted: false, blockers: [], youtube: { videoTitle: 'The video', visibility: 'private', madeForKids: false }, audience: 'private',
       media: [{ id: still, kind: 'video', alt: 'The first frame' }] },
     { socialAccountId: threads, network: 'threads', name: 'Studio', handle: '@studio', text: 'The short update.',
-      formatted: false, blockers: [], youtube: null,
+      formatted: false, blockers: [], youtube: null, audience: 'Account default',
       media: [{ id: movie, kind: 'video', alt: 'A video without a poster' }] },
   ];
   await page.route('**/api/assistants/review', route => route.fulfill({ json: {

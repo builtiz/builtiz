@@ -43,10 +43,15 @@ export interface ReviewedPost {
 }
 const strings = (value: unknown) => Array.isArray(value) && value.every(v => typeof v === 'string');
 const nullable = (value: unknown) => value === null || typeof value === 'string';
+const audiences: Destination['audience'][] = ['public', 'members-only', 'unlisted', 'private', 'Account default', "We don't know yet"];
+function hasAudience(v: Destination) {
+  if (v.audience === undefined) v.audience = "We don't know yet";
+  return audiences.includes(v.audience);
+}
 function isDestination(v: Destination | null, id: string | undefined) {
   return v && v.socialAccountId === id && (v.network === null || SOCIAL_NETWORKS.includes(v.network)) &&
     nullable(v.name) && nullable(v.handle) && nullable(v.text) && typeof v.formatted === 'boolean' && strings(v.blockers) &&
-    ['public', 'members-only', 'unlisted', 'private', 'Account default', "We don't know yet"].includes(v.audience) &&
+    hasAudience(v) &&
     (v.telegramChatTitle === undefined || (v.network === 'telegram' && !v.handle && typeof v.telegramChatTitle === 'string')) &&
     (v.accessActions === undefined || (Array.isArray(v.accessActions) && v.accessActions.every(action =>
       action && (action.kind === 'assistant' || action.kind === 'social') && typeof action.link === 'string'))) &&

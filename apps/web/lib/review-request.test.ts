@@ -24,7 +24,15 @@ describe('a review opened from an assistant', () => {
     const destinations = ids.map(socialAccountId => ({ socialAccountId, network: 'bluesky', name: null, handle: 'team', media: [], text: 'Hello', formatted: false, blockers: [], youtube: null }));
     const data = { draftId, mode: 'now', ready: true, title: 'News', timeZone: 'UTC', publishAt: null, revision: 4, snapshot, confirmation: 'signed', destinations, blockers: [] };
     expect(matchesReview(data, request)).toBe(true);
-    for (const change of [{ confirmation: '' }, { snapshot: 'changed' }, { destinations: destinations.slice(1) }, { destinations: destinations.map(d => ({...d, blockers:['Check this']})) }, { blockers: ['Check this'] }]) {
+    expect(destinations).toMatchObject(ids.map(() => ({ audience: "We don't know yet" })));
+    for (const change of [
+      { confirmation: '' },
+      { snapshot: 'changed' },
+      { destinations: destinations.slice(1) },
+      { destinations: destinations.map(d => ({ ...d, blockers: ['Check this'] })) },
+      { destinations: destinations.map(d => ({ ...d, audience: 'friends' })) },
+      { blockers: ['Check this'] },
+    ]) {
       expect(matchesReview({ ...data, ...change }, request)).toBe(false);
     }
   });
