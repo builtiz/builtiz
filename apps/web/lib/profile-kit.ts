@@ -92,6 +92,15 @@ export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
   const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
   const existing = carried ?? current;
   if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
+    if (object(target.state) && 'builtizProfileKit' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizProfileKit;
+      try {
+        target.replaceState({ ...state, [ENTRY_STATE_KEY]: existing });
+      } catch {
+        // A denied scrub must not prevent the current entry from continuing in memory.
+      }
+    }
     touchFallbackUrl(existing, target.url);
     return existing;
   }

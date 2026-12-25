@@ -137,6 +137,23 @@ describe('Profile Kit browser entries', () => {
     expect(secondWrites).toEqual([]);
   });
 
+  it('scrubs a legacy raw payload even when an opaque fallback already exists', () => {
+    const writes: Record<string, unknown>[] = [];
+    const key = profileKitEntryKey({
+      state: {
+        __NA: true,
+        builtizProfileKitEntry: 'profile:existing',
+        builtizProfileKit: { brief: { description: 'legacy raw draft' } },
+      },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('profile:existing');
+    expect(writes).toEqual([{ __NA: true, builtizProfileKitEntry: key }]);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
+  });
+
   it('rotates the opaque fallback when an anchor creates another entry', () => {
     const firstWrites: Record<string, unknown>[] = [];
     const first = profileKitEntryKey({
