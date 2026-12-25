@@ -108,7 +108,7 @@ test('names the exact account to repair and opens its reconnect path without cha
     await expect(row.getByText('@needs-help.bsky.social', { exact: true })).toBeVisible();
     await expect(row.getByText('Bluesky needs reconnecting. Nothing was posted.', { exact: true })).toBeVisible();
     await expect(row.getByText('@other.bsky.social', { exact: true })).toHaveCount(0);
-    const reconnect = row.getByRole('button', { name: 'Reconnect, @needs-help.bsky.social' });
+    const reconnect = row.getByRole('button', { name: /^Reconnect\s*, @needs-help\.bsky\.social$/ });
     await expect(reconnect).toBeVisible();
     await reconnect.click();
     await expect(page.getByRole('heading', { name: 'Reconnect @needs-help.bsky.social' })).toBeVisible();
