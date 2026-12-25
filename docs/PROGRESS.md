@@ -20,6 +20,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
 
+- **Local migration-wait diagnostics.** A worker waiting for the API's migrations records only the failed safe step; database addresses, query values, credentials and other driver detail stay out of retry and final failure logs. The worker still retries and the running version stays when the limit expires.
+
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
 
 - **Local public support.** Builtiz has a public support page for account, assistant, social-account and post help. It tells people what evidence helps, what secrets never to send and how to avoid duplicate delivery after an unclear result. The directory domain challenge is not configured.
