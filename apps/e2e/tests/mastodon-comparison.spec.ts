@@ -179,12 +179,20 @@ for (const width of [375, 1280]) {
 }
 
 
-test('keeps this entry\'s private drafts on browser return and starts a fresh visit clean', async ({ page }) => {
+test('keeps this entry\\'s private drafts through delayed and hash lookups, then starts a fresh visit clean', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 844 });
   const traffic: { url: string; body: string | null }[] = [];
+  let releaseLookup!: () => void;
+  let markLookupStarted!: () => void;
+  const lookupReleased = new Promise<void>((resolve) => { releaseLookup = resolve; });
+  const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
   page.on('request', (request) => traffic.push({ url: request.url(), body: request.postData() }));
   await page.route('**/api/tools/mastodon-limit', async (route) => {
     const { server } = route.request().postDataJSON();
+    if (server === 'return-check.example') {
+      markLookupStarted();
+      await lookupReleased;
+    }
     await route.fulfill({ json: { server, maxCharacters: 650, stated: true } });
   });
 
@@ -192,27 +200,38 @@ test('keeps this entry\'s private drafts on browser return and starts a fresh vi
   const server = page.locator('#mastodon-server');
   const mastodon = page.locator('#mastodon-post');
   const lookup = page.getByRole('button', { name: 'Look up', exact: true });
-  const privateServer = 'return-check.example';
+  const delayedServer = 'return-check.example';
+  const finalServer = 'hash-change.example';
   const privateDraft = 'عودة آمنة لمسودة طويلة باسم Community Photography Collective — final';
   const privateBluesky = 'Separate Bluesky copy for a very long community name — final';
 
-  await server.fill(privateServer);
+  await server.fill(delayedServer);
   await lookup.focus();
   await lookup.press('Enter');
-  await expect(page.getByText(`characters in a post on ${privateServer}`)).toBeVisible();
+  await lookupStarted;
   await mastodon.fill(privateDraft.slice(0, -1));
-  await mastodon.press(privateDraft.at(-1)!);
-  await page.getByRole('button', { name: 'Compare with Bluesky' }).focus();
-  await page.getByRole('button', { name: 'Compare with Bluesky' }).press('Enter');
+  await mastodon.pressSequentially(privateDraft.at(-1)!);
+  const compare = page.getByRole('button', { name: 'Compare with Bluesky' });
+  await compare.focus();
+  await compare.press('Enter');
   const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
   await bluesky.fill(privateBluesky.slice(0, -1));
-  await bluesky.press(privateBluesky.at(-1)!);
+  await bluesky.pressSequentially(privateBluesky.at(-1)!);
+  releaseLookup();
+  await expect(page.getByText(`characters in a post on ${delayedServer}`)).toBeVisible();
 
-  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
+  // A later shared-server lookup is handled by the listener installed on mount. It must not restore old drafts.
+  await page.evaluate((hash) => { window.location.hash = hash; }, `server=${finalServer}`);
+  await expect(server).toHaveValue(finalServer);
+  await expect(page.getByText(`characters in a post on ${finalServer}`)).toBeVisible();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(`${E2E.siteUrl}/`);
   await page.goBack();
-  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit#server=return-check\\.example$'));
-  await expect(server).toHaveValue(privateServer);
+  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit#server=hash-change\\\\.example$'));
+  await expect(server).toHaveValue(finalServer);
   await expect(mastodon).toHaveValue(privateDraft);
   await expect(mastodon).toHaveCSS('direction', 'rtl');
   await expect(bluesky).toHaveValue(privateBluesky);
@@ -225,11 +244,14 @@ test('keeps this entry\'s private drafts on browser return and starts a fresh vi
   await expect(mastodon).toHaveValue(privateDraft);
   await expect(bluesky).toHaveValue(privateBluesky);
 
-  await page.getByRole('link', { name: 'Home', exact: true }).first().click();
-  await page.getByRole('link', { name: 'Free tools', exact: true }).first().click();
-  await page.getByRole('link', { name: /Mastodon character limit/i }).first().click();
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  const menu = page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText('Menu', { exact: true }),
+  });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Mastodon character limit' }).click();
   await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit$'));
-  await expect(server).not.toHaveValue(privateServer);
+  await expect(server).not.toHaveValue(finalServer);
   await expect(mastodon).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Compare with Bluesky' })).toBeHidden();
 
