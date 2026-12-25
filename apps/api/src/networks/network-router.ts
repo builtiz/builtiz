@@ -734,7 +734,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
           throw new SendError('not_sent', 'the new id was connected meanwhile');
         }
         if (moved) {
-          console.log(`[publish] ${post.id}: social account ${ready.account.id} moved to its new id at the network`);
+          console.log('[publish] social account moved at the network; private details omitted');
           throw new SendError('not_sent', 'the account moved to a new id at the network; the post goes again there');
         }
       }
