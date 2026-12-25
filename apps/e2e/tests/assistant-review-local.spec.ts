@@ -32,14 +32,15 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
         ('${first}', '${owner}', 'bluesky', '${first}', 'review-bsky.test', 'Release profile'),
         ('${second}', '${owner}', 'mastodon', '${second}', 'review@mastodon.test', 'Community profile');
       insert into assistant_social_accounts (assistant_id, social_account_id) values ('${assistant}', '${first}'), ('${assistant}', '${second}');
-      insert into drafts (id, account_id, title) values ('${draft}', '${owner}', 'Assistant review sample');
+      insert into drafts (id, account_id, title, proposed_publish_at)
+        values ('${draft}', '${owner}', 'Assistant review sample', '${publishAt}'::timestamptz);
       insert into draft_texts (draft_id, text) values ('${draft}', 'Shared wording');
       insert into draft_versions (draft_id, network, text) values
         ('${draft}', 'bluesky', 'Short release note'), ('${draft}', 'mastodon', 'A longer note for the community');
       commit;`);
     const initial = await page.request.post('/api/assistants/review', {
       headers: { origin: E2E.appUrl, 'x-builtiz-client': 'web' },
-      data: { draftId: draft, assistant, mode: 'schedule', socialAccountIds: [first, second], publishAt },
+      data: { draftId: draft, assistant, mode: 'schedule', socialAccountIds: [first, second] },
     });
     expect(initial.status()).toBe(200);
     const proposal = await initial.json() as { link: string; ready: boolean };
@@ -53,12 +54,27 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
     await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
     await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await expect(page).toHaveURL(link.href);
+    // The signed-in review pins the draft's saved time before confirmation.
+    // Sign-in itself preserves the original query and both reviewed destinations.
+    expect(link.searchParams.has('at')).toBe(false);
+    const pinnedLink = new URL(link.href);
+    pinnedLink.searchParams.set('at', publishAt);
+    await expect(page).toHaveURL(pinnedLink.href);
     await expect(page.getByRole('heading', { name: 'Review post', exact: true })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Assistant review sample', exact: true })).toBeVisible();
     await expect(page.getByText('Short release note', { exact: true }).first()).toBeVisible();
     await expect(page.getByText('A longer note for the community', { exact: true }).first()).toBeVisible();
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('0');
+    // A later edit expires the old link before it can schedule anything.
+    sql(`update drafts set title = 'Later title', revision = revision + 1 where id = '${draft}'`);
+    const expired = page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistants/confirm-review');
+    await page.getByRole('button', { name: 'Confirm schedule', exact: true }).click();
+    expect((await expired).status()).toBe(409);
+    await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('0');
+
+    await page.getByRole('button', { name: 'Review again' }).click();
+    await expect(page.getByRole('heading', { name: 'Later title' })).toBeFocused();
     const confirmed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistants/confirm-review');
     await page.getByRole('button', { name: 'Confirm schedule', exact: true }).click();
     expect((await confirmed).status()).toBe(200);
@@ -67,13 +83,18 @@ test('sign-in preserves both reviewed destinations and an old link cannot approv
       where draft_id = '${draft}' order by network`)).toBe(
       'bluesky|Short release note|scheduled|t\nmastodon|A longer note for the community|scheduled|t',
     );
-    // A later edit must require another review even if the person still has the link in chat.
-    sql(`update drafts set title = 'Later title', revision = revision + 1 where id = '${draft}'`);
+
+    // The signed snapshot predates the new posts. Reloading expires it first; a
+    // read-only refresh then shows both existing-post blockers without confirming again.
     await page.reload();
     await expect(page.getByRole('status').filter({ hasText: 'This review expired or changed' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
     expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
-    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(1);
+    await page.getByRole('button', { name: 'Review again' }).click();
+    await expect(page.getByText('This draft already has a post for this account. Check its status in Builtiz before trying again.')).toHaveCount(2);
+    await expect(page.getByRole('button', { name: 'Confirm schedule' })).toHaveCount(0);
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('2');
+    expect(traffic.sent.filter(({ url, method }) => method === 'POST' && new URL(url).pathname === '/api/assistants/confirm-review')).toHaveLength(2);
   } finally {
     sql(`begin;
       delete from pgboss.job where name = 'publish-post' and data->>'postId' in (select id::text from posts where draft_id = '${draft}');

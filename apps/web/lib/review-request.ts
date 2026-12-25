@@ -52,15 +52,29 @@ function isDestination(v: Destination | null, id: string | undefined) {
       typeof m.kind === 'string' && (m.alt === undefined || nullable(m.alt))) &&
     (v.youtube === null || (typeof v.youtube === 'object' && !Array.isArray(v.youtube)));
 }
-export function matchesReview(value: unknown, input: ReviewRequest): value is ReviewedPost {
+function matchesReviewShape(value: unknown, input: ReviewRequest, exactVersion: boolean): value is ReviewedPost {
   const v = value as ReviewedPost;
   return !!v && v.draftId === input.draftId && v.mode === input.mode && typeof v.title === 'string' &&
-    Number.isSafeInteger(v.revision) && (input.revision === undefined || input.revision === v.revision) &&
-    v.snapshot === input.snapshot && typeof v.ready === 'boolean' && nullable(v.timeZone) &&
+    Number.isSafeInteger(v.revision) && (!exactVersion || input.revision === undefined || input.revision === v.revision) &&
+    typeof v.snapshot === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v.snapshot) &&
+    (!exactVersion || v.snapshot === input.snapshot) && typeof v.ready === 'boolean' && nullable(v.timeZone) &&
     (v.publishAt === null || (typeof v.publishAt === 'string' && Number.isFinite(Date.parse(v.publishAt)))) &&
+    (input.mode === 'now' ? v.publishAt === null :
+      input.publishAt === undefined ? v.publishAt === null || typeof v.publishAt === 'string' :
+        v.publishAt !== null && Date.parse(v.publishAt) === Date.parse(input.publishAt)) &&
     strings(v.blockers) && Array.isArray(v.destinations) && v.destinations.length === input.socialAccountIds.length &&
     v.destinations.every((d, i) => isDestination(d, input.socialAccountIds[i])) &&
     (!v.ready || (input.scope !== '0' && typeof v.confirmation === 'string' && !!v.confirmation &&
       v.blockers.length === 0 && (v.mode === 'now' ? v.publishAt === null : !!v.publishAt) &&
       v.destinations.every(d => d.network && d.text !== null && !d.blockers.length)));
+}
+
+export function matchesReview(value: unknown, input: ReviewRequest): value is ReviewedPost {
+  return matchesReviewShape(value, input, true);
+}
+
+/** A read-only retry may return the latest saved revision and snapshot after an older review expired. */
+export function matchesFreshReview(value: unknown, input: ReviewRequest): value is ReviewedPost {
+  const review = value as ReviewedPost;
+  return matchesReviewShape(value, input, false) && (input.revision === undefined || review.revision >= input.revision);
 }
