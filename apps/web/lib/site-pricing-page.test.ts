@@ -51,6 +51,9 @@ describe('pricing before checkout', () => {
       expect(comparison).toContain(year.price);
     }
     expect(html).not.toContain('What counts as one post?');
+    expect(html).toContain('Posts on available networks except X');
+    expect(html).toContain('Bluesky, Mastodon, Discord, LinkedIn and Telegram. Networks not open yet are not included.');
+    expect(html).not.toContain('Posts on all networks except X');
     expect(html).toContain(monthlyPostingExample());
     expect(html).toContain(dailyAssistantExample());
     expect(html).toContain('role="status"');
