@@ -1,4 +1,4 @@
-import { logText, type Database } from '@builtiz/db';
+import { type Database } from '@builtiz/db';
 import { recordRun, SWEEP_SECONDS } from './job-runs.js';
 
 /** The record in `job_runs` of the last sweep whose every step finished. The status check reads it (status.ts). */
@@ -43,7 +43,7 @@ export async function runSweepSteps(
       await step.run();
     } catch (error) {
       failed.push(step.name);
-      console.error(`[worker] sweep step "${step.name}" failed: ${logText(error).slice(0, 300)}`);
+      console.error(`[worker] sweep step "${step.name}" failed; it will try again later`);
       report(step, error);
     }
   }

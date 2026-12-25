@@ -2,7 +2,7 @@ import { RULES, type PostNetwork } from '@builtiz/connectors';
 import { authUsers, memberships, type Database } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
 import type { LateTold } from './publisher.js';
-import type { Email, Mailer } from './sign-in/mailer.js';
+import { privateMailResult, type Email, type Mailer } from './sign-in/mailer.js';
 
 const posts = (count: number) => (count === 1 ? '1 post' : `${count} posts`);
 /**
@@ -63,7 +63,7 @@ export function latePostsEmail(input: { to: string; tooLate: number; unreachable
 
 /** Sends that email to every owner of the account. A failure is logged and never thrown: the posts are settled either way. */
 export async function emailLatePosts(db: Database, mailer: Mailer, appUrl: string, late: LateTold): Promise<number> {
-  try {
+  return privateMailResult('latePosts', () => 0, async () => {
     const owners = await db
       .select({ email: authUsers.email })
       .from(memberships)
@@ -71,8 +71,5 @@ export async function emailLatePosts(db: Database, mailer: Mailer, appUrl: strin
       .where(and(eq(memberships.accountId, late.accountId), eq(memberships.role, 'owner')));
     for (const owner of owners) await mailer.send(latePostsEmail({ to: owner.email, tooLate: late.tooLate, unreachable: late.unreachable, ...(late.limitedOn ? { limitedOn: late.limitedOn } : {}), unclear: late.unclear, appUrl }));
     return owners.length;
-  } catch (error) {
-    console.error(`[late-posts] the email about posts that were not posted was not sent: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
-    return 0;
-  }
+  });
 }
