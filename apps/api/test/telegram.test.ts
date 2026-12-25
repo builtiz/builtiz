@@ -182,7 +182,7 @@ describe('connecting Telegram through the API', () => {
       problem: 'bot_cannot_post',
       message: expect.stringContaining('For a channel, make it an admin with "Post messages" on.'),
     });
-    expect(cannotPost.body.message).toContain('For a group, allow members to send or make the bot an admin.');
+    expect(cannotPost.body.message).toContain('For a group, give the bot permission to send messages. If members cannot send messages, make the bot an admin.');
     expect((await person.agent.post('/api/social-accounts/telegram').send({ handle: '', botToken: bot.token }).expect(400)).body.problem).toBe('chat_shape');
     expect((await person.agent.post('/api/social-accounts/telegram').send({ handle: '@x_channel' }).expect(400)).body.problem).toBe('bot_token_refused');
     expect(await handle.db.select().from(socialAccounts)).toHaveLength(0);

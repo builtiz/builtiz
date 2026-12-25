@@ -285,7 +285,7 @@ describe('a problem', () => {
     expect(TELEGRAM_WORDS.stepAdmin).toBe('For a channel, add the bot as an admin with "Post messages" on. For a group, add the bot. If members cannot send messages, make it an admin.');
     expect(telegramProblemWords('chat_not_found', 'connect', '@my_channel')).toBe("Your bot can't see @my_channel. Add it to a channel as an admin. For a group, add it and make it an admin only if members cannot send. Then try again.");
     expect(telegramProblemWords('chat_not_found', 'connect', '')).toBe("Your bot can't see that channel or group. Add it to a channel as an admin. For a group, add it and make it an admin only if members cannot send. Then try again.");
-    expect(telegramProblemWords('bot_cannot_post', 'connect', 'Paperkite team')).toBe('Your bot can\'t post in Paperkite team. For a channel, make it an admin with "Post messages" on. For a group, allow members to send or make the bot an admin.');
+    expect(telegramProblemWords('bot_cannot_post', 'connect', 'Paperkite team')).toBe('Your bot can\'t post in Paperkite team. For a channel, make it an admin with "Post messages" on. For a group, give the bot permission to send messages. If members cannot send messages, make the bot an admin.');
     expect(telegramProblemWords('limited', 'connect')).toBe('Telegram asked Builtiz to wait. Nothing was connected. Try again in 5 minutes.');
     // The wait Telegram named travels to the sentence: whole minutes, at least 1, and hours from 2 hours on.
     expect(telegramProblemWords('limited', 'connect', '', 'connect', 140)).toBe('Telegram asked Builtiz to wait. Nothing was connected. Try again in 3 minutes.');

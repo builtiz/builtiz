@@ -201,7 +201,7 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
     case 'chat_not_found':
       return kind === 'connect' ? `Your bot can't see ${it}. Add it to a channel as an admin. For a group, add it and make it an admin only if members cannot send. Then try again.` : `Your bot can't see ${it}. Add it again to a channel as an admin. For a group, add it again and make it an admin only if members cannot send. Then reconnect.`;
     case 'bot_cannot_post':
-      return `Your bot can't post in ${it}. For a channel, make it an admin with "Post messages" on. For a group, allow members to send or make the bot an admin.`;
+      return `Your bot can't post in ${it}. For a channel, make it an admin with "Post messages" on. For a group, give the bot permission to send messages. If members cannot send messages, make the bot an admin.`;
     case 'bot_in_use':
       return "Another app reads this bot's updates, so Builtiz can't list its channels. Type its @name or number instead.";
     case 'account_cannot_post': {

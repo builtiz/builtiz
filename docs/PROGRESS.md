@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Telegram channel and group permissions.** The public guide, connect steps and connection refusals now distinguish the two: a channel needs the bot as an admin with "Post messages", while a group works when members may send and needs bot admin only when that is restricted.
+- **Telegram channel and group permissions.** The public guide, connect steps and connection refusals now distinguish the two: a channel needs the bot as an admin with "Post messages", while a group needs the bot to be able to send messages. A group that restricts its members can grant the bot admin access to send without changing the members’ permissions.
 
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
