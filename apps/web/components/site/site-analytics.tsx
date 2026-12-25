@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect } from 'react';
-import { analyticsKey, readBrowserPrivacy, scheduleAnalyticsStart, startAnalytics, type AnalyticsClient } from '@/lib/site-analytics';
+import { analyticsKey, hasWaitingSiteEvent, readBrowserPrivacy, scheduleAnalyticsStart, startAnalytics, type AnalyticsClient } from '@/lib/site-analytics';
 
 /** Read at build: the key is public, as every page that loads it shows it. Unset, analytics is off. */
 const KEY = analyticsKey(process.env.NEXT_PUBLIC_POSTHOG_KEY);
@@ -19,6 +19,6 @@ export function SiteAnalytics({ pages }: { pages: readonly string[] }) {
       browser: readBrowserPrivacy(),
       load: () => import('posthog-js').then((module) => module.default as unknown as AnalyticsClient),
     });
-  }), [pages]);
+  }, undefined, hasWaitingSiteEvent), [pages]);
   return null;
 }
