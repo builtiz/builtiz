@@ -1,24 +1,37 @@
-import { describe, expect, it } from 'vitest';
-import { publishOutcomeLine, publishRecordRetryLine } from '../src/publisher.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { publishOutcomeLine, publishRecordRetryLine, recordWithRetry } from '../src/publisher.js';
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 describe('publisher diagnostics', () => {
-  it('keeps post, attempt and database details out of controlled outcome lines', () => {
-    const privateValues = [
-      '0d33939e-45f5-47f0-8984-f246072973fa',
-      'https://database.example.test/?password=private',
-      'provider-token-private',
-    ];
-    const lines = [
+  it('keeps formatter inputs limited to controlled outcomes and waits', () => {
+    expect([
       publishOutcomeLine('not_sent', 'before sending'),
       publishOutcomeLine('posted', 'after sending'),
       publishRecordRetryLine(30),
-    ];
-
-    expect(lines).toEqual([
+    ]).toEqual([
       '[publish] not_sent before sending; private details omitted',
       '[publish] posted after sending; private details omitted',
       '[publish] outcome recording failed; retrying in 30 s; private details omitted',
     ]);
-    for (const value of privateValues) expect(lines.join('\n')).not.toContain(value);
+  });
+
+  it('logs a fixed retry, then preserves the outcome after the database recovers', async () => {
+    vi.useFakeTimers();
+    const marker = 'https://database.example.test/?password=private';
+    const write = vi.fn<() => Promise<'posted'>>().mockRejectedValueOnce(new Error(marker)).mockResolvedValue('posted');
+    const lines: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
+
+    const result = recordWithRetry(write);
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    await expect(result).resolves.toBe('posted');
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(lines).toEqual(['[publish] outcome recording failed; retrying in 1 s; private details omitted']);
+    expect(lines.join('\n')).not.toContain(marker);
   });
 });
