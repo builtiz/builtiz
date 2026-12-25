@@ -110,7 +110,7 @@ test('keeps an uncertain delivery tied to its exact account and non-retryable th
       await expect(row.getByText('@other.bsky.social', { exact: true })).toHaveCount(0);
       await expect(row.getByText('Checking', { exact: true })).toBeVisible();
       await expect(row.getByRole('button', { name: /It's on Bluesky/ })).toHaveCount(0);
-      await expect(row.getByRole('link', { name: 'Schedule again' })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: 'Try again on Bluesky' })).toHaveCount(0);
       if (visit === 0) await page.reload();
     }
     expect(mutations).toEqual([]);
