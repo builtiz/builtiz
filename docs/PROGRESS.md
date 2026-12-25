@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
+
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
 - **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
@@ -43,7 +45,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local assistant delivery links.** Delivery receipts expose a centralized network link only when its official host and expected post or profile path match. Invalid stored links stay unavailable.
 
-- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold or resetting its owner-notification claim fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
+- **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold, resetting its owner-notification claim, clearing stale media or marking a moved destination for reconnect fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
@@ -55,7 +57,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
-- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable without exposing database detail or reporting false delivery uncertainty. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
 
