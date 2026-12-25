@@ -8,9 +8,11 @@
  * `SiteFooter`), so no link ever leads to a missing page.
  * Each later page adds its line, at its own address on the site host, in the pull request that builds it.
  */
-export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'tools' | 'legal' }[] = [
+export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'support' | 'tools' | 'legal' }[] = [
   // The plans and their prices (lib/site-pricing.ts): in the bar, the footer and the sitemap (Register 10 Dec 2026, 1 and 13).
   { href: '/pricing', label: 'Pricing', group: 'builtiz' },
+  // Public help for people and directory reviewers, linked in the footer and sitemap.
+  { href: '/support', label: 'Support', group: 'support' },
   // The free tools (lib/site-tools.ts): in the footer, and in the bar once there are 3 (decided 9 Dec 2026).
   { href: '/tools/social-media-bio-generator', label: 'Social media bio generator', group: 'tools' },
   { href: '/tools/mastodon-character-limit', label: 'Mastodon character limit', group: 'tools' },

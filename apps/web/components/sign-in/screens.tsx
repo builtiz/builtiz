@@ -11,6 +11,7 @@ import { legalLinks, type LegalLinks } from '@/lib/legal-links';
 import { browserStorage } from '@/lib/kept-text';
 import { nextPlace } from '@/lib/next-place';
 import { theSession, useSession } from '@/lib/session-store';
+import { CONTACT_EMAIL } from '@/lib/site-claims';
 import { createAccount, enterSetupCode, finishSignUp, peekSignUp, requestReset, saveNewPassword, signIn, startSignUp } from '@/lib/sign-in-api';
 import { signUpLinkProblem } from '@/lib/sign-up-link-problem';
 import { keepSignUpPlace, networkComeBack, placeAfterSignIn, renewSignUpPlace, signUpEmail, withNext } from '@/lib/sign-up-place';
@@ -355,9 +356,15 @@ export function ForgotPasswordScreen() {
   // Keep the destination on this tab's back link only. The reset email always goes to /new-password.
   const back = withNext('/sign-in', useSearchParams().get('next'));
   const options = useSignInOptions();
-  const [sentTo, setSentTo] = useState<string | null>(null);
+  const [sentTo, setSentTo] = useState('');
+  const [sent, setSent] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
+  const confirmation = useRef<HTMLParagraphElement>(null);
+
+  useEffect(() => {
+    if (sent) confirmation.current?.focus();
+  }, [sent]);
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -367,19 +374,33 @@ export function ForgotPasswordScreen() {
     setProblem(null);
     const outcome = await requestReset(email);
     setWaiting(false);
-    if (outcome.kind === 'ok') setSentTo(email);
-    else setProblem(problemOf(outcome, UNREACHABLE));
+    if (outcome.kind === 'ok') {
+      setSentTo(email);
+      setSent(true);
+    } else setProblem(problemOf(outcome, UNREACHABLE));
   };
 
-  if (sentTo) {
+  if (sent) {
     return (
-      <SignInCard title="Check your email">
-        <p className="text-body text-ink-secondary">
-          If <strong className="font-semibold break-all text-foreground">{sentTo}</strong> has a Builtiz account, we sent it a link to choose a new password. The link works once, for 1 hour.
+      <SignInCard key="reset-result" title="Check your email">
+        <p className="text-body text-ink-secondary" ref={confirmation} role="status" tabIndex={-1}>
+          If <strong className="font-semibold break-all text-foreground">{sentTo}</strong> has a Builtiz account, look for a password reset link. It works once, for 1 hour.
         </p>
+        <p className="text-body text-ink-secondary">Check your spam folder and wait a few minutes. If nothing arrives, check the address and try again.</p>
+        <Button type="button" variant="outline" className="min-h-11" onClick={() => setSent(false)}>
+          Change email or try again
+        </Button>
+        {options?.networks.length ? (
+          <p className="text-body text-ink-secondary">If you usually sign in with another service, choose it on the sign-in page.</p>
+        ) : null}
         <Link href={back} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
+        {legalLinks() ? (
+          <p className="text-center text-body text-ink-secondary">
+            Still having trouble? <a href={`mailto:${CONTACT_EMAIL}`} className={quietLink}>Contact support</a>
+          </p>
+        ) : null}
       </SignInCard>
     );
   }
@@ -394,10 +415,10 @@ export function ForgotPasswordScreen() {
     );
   }
   return (
-    <SignInCard title="Reset your password">
+    <SignInCard key="reset-form" title="Reset your password">
       <p className="text-body text-ink-secondary">Enter your email. We send a link to choose a new password.</p>
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
-        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" data-first-field required />}</Field>
+        <Field label="Email">{(field) => <Input {...field} name="email" type="email" autoComplete="username" inputMode="email" defaultValue={sentTo} data-first-field required />}</Field>
         {problem ? <CardMessage tone="problem">{problem}</CardMessage> : null}
         <MainButton waiting={waiting} waitingWords="Sending…">
           Send reset link
