@@ -30,7 +30,7 @@ export const TELEGRAM_WORDS = {
   /** Step 1, around the link to BotFather. */
   stepOpen: 'In Telegram, open',
   stepOpenEnd: ', send /newbot, and copy the token it gives you.',
-  stepAdmin: 'Add the bot to your channel or group as an admin, with "Post messages" on.',
+  stepAdmin: 'For a channel, add the bot as an admin with "Post messages" on. For a group, add the bot and allow members to send messages.',
   stepPaste: 'Paste the token here.',
   /** Said once, under the steps: in a group, the bot is the sender (the founder's choice, 8 Dec 2026). */
   groupNote: 'In a group, your posts show as from your bot.',
@@ -199,9 +199,9 @@ export function telegramProblemWords(problem: TelegramProblem, step: TelegramSte
     case 'invite_link':
       return 'An invite link does not name a channel. Press Find my channels to choose a private one.';
     case 'chat_not_found':
-      return kind === 'connect' ? `Your bot can't see ${it}. Add the bot to it as an admin, then try again.` : `Your bot can't see ${it}. Add the bot to it again as an admin, then reconnect.`;
+      return kind === 'connect' ? `Your bot can't see ${it}. Add it to the channel as an admin, or to the group where members may send, then try again.` : `Your bot can't see ${it}. Add it again to the channel as an admin, or to the group where members may send, then reconnect.`;
     case 'bot_cannot_post':
-      return `Your bot can't post in ${it}. Make the bot an admin there, with "Post messages" on.`;
+      return `Your bot can't post in ${it}. For a channel, make it an admin with "Post messages" on. For a group, allow members to send or make the bot an admin.`;
     case 'bot_in_use':
       return "Another app reads this bot's updates, so Builtiz can't list its channels. Type its @name or number instead.";
     case 'account_cannot_post': {
