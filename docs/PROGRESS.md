@@ -57,7 +57,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
-- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable without exposing database detail or reporting false delivery uncertainty. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable. If both release writes fail, Builtiz keeps the claim reserved, returns the same safe reference and logs only a bounded recovery stage. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
 
