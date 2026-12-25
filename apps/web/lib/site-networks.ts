@@ -225,7 +225,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
         a: 'Builtiz reads your newest posts to check whether the post arrived. If it is there, it shows as posted. If not, it shows as failed, and you can try again.',
       },
     ],
-    checkedOn: '2026-12-22',
+    checkedOn: '2026-12-07',
   },
   linkedin: {
     slug: 'linkedin',
