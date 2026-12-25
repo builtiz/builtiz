@@ -137,7 +137,15 @@ describe('network guides', () => {
   });
 });
 
-it.each(['mastodon', 'linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
+it.each(['linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
   const page = networkPages().find((entry) => entry.slug === slug)!;
   expect(page.example.details).toContain('hasn’t confirmed image posts');
+});
+
+it('records the checked Mastodon photo path without weakening its limits', () => {
+  const page = networkPages().find((entry) => entry.slug === 'mastodon')!;
+  expect(page.example.format).toBe('Photo post');
+  expect(page.example.details).toContain('checked on a real Mastodon server on 22 Dec 2026');
+  expect(page.checkedOn).toBe('2026-12-22');
+  expect(page.limits.join(' ')).toContain('up to 4 images');
 });
