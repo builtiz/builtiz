@@ -150,7 +150,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       busy.current = false;
     };
     // Once, when the page opens.
-  }, []);
+  }, [lookUp]);
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
