@@ -1,6 +1,6 @@
 import { RULES } from '@builtiz/connectors/rules';
 import type { PostNetwork } from '@builtiz/contracts';
-import { posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
+import { LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
 import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
@@ -9,7 +9,7 @@ import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import type { RefusalWithOutcome } from './networks/schedule-checks.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel } from './posts.js';
+import { cancel, threadsKeptDestination, threadsProviderKey } from './posts.js';
 import { checkPost } from './publisher.js';
 
 /**
@@ -53,7 +53,7 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
     // Threads account is allowed: clearly absent releases it; found or unreadable refuses the new delivery.
     if ('draftId' in which && Array.isArray(which.socialAccountIds) && which.socialAccountIds.length > 0) {
       const requestedThreads = await db
-        .select({ id: socialAccounts.id })
+        .select({ id: socialAccounts.id, status: socialAccounts.status })
         .from(socialAccounts)
         .where(and(
           eq(socialAccounts.accountId, accountId),
@@ -61,6 +61,15 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
           inArray(socialAccounts.id, which.socialAccountIds),
         ));
       if (requestedThreads.length > 0) {
+        const live = await db
+          .select({ socialAccountId: posts.socialAccountId, status: posts.status })
+          .from(posts)
+          .where(and(eq(posts.accountId, accountId), eq(posts.draftId, which.draftId),
+            eq(posts.network, 'threads'), inArray(posts.status, [...LIVE_POST_STATUSES])));
+        const existing = new Set(live.filter((row) => threadsKeptDestination(
+          row.status, requestedThreads.some((place) => place.id === row.socialAccountId && place.status === 'connected')
+        )).map((row) => row.socialAccountId));
+        const added = requestedThreads.filter((place) => !existing.has(place.id));
         const earlier = await db
           .select({
             id: posts.id,
@@ -77,12 +86,12 @@ export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS,
               inArray(posts.status, ['canceled', 'unconfirmed']),
               and(eq(posts.status, 'posted'), isNotNull(posts.canceledAt)),
             ),
-            isNotNull(posts.postKey),
+            threadsProviderKey,
             isNotNull(posts.socialAccountId),
           ));
         for (const post of earlier) {
           const postKey = post.postKey;
-          if (!postKey || requestedThreads.every((place) => place.id === post.socialAccountId)) continue;
+          if (!postKey || added.every((place) => place.id === post.socialAccountId)) continue;
           if (post.status === 'posted') {
             return {
               refusal: {

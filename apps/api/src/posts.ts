@@ -43,6 +43,52 @@ const WAITING: PostStatus[] = ['scheduled', 'publishing', 'unconfirmed', 'on_hol
 
 const ownPost = (accountId: string, id: string) => and(eq(posts.id, id), eq(posts.accountId, accountId));
 
+// Threads' generated UUID is written before preparing. Only a provider key can outlive a failed preparation.
+const threadsPlaceholder = '^builtiz-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$';
+export const threadsProviderKey = sql<boolean>`coalesce(${posts.postKey} !~ ${threadsPlaceholder}, false)`;
+
+// Match Schedule's replacement rules: a failed or reconnected held destination can acquire a fresh delivery job.
+export function threadsKeptDestination(status: PostStatus, connected: boolean): boolean {
+  return status !== 'canceled' && status !== 'failed' && !(status === 'on_hold' && connected);
+}
+
+
+async function threadsAdditionBlocked(
+  tx: TxDatabase,
+  accountId: string,
+  draftId: string,
+  requested: readonly string[],
+  retryConnected: readonly string[] = [],
+): Promise<boolean> {
+  if (requested.length === 0) return false;
+  // A worker may claim a scheduled row without locking the draft. Lock all its Threads rows before deciding
+  // whether a new account is safe, including ones whose preparation has not saved a provider key yet.
+  const rows = await tx
+    .select({
+      socialAccountId: posts.socialAccountId,
+      status: posts.status,
+      providerKey: threadsProviderKey,
+      canceledAt: posts.canceledAt,
+      connected: sql<boolean>`exists (select 1 from ${socialAccounts} where ${socialAccounts.id} = ${posts.socialAccountId} and ${socialAccounts.status} = 'connected')`,
+    })
+    .from(posts)
+    .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(posts.network, 'threads')))
+    .for('update');
+  const inFlight = rows.filter((row) =>
+    row.status === 'publishing' || row.status === 'unconfirmed' ||
+    (row.providerKey && (
+      row.status === 'scheduled' || row.status === 'canceled' || row.status === 'on_hold' ||
+      (row.status === 'posted' && row.canceledAt !== null)
+    ))
+  );
+  if (inFlight.length === 0) return false;
+  const existing = new Set(rows.filter((row) => threadsKeptDestination(
+    row.status, row.connected || (row.socialAccountId !== null && retryConnected.includes(row.socialAccountId))
+  )).map((row) => row.socialAccountId));
+  const original = new Set(inFlight.map((row) => row.socialAccountId));
+  return requested.some((id) => !existing.has(id) && !original.has(id));
+}
+
 const columns = {
   id: posts.id,
   draftId: posts.draftId,
@@ -403,30 +449,11 @@ export async function schedule(
           places.push(place);
         }
       }
-      // A Threads container belongs to the account that created it. Until Builtiz settles that provider result,
-      // do not let the same draft start a second delivery on another Threads account. Include rows canceled by an
-      // older API instance during rollout: their provider operation may still finish.
-      const startedThreads = await tx
-        .select({ socialAccountId: posts.socialAccountId })
-        .from(posts)
-        .where(and(
-          eq(posts.draftId, draftId),
-          eq(posts.accountId, accountId),
-          eq(posts.network, 'threads'),
-          or(
-            inArray(posts.status, ['scheduled', 'canceled', 'unconfirmed']),
-            and(eq(posts.status, 'posted'), isNotNull(posts.canceledAt)),
-          ),
-          isNotNull(posts.postKey),
-        ))
-        .for('update');
-      const startedThreadAccounts = new Set(
-        startedThreads.flatMap((started) => started.socialAccountId ? [started.socialAccountId] : []),
-      );
-      const addsThreadsAccount = places.some((place) =>
-        place?.network === 'threads' && !startedThreadAccounts.has(place.id)
-      );
-      if (startedThreadAccounts.size > 0 && addsThreadsAccount) {
+      // A Threads container belongs to the account that created it. Keep the already chosen destinations,
+      // but do not introduce a new Threads account while the original account's delivery is unresolved.
+      if (await threadsAdditionBlocked(tx, accountId, draftId, places.flatMap((place) =>
+        place?.network === 'threads' ? [place.id] : []
+      ), places.flatMap((place) => place?.status === 'connected' ? [place.id] : []))) {
         return {
           kind: 'refused',
           reason: 'Builtiz has already started posting this.',
@@ -788,7 +815,7 @@ export async function cancel(db: Database, accountId: string, id: string, /** Th
     .where(and(
       ownPost(accountId, id),
       or(
-        and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), isNull(posts.postKey))),
+        and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), sql`not ${threadsProviderKey}`)),
         and(inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(readAbsent)),
       ),
     ))
@@ -797,7 +824,7 @@ export async function cancel(db: Database, accountId: string, id: string, /** Th
   const [startedThreads] = await db
     .select({ id: posts.id })
     .from(posts)
-    .where(and(ownPost(accountId, id), eq(posts.network, 'threads'), eq(posts.status, 'scheduled'), isNotNull(posts.postKey)));
+    .where(and(ownPost(accountId, id), eq(posts.network, 'threads'), eq(posts.status, 'scheduled'), threadsProviderKey));
   if (startedThreads) return {
     kind: 'refused',
     reason: 'Builtiz has already started posting this.',
@@ -912,6 +939,12 @@ export async function restore(
     const live = await readPostsOfDraft(tx, accountId, canceled.draftId);
     const again = live.some((post) => (post.socialAccount?.id ?? null) === canceled.socialAccountId);
     if (!canceled.recent || again) return { kind: 'too_late' };
+    if (canceled.network === 'threads' && canceled.socialAccountId &&
+        await threadsAdditionBlocked(tx, accountId, canceled.draftId, [canceled.socialAccountId])) return {
+      kind: 'refused',
+      reason: 'Builtiz has already started posting this.',
+      more: 'Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
+    };
     // One account per post (X): another account of the network took the post meanwhile.
     if (canceled.socialAccountId && canceled.network in RULES) {
       const twice = refuseTwoOnOne([
@@ -1019,7 +1052,7 @@ export async function changeSocialAccount(
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
-      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails, postKey: posts.postKey })
+      .select({ status: posts.status, network: posts.network, text: posts.text, formatted: posts.formatted, publishAt: posts.publishAt, socialAccountId: posts.socialAccountId, networkDetails: posts.networkDetails, providerKey: threadsProviderKey })
       .from(posts)
       .where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])))
       .for('update');
@@ -1029,10 +1062,16 @@ export async function changeSocialAccount(
     if (!place) return { kind: 'refused', reason: 'That social account is not connected.' };
     // Once a try has a provider key, changing accounts must not discard it: an earlier provider operation may still
     // finish under that key. Keep it scheduled until Builtiz settles the provider result for the original account.
-    if (row.network === 'threads' && place.id !== row.socialAccountId && row.postKey) return {
+    if (row.network === 'threads' && place.id !== row.socialAccountId && row.providerKey) return {
       kind: 'refused',
       reason: 'Builtiz has already started posting this.',
       more: 'Leave it scheduled until Builtiz confirms what happened.',
+    };
+    if (place.network === 'threads' && place.id !== row.socialAccountId &&
+        await threadsAdditionBlocked(tx, accountId, draft.id, [place.id])) return {
+      kind: 'refused',
+      reason: 'Builtiz has already started posting this.',
+      more: 'Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
     };
     // The post's images, as approved, must fit the new network too.
     const pictures = (await readPostMedia(tx, [id])).get(id) ?? [];
@@ -1216,12 +1255,12 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
     // Lock every destination before changing any of them. A started Threads container makes the whole action
     // refuse atomically, so another still-waiting destination is never moved while Threads may still finish.
     const draftPosts = await tx
-      .select({ network: posts.network, status: posts.status, postKey: posts.postKey })
+      .select({ network: posts.network, status: posts.status, providerKey: threadsProviderKey })
       .from(posts)
       .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId)))
       .for('update');
     const startedThreads = draftPosts.some((post) =>
-      post.network === 'threads' && post.status === 'scheduled' && post.postKey !== null
+      post.network === 'threads' && (post.status === 'publishing' || (post.status === 'scheduled' && post.providerKey))
     );
     if (startedThreads) return {
       kind: 'refused',
@@ -1236,7 +1275,7 @@ export async function cancelDraft(db: Database, accountId: string, draftId: stri
           eq(posts.draftId, draftId),
           eq(posts.accountId, accountId),
           or(
-            and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), isNull(posts.postKey))),
+            and(eq(posts.status, 'scheduled'), or(ne(posts.network, 'threads'), sql`not ${threadsProviderKey}`)),
             and(eq(posts.status, 'on_hold'), nothingCanStillPost),
           ),
         ),
