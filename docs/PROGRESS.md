@@ -12,6 +12,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
+- **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
+
 - **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
 
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
