@@ -27,14 +27,14 @@ const sample = {
   publishAtLocal: '2026-12-22T09:30:00-08:00',
   blockers: [],
   destinations: [{
-    network: 'bluesky',
+    network: 'bluesky' as const,
     name: 'Builtiz',
     handle: '@builtiz.test',
     text: launchText,
     media: [{ kind: 'image', alt: 'Orange Builtiz logo' }],
     blockers: [],
   }, {
-    network: 'discord',
+    network: 'discord' as const,
     name: 'Team notes',
     handle: '#announcements',
     text: 'New release for the team.',
