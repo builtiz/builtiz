@@ -31,10 +31,14 @@ test('profile text stays local and never inherits the sample from a tone or netw
 
 test('the mounted editor keeps working when its opaque history write is denied', async ({ page }) => {
   await page.addInitScript(() => {
-    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    const navigation = (window as Window & { navigation?: { currentEntry?: object } }).navigation;
+    if (navigation?.currentEntry) {
+      Object.defineProperty(navigation.currentEntry, 'key', { configurable: true, value: undefined });
+    }
     const replaceState = window.history.replaceState.bind(window.history);
     window.history.replaceState = (state, title, url) => {
       if (state && typeof state === 'object' && 'builtizProfileKitEntry' in state) {
+        (window as Window & { __builtizProfileWriteDenied?: boolean }).__builtizProfileWriteDenied = true;
         throw new DOMException('Denied', 'SecurityError');
       }
       replaceState(state, title, url);
@@ -45,6 +49,9 @@ test('the mounted editor keeps working when its opaque history write is denied',
   const description = editor.getByRole('textbox', { name: 'Your description' });
   await description.fill('Denied history writes still leave this editor usable.');
   await expect(description).toHaveValue('Denied history writes still leave this editor usable.');
+  expect(await page.evaluate(
+    () => (window as Window & { __builtizProfileWriteDenied?: boolean }).__builtizProfileWriteDenied,
+  )).toBe(true);
   await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(
     'Denied history writes still leave this editor usable.',
   );
@@ -78,12 +85,12 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   await expect(description).toHaveCSS('direction', 'rtl');
   await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
 
-  // A same-document anchor is its own entry and keeps the current kit on a later Back.
+  // The anchor reaches the bios; after a real route change, Back restores the kit even when Next normalizes the hash.
   await editor.getByRole('link', { name: 'See my bios' }).click();
   await expect(page).toHaveURL(`${address}#versions`);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await page.goBack();
-  await expect(page).toHaveURL(`${address}#versions`);
+  await expect(page).toHaveURL(/\/tools\/social-media-bio-generator(?:#versions)?$/);
   await expect(description).toHaveValue(finalText);
 
   // Keep Next's own history entries usable in both directions.

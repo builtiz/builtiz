@@ -7,8 +7,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
+- **Assistant Undo mail diagnostics.** A failed Undo email records only the failed safe step; SMTP replies, addresses, credentials and post words stay out of process logs. The post keeps waiting and the assistant answer still gives the Builtiz unschedule link.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
-- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
+- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs. A post whose stored sign-in cannot be read records only the network and a fixed safe step before it waits for a later retry.
 
 - **Media cleanup diagnostics.** Storage refusal details stay out of process logs while unfinished video uploads, stored-file deletions and backup deletion retries remain recoverable.
 
@@ -16,7 +17,11 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
 
+- **Local publisher diagnostics.** Publish outcomes and database-recording retries log only controlled outcomes and wait times; post IDs, attempt IDs and database error detail stay out of process logs.
+
 - **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
+
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Publish, delivery-check and billing job summaries omit queue-row identifiers; an expected billing retry keeps the original retry signal without logging the provider reply. Later steps and the next heartbeat still run.
 
 - **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
 
@@ -38,9 +43,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local public walkthrough.** Visitors can compare two versions of an update, open assistant and network guides, return to their choices and try scheduling locally. Writing and scheduling keep the selected pair and per-network edits. A preview-only network keeps the rehearsal in preview mode. Desktop menus open on hover or click. Phones use one Menu. Guide screenshots enlarge in place. Pricing shows one comparison table and a worked example. Review the public pages before release. Registration and billing are unchanged.
 
-- **Local public performance.** Home leaves the demo’s 10 KB number font out of the assistant-first preload. Opening Write requests it on demand when the count becomes visible.
-
-- **Local Profile Kit return.** Browser Back restores this entry's text, network choices and active bio from bounded tab memory. Browser history keeps only an opaque entry key, and a new visit starts with a fresh kit. Pictures stay only in the live page.
+- **Local public performance.** Home leaves the demo’s 10 KB number font out of the assistant-first preload. Opening Write requests it on demand when the count becomes visible.\n\n- **Local Profile Kit return.** Browser Back restores this entry's text, network choices and active bio from bounded tab memory. Browser history keeps only an opaque entry key, and a new visit starts with a fresh kit. Pictures stay only in the live page.
 
 - **Account access.** Social accounts shows what a network confirmed when an account was connected, where available. Older accounts can lack that record. Open a posting blocker in the app or assistant to see the relevant account or edit a single assistant’s posting permission. Assistant account lists and posting errors include the applicable links. After a refused reconnect, **View permissions** opens the original account. If the app cannot confirm the account, it opens the list so you can choose. A held post keeps its reconnect link when read later if the account still needs attention. Opening the link changes nothing. If the app is updating, Settings may ask you to reload and review the current permissions before saving. After saving or canceling, you can open the same link again. Reloading Settings leaves the editor closed. A host that refuses the link gets a copy option. If the assistant identity changes, reopen the editor. Removing access still works when the account list fails to load. Existing scheduled posts remain in Calendar. If permissions change while an assistant’s Allow screen is open, the browser and command line ask for a fresh review before granting access. Assistants can prepare TikTok drafts. Posting, scheduling and canceling TikTok posts stay in Builtiz.
 
@@ -70,6 +73,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable. If both release writes fail, Builtiz keeps the claim reserved, returns the same safe reference and logs only a bounded recovery stage. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
+
+- **Local account deletion diagnostics.** A restored account that cannot be deleted stays for the next run, while its identifier, storage reply and other private failure details stay out of process logs.
 
 - **Local rollback drill.** An older worker can mark a completed payment as ignored. With both checkout records intact, the current worker recovered one plan for the original buyer across two sweeps. A paused post resumed once at a test destination. Keep billing components compatible during a rollback. See [the recovery steps](backup-and-restore.md#rolling-back-an-application-release).
 
