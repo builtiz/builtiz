@@ -51,16 +51,27 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
 
   useLayoutEffect(() => {
     const restored = mastodonToolFromHistory(window.history.state);
+    const initial: MastodonToolHistory = restored ?? {
+      server: field.current?.value ?? '',
+      post: postBox.current?.value ?? '',
+      blueskyPost: null,
+      comparing: false,
+      shown,
+      lastRead: null,
+    };
+    historyValue.current = initial;
     if (restored) {
       restoredFromHistory.current = true;
       if (field.current) field.current.value = restored.server;
       if (postBox.current) postBox.current.value = restored.post;
-      setPost(restored.post);
       setBlueskyPost(restored.blueskyPost);
       setComparing(restored.comparing);
       setShown(restored.shown);
       setLastRead(restored.lastRead);
     }
+    setPost(initial.post);
+    // Capture words typed before hydration too. Next's own fields stay on the entry.
+    window.history.replaceState(mastodonToolHistoryState(window.history.state, initial), '');
     setHistoryReady(true);
   }, []);
 
@@ -68,15 +79,15 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     overrides: Partial<MastodonToolHistory> = {},
     address = window.location.pathname + window.location.search + window.location.hash,
   ) => {
+    const current = historyValue.current;
+    if (!current) return;
     const value: MastodonToolHistory = {
-      server: field.current?.value ?? '',
-      post: postBox.current?.value ?? '',
-      blueskyPost,
-      comparing,
-      shown,
-      lastRead,
+      ...current,
+      server: field.current?.value ?? current.server,
+      post: postBox.current?.value ?? current.post,
       ...overrides,
     };
+    historyValue.current = value;
     window.history.replaceState(mastodonToolHistoryState(window.history.state, value), '', address);
   };
 
@@ -87,7 +98,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     setState({ kind: 'looking' });
     // Another server's number never stays beside this lookup: it gives way to "Looking up {server}…".
     const asked = mastodonHost(typed) ?? null;
-    const nextShown = shown && shown.limit.server === asked ? shown : null;
+    const currentShown = historyValue.current?.shown ?? null;\n    const nextShown = currentShown && currentShown.limit.server === asked ? currentShown : null;
     setShown(nextShown);
     saveHistory({ server: typed, shown: nextShown });
     setWaitingFor(asked);
@@ -154,9 +165,11 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   }, [comparing]);
 
   const toggleCompare = () => {
-    const nextComparing = !comparing;
-    const nextDraft = !comparing ? blueskyPost ?? post : blueskyPost;
-    if (!comparing) setBlueskyPost(nextDraft);
+    const current = historyValue.current;
+    const nextComparing = !(current?.comparing ?? comparing);
+    const currentDraft = current?.blueskyPost ?? blueskyPost;
+    const nextDraft = nextComparing ? currentDraft ?? (postBox.current?.value ?? post) : currentDraft;
+    if (nextComparing) setBlueskyPost(nextDraft);
     setComparing(nextComparing);
     saveHistory({ blueskyPost: nextDraft, comparing: nextComparing });
   };
