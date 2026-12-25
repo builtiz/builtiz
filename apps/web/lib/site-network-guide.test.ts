@@ -144,8 +144,16 @@ it.each(['linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (
 
 it('records the checked Mastodon photo path without weakening its limits', () => {
   const page = networkPages().find((entry) => entry.slug === 'mastodon')!;
-  expect(page.example.format).toBe('Photo post');
+  expect(page.example.format).toBe('Sample photo post text');
   expect(page.example.details).toContain('checked on a real Mastodon server');
   expect(page.limits.join(' ')).toContain('up to 4 images');
   expect(page.limits.join(' ')).toContain('description of up to 1,500 characters');
+});
+
+it('shows an Instagram caption example without suggesting it can be published alone', async () => {
+  const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+  const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'instagram' }) }));
+  const visible = renderedText(html);
+  expect(visible).toContain('Sample Reel caption');
+  expect(visible).toContain('Instagram needs a photo or video to post.');
 });
