@@ -280,6 +280,47 @@ describe('sending support from a signed-in account', () => {
     expect(mail).toHaveBeenCalledTimes(2);
   });
 
+  it('reclaims a known-unsent claim when deleting it fails', async () => {
+    const person = await api.person();
+    await handle.pool.query(`
+      drop trigger if exists refuse_support_claim_release on call_limits;
+      create or replace function refuse_support_claim_release() returns trigger language plpgsql as $support_release$
+      begin
+        raise exception 'private release detail';
+      end $support_release$;
+      create trigger refuse_support_claim_release before delete on call_limits for each row
+      when (old.key like 'support-message:%')
+      execute function refuse_support_claim_release();
+    `);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const mail = vi.spyOn(api.mailer, 'send').mockRejectedValueOnce(new EmailCapReached('hour', 30));
+    try {
+      await person.agent.post(PATH).send(MESSAGE).expect(429);
+      expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
+      const retained = await handle.pool.query<{ calls: number }>(
+        `select calls from call_limits where key like 'support-message:%'`,
+      );
+      expect(retained.rows.map(({ calls }) => calls)).toContain(0);
+
+      await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+      expect(mail).toHaveBeenCalledTimes(2);
+      expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
+      const recovery = warnings.mock.calls.map(([line]) => line)
+        .find((line) => typeof line === 'string' && line.includes('"outcome":"release_recovered"'));
+      expect(JSON.parse(recovery as string)).toMatchObject({
+        event: 'support_send', reference: expect.stringMatching(SUPPORT_REFERENCE), outcome: 'release_recovered',
+      });
+      expect(recovery).not.toContain('private release detail');
+      expect(recovery).not.toContain(person.email);
+      expect(recovery).not.toContain(MESSAGE.message);
+    } finally {
+      await handle.pool.query(`
+        drop trigger if exists refuse_support_claim_release on call_limits;
+        drop function if exists refuse_support_claim_release();
+      `);
+    }
+  });
+
   it('handles a real mailer cap without attempting provider delivery', async () => {
     const person = await api.person();
     const limits = createCallLimits(handle.db);

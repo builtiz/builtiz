@@ -252,6 +252,6 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     return { released, unconfirmed, requeued, spaced, tooLate, limited, unreachable, unclear, checks };
   } finally {
     // Told last, one account at a time: a slow mail server holds up no post, and a failure to tell never undoes the sweep.
-    for (const told of late.values()) await deps.tellLate?.(told).catch((error: unknown) => console.error(`[sweep] an account was not told about its late posts: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`));
+    for (const told of late.values()) await deps.tellLate?.(told).catch(() => console.error('[sweep] an account was not told about its late posts; private details omitted'));
   }
 }
