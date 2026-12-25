@@ -312,7 +312,8 @@ for (const width of [375, 1280]) {
       if (width === 375 && sample.id === 'transit-map-release') {
         await samples.focus();
         await expect(samples).toBeFocused();
-        await samples.press('End');
+        await samples.press('t');
+        await samples.press('r');
       } else {
         await samples.selectOption(sample.id);
       }
