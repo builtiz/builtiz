@@ -97,7 +97,9 @@ export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
   }
   const key = `${ENTRY_PREFIX}${target.createKey()}`;
   try {
-    target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
+    const state = object(target.state) ? { ...target.state } : {};
+    delete state.builtizProfileKit;
+    target.replaceState({ ...state, [ENTRY_STATE_KEY]: key });
   } catch {
     // A browser or embedded client may deny history writes. This mount can still use its in-memory key.
   }

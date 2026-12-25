@@ -29,6 +29,28 @@ test('profile text stays local and never inherits the sample from a tone or netw
 });
 
 
+test('the mounted editor keeps working when its opaque history write is denied', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    const replaceState = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (state, title, url) => {
+      if (state && typeof state === 'object' && 'builtizProfileKitEntry' in state) {
+        throw new DOMException('Denied', 'SecurityError');
+      }
+      replaceState(state, title, url);
+    };
+  });
+  await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  await description.fill('Denied history writes still leave this editor usable.');
+  await expect(description).toHaveValue('Denied history writes still leave this editor usable.');
+  await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(
+    'Denied history writes still leave this editor usable.',
+  );
+});
+
+
 test('a phone visitor returns to the same local kit without leaking it into a new visit', async ({ page, traffic }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   const address = `${E2E.siteUrl}/tools/social-media-bio-generator`;

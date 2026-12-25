@@ -116,7 +116,7 @@ describe('Profile Kit browser entries', () => {
   it('writes one opaque fallback, preserves router state and keeps all text out of history', () => {
     const writes: Record<string, unknown>[] = [];
     const first = profileKitEntryKey({
-      state: { __NA: true, tree: ['site'] },
+      state: { __NA: true, tree: ['site'], builtizProfileKit: { brief: { description: 'legacy raw draft' } } },
       url: 'https://builtiz.test/tools/social-media-bio-generator',
       createKey: () => 'entry-one',
       replaceState: state => writes.push(state),
@@ -124,6 +124,7 @@ describe('Profile Kit browser entries', () => {
     expect(first).toBe('profile:entry-one');
     expect(writes).toEqual([{ __NA: true, tree: ['site'], builtizProfileKitEntry: first }]);
     expect(JSON.stringify(writes)).not.toContain(kit.brief.description);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
     expect(JSON.stringify(writes)).not.toContain(kit.edits.bluesky!);
 
     const secondWrites: unknown[] = [];
