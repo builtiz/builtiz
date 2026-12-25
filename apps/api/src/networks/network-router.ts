@@ -10,6 +10,7 @@ import type { NetworkAdapter } from '../publisher.js';
 import { KeyNotInUse, KeysCannotRead } from './secrets.js';
 import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS, UNREAD_JOB } from '../job-runs.js';
 import { sessionContext } from './upload-session.js';
+import { networkFailureLine } from './private-log.js';
 import { contextFor } from './server-apps.js';
 import { isUniqueBreak } from '../unique-break.js';
 import { nothingCanStillPost } from '../late-success.js';
@@ -239,7 +240,7 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // The keys cannot read the stored sign-in (a wrong TOKEN_KEYS, most likely): the post waits and is tried again,
       // its account is left as it is, and a person is told through the log and the error reports.
       if (error instanceof KeysCannotRead) {
-        console.error(`[publish] social account ${account.id}: ${error.message}`);
+        console.error(networkFailureLine({ kind: 'publish_sign_in_unreadable', network: account.network }));
         reportError(error, { where: 'worker', route: 'token-keys', network: account.network });
         // The status check says so, with the way out, while this is fresh (status.ts). Never in the way of the post's
         // own answer. A key this worker may not store with is its own setting, said in its own sentence there.
