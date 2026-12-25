@@ -160,6 +160,7 @@ describe('the pricing page', () => {
   it('counts a post with links and images once within the X total', () => {
     expect(row('x-links').name).toBe('X posts with links or images');
     expect(row('x-links').note).toContain('A post with both counts once.');
+    expect(row('x-links').note).toContain('Builtiz hasn’t confirmed image posts on X yet.');
     expect(row('x-links').note).toContain('Included in the X total.');
     expect(PRICING_WORDS.xFirstWeek).not.toMatch(/charges [^.]*images/i);
     const answer = pricingQuestions().find((one) => one.q === 'What happens at a limit?')!.a;
