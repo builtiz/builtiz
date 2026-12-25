@@ -323,9 +323,9 @@ describe('analytics starts outside the page load work', () => {
     await Promise.resolve();
     await Promise.resolve();
     const original = {
-      $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
+      $current_url: 'https://builtiz.com/networks/x',
       $pathname: '/networks/x',
-      $referrer: 'https://example.test/from?visitor=42',
+      $referrer: 'https://example.test/',
       utm_source: 'x',
       utm_medium: 'social',
       utm_campaign: 'launch',
@@ -336,7 +336,7 @@ describe('analytics starts outside the page load work', () => {
       ['$pageview', {
         $current_url: 'https://builtiz.com/pricing',
         $pathname: '/pricing',
-        $referrer: 'https://example.test/from?visitor=42',
+        $referrer: 'https://example.test/',
       }],
     ]);
 
@@ -352,6 +352,35 @@ describe('analytics starts outside the page load work', () => {
       utm_medium: 'social',
       utm_campaign: 'launch',
     });
+  });
+
+  it('starts a queued conversion when navigation happens before document load', async () => {
+    const { client } = fakeClient();
+    const load = vi.fn(async () => client);
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, waiting.source, hasWaitingSiteEvent);
+
+    siteEvent(SITE_EVENTS.launchClicked, {
+      $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_content=visitor-42',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/from?visitor=42',
+      utm_source: 'x',
+    });
+    cancel();
+    await Promise.resolve();
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(client.capture).toHaveBeenCalledWith(SITE_EVENTS.launchClicked, {
+      $current_url: 'https://builtiz.com/networks/x',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/',
+      utm_source: 'x',
+    });
+    waiting.load();
+    waiting.idle();
+    expect(load).toHaveBeenCalledTimes(1);
   });
 
   it('cancels before load without scheduling the analytics import', () => {
