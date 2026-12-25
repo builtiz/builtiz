@@ -146,7 +146,9 @@ describe('the pricing page', () => {
   });
 
   it('distinguishes posts per account from plan months, including yearly billing', () => {
-    expect(row('other').note).toBeNull();
+    expect(row('other').name).toBe('Posts on available networks except X');
+    expect(row('other').note).toBe('Bluesky, Mastodon, Discord, LinkedIn and Telegram. Networks not open yet are not included.');
+    expect(JSON.stringify(row('other'))).not.toContain('Posts on all networks except X');
     expect(monthlyPostingExample()).toContain('One update to three accounts uses three posts.');
     expect(dailyAssistantExample()).toContain('One request can cover all three accounts.');
     expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');
