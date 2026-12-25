@@ -72,7 +72,7 @@ describe('networksSentence', () => {
 
 describe('FEATURES', () => {
   it('claim nothing that is not built yet', () => {
-    expect(FEATURES).toEqual({ aiDrafting: false, billing: false, export: false, foundingOpen: false, inAppDelete: false, plansShown: true, repoPublic: false });
+    expect(FEATURES).toEqual({ aiDrafting: false, billing: false, export: false, foundingOpen: false, inAppDelete: false, plansShown: true, repoPublic: false, xImagePostsConfirmed: false });
   });
 });
 

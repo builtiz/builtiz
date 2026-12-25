@@ -321,6 +321,62 @@ describe('sending support from a signed-in account', () => {
     }
   });
 
+  it('keeps a failed release private when both recovery writes fail', async () => {
+    const person = await api.person();
+    const info = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    const warnings = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const mail = vi.spyOn(api.mailer, 'send').mockRejectedValueOnce(new EmailCapReached('hour', 30));
+    try {
+      await handle.pool.query(`
+        create function refuse_support_claim_delete() returns trigger language plpgsql as $support_delete$
+        begin
+          raise exception 'private delete detail';
+        end $support_delete$;
+        create trigger refuse_support_claim_delete before delete on call_limits for each row
+        when (old.key like 'support-message:%')
+        execute function refuse_support_claim_delete();
+
+        create function refuse_support_claim_reset() returns trigger language plpgsql as $support_reset$
+        begin
+          raise exception 'private reset detail';
+        end $support_reset$;
+        create trigger refuse_support_claim_reset before update on call_limits for each row
+        when (new.key like 'support-message:%' and new.calls = 0)
+        execute function refuse_support_claim_reset();
+      `);
+      const failed = await person.agent.post(PATH).send(MESSAGE).expect(409);
+      const reference = failed.body.reference;
+      expect(failed.body).toMatchObject({ code: 'support_unconfirmed', reference: expect.stringMatching(SUPPORT_REFERENCE) });
+      expect(failed.headers['x-builtiz-reference']).toBe(reference);
+      expect(warnings).toHaveBeenCalledWith(JSON.stringify({
+        event: 'support_send', reference, outcome: 'uncertain', stage: 'release_recording',
+      }));
+      const retained = await handle.pool.query<{ calls: number }>(
+        `select calls from call_limits where key like 'support-message:%'`,
+      );
+      expect(retained.rows.map(({ calls }) => calls)).toContain(1);
+      const logs = JSON.stringify([...info.mock.calls, ...warnings.mock.calls, ...errors.mock.calls]);
+      for (const privateValue of ['private delete detail', 'private reset detail', person.email, MESSAGE.message]) {
+        expect(logs).not.toContain(privateValue);
+        expect(failed.text).not.toContain(privateValue);
+      }
+
+      const retry = await person.agent.post(PATH).send(MESSAGE).expect(409);
+      expect(retry.body).toMatchObject({ code: 'support_unconfirmed', reference });
+      expect(retry.headers['x-builtiz-reference']).toBe(reference);
+      expect(mail).toHaveBeenCalledTimes(1);
+      expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
+    } finally {
+      await handle.pool.query(`
+        drop trigger if exists refuse_support_claim_delete on call_limits;
+        drop trigger if exists refuse_support_claim_reset on call_limits;
+        drop function if exists refuse_support_claim_delete();
+        drop function if exists refuse_support_claim_reset();
+      `);
+    }
+  });
+
   it('handles a real mailer cap without attempting provider delivery', async () => {
     const person = await api.person();
     const limits = createCallLimits(handle.db);

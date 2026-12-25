@@ -11,11 +11,21 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
 - **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
 
+- **Media cleanup diagnostics.** Storage refusal details stay out of process logs while unfinished video uploads, stored-file deletions and backup deletion retries remain recoverable.
+
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
+
+- **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
 
 - **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
 
+- **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
+
+- **Local migration-wait diagnostics.** A worker waiting for the API's migrations records only the failed safe step; database addresses, query values, credentials and other driver detail stay out of retry and final failure logs. The worker still retries and the running version stays when the limit expires.
+
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
+
+- **Local public support.** Builtiz has a public support page for account, assistant, social-account and post help. It tells people what evidence helps, what secrets never to send and how to avoid duplicate delivery after an unclear result. The directory domain challenge is not configured.
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
@@ -56,7 +66,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
-- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable without exposing database detail or reporting false delivery uncertainty. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable. If both release writes fail, Builtiz keeps the claim reserved, returns the same safe reference and logs only a bounded recovery stage. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
 
@@ -66,7 +76,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local monitoring.** The API host’s `/api/status/publishing` checks for an active publisher even with no queued posts. Deployment checks still work during an intentional pause. A missed checkout alert can be traced to its support reference through the worker log. Hosted alert delivery remains unverified.
 
-- **Local delivery support.** From a post that Builtiz is checking or that needs confirmation, each destination opens Help with its own post reference. Opening Help leaves the delivery unchanged. Existing checkout links still select Billing.
+- **Local delivery support.** From a post that Builtiz is checking or that needs confirmation, each destination opens Help with its own post reference. Opening Help leaves the delivery unchanged. An on-hold delivery names the exact social account and opens that account's reconnect form without changing delivery. Existing checkout links still select Billing.
 
 - **Local sandbox checkout.** Customers can return to an open order, explicitly change the plan or period, and check a pending payment again. If confirmation is still pending, Tab goes from the status check to support. Settings shows a plan link only for eligible accounts. An unfinished checkout with payer details requires confirmation to close it and start again. Builtiz checks pending payments automatically and blocks a second checkout while confirmation is missing. A new checkout keeps one support reference through reload, help and verified activation. Account deletion requires evidence that the payment and subscription have ended. A subscription supplies renewal or access-end dates. Payers can reach the configured Paddle portal for invoices even after returning to Free. To start a new checkout after a completed payment, the original transaction must match the customer and an ended, canceled subscription on that account. Public sales and signups remain closed.
 
@@ -120,6 +130,10 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 - **Hosting:** API, worker and video worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
 ## Done
+
+- **23 Dec · Matching Profile Kit editors to the text direction.** Description and network-version editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. The preview already followed the text; browser checks cover phone and desktop widths and preserve a custom Arabic version across network changes.
+
+- **23 Dec · Matching character-limit editors to the text direction.** The Mastodon and Bluesky comparison editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. Browser checks cover phone and desktop widths, keyboard expansion, overflow and an independently edited comparison draft across hide and show.
 
 - **18 Dec · Confirming delivery.** Bluesky checks the record address before confirming a post. Mastodon checks the author and uploads. Discord checks the webhook, channel and attached files. If a receipt conflicts with the intended post, Builtiz checks the original record or asks the person to check.
 - **18 Dec · Keeping a canceled post in drafts.** If an assistant schedules a post and moves it back to drafts while a duplicate request is waiting, the waiting request now stops. A fresh request after the assistant canceled the post can still schedule it.
