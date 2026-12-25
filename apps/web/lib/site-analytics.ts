@@ -171,7 +171,7 @@ export interface AnalyticsBrowser {
 
 /**
  * Run analytics only after the page load and an idle window. The timeout keeps the page view bounded on a busy page;
- * the fallback gives browsers without requestIdleCallback the same delay. Unmounting cancels every pending path.
+ * browsers without requestIdleCallback start in the next task after load. Unmounting cancels every pending path.
  */
 export function scheduleAnalyticsStart(
   run: () => void,
@@ -185,7 +185,7 @@ export function scheduleAnalyticsStart(
     if (browser.requestIdleCallback) {
       idleHandle = browser.requestIdleCallback(() => { if (!stopped) run(); }, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
     } else {
-      timerHandle = browser.setTimeout(() => { if (!stopped) run(); }, ANALYTICS_IDLE_TIMEOUT_MS);
+      timerHandle = browser.setTimeout(() => { if (!stopped) run(); }, 0);
     }
   };
   if (browser.document.readyState === 'complete') start();
