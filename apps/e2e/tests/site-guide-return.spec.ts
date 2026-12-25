@@ -5,6 +5,7 @@ test('Home keeps its ChatGPT and LinkedIn/Discord choices through a Bluesky guid
   await page.setViewportSize({ width: 375, height: 840 });
   await page.goto(E2E.siteUrl);
   const example = page.locator('#example');
+  await example.getByRole('button', { name: 'Use an AI assistant', exact: true }).click();
   await example.getByRole('button', { name: 'ChatGPT', exact: true }).click();
   await example.getByRole('link', { name: 'See ChatGPT setup' }).click();
 

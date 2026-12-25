@@ -1,7 +1,7 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { CHOICES, choicesFor, scheduledByAlike, scheduledByLine } from './assistants';
-import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
+import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_ACCESS_INTRO, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
@@ -15,8 +15,8 @@ function answer(status: number, body?: unknown) {
 }
 
 describe('the permission screen\'s starting choice', () => {
-  it('starts a new assistant on "Schedule after you confirm" with every social account ticked', () => {
-    expect(startingChoice(null, ['s1', 's2'])).toEqual({ canPost: true, socialAccountIds: ['s1', 's2'] });
+  it('starts a new assistant on "Drafts only" without selecting posting accounts', () => {
+    expect(startingChoice(null, ['s1', 's2'])).toEqual({ canPost: false, socialAccountIds: [] });
   });
 
   it('starts a connected one on what it may do today, without accounts that are gone', () => {
@@ -29,7 +29,7 @@ describe('the permission screen\'s starting choice', () => {
 
   it('keeps a connected one\'s accounts when the list could not be read', () => {
     expect(startingChoice(ASSISTANT, null)).toEqual({ canPost: false, socialAccountIds: ['s1', 'gone'] });
-    expect(startingChoice(null, null)).toEqual({ canPost: true, socialAccountIds: [] });
+    expect(startingChoice(null, null)).toEqual({ canPost: false, socialAccountIds: [] });
   });
 });
 
@@ -47,8 +47,8 @@ describe('words', () => {
     expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
   });
 
-  it('says the promise once for every assistant, as decided on 4 Dec', () => {
-    expect(ASSISTANTS_PROMISE).toBe('Builtiz never posts without your yes.');
+  it('explains that each assistant\'s permissions and destinations can be changed', () => {
+    expect(ASSISTANTS_ACCESS_INTRO).toBe('Choose what each assistant can do and which accounts it may post to.');
   });
 
   it('tells an app on this computer from a web address, by the words the API sends', () => {
@@ -344,6 +344,8 @@ describe("a terminal's code (builtiz login)", () => {
 describe('choicesFor', () => {
   it("gives the command line its own words, with no chat, and every other assistant the chat's", () => {
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].label).toBe('Schedule when you say so');
+    expect(choicesFor({ address: 'claude.ai' })[0].hint).toContain('can’t check what you agreed to');
+    expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].hint).not.toMatch(/chat|agreed/);
     expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Schedule after you confirm in the chat');
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[1]).toBe(CHOICES[1]);
   });

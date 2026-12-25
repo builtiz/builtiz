@@ -28,6 +28,24 @@ test('desktop shows each category once and opens only one category at a time', a
   await expect(tools.getByRole('link', { name: 'Mastodon character limit' })).toBeVisible();
 });
 
+test('Compare two posts opens the live editor, including from assistant mode', async ({ page }) => {
+  await page.setViewportSize(desktop);
+  await page.goto(E2E.siteUrl + '/#example');
+  await expect(page.getByRole('heading', { name: 'Ask your assistant' })).toBeVisible();
+  await expect(page.locator('#hero')).toHaveCount(1);
+  const menu = disclosure(page, 'Free tools');
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Compare two posts' }).click();
+  const editor = page.getByRole('textbox', { name: 'Type your own post' });
+  await expect(editor).toBeVisible();
+  await editor.fill('A local draft for two audiences');
+  await page.getByRole('combobox', { name: 'Second network' }).selectOption('x');
+  await expect(page.getByRole('paragraph').filter({ hasText: /Posting to X requires a paid plan/ })).toBeVisible();
+  await expect(page.getByRole('article', { name: 'X preview', exact: true })).toContainText('A local draft');
+  await expect(page.getByRole('article', { name: 'LinkedIn preview' })).toContainText('Personal profile');
+  expect(page.url()).not.toContain('draft');
+});
+
 test('desktop hover opens after a pause, crosses the panel gap, switches categories and dismisses', async ({ page }) => {
   await page.setViewportSize(desktop);
   await page.goto(`${E2E.siteUrl}/pricing`);

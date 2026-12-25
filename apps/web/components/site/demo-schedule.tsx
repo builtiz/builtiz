@@ -2,7 +2,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarClock } from 'lucide-react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
+import { DemoVenue } from './demo-venue';
 import { DEMO_TEXT_MAX, demoTextLimitNotice } from '@/lib/site-demo';
+import type { DemoVenueChange } from '@/lib/site-demo-venue';
 import type { Network } from '@builtiz/connectors/rules';
 import { SAMPLE_TIMES, type SchedulePost } from '@/lib/site-demo-schedule';
 
@@ -15,14 +17,20 @@ type Props = {
   onReview: (reviewing: boolean) => void;
   onChoose: (network: Network) => void;
   onChange: (network: Network, text: string | null, typed: boolean) => void;
+  photoWalk: boolean;
+  onVenueChange: (changes: readonly DemoVenueChange[], direction: 'apply' | 'undo') => void;
+  initialEdit?: Network | null;
 };
 
-export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange }: Props) {
-  const [editing, setEditing] = useState<Network | null>(null);
+export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange, photoWalk, onVenueChange, initialEdit }: Props) {
+  const [editing, setEditing] = useState<Network | null>(() => {
+    if (reviewing || !initialEdit || !posts.some((post) => post.network === initialEdit)) return null;
+    return initialEdit;
+  });
   const title = useRef<HTMLHeadingElement>(null);
   // Focus on opening and explicit review steps before a quick Edit press can move the cursor.
   // Changing the shared words can also end review and must leave the keyboard in that field.
-  const focusTitle = useRef(true);
+  const focusTitle = useRef(editing === null);
   useLayoutEffect(() => {
     if (!focusTitle.current) return;
     focusTitle.current = false;
@@ -38,7 +46,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
   return (
     <section id="demo-schedule" aria-labelledby="schedule-title" className="col-span-full min-w-0 rounded-panel bg-card px-4 py-5 shadow-card ring-1 ring-input-edge/30 sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h2 id="schedule-title" ref={title} tabIndex={-1} className="scroll-mt-8 text-step font-bold sm:text-statement">
+        <h2 id="schedule-title" ref={title} tabIndex={-1} className="scroll-mt-24 text-step font-bold sm:text-statement">
           {reviewing ? 'Your posts' : 'Schedule preview'}
         </h2>
         <button type="button" onClick={onClose} className="min-h-11 rounded-sm px-2 text-body font-semibold text-link underline underline-offset-4">Close preview</button>
@@ -80,7 +88,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   >
                     {active ? 'Done' : 'Edit'}
                   </button>
-                ) : null}
+                ) : !blank ? <CopyDemoPost name={name} text={text} /> : null}
               </div>
               {active ? (
                 <textarea
@@ -119,6 +127,11 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           );
         })}
       </ul>
+      {photoWalk ? (
+        <div hidden={reviewing}>
+          <DemoVenue posts={posts} onChange={onVenueChange} />
+        </div>
+      ) : null}
       {!reviewing ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-lead font-semibold">
           <span>Friday, Pacific time</span>
@@ -137,5 +150,32 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
         {reviewing ? 'Back to editing' : <>Review schedule <ArrowRight aria-hidden="true" /></>}
       </Button>
     </section>
+  );
+}
+
+export function CopyDemoPost({ name, text }: { name: string; text: string }) {
+  const [result, setResult] = useState<{ copied: boolean; value: string } | null>(null);
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text);
+      setResult({ copied: true, value: text });
+    } catch {
+      setResult({ copied: false, value: text });
+    }
+  }
+  return (
+    <div>
+      <button
+        type="button"
+        aria-label={`Copy post for ${name}`}
+        className="min-h-11 rounded-sm px-2 text-body font-semibold text-link underline underline-offset-4 hover:text-foreground"
+        onClick={() => void copy()}
+      >
+        Copy post
+      </button>
+      <p role="status" className="text-body text-ink-secondary">
+        {result?.value !== text ? null : result.copied ? `${name} post copied.` : 'Select the post text to copy it.'}
+      </p>
+    </div>
   );
 }

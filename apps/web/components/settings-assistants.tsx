@@ -28,7 +28,7 @@ import { NativeSelect } from '@/components/ui/native-select';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
-  ASSISTANTS_PROMISE,
+  ASSISTANTS_ACCESS_INTRO,
   changeAssistant,
   changeLine,
   choicesFor,
@@ -180,7 +180,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
           </CardMessage>
         ) : (
           <>
-            {assistants.length > 0 ? <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE}</p> : null}
+            {assistants.length > 0 ? <p className="text-body text-ink-secondary">{ASSISTANTS_ACCESS_INTRO}</p> : null}
             {assistants.length > 0 ? (
               <ul className="flex flex-col divide-y" aria-label="Your AI assistants">
                 {assistants.map((assistant) => (

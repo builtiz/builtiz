@@ -139,10 +139,10 @@ export function emailsSavedLine(on: boolean): string {
 }
 export const denyRequest = (request: string) => send('POST', 'assistants/deny', isAssistantRedirect, { request }, true);
 
-/** The two things an assistant may be allowed, in the order the screen offers them. The first is chosen at first. */
+/** The two levels of access a person can choose for an assistant. */
 export const CHOICES = [
-  { canPost: true, label: 'Schedule after you confirm in the chat', hint: 'It may write drafts. It may schedule or post one only after you confirm in the chat.' },
-  { canPost: false, label: 'Drafts only', hint: 'It may write drafts. You schedule them in Builtiz.' },
+  { canPost: true, label: 'Schedule after you confirm in the chat', hint: 'It can schedule, post and cancel for the accounts you choose. Builtiz asks it to confirm with you in chat but can’t check what you agreed to.' },
+  { canPost: false, label: 'Drafts only', hint: 'It can create and edit drafts. You schedule or post them in Builtiz.' },
 ] as const;
 
 /** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
@@ -164,10 +164,10 @@ const COMMAND_LINE_ADDRESS = 'builtiz login, in a terminal';
 /**
  * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
  * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The posting tools enforce each one
- * (apps/api/src/assistant-posting.ts). The first is the promise (decided 4 Dec 2026).
+ * (apps/api/src/assistant-posting.ts).
  */
 export const POSTING_LIMITS = [
-  'Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.',
+  'You can undo anything an assistant schedules before it posts.',
   "It can't post to a social account you didn't choose.",
   'Your AI assistants together can post at most 10 times a day.',
 ] as const;
@@ -175,13 +175,13 @@ export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /**
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
- * (asking again shows the same choices), else "Schedule after you confirm" with every available posting account ticked.
+ * (asking again shows the same choices), or "Drafts only" for a new connection.
  */
 export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[] | null): { canPost: boolean; socialAccountIds: string[] } {
   // The social accounts could not be read: a connected assistant keeps the ones it has, never loses them unseen.
-  if (socialAccountIds === null) return { canPost: connected?.canPost ?? true, socialAccountIds: connected ? [...connected.socialAccountIds] : [] };
-  if (connected) return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
-  return { canPost: true, socialAccountIds: [...socialAccountIds] };
+  if (!connected) return { canPost: false, socialAccountIds: [] };
+  if (socialAccountIds === null) return { canPost: connected.canPost, socialAccountIds: [...connected.socialAccountIds] };
+  return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
 }
 
 /** A picture after "May post to", named on hover and to screen readers: its network and name, and when it needs reconnecting. */
@@ -195,8 +195,8 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
 }
 
-/** Under the title of Settings > AI assistants, said once for every assistant: the promise decided on 4 Dec 2026. */
-export const ASSISTANTS_PROMISE = 'Builtiz never posts without your yes.';
+/** Under the title of Settings > AI assistants, where you can change each assistant’s access. */
+export const ASSISTANTS_ACCESS_INTRO = 'Choose what each assistant can do and which accounts it may post to.';
 
 /** Before the pictures of the social accounts an assistant may post to, in its Settings row. */
 export const MAY_POST_TO = 'May post to';

@@ -47,6 +47,8 @@ describe('assistant guides', () => {
     expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
       .toEqual(['/networks/bluesky?assistant=chatgpt', '/networks/discord?assistant=chatgpt']);
     expect(firstDraft).toContain('Example only.');
+    expect(firstDraft).toContain('href="/?assistant=chatgpt&amp;pair=bluesky,discord#write"');
+    expect(firstDraft).toContain('the example prompt');
     expect(html).toContain('Preview with ChatGPT');
   });
 
@@ -58,6 +60,7 @@ describe('assistant guides', () => {
       const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
       expect(html).not.toContain('id="first-draft-title"');
+      expect(html).not.toContain('Try this example');
       expect(html).not.toMatch(/href="\/networks\/(bluesky|discord)"/);
       expect(html).toContain('Preview with ChatGPT');
     } finally {
@@ -73,7 +76,7 @@ describe('assistant guides', () => {
       const { GuideExamples } = await import('../app/(site)/site/assistants/[assistant]/guide-examples');
       const html = renderToStaticMarkup(GuideExamples({ assistant: shownAssistants()[0]! }));
       expect(html).toContain('Upcoming');
-      expect(html).not.toContain('#draft-example');
+      expect(html).not.toContain('Try this example');
     } finally {
       networks.mockRestore();
     }
@@ -101,7 +104,7 @@ describe('assistant guides', () => {
       expect(text).toContain(action);
       expect(text.split(setupText)).toHaveLength(2);
       expect(main).toContain(`Connect in ${assistant === 'codex' ? 2 : 3} steps`);
-      const firstStep = main.split('Step 2.')[0]!.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '');
+      const firstStep = main.split('id="connect"')[1]!.split('Step 2.')[0]!.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '');
       expect(firstStep.match(/<button/g)).toHaveLength(1);
       expect(firstStep).toMatch(/<button[^>]* disabled=""/);
       if (assistant === 'claude-code' || assistant === 'codex') {
@@ -112,7 +115,9 @@ describe('assistant guides', () => {
         expect(menu.match(/<li /g)).toHaveLength(3);
         expect(renderedText(menu)).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
       }
-      expect(main).toContain('Existing connections use your saved choice.');
+      expect(text).toContain('New connections start with Drafts only.');
+      expect(text).toContain('Existing connections use your saved choice.');
+      expect(text).toContain('Change access or disconnect in Settings under AI assistants.');
       expect(main).toContain('haven’t connected any yet');
       expect(main).toContain('Builtiz can’t see your chat');
       expect(main).toContain('can’t schedule or post');
@@ -126,7 +131,7 @@ describe('assistant guides', () => {
       }
       expect(visible).not.toContain('What happens');
       expect(main).toContain('What happens');
-      expect(main.split('href="/assistants#draft-example"')).toHaveLength(2);
+      expect(main.split(`href="/?assistant=${assistant}&amp;pair=bluesky,discord#write"`)).toHaveLength(2);
       if (assistant === 'codex') {
         expect(text).toContain('turn one idea into posts for each network');
         expect(text).toContain('Successfully logged in.');
@@ -160,7 +165,7 @@ describe('assistant guides', () => {
       // Enlarge the illustrations without turning any sample into a real post.
       expect(example.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '')).not.toMatch(/<button|<form/);
       expect(example).toContain('aria-label="Close screenshot"');
-      expect(html).toContain('href="/assistants#draft-example"');
+      expect(html).toContain(`href="/?assistant=${assistant}&amp;pair=bluesky,discord#write"`);
     });
   });
 });

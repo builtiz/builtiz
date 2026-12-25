@@ -31,7 +31,7 @@ export function AssistantAllowScreen() {
   const [request, setRequest] = useState<string | null>(null);
   const [screen, setScreen] = useState<Screen>(undefined);
   const [message, setMessage] = useState<string | null>(null);
-  const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
+  const [choice, setChoice] = useState<Choice>(() => startingChoice(null, null));
   // "Email me before an AI assistant posts": the account's setting, ticked while it is on. Null when it couldn't be read
   // (or the API can't save it): no box, and Allow leaves the setting as it is. Allow sends it only if the box changed.
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });

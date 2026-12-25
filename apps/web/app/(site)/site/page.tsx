@@ -1,9 +1,7 @@
 import { HomeExample } from '@/components/site/home-example';
-import { RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
-import { NetworkIcon } from '@/components/site/network-icon';
-import { StateBadge } from '@/components/post-state';
+import { DeliveryExample } from '@/components/site/delivery-example';
 import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
@@ -20,6 +18,7 @@ import {
   soonAnswer,
 } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
+import { canPreviewSchedule } from '@/lib/site-demo-schedule';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-map';
@@ -54,8 +53,8 @@ function captureAlt(id: string): string {
  * double it (the 15 Dec audits measured 96 px between the first sections and 192 px between the later ones).
  */
 const SECTION = 'pb-16 sm:pb-section';
-/** The first section after the demo: a rule above it marks where the demo ends, with the same gap under the rule. */
-const AFTER_DEMO = `border-t border-input-edge/30 pt-16 sm:pt-section ${SECTION}`;
+// Extend the background to the page edges without widening the scrollable document.
+const AFTER_DEMO = `mb-16 border-y border-input-edge/25 bg-card py-12 shadow-[0_0_0_100vmax_var(--card)] [clip-path:inset(0_-100vmax)] sm:mb-section sm:py-16`;
 
 export default function SiteHome() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
@@ -123,17 +122,19 @@ export default function SiteHome() {
         </figure>
       </section>
 
-      <section aria-labelledby="once" className={SECTION}>
-        <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
-          <div>
-            <h2 id="once" className={H2}>
-              {HOME_WORDS.deliveryTitle}
-            </h2>
-            <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
+      {canPreviewSchedule(['linkedin', 'discord']) ? (
+        <section aria-labelledby="once" className={SECTION}>
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
+            <div>
+              <h2 id="once" className={H2}>
+                {HOME_WORDS.deliveryTitle}
+              </h2>
+              <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
+            </div>
+            <DeliveryExample />
           </div>
-          <PostStates network={demoNetworks()[0]!.network} />
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <section aria-labelledby="promises" className={SECTION}>
         <h2 id="promises" className="sr-only">
@@ -184,47 +185,5 @@ export default function SiteHome() {
         </section>
       ) : null}
     </div>
-  );
-}
-
-/**
- * The states a post can be in, as the app shows them: its own state badges on sample posts. Drawn out of the tab
- * order, with one sentence for screen readers and a visible "Sample posts." under it.
- */
-function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
-  const words = HOME_WORDS.sample;
-  const name = RULES[network].name;
-  return (
-    <figure className="m-0">
-      <div aria-hidden="true" inert className="overflow-hidden rounded-panel bg-card text-body shadow-lift">
-        <ul className="divide-y">
-          {words.rows.map((row) => (
-            <li key={row.state} className="flex items-center gap-3 px-5 py-4">
-              <NetworkIcon network={network} className="size-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{row.when}</p>
-                <p className="truncate text-ink-secondary">{row.words}</p>
-              </div>
-              <StateBadge state={row.state} />
-            </li>
-          ))}
-          <li className="flex items-start gap-3 bg-not-posted/40 px-5 py-4">
-            <NetworkIcon network={network} className="mt-0.5 size-5 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold">{words.failedAt}</p>
-              <p className="text-ink-secondary">{words.refused(name)}</p>
-              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">
-                {words.tryAgain(name)}
-              </span>
-            </div>
-            <StateBadge state="failed" />
-          </li>
-        </ul>
-      </div>
-      <figcaption className="mt-3 text-xs text-muted-foreground">
-        <span aria-hidden="true">{words.caption}</span>
-        <span className="sr-only">{words.captionForReaders}</span>
-      </figcaption>
-    </figure>
   );
 }

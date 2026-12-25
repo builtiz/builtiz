@@ -9,7 +9,12 @@ import { currentPlace } from '@/lib/site-bar';
 export function BarLink({ href, label, className, directory = false, children }: {
   href: string; label: string; className: string; directory?: boolean; children?: ReactNode;
 }) {
-  const current = currentPlace(usePathname() ?? '', href);
+  const pathname = usePathname() ?? '';
+  const current = currentPlace(pathname, href);
+  // A same-page Next link changes history without firing hashchange. The editor listens for a native anchor.
+  if (href === '/#write' && pathname === '/') {
+    return <a href="#write" className={className}>{children}{label}</a>;
+  }
 
   return (
     <Link

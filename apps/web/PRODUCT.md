@@ -8,15 +8,15 @@ web
 
 ## Users
 
-Solo builders: one person who has shipped an app, a tool or a side project and now has to tell people about it. They post on the networks builders use (Bluesky, Mastodon, LinkedIn, X, Threads, Telegram), and many already work beside an AI assistant (Claude, Claude Code, Codex, Cursor). Their job is to get one piece of news out on every network without rewriting it by hand for each one, at a time people will see it, and without it posting twice or not at all.
+People who look after several social accounts and need to keep the details right for each audience. A builder may share a release, a community organizer may send an invitation and a separate crew reminder, and a writer may tailor the same idea to two feeds. A LinkedIn personal profile and a company Page have different requirements.
 
 ## Product Purpose
 
-Builtiz is the marketing platform for solo builders. Today it lets a person write a post once, see it shaped for each network (length, link card, how it reads there), choose where it goes, and schedule it. It posts each post once or marks it failed and says why. Being built since 4 Dec 2026: the AI assistant connection, so a person drafts and schedules from the assistant they already use, after their yes in the chat. On the app (sign-ups off), an assistant can connect, read, write drafts that the person approves all at once in Approvals, and schedule or post after the person's yes in the chat. Drafting posts in the builder's own voice from what they shipped comes after launch. Success: the builder spends minutes, not an evening, on each announcement, and trusts that what they scheduled went out.
+Write one update, tailor each version and review who will see it before scheduling. Give the writer a result for each account and a safe next step when a network does not confirm delivery. An assistant can help with drafts. Posting through an assistant requires a separate choice of access and destinations.
 
 ## Positioning
 
-One post, shaped for each network, from one screen made for one person. A scheduler built for agencies and teams sells seats, queues and analytics; Builtiz shows the person how their own words will look on each network before they post, and says plainly what it does today. On the site, Bluesky, Mastodon, LinkedIn and Threads lead and X comes last (decided 2 Dec 2026): X now markets its own "post once, everywhere".
+Show the result before setup. Start with an editable pair of posts and make the assistant optional. Give people enough information to check account eligibility, cost and limits before they commit. Keep the controls for a single post simple.
 
 ## Operating Context
 

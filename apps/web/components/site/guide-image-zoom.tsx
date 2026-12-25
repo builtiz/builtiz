@@ -2,12 +2,14 @@
 
 import { X } from 'lucide-react';
 import { useId, useRef, type MouseEvent, type ReactNode } from 'react';
+import { TEXT_LINK } from './text-link';
 
-export function GuideImageZoom({ href, width, thumbnail, preview }: {
+export function GuideImageZoom({ href, width, thumbnail, preview, zoomLink }: {
   href: string;
   width: number;
   thumbnail: ReactNode;
   preview: ReactNode;
+  zoomLink?: ReactNode;
 }) {
   const opener = useRef<HTMLAnchorElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
@@ -23,15 +25,24 @@ export function GuideImageZoom({ href, width, thumbnail, preview }: {
 
   return (
     <>
-      <a
-        ref={opener}
-        href={href}
-        onClick={open}
-        className="group/zoom relative mx-auto block w-full cursor-zoom-in rounded-panel bg-card shadow-lift"
-        style={{ maxWidth: width }}
-      >
-        {thumbnail}
-      </a>
+      {zoomLink ? (
+        <div className="mx-auto w-full text-center" style={{ maxWidth: width }}>
+          <div className="rounded-panel bg-card shadow-lift">{thumbnail}</div>
+          <a ref={opener} href={href} onClick={open} className={`mt-2 inline-flex min-h-11 items-center justify-center gap-2 text-body ${TEXT_LINK}`}>
+            {zoomLink}
+          </a>
+        </div>
+      ) : (
+        <a
+          ref={opener}
+          href={href}
+          onClick={open}
+          className="group/zoom relative mx-auto block w-full cursor-zoom-in rounded-panel bg-card shadow-lift"
+          style={{ maxWidth: width }}
+        >
+          {thumbnail}
+        </a>
+      )}
       <dialog
         ref={dialog}
         aria-labelledby={titleId}

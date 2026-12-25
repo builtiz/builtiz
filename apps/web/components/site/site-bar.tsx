@@ -35,7 +35,8 @@ export function SiteBar({ signInHref, launch, startHref }: {
 }) {
   const groups = footerGroups().flatMap((group) => {
     const path = groupsByTitle.get(group.title);
-    return path ? [{ ...group, path }] : [];
+    const links = path === '/tools' ? [{ href: '/#write', label: 'Compare two posts' }, ...group.links] : group.links;
+    return path ? [{ ...group, links, path }] : [];
   });
 
   return (

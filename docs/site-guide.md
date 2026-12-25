@@ -6,7 +6,7 @@ This guide says which pages the site has, what each kind of page holds and in wh
 
 Decided 2 Dec 2026 (the growth research, approved as recommended): search basics and real pages now; search and AI-answer views read-only after launch; ads never. A page exists because a person looks for it and Builtiz can answer truthfully, never to fill a sitemap.
 
-**Public walkthrough, 21 Dec 2026.** The home page shows a comparison and an editable demo. Network and assistant guides start with a concrete result, then explain setup. Keep the directory and individual guide links in the sticky header. Keep the technical load test separate from examples of what happened to a post.
+**Public walkthrough, 23 Dec 2026.** The home page opens on the editor with two editable versions. The free comparison tool uses the same demo at `/#write`. The assistant path starts at `/#example`. A guide can select a pair of supported networks by public identifier. Keep visitor text in the editor, out of URLs and analytics. Sample-only location corrections must be explicit and undoable. Keep the sample delivery check independent of real account actions. The pricing calculator estimates per-account monthly usage from the same plan limits as the comparison. Network and assistant guides start with a concrete result, then explain setup. Keep the directory and individual guide links in the sticky header. Keep the technical load test separate from examples of what happened to a post.
 
 ## The rules every page keeps
 
@@ -90,7 +90,7 @@ Each template lists its purpose, its sections in order, its data, its components
 **Sections, in order**
 1. A headline and a choice between a sample assistant request and writing a post directly.
 2. Compare two versions of the photo walk invite. The most recent two choices stay visible when visitors follow the related guides and return in the same tab. On phones show the result before the example prompt. Only the selected example identifiers travel between routes.
-3. Under **Write your own**, start with a sample that fits all previews. Keep the long example under **Test limits**. **Try a schedule** lets visitors edit both selected versions locally when both destinations support scheduling. Changing modes keeps the pair and its edits. A preview-only destination still shows its preview and explains why scheduling is unavailable. No account, saved draft or real delivery is involved.
+3. Under **Write your own**, start with a sample that fits all previews. Use one **Example post** picker for all five examples, including **Test limits**. On phones, show both network previews before **Try a schedule**. **Try a schedule** lets visitors edit both selected versions locally when both destinations support scheduling. Changing modes keeps the pair and its edits. A preview-only destination still shows its preview and explains why scheduling is unavailable. No account, saved draft or real delivery is involved.
 4. Explain what the selected assistant can do with Drafts only or scheduling access. Link to the matching guides within the example.
    Keep the editor available even when there are no current assistant guides.
 5. See your whole week (the Calendar capture).

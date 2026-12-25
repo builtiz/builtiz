@@ -4,8 +4,7 @@ import type { ReactNode } from 'react';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import styles from '@/components/site/draft-example.module.css';
 import { H2_REFERENCE } from '@/components/site/site-pieces';
-import { TextLink } from '@/components/site/text-link';
-import { ASSISTANTS_HREF, type Assistant } from '@/lib/site-assistants';
+import type { Assistant } from '@/lib/site-assistants';
 import { liveNetworks } from '@/lib/site-claims';
 import calendarImage from '@/public/site/calendar-week-phone.webp';
 import { APPROVALS_PHONE_PICTURES } from './pictures';
@@ -98,9 +97,6 @@ export function GuideExamples({ assistant }: { assistant: Assistant }) {
               </div>
             ))}
           </div>
-          {hasDraftExample ? (
-            <p className="mt-4 text-lead"><TextLink href={`${ASSISTANTS_HREF}#draft-example`}>See one draft adapted for two networks</TextLink></p>
-          ) : null}
         </div>
         <div className={`${styles.paper} grid min-w-0 items-center rounded-2xl p-4 sm:p-6`}>
           {examples.map(({ label, result, visibility }) => (

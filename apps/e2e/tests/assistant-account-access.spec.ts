@@ -63,6 +63,7 @@ test('the permission link focuses one account and saves only after an explicit c
   if (evidence) await page.screenshot({ animations: 'disabled', path: `${evidence}/assistant-account-1280.png` });
   await permission.press('Space');
   await expect(permission).toBeChecked();
+  await expect(dialog.getByText(/can’t check what you agreed to/)).toBeVisible();
   expect(writes).toEqual([]);
   await save.click();
   await expect(dialog).toHaveCount(0);
@@ -137,6 +138,7 @@ for (const scoped of [false, true]) {
     if (!scoped) await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByText(assistant.address, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(/can’t check what you agreed to/)).toBeVisible();
     if (scoped) await dialog.getByRole('checkbox').uncheck();
     else await dialog.getByRole('radio', { name: /Drafts only/ }).check();
     await dialog.getByRole('button', { name: 'Save changes' }).click();

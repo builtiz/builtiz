@@ -254,7 +254,7 @@ Bar, main and footer line up on one column at most 1200px wide (`max-w-site`), w
 
 Sections are stacked with one gap between them: 96px from 640px (`pb-section`), and 64px under it. Each section carries the gap below itself only, so two never meet and double it; the first section after the demo also has it above, under its rule. A section is either one column or two. Two-column sections put the heading and its sentence on the left and the content on the right from 1024px, with a 96px gap. Under 1024px everything is one column.
 
-The first screen is two columns from 1024px. The left is the headline, one sentence, and the box to type in, at most 480px wide. The right is the demo's sentence, its pills and "See all {n} networks", then up to three network cards, stacked, 40px apart. Dashed lines run from the box to each card. Under 1024px all of it goes under the box, with one card, and the lines are not drawn.
+From 1024px the headline, editor and schedule button sit to the left of the network previews. Dashed lines connect the editor to each card. Below 1024px the page stacks the editor, both previews and the schedule button, without the lines.
 
 Sections on the canvas are split by a thin rule in the field-edge grey at low strength. Lists of steps and questions use the same rule between rows.
 
@@ -314,7 +314,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **Footer.** Use one white card for policy links and the support email. Leave guide navigation in the header. Links are secondary ink and underline on hover.
 
 ### The demo
-The page's signature piece. Four moment chips (a release, a fix, launch day, a milestone) over a box to type in, each filling the box with a sample post; then one large sentence on how many networks the post is too long for ("Too long for {n} of {total} networks.", or "Fits on all {total} networks.", counted from the demo's networks, never typed), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
+The editor starts with a photo walk. Its footer has a character count and one native example picker. Choosing another example keeps the visitor’s own words available to restore. The two network selectors change which versions appear. On a phone, show the post before its guide and editing tools. Show the fit count once above the text and keep warnings beside the comparison. Over-limit pills and the full network list can show another preview without replacing the selected pair. The dashed lines move for one second on arrival and after each change, except with reduced motion.
 
 ### The product, shown as itself
 The Calendar is a real capture in a 20px panel with no window frame. The sample list of posts uses the app's own badges and marks. Both are out of the tab order. Each has one sentence for screen readers and a visible caption that says the posts are samples.
