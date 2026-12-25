@@ -75,7 +75,6 @@ for (const manual of [true, false]) {
   });
 }
 
-
 test('keeps an uncertain delivery tied to its exact account and non-retryable through refresh', async ({ page }) => {
   const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
   if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
