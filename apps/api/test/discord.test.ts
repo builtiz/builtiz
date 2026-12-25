@@ -187,6 +187,7 @@ async function connectDiscord(person: Pick<TestPerson, 'agent'>, body: Record<st
   const landed = expectStatus(await person.agent.get(`${back.pathname}${back.search}`), 303);
   return { address: new URL(started.body.address), landed: new URL(landed.headers.location!) };
 }
+
 async function storedHook(id: string) {
   const [stored] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id));
   return JSON.parse(networks.keys!.decrypt(stored!.secrets, `social_account_secrets:${id}:secrets`)) as Record<string, string>;
@@ -438,6 +439,40 @@ describe('Discord, the cases the review asked for', () => {
     expect(post!.url).toContain(general.channelId);
     expect((await person.agent.get('/api/social-accounts')).body.accounts[0]).toMatchObject({ id, state: 'needs_reconnecting' });
     expect(stand.sends).toBe(1);
+  });
+
+  it('keeps a moved-webhook reconnect write failure private and never sends twice', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example moved-webhook-query@example.test';
+    const person = await api.person();
+    const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
+    const postId = await scheduledPost(person, id, 'went elsewhere safely');
+    stand.moveWebhooks(general.channelId);
+    await handle.pool.query(`
+      create or replace function test_fail_reconnect_mark() returns trigger language plpgsql as $$
+      begin
+        if old.id = '${id}'::uuid and new.status = 'needs_reconnecting' then
+          raise exception '${privateDetail}';
+        end if;
+        return new;
+      end $$;
+      drop trigger if exists test_fail_reconnect_mark on social_accounts;
+      create trigger test_fail_reconnect_mark before update on social_accounts for each row execute function test_fail_reconnect_mark();
+    `);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps, postId)).toBe('posted');
+      expect(stand.messagesIn(general.channelId, 'went elsewhere safely')).toBe(1);
+      const [account] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(account).toMatchObject({ status: 'connected' });
+      const written = errors.mock.calls.flat().join(' ');
+      expect(written).toContain(`[publish] ${postId}: the account that posted elsewhere was not marked; private details omitted`);
+      expect(written).not.toContain(privateDetail);
+      expect(await publishPost(deps, postId)).toBe('skipped');
+      expect(stand.sends).toBe(1);
+    } finally {
+      errors.mockRestore();
+      await handle.pool.query('drop trigger if exists test_fail_reconnect_mark on social_accounts; drop function if exists test_fail_reconnect_mark();');
+    }
   });
 
   it('a moved Discord webhook with an incomplete image receipt asks for a manual check and a reconnect', async () => {
