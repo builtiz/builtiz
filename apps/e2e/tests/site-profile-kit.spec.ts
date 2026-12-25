@@ -161,3 +161,41 @@ test('a profile previews the selected edit and crop, then releases the picture o
   }
   expect(errors).toEqual([]);
 });
+
+for (const width of [375, 1280]) {
+  test(`profile text follows its language direction at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: width === 375 ? 740 : 800 });
+    await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+
+    const editor = page.getByRole('region', { name: 'Write bios' });
+    const preview = page.getByRole('region', { name: 'Profile preview' });
+    const description = editor.getByRole('textbox', { name: 'Your description' });
+    const version = editor.locator('#version');
+    const versions = editor.getByRole('group', { name: 'Choose a version to edit' });
+    const arabic = 'مرحبا بالعالم — إطلاق جديد مع تفاصيل واضحة وخطوات تالية غدا.';
+
+    await description.fill(arabic);
+    await expect(description).toHaveCSS('direction', 'rtl');
+    await expect(version).toHaveCSS('direction', 'rtl');
+    const suggested = await version.inputValue();
+    await expect(preview.getByText(suggested, { exact: true })).toHaveCSS('direction', 'rtl');
+
+    const customArabic = 'جولة تصوير مجانية يوم الأحد — أحضر هاتفك وسجل الآن.';
+    await version.fill(customArabic);
+    await versions.getByRole('button', { name: 'LinkedIn' }).click();
+    for (const leftToRight of [
+      'Passeios fotográficos comunitários gratuitos todos os domingos, com instruções claras para participantes iniciantes.',
+      'नए सदस्यों के लिए स्पष्ट निर्देशों के साथ रविवार को निःशुल्क सामुदायिक फोटो वॉक।',
+      '初心者向けのわかりやすい案内付きで、毎週日曜日に無料の地域写真ウォークを開催します。',
+    ]) {
+      await description.fill(leftToRight);
+      await expect(description).toHaveCSS('direction', 'ltr');
+      await expect(version).toHaveCSS('direction', 'ltr');
+    }
+
+    await versions.getByRole('button', { name: 'Bluesky' }).click();
+    await expect(version).toHaveValue(customArabic);
+    await expect(version).toHaveCSS('direction', 'rtl');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  });
+}
