@@ -180,3 +180,84 @@ for (const width of [375, 1280]) {
 
 
 test("keeps this entry's private drafts through delayed and hash lookups, then starts a fresh visit clean", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const traffic: { url: string; body: string | null }[] = [];
+  let releaseLookup!: () => void;
+  let markLookupStarted!: () => void;
+  const lookupReleased = new Promise<void>((resolve) => { releaseLookup = resolve; });
+  const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+  page.on('request', (request) => traffic.push({ url: request.url(), body: request.postData() }));
+  await page.route('**/api/tools/mastodon-limit', async (route) => {
+    const { server } = route.request().postDataJSON();
+    if (server === 'return-check.example') {
+      markLookupStarted();
+      await lookupReleased;
+    }
+    await route.fulfill({ json: { server, maxCharacters: 650, stated: true } });
+  });
+
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const server = page.locator('#mastodon-server');
+  const mastodon = page.locator('#mastodon-post');
+  const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+  const delayedServer = 'return-check.example';
+  const finalServer = 'hash-change.example';
+  const privateDraft = 'عودة آمنة لمسودة طويلة باسم Community Photography Collective — final';
+  const privateBluesky = 'Separate Bluesky copy for a very long community name — final';
+
+  await server.fill(delayedServer);
+  await lookup.focus();
+  await lookup.press('Enter');
+  await lookupStarted;
+  await mastodon.fill(privateDraft.slice(0, -1));
+  await mastodon.pressSequentially(privateDraft.at(-1)!);
+  const compare = page.getByRole('button', { name: 'Compare with Bluesky' });
+  await compare.focus();
+  await compare.press('Enter');
+  const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
+  await bluesky.fill(privateBluesky.slice(0, -1));
+  await bluesky.pressSequentially(privateBluesky.at(-1)!);
+  releaseLookup();
+  await expect(page.getByText(`characters in a post on ${delayedServer}`)).toBeVisible();
+
+  await page.evaluate((hash) => { window.location.hash = hash; }, `server=${finalServer}`);
+  await expect(server).toHaveValue(finalServer);
+  await expect(page.getByText(`characters in a post on ${finalServer}`)).toBeVisible();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  expect(new URL(page.url()).hash).toBe(`#server=${finalServer}`);
+  await expect(server).toHaveValue(finalServer);
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(mastodon).toHaveCSS('direction', 'rtl');
+  await expect(bluesky).toHaveValue(privateBluesky);
+  await expect(bluesky).toBeVisible();
+  await expect(page.locator('#mastodon-post-count')).toContainText('650 characters');
+
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  const menu = page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText('Menu', { exact: true }),
+  });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Mastodon character limit' }).click();
+  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit$'));
+  await expect(server).not.toHaveValue(finalServer);
+  await expect(mastodon).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Compare with Bluesky' })).toBeHidden();
+
+  for (const request of traffic) {
+    expect(request.url).not.toContain(encodeURIComponent(privateDraft));
+    expect(request.url).not.toContain(encodeURIComponent(privateBluesky));
+    expect(request.body ?? '').not.toContain(privateDraft);
+    expect(request.body ?? '').not.toContain(privateBluesky);
+  }
+});
