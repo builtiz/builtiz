@@ -3,6 +3,7 @@ import {
   ANALYTICS_IDLE_TIMEOUT_MS,
   analyticsKey,
   browserSaysNo,
+  hasWaitingSiteEvent,
   keepOnly,
   POSTHOG_HOST,
   POSTHOG_SETTINGS,
@@ -290,6 +291,47 @@ describe('analytics starts outside the page load work', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(sent).toEqual(['site_demo_typed']);
+  });
+
+  it('finishes a pending start on route exit and keeps the conversion's original route and campaign', async () => {
+    const { client } = fakeClient();
+    let finishLoad: ((value: AnalyticsClient) => void) | undefined;
+    const load = vi.fn(() => new Promise<AnalyticsClient>((resolve) => { finishLoad = resolve; }));
+    const waiting = browser('complete');
+    const cancel = scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, waiting.source, hasWaitingSiteEvent);
+
+    const original = {
+      $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/from?visitor=42',
+      utm_source: 'x',
+      utm_medium: 'social',
+      utm_campaign: 'launch',
+    };
+    siteEvent(SITE_EVENTS.launchClicked, original);
+    cancel();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // The import may finish after the browser has moved to another route; the queued event must not read that route.
+    finishLoad?.(client);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(client.capture).toHaveBeenCalledWith(SITE_EVENTS.launchClicked, original);
+
+    const beforeSend = client.settings?.before_send as (event: {
+      event: string;
+      properties: Record<string, unknown>;
+    }) => { properties: Record<string, unknown> } | null;
+    expect(beforeSend({ event: SITE_EVENTS.launchClicked, properties: original })?.properties).toEqual({
+      $current_url: 'https://builtiz.com/networks/x',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/',
+      utm_source: 'x',
+      utm_medium: 'social',
+      utm_campaign: 'launch',
+    });
   });
 
   it('cancels before load without scheduling the analytics import', () => {
