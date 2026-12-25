@@ -138,10 +138,12 @@ describe('The cap on emails', () => {
   it('a count that cannot be made sends the email, and says so in the log', async () => {
     const inner = memoryMailer();
     const lines: string[] = [];
-    const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined, remember: () => undefined };
+    const marker = 'postgres://owner:private-password@db.example query=select_private_token';
+    const broken = { take: () => Promise.reject(new Error(marker)), refused: () => undefined, remember: () => undefined };
     await cappedMailer(inner, broken, { perHour: 1, perDay: 1, signInPerHour: 1, signInPerDay: 1 }, () => undefined, (line) => lines.push(line)).send(email(0));
     expect(inner.sent).toHaveLength(1);
     expect(lines.join(' ')).toContain('sent uncounted');
+    expect(lines.join(' ')).not.toContain(marker);
   });
 
   it('a send that fails at the mail service still fails, as before', async () => {
@@ -321,10 +323,12 @@ describe('The cap on emails', () => {
   it('a count for one address that cannot be made sends the email, and says so in the log', async () => {
     const inner = memoryMailer();
     const lines: string[] = [];
-    const broken = { take: () => Promise.reject(new Error('the database did not answer')), refused: () => undefined, remember: () => undefined };
+    const marker = 'postgres://owner:private-password@db.example query=select_private_token';
+    const broken = { take: () => Promise.reject(new Error(marker)), refused: () => undefined, remember: () => undefined };
     await cappedMailer(inner, broken, { perHour: 1, perDay: 1, signInPerHour: 1, signInPerDay: 1 }, () => undefined, (line) => lines.push(line), (to, kind) => recipientKey(to, SECRET, kind)).send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
     expect(inner.sent).toHaveLength(1);
     expect(lines.join(' ')).toContain('sent uncounted');
+    expect(lines.join(' ')).not.toContain(marker);
     expect(lines.join(' ')).not.toContain('ada@');
   });
 
