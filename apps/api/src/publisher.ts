@@ -366,7 +366,7 @@ async function record(
 }
 
 /** The outcome is known; only the database is in the way. Keep trying for 9 minutes. */
-async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
+export async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + RECORD_DEADLINE_MS;
   for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
     try {
