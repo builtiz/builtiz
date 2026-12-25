@@ -102,6 +102,11 @@ export const reportBillingAlarm = (
 const BILLING_DIAGNOSTICS = {
   second_subscription_needs_review: '[billing] a second subscription needs attention at the provider. Verify cancellation and refund status',
   event_set_aside: '[billing] a payment event was set aside',
+  event_simulated: '[billing] event simulated: not applied',
+  subscription_account_changed: '[billing] a subscription names another account now: kept on its own',
+  subscription_unmatched: '[billing] a subscription matches no account: nothing changed',
+  subscription_price_unknown: '[billing] a subscription has a price Builtiz does not sell: nothing changed',
+  subscription_price_removed: '[billing] a subscription has a price Builtiz does not sell now: its plan is kept, its status follows',
   plan_recovered: '[billing] a stored plan was behind the provider and was brought up to date',
   plan_read_failed: '[billing] a stored plan could not be read from the provider; it stays as stored',
   refund_read_failed: '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
@@ -157,7 +162,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       // (a sample subscription it does not have is set aside below), and nothing is written or canceled either way. Its
       // outcome is `refused` (or `ignored`), logged "simulated: not applied", and `detail.simulated` marks its row.
       if (subscriptionId) await deps.provider.subscription(subscriptionId);
-      console.log(`[billing] event ${event.eventType} simulated: not applied`);
+      console.log(billingDiagnostic('event_simulated'));
       return finish(subscriptionId ? 'refused' : 'ignored');
     }
     if ((detail.kind === 'checkout' || detail.kind === 'subscription') && detail.transactionId) {
@@ -396,12 +401,12 @@ async function applyState(
       alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId: null };
     }
-    if (existing && state.accountId && state.accountId !== existing.accountId) console.log(`[billing] subscription ${state.id} names another account now: kept on its own`);
+    if (existing && state.accountId && state.accountId !== existing.accountId) console.log(billingDiagnostic('subscription_account_changed'));
     const accountId = existing?.accountId ?? checkoutBinding?.accountId ??
       (provider.env === 'sandbox' && deps.allowFixtureSandboxAccount ? state.accountId : null);
     const [account] = accountId ? await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('share') : [];
     if (!accountId || !account) {
-      console.log(`[billing] subscription ${state.id} matches no account: nothing changed`);
+      console.log(billingDiagnostic('subscription_unmatched'));
       // Someone may be paying for nothing: a person looks for it in Paddle's dashboard.
       if (state.status !== 'canceled') alarm('BILLING_UNMATCHED');
       return { outcome: 'unmatched', accountId: null };
@@ -409,12 +414,12 @@ async function applyState(
     const sold = state.priceId ? provider.priceOf(state.priceId) : null;
     const price = sold ?? (existing ? { plan: existing.plan, billingInterval: existing.billingInterval } : null);
     if (!price) {
-      console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell: nothing changed`);
+      console.log(billingDiagnostic('subscription_price_unknown'));
       // Someone may be paying for a price the settings do not name: a person looks (Register 13 Dec 2026, 18).
       if (state.status !== 'canceled') alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId };
     }
-    if (!sold) console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell now: its plan is kept, its status follows`);
+    if (!sold) console.log(billingDiagnostic('subscription_price_removed'));
     // Keep the last non-overdue state across updates. A delayed notice from an earlier
     // failure must not consume the current payment's grace period, even on an equal read.
     const pastDueAfter = existing?.status === 'past_due' ? existing.pastDueAfter : existing?.providerUpdatedAt ?? null;

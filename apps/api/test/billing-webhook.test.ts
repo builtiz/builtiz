@@ -496,7 +496,7 @@ describe('the webhook and its job', () => {
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     expect(await workBillingEvent(deps, (await received('subscription.canceled', real, simulated())).id)).toBe('refused');
     log.mockRestore();
-    expect(lines).toContain('[billing] event subscription.canceled simulated: not applied');
+    expect(lines).toContain('[billing] event simulated: not applied');
     // A simulated approved chargeback on it: nothing is canceled at Paddle and the plan stays.
     stand.subscriptions.set(real.id, real);
     stand.calls.length = 0;
@@ -507,6 +507,59 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     // A simulated event naming no subscription is ignored.
     expect(await workBillingEvent(deps, (await received('transaction.completed', { id: paddleId('txn') }, simulated())).id)).toBe('ignored');
+  });
+
+  it('subscription diagnostics and simulations log fixed reasons without provider details', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    listed(owner, other);
+    const matched = standInSubscription(PRICES.builderMonth, owner.accountId);
+    const unmatched = standInSubscription(PRICES.builderMonth, null);
+    const unknown = standInSubscription(paddleId('pri'), owner.accountId);
+    for (const sub of [matched, unmatched, unknown]) stand.subscriptions.set(sub.id, sub);
+
+    const lines: string[] = [];
+    const recordLine = (...parts: unknown[]) => { lines.push(parts.map(String).join(' ')); };
+    using log = vi.spyOn(console, 'log').mockImplementation(recordLine);
+    using warn = vi.spyOn(console, 'warn').mockImplementation(recordLine);
+    using error = vi.spyOn(console, 'error').mockImplementation(recordLine);
+    using info = vi.spyOn(console, 'info').mockImplementation(recordLine);
+    expect(await workBillingEvent(deps, (await received('subscription.created', unknown)).id)).toBe('refused');
+    expect(await workBillingEvent(deps, (await received('subscription.created', unmatched)).id)).toBe('unmatched');
+    expect(await workBillingEvent(deps, (await received('subscription.created', matched)).id)).toBe('applied');
+
+    const changed = {
+      ...matched,
+      custom_data: { account_id: other.accountId },
+      items: unknown.items,
+      updated_at: new Date(Date.now() + 5000).toISOString(),
+    };
+    stand.subscriptions.set(matched.id, changed);
+    expect(await workBillingEvent(deps, (await received('subscription.updated', changed)).id)).toBe('applied');
+    const privateEventType = 'subscription.private-simulator-event';
+    const simulation = await received(privateEventType, changed, { eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+    expect(simulation.eventType).toBe(privateEventType);
+    expect(await workBillingEvent(deps, simulation.id)).toBe('refused');
+    expect(lines).toEqual(expect.arrayContaining([
+      '[billing] a subscription has a price Builtiz does not sell: nothing changed',
+      '[billing] a subscription matches no account: nothing changed',
+      '[billing] a subscription names another account now: kept on its own',
+      '[billing] a subscription has a price Builtiz does not sell now: its plan is kept, its status follows',
+      '[billing] event simulated: not applied',
+    ]));
+    const output = lines.join('\n');
+    for (const sub of [matched, unmatched, unknown]) {
+      expect(output).not.toContain(sub.id);
+      expect(output).not.toContain(sub.customer_id);
+    }
+    expect(output).not.toContain(unknown.items[0]!.price.id);
+    expect(output).not.toContain(owner.accountId);
+    expect(output).not.toContain(other.accountId);
+    expect(output).not.toContain(privateEventType);
+    expect(await handle.db.select().from(subscriptions)).toEqual([
+      expect.objectContaining({ providerSubscriptionId: matched.id, accountId: owner.accountId, plan: 'builder' }),
+    ]);
+    expect(alarms).toEqual(['BILLING_SET_ASIDE', 'BILLING_UNMATCHED', 'BILLING_UNSOLD_PRICE']);
   });
 
   it('Paddle busy or down: the job throws, the event stays received, and the next try applies it', async () => {
