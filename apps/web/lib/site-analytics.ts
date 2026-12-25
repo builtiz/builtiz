@@ -176,21 +176,31 @@ export interface AnalyticsBrowser {
 export function scheduleAnalyticsStart(
   run: () => void,
   browser: AnalyticsBrowser = window as unknown as AnalyticsBrowser,
+  shouldFinish: () => boolean = () => false,
 ): () => void {
   let stopped = false;
+  let began = false;
   let idleHandle: number | undefined;
   let timerHandle: ReturnType<typeof setTimeout> | undefined;
+  const runOnce = () => {
+    if (stopped || began) return;
+    began = true;
+    run();
+  };
   const start = () => {
     if (stopped) return;
     if (browser.requestIdleCallback) {
-      idleHandle = browser.requestIdleCallback(() => { if (!stopped) run(); }, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
+      idleHandle = browser.requestIdleCallback(runOnce, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
     } else {
-      timerHandle = browser.setTimeout(() => { if (!stopped) run(); }, 0);
+      timerHandle = browser.setTimeout(runOnce, 0);
     }
   };
   if (browser.document.readyState === 'complete') start();
   else browser.addEventListener('load', start, { once: true });
   return () => {
+    // A real conversion is more important than keeping the deferred import pending. Start before the route entry
+    // disappears; the queued event carries its original, sanitized attribution even if the import resolves later.
+    if ((idleHandle !== undefined || timerHandle !== undefined) && shouldFinish()) runOnce();
     stopped = true;
     browser.removeEventListener('load', start);
     if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
@@ -256,12 +266,47 @@ export function shouldLoad(key: string | null, browser: BrowserPrivacy | undefin
 /** The part of PostHog's client the site uses. */
 export interface AnalyticsClient {
   init(key: string, settings: Record<string, unknown>): unknown;
-  capture(event: string): unknown;
+  capture(event: string, properties?: Record<string, unknown>): unknown;
+}
+
+export interface SiteEventContext {
+  $current_url?: string;
+  $pathname?: string;
+  $referrer?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+}
+
+interface WaitingEvent {
+  event: SiteEvent;
+  properties: SiteEventContext;
 }
 
 let started: Promise<AnalyticsClient | null> | null = null;
-/** Events counted before `startAnalytics` ran (a key typed before the page's code loaded), sent once it starts. */
-let waiting: SiteEvent[] = [];
+/** Events counted before `startAnalytics` ran, with the route attribution from the moment they happened. */
+let waiting: WaitingEvent[] = [];
+
+/** Public route and allowlisted campaign labels at the instant an event happened; no arbitrary query value survives. */
+export function readSiteEventContext(): SiteEventContext {
+  if (typeof window === 'undefined') return {};
+  const url = new URL(window.location.href);
+  const properties: SiteEventContext = {
+    $current_url: url.href,
+    $pathname: url.pathname,
+    $referrer: document.referrer,
+  };
+  for (const field of CAMPAIGN_LABELS.keys()) {
+    const value = url.searchParams.get(field);
+    if (value) properties[field as keyof Pick<SiteEventContext, 'utm_source' | 'utm_medium' | 'utm_campaign'>] = value;
+  }
+  return properties;
+}
+
+/** Whether an interaction is waiting for the deferred client; used only to finish a pending start on route exit. */
+export function hasWaitingSiteEvent(): boolean {
+  return started === null && waiting.length > 0;
+}
 
 /**
  * Starts counting once per page load, if `shouldLoad` says so: only then is `load` called, which fetches PostHog's
@@ -287,7 +332,7 @@ export function startAnalytics(input: {
     .load()
     .then((client) => {
       client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event, pages) });
-      for (const event of early) client.capture(event);
+      for (const { event, properties } of early) client.capture(event, properties);
       return client;
     })
     .catch(() => null);
@@ -295,12 +340,12 @@ export function startAnalytics(input: {
 }
 
 /** Counts one site event, if analytics started. Never waits for it and never fails the page. */
-export function siteEvent(event: SiteEvent): void {
+export function siteEvent(event: SiteEvent, properties: SiteEventContext = readSiteEventContext()): void {
   if (!started) {
-    if (!waiting.includes(event)) waiting.push(event);
+    if (!waiting.some((one) => one.event === event)) waiting.push({ event, properties });
     return;
   }
-  void started.then((client) => client?.capture(event)).catch(() => undefined);
+  void started.then((client) => client?.capture(event, properties)).catch(() => undefined);
 }
 
 /** For tests only: forget the started client. */
