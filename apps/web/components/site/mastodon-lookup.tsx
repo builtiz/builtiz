@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react';
 import { MASTODON_LOOKUP_MAX, mastodonHost, type ListedMastodonServer, type MastodonLimit } from '@builtiz/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -77,7 +77,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     setHistoryReady(true);
   }, []);
 
-  const saveHistory = (
+  const saveHistory = useCallback((
     overrides: Partial<MastodonToolHistory> = {},
     address = window.location.pathname + window.location.search + window.location.hash,
   ) => {
@@ -91,9 +91,9 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     };
     historyValue.current = value;
     window.history.replaceState(mastodonToolHistoryState(window.history.state, value), '', address);
-  };
+  }, []);
 
-  const lookUp = async (typed: string, shared = false) => {
+  const lookUp = useCallback(async (typed: string, shared = false) => {
     if (busy.current && !shared) return;
     const mine = ++run.current;
     busy.current = true;
@@ -123,12 +123,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       saveHistory({ server: typed, shown: null }, address);
       field.current?.focus();
     }
-  };
-
-  const lookUpRef = useRef(lookUp);
-  useLayoutEffect(() => {
-    lookUpRef.current = lookUp;
-  }, [lookUp]);
+  }, [saveHistory]);
 
   useEffect(() => {
     setReady(true);
@@ -143,7 +138,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       const same = mastodonHost(box.value) === shared;
       if (opening && box.value !== box.defaultValue && !same) return;
       if (!same) box.value = shared;
-      void lookUpRef.current(box.value, true);
+      void lookUp(box.value, true);
     };
     const onHashChange = () => openShared(false);
     if (!restoredFromHistory.current) openShared(true);
