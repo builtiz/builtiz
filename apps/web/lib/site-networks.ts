@@ -176,7 +176,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     example: {
       text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
       format: 'Photo post',
-      details: 'A photo post with its image description was checked on a real Mastodon server on 22 Dec 2026.',
+      details: 'A photo post with its image description was checked on a real Mastodon server.',
     },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
     destination: 'Mastodon account',
