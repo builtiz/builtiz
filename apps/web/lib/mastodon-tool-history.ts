@@ -25,6 +25,8 @@ export type MastodonToolHistory = {
 export type MastodonToolEntryTarget = {
   state: unknown;
   navigationKey?: unknown;
+  currentKey?: string | null;
+  url: string;
   createKey: () => string;
   replaceState: (state: Record<string, unknown>) => void;
 };
@@ -77,6 +79,7 @@ function validSnapshot(value: unknown): MastodonToolHistory | null {
 }
 
 const snapshots = new Map<string, MastodonToolHistory>();
+const fallbackUrls = new Map<string, string>();
 
 function touch(key: string, value: MastodonToolHistory) {
   snapshots.delete(key);
@@ -95,15 +98,26 @@ export function mastodonToolEntryKey(target: MastodonToolEntryTarget): string {
   if (typeof target.navigationKey === 'string' && target.navigationKey) {
     return `navigation:${target.navigationKey}`;
   }
-  const existing = fallbackKey(target.state);
-  if (existing) return existing;
+  const carried = fallbackKey(target.state);
+  const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
+  const existing = carried ?? current;
+  if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
+    fallbackUrls.set(existing, target.url);
+    return existing;
+  }
   const key = `${ENTRY_PREFIX}${target.createKey()}`;
   try {
     target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
   } catch {
     // A denied history write only removes cross-mount restoration in older browsers. The open tool still works.
   }
+  fallbackUrls.set(key, target.url);
   return key;
+}
+
+/** Keep a guarded same-entry address replacement associated with the existing opaque fallback. */
+export function mastodonToolEntryUrl(key: string, url: string) {
+  if (key.startsWith(ENTRY_PREFIX)) fallbackUrls.set(key, url);
 }
 
 /** Store a validated copy in bounded per-tab memory. */

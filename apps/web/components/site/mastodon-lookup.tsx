@@ -7,6 +7,7 @@ import { Input } from '@/components/ui/input';
 import { blueskyComparisonCount, mastodonComparisonCount } from '@/lib/mastodon-comparison';
 import {
   mastodonToolEntryKey,
+  mastodonToolEntryUrl,
   mastodonToolFromEntry,
   mastodonToolOpening,
   rememberMastodonTool,
@@ -54,15 +55,22 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   // Which lookup is the latest: an answer counts only while its lookup is, and while the page is open.
   const run = useRef(0);
 
-  useLayoutEffect(() => {
+  const resolveEntryKey = useCallback(() => {
     const navigationKey = (window as Window & { navigation?: { currentEntry?: { key?: unknown } } }).navigation?.currentEntry?.key;
     const key = mastodonToolEntryKey({
       state: window.history.state,
       navigationKey,
+      currentKey: entryKey.current,
+      url: window.location.href,
       createKey: () => window.crypto.randomUUID(),
       replaceState: state => window.history.replaceState(state, ''),
     });
     entryKey.current = key;
+    return key;
+  }, []);
+
+  useLayoutEffect(() => {
+    const key = resolveEntryKey();
     const restored = mastodonToolFromEntry(key);
     const live = {
       server: field.current?.value ?? '',
@@ -91,14 +99,15 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
     setPost(initial.post);
     rememberMastodonTool(key, initial);
     setHistoryReady(true);
-  }, []);
+  }, [resolveEntryKey]);
 
   const saveHistory = useCallback((
     overrides: Partial<MastodonToolHistory> = {},
     address?: string,
   ) => {
     const current = historyValue.current;
-    if (!current || !entryKey.current) return;
+    if (!current) return;
+    const key = resolveEntryKey();
     const value: MastodonToolHistory = {
       ...current,
       server: field.current?.value ?? current.server,
@@ -106,15 +115,17 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       ...overrides,
     };
     historyValue.current = value;
-    rememberMastodonTool(entryKey.current, value);
+    rememberMastodonTool(key, value);
     if (address !== undefined) {
+      const nextUrl = new URL(address, window.location.href).href;
       try {
         window.history.replaceState(window.history.state, '', address);
+        mastodonToolEntryUrl(key, nextUrl);
       } catch {
         // The result and editor remain usable when an embedded client denies address updates.
       }
     }
-  }, []);
+  }, [resolveEntryKey]);
 
   const lookUp = useCallback(async (typed: string, shared = false) => {
     if (busy.current && !shared) return;

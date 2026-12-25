@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   mastodonToolEntryKey,
+  mastodonToolEntryUrl,
   mastodonToolFromEntry,
   mastodonToolOpening,
   rememberMastodonTool,
@@ -23,6 +24,7 @@ describe('Mastodon tool browser entries', () => {
     expect(mastodonToolEntryKey({
       state: { __NA: true },
       navigationKey: 'native-entry',
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
       createKey: () => 'unused',
       replaceState: state => writes.push(state),
     })).toBe('navigation:native-entry');
@@ -33,6 +35,7 @@ describe('Mastodon tool browser entries', () => {
     const writes: Record<string, unknown>[] = [];
     const key = mastodonToolEntryKey({
       state: { __NA: true, tree: ['route'] },
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
       createKey: () => 'entry-one',
       replaceState: state => writes.push(state),
     });
@@ -44,15 +47,46 @@ describe('Mastodon tool browser entries', () => {
     const moreWrites: unknown[] = [];
     expect(mastodonToolEntryKey({
       state: writes[0],
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
       createKey: () => 'unused',
       replaceState: state => moreWrites.push(state),
     })).toBe(key);
     expect(moreWrites).toEqual([]);
   });
 
+  it('rotates a fallback for a new same-document entry but keeps guarded address changes on one entry', () => {
+    const firstWrites: Record<string, unknown>[] = [];
+    const first = mastodonToolEntryKey({
+      state: { __NA: true },
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
+      createKey: () => 'first',
+      replaceState: state => firstWrites.push(state),
+    });
+    mastodonToolEntryUrl(first, 'https://builtiz.test/tools/mastodon-character-limit#server=one.example');
+    expect(mastodonToolEntryKey({
+      state: firstWrites[0],
+      currentKey: first,
+      url: 'https://builtiz.test/tools/mastodon-character-limit#server=one.example',
+      createKey: () => 'unused',
+      replaceState: () => { throw new Error('must not write'); },
+    })).toBe(first);
+
+    const secondWrites: Record<string, unknown>[] = [];
+    const second = mastodonToolEntryKey({
+      state: firstWrites[0],
+      currentKey: first,
+      url: 'https://builtiz.test/tools/mastodon-character-limit#server=two.example',
+      createKey: () => 'second',
+      replaceState: state => secondWrites.push(state),
+    });
+    expect(second).toBe('mastodon:second');
+    expect(secondWrites[0]).toMatchObject({ __NA: true, builtizMastodonToolEntry: second });
+  });
+
   it('keeps rapid input and lookup work in memory when history writes are denied', () => {
     const key = mastodonToolEntryKey({
       state: {},
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
       createKey: () => 'denied',
       replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
     });
