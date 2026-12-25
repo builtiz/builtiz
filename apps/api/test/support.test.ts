@@ -304,6 +304,7 @@ describe('sending support from a signed-in account', () => {
 
       await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
       expect(mail).toHaveBeenCalledTimes(2);
+      expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
       const recovery = warnings.mock.calls.map(([line]) => line)
         .find((line) => typeof line === 'string' && line.includes('"outcome":"release_recovered"'));
       expect(JSON.parse(recovery as string)).toMatchObject({
