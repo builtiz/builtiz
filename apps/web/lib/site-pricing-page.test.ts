@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EARLY_ACCESS_ID } from './early-access';
-import { PRICING_WORDS, dailyAssistantExample, monthlyPostingExample, planColumns, pricingNotice } from './site-pricing';
+import { ASSISTANT_REQUEST_DETAILS, PRICING_WORDS, dailyAssistantExample, monthlyPostingExample, planColumns, pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, emailListOpen } from './site-claims';
 
 const release = vi.hoisted(() => ({ ready: false }));
@@ -54,6 +54,11 @@ describe('pricing before checkout', () => {
     expect(html).toContain('Monthly posts');
     expect(html.split(monthlyPostingExample())).toHaveLength(2);
     expect(html.split(dailyAssistantExample())).toHaveLength(2);
+    expect(html).toContain('What counts toward the daily assistant limit?');
+    expect(html).toContain('Drafting, editing and scheduling posts yourself do not count.');
+    expect(html).toContain('Unscheduling does not restore a used request.');
+    const limitSummary = html.slice(html.indexOf('id="counting-example"'), html.indexOf('aria-labelledby="questions"'));
+    expect(limitSummary).not.toContain('Unscheduling does not restore a used request.');
     expect(html).toContain('15 posts a month');
     expect(html).not.toContain('post at most 10 times a day');
     expect(html).not.toContain('account deliveries');
@@ -62,6 +67,24 @@ describe('pricing before checkout', () => {
     expect(html.match(/scope="col"/g)).toHaveLength(planColumns().length);
     expect(html.match(/href="\/networks\/x"/g)).toHaveLength(1);
     expect(html).toContain(`>Posting on X</a> requires a paid plan. ${PRICING_WORDS.xFirstWeek}`);
+  });
+});
+
+describe('assistant request details', () => {
+  it('uses the same request rules on the terms page without changing the effective date', async () => {
+    const { default: terms } = await import('../app/(site)/site/terms/page');
+    const html = renderToStaticMarkup(terms());
+    expect(html).toContain(dailyAssistantExample());
+    expect(html).toContain(ASSISTANT_REQUEST_DETAILS);
+    expect(html).toContain('dateTime="2026-12-15"');
+  });
+
+  it('hides the pricing summary and FAQ when no assistant listing is current', async () => {
+    vi.setSystemTime(new Date('2027-05-01T12:00:00Z'));
+    const { default: page } = await import('../app/(site)/site/pricing/page');
+    const html = renderToStaticMarkup(page());
+    expect(html).not.toContain(dailyAssistantExample());
+    expect(html).not.toContain(ASSISTANT_REQUEST_DETAILS);
   });
 });
 

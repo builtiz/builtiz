@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { CLOSED_WORDS, FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
@@ -149,9 +150,14 @@ describe('the pricing page', () => {
   it('distinguishes posts per account from plan months, including yearly billing', () => {
     expect(row('other').note).toBeNull();
     expect(monthlyPostingExample()).toBe('One update to three accounts counts as three posts.');
-    expect(dailyAssistantExample()).toContain('One confirmed request can schedule or post to several accounts, but it counts once against this daily limit.');
-    expect(dailyAssistantExample()).toContain('Drafting and editing do not count.');
-    expect(dailyAssistantExample()).toContain('Unscheduling does not give the request back.');
+    expect(dailyAssistantExample()).toBe(`Your assistants share ${ASSISTANT_POSTS_PER_DAY} posting or scheduling requests a day. One request can cover several accounts.`);
+    const assistantQuestion = 'What counts toward the daily assistant limit?';
+    const assistantAnswer = pricingQuestions('before', true).find(({ q }) => q === assistantQuestion)?.a;
+    expect(assistantAnswer).toContain('Requests count when Builtiz schedules posts or accepts Post now.');
+    expect(assistantAnswer).toContain('Drafting, editing and scheduling posts yourself do not count.');
+    expect(assistantAnswer).toContain('Unscheduling does not restore a used request.');
+    expect(assistantAnswer).toContain('The limit resets at the start of each day in your account’s time zone.');
+    expect(pricingQuestions('before', false).map(({ q }) => q)).not.toContain(assistantQuestion);
     expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');
     expect(row('x').note).toBe('Shared across your X accounts.');
     const reset = pricingQuestions().find((one) => one.q === 'When do my limits reset?')!;

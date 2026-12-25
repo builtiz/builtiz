@@ -646,7 +646,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
       { q: 'I use Windsurf. Is this the same?', a: 'Yes. Devin Desktop is the new name for Windsurf, from the same maker.' },
       { q: 'Builtiz says "Needs authentication". What now?', a: 'Press "Authenticate" beside it in Customize, then "MCPs". Your browser opens Builtiz to sign in.' },
       { q: 'My team cannot add it. Why?', a: 'An admin may allow only servers from a list. Ask them to add Builtiz to it.' },
-      { q: 'Will it post on its own?', a: 'It drafts for you to approve. Builtiz tells it to wait for your yes before it schedules, and allows at most 10 posts a day.' },
+      { q: 'Will it post on its own?', a: `It drafts for you to approve. Builtiz tells it to wait for your yes before it schedules. ${dailyAssistantExample()}` },
     ],
   },
   'gemini-cli': {

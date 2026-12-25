@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES, HOSTED_NETWORKS, reviewLine, reviewNetworks } from '@/lib/site-claims';
-import { dailyAssistantExample, PLAN_ENDS } from '@/lib/site-pricing';
+import { ASSISTANT_REQUEST_DETAILS, dailyAssistantExample, PLAN_ENDS } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 
 /**
@@ -68,7 +68,7 @@ export default function TermsPage() {
             only after you say yes in the chat. Builtiz cannot see your chat. If you keep email notices on, Builtiz emails you before an assistant
             posts now or within the hour. You can undo anything an assistant schedules before it posts.
           </P>
-          <P>{dailyAssistantExample()} This limit does not apply to what you schedule yourself.</P>
+          <P>{dailyAssistantExample()} {ASSISTANT_REQUEST_DETAILS}</P>
           <P>
             You can disconnect an assistant at any time in Settings, under AI assistants. Builtiz may disconnect one that breaks these terms or makes
             Builtiz slow for others, and tells you why.
@@ -218,7 +218,7 @@ export default function TermsPage() {
   return (
     <LegalPage
       title="Terms of service"
-      effective="2026-12-22"
+      effective="2026-12-15"
       summary={{
         title: 'In short',
         body: (

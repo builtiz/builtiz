@@ -283,6 +283,9 @@ describe('what every assistant needs before it can be shown', () => {
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
     const guarantees = [/Builtiz asks/i, /as well as Builtiz/i, /\bonly after\b/i, /Builtiz (schedules|posts|never posts)/i, /Nothing is posted until/i, /^No\. (It|An assistant) (schedules|posts|drafts|saves)/];
     expect(ASSISTANT_CAN[3]).toBe(`${dailyAssistantExample()} You can undo anything an assistant schedules before it posts.`);
+    const devin = ASSISTANT_PAGES['devin-desktop']!.faq.find(({ q }) => q === 'Will it post on its own?');
+    expect(devin?.a).toContain(dailyAssistantExample());
+    expect(devin?.a).not.toContain('10 posts a day');
     expect(ASSISTANT_CAN.join(' ')).not.toContain('post at most 10 times a day');
     const shared = [...ASSISTANT_CAN, ...Object.values(ACCOUNT_WORDS), ASSISTANTS_WORDS.lead, ...Object.values(ASSISTANTS_WORDS.example), ASSISTANTS_WORDS.asks.q, ASSISTANTS_WORDS.asks.a, SITE_SEO[ASSISTANTS_HREF].title, SITE_SEO[ASSISTANTS_HREF].description];
     const texts: [string, string][] = shared.map((text) => ['shared', text]);

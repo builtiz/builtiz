@@ -12,6 +12,7 @@
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
+import { shownAssistants } from './site-assistants';
 import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
@@ -63,8 +64,11 @@ export function monthlyPostingExample(): string {
 }
 
 export function dailyAssistantExample(): string {
-  return `All your assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests per day. One confirmed request can schedule or post to several accounts, but it counts once against this daily limit. Drafting and editing do not count. Unscheduling does not give the request back.`;
+  return `Your assistants share ${ASSISTANT_POSTS_PER_DAY} posting or scheduling requests a day. One request can cover several accounts.`;
 }
+
+export const ASSISTANT_REQUEST_DETAILS =
+  'Requests count when Builtiz schedules posts or accepts Post now. Drafting, editing and scheduling posts yourself do not count. Unscheduling does not restore a used request. The limit resets at the start of each day in your account’s time zone.';
 
 /** Whole dollars, as the table draws them. */
 function dollars(amount: number): string {
@@ -213,9 +217,10 @@ export function freeNetworks(): string {
   return networksSentence(liveNetworks().filter(({ network }) => network !== 'x').map(({ name }) => name));
 }
 
-export function pricingQuestions(status = pricingStatus()): { q: string; a: string }[] {
+export function pricingQuestions(status = pricingStatus(), hasAssistants = shownAssistants().length > 0): { q: string; a: string }[] {
   return [
     { q: 'When do my limits reset?', a: 'On Free, your month starts when you create your account. On a paid plan, it starts when your plan begins. Yearly plans also reset monthly.' },
+    ...(hasAssistants ? [{ q: 'What counts toward the daily assistant limit?', a: ASSISTANT_REQUEST_DETAILS }] : []),
     {
       q: 'What happens at a limit?',
       a: 'Builtiz tells you before you schedule and shows when your limit resets. Nothing you scheduled is deleted. At the limit for X posts with links or images, you may still have room for plain text.',
