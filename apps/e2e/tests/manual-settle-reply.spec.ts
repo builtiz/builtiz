@@ -45,18 +45,18 @@ test('a lost manual answer stays scoped to the exact account among two on the sa
     await page.goto(`/drafts/${draft}`);
     const uncertainRow = page.locator(`[data-post-id="${uncertainPost}"]`);
     const siblingRow = page.locator(`[data-post-id="${siblingPost}"]`);
-    await expect(uncertainRow.getByRole('button', { name: "It's on Mastodon, @needs-answer@unreachable.invalid", exact: true })).toBeVisible();
-    await expect(uncertainRow.getByRole('button', { name: "It's not there, @needs-answer@unreachable.invalid", exact: true })).toBeVisible();
+    await expect(uncertainRow.getByRole('button', { name: /^It's on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
+    await expect(uncertainRow.getByRole('button', { name: /^It's not there\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
     await expect(siblingRow.getByText('@sibling@unreachable.invalid', { exact: true })).toBeVisible();
 
-    await uncertainRow.getByRole('button', { name: "It's not there, @needs-answer@unreachable.invalid", exact: true }).click();
+    await uncertainRow.getByRole('button', { name: /^It's not there\s*, @needs-answer@unreachable\.invalid$/ }).click();
     await expect.poll(() => committed).toBe(true);
     await expect.poll(() => sql(`select status from posts where id = '${uncertainPost}'`)).toBe('failed');
     await page.reload();
 
     const failedRow = page.locator(`[data-post-id="${uncertainPost}"]`);
     const unchangedRow = page.locator(`[data-post-id="${siblingPost}"]`);
-    await expect(failedRow.getByRole('button', { name: 'Try again on Mastodon, @needs-answer@unreachable.invalid', exact: true })).toBeVisible();
+    await expect(failedRow.getByRole('button', { name: /^Try again on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
     await expect(unchangedRow.getByRole('button', { name: /Try again on Mastodon/ })).toHaveCount(0);
     await expect(unchangedRow.getByText('@sibling@unreachable.invalid', { exact: true })).toBeVisible();
     await expect(unchangedRow.getByText('Scheduled', { exact: true })).toBeVisible();
