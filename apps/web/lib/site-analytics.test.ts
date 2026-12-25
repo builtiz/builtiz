@@ -288,6 +288,7 @@ describe('analytics starts outside the page load work', () => {
       void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
     }, fallback.source);
     siteEvent(SITE_EVENTS.demoTyped);
+    expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
     await Promise.resolve();
     await Promise.resolve();
     expect(sent).toEqual(['site_demo_typed']);
@@ -379,6 +380,7 @@ describe('analytics starts outside the page load work', () => {
       utm_source: 'x',
     });
     waiting.load();
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
     waiting.idle();
     expect(load).toHaveBeenCalledTimes(1);
   });
