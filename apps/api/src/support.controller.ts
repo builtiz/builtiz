@@ -98,7 +98,7 @@ export class SupportController {
 
     const { mark, epoch } = reservation;
     const receipt = receiptOf(epoch);
-    const recordUncertainty = (stage: 'transport' | 'recording') => {
+    const recordUncertainty = (stage: 'transport' | 'recording' | 'release_recording') => {
       console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'uncertain', stage }));
       response.setHeader('X-Builtiz-Reference', receipt);
       return uncertain(receipt);
@@ -108,11 +108,16 @@ export class SupportController {
         await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
       } catch {
         // Keep a truthful, immediately reclaimable state if deleting the known-unsent claim fails.
-        // Do not include the database error: it can contain private connection or query details.
-        await this.db.execute(sql`
-          update call_limits set calls = 0
-          where key = ${key} and window_started_at = ${mark}::timestamptz and calls = 1`);
-        console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'release_recovered' }));
+        // Do not include database errors: they can contain private connection or query details.
+        try {
+          await this.db.execute(sql`
+            update call_limits set calls = 0
+            where key = ${key} and window_started_at = ${mark}::timestamptz and calls = 1`);
+          console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'release_recovered' }));
+        } catch {
+          // If both writes fail, preserve the reservation so another request cannot race this one.
+          throw recordUncertainty('release_recording');
+        }
       }
     };
     const limited = (seconds?: number) => {

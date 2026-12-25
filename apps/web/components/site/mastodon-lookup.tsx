@@ -196,6 +196,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
         <textarea
           ref={postBox}
           id="mastodon-post"
+          dir="auto"
           rows={4}
           autoComplete="off"
           maxLength={POST_CHECK_MAX}
@@ -227,6 +228,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
           <textarea
             ref={blueskyBox}
             id="bluesky-post"
+            dir="auto"
             rows={4}
             autoComplete="off"
             maxLength={POST_CHECK_MAX}
