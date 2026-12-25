@@ -24,7 +24,7 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
         { socialAccountId: socialAccountIds[1], name: '#updates on Sample Studio', handle: '', network: 'discord',
           text: 'We added post comparisons! Open Analytics, pick two posts and tell us what you learn.',
           formatted: false, media: [], youtube: null, blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [],
-          accessActions: mode === 'blocked' ? [{ kind: 'assistant' as const }] : undefined },
+          accessActions: mode === 'blocked' ? [{ kind: 'assistant' as const, link: `/settings?assistant=${assistant}&account=${socialAccountIds[1]}#ai-assistants` }] : undefined },
       ],
     };
     for (const [network, handle, text] of [
