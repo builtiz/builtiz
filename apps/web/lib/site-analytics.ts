@@ -173,8 +173,8 @@ export interface AnalyticsBrowser {
 
 /**
  * Run analytics only after the page load and an idle window. The timeout keeps the page view bounded on a busy page;
- * browsers without requestIdleCallback start in the next task after load. Unmounting cancels pending work unless a
- * real conversion is already queued, in which case it starts the import before the route entry disappears.
+ * browsers without requestIdleCallback start in the next task after load. A real conversion starts pending work
+ * immediately, before a cross-document exit can discard it; unmounting cancels only visit-only pending work.
  */
 export function scheduleAnalyticsStart(
   run: () => void,
