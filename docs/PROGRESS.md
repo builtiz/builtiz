@@ -19,6 +19,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
 
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Publish, delivery-check and billing job summaries omit queue-row identifiers; an expected billing retry keeps the original retry signal without logging the provider reply. Later steps and the next heartbeat still run.
+
 - **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
 
 - **Local migration-wait diagnostics.** A worker waiting for the API's migrations records only the failed safe step; database addresses, query values, credentials and other driver detail stay out of retry and final failure logs. The worker still retries and the running version stays when the limit expires.
