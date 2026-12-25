@@ -188,6 +188,9 @@ export function scheduleAnalyticsStart(
     if (stopped || began) return;
     began = true;
     if (finishDeferredStart === runOnce) finishDeferredStart = null;
+    browser.removeEventListener('load', start);
+    if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
+    if (timerHandle !== undefined) browser.clearTimeout(timerHandle);
     run();
   };
   const start = () => {
