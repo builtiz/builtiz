@@ -3,7 +3,6 @@ import {
   ANALYTICS_IDLE_TIMEOUT_MS,
   analyticsKey,
   browserSaysNo,
-  hasWaitingSiteEvent,
   keepOnly,
   POSTHOG_HOST,
   POSTHOG_SETTINGS,
@@ -282,17 +281,17 @@ describe('analytics starts outside the page load work', () => {
     expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
   });
 
-  it('flushes an event queued before the fallback task starts analytics', async () => {
+  it('starts immediately when a real event is queued before the fallback task', async () => {
     const { client, sent } = fakeClient();
     const fallback = browser('complete', false);
     scheduleAnalyticsStart(() => {
       void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
     }, fallback.source);
     siteEvent(SITE_EVENTS.demoTyped);
-    expect(sent).toEqual([]);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent).toEqual(['site_demo_typed']);
     fallback.timer();
-    await Promise.resolve();
-    await Promise.resolve();
     expect(sent).toEqual(['site_demo_typed']);
   });
 
@@ -309,7 +308,7 @@ describe('analytics starts outside the page load work', () => {
     const waiting = browser('complete');
     const cancel = scheduleAnalyticsStart(() => {
       void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
-    }, waiting.source, hasWaitingSiteEvent);
+    }, waiting.source);
 
     sitePageView();
     siteEvent(SITE_EVENTS.launchClicked);
@@ -354,13 +353,13 @@ describe('analytics starts outside the page load work', () => {
     });
   });
 
-  it('starts a queued conversion when navigation happens before document load', async () => {
+  it('starts a queued conversion immediately, before document load or exit', async () => {
     const { client } = fakeClient();
     const load = vi.fn(async () => client);
     const waiting = browser('loading');
     const cancel = scheduleAnalyticsStart(() => {
       void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
-    }, waiting.source, hasWaitingSiteEvent);
+    }, waiting.source);
 
     siteEvent(SITE_EVENTS.launchClicked, {
       $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_content=visitor-42',
@@ -368,6 +367,7 @@ describe('analytics starts outside the page load work', () => {
       $referrer: 'https://example.test/from?visitor=42',
       utm_source: 'x',
     });
+    expect(load).toHaveBeenCalledTimes(1);
     cancel();
     await Promise.resolve();
 
