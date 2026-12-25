@@ -138,6 +138,7 @@ export function networksSentence(names: string[]): string {
  * - `plansShown`: the pricing page is up, so the legal pages speak of plans and who sells them. It came before
  *   `billing` (Register 8 Dec 2026, 8): plans are shown first, and paid for once Builtiz opens.
  * - `repoPublic`: the code is public, so pages may link to it.
+ * - `xImagePostsConfirmed`: image delivery on real X has been checked end to end.
  */
 export const FEATURES = {
   aiDrafting: false,
@@ -147,6 +148,8 @@ export const FEATURES = {
   inAppDelete: false,
   plansShown: true,
   repoPublic: false,
+  // The connector supports images in the stand-in. Real X image delivery is still outstanding (docs/PROGRESS.md).
+  xImagePostsConfirmed: false,
 } as const;
 
 /**
@@ -178,6 +181,8 @@ export const PRODUCT_LINES = {
    */
   asks: 'Choose “Drafts only” to review every post yourself. If you allow scheduling, your assistant can post to the accounts you choose. Builtiz cannot check what you agreed to in chat. You can unschedule a post until posting starts.',
 } as const;
+
+export const X_IMAGE_UNCONFIRMED = 'Builtiz hasn’t confirmed image posts on X yet.';
 
 /**
  * That nobody can make an account yet, said wherever a page leads to one before launch: the home page's and pricing's

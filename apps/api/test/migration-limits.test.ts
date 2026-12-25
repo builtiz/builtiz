@@ -205,13 +205,14 @@ describe('a worker deploy waits for the migrations', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   });
 
-  it('a database that does not answer once is asked again: nothing redeploys a worker whose step failed', async () => {
+  it('a database that does not answer once retries without logging private driver detail', async () => {
     let asked = 0;
     const lines: string[] = [];
+    const privateDetail = 'postgresql://owner:private-password@db.example query-value@example.test';
     await waitForMigrations({
       applied: async () => {
         asked += 1;
-        if (asked === 1) throw new Error('connection reset');
+        if (asked === 1) throw new Error(privateDetail);
         return true;
       },
       intervalMs: 10,
@@ -219,19 +220,30 @@ describe('a worker deploy waits for the migrations', () => {
       log: (line) => lines.push(line),
     });
     expect(asked).toBe(2);
-    expect(lines.join(' ')).toMatch(/connection reset/);
+    expect(lines).toEqual(['[await-migrations] the database did not answer; checking again in 0 s']);
+    expect(lines.join(' ')).not.toContain(privateDetail);
   });
 
-  it('a database that never answers ends at the limit, with what it last said', async () => {
-    await expect(
-      waitForMigrations({
-        applied: async () => {
-          throw new Error('no route to host');
-        },
-        intervalMs: 20,
-        timeoutMs: 100,
-        log: () => {},
-      }),
-    ).rejects.toThrow(/no route to host/);
+  it('a database that never answers keeps its final failure private and leaves the old worker running', async () => {
+    const privateDetail = 'postgresql://owner:private-password@db.example final-query@example.test';
+    const lines: string[] = [];
+    const failure = await waitForMigrations({
+      applied: async () => {
+        throw new Error(privateDetail);
+      },
+      intervalMs: 20,
+      timeoutMs: 100,
+      log: (line) => lines.push(line),
+    }).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/migrations were not applied within/);
+    expect((failure as Error).message).toContain('(the database did not answer)');
+    expect((failure as Error).message).not.toContain(privateDetail);
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((line) => line === '[await-migrations] the database did not answer; checking again in 0 s')).toBe(true);
+    expect(lines.join(' ')).not.toContain(privateDetail);
   });
 });
