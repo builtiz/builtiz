@@ -20,19 +20,20 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
       destinations: [
         { socialAccountId: socialAccountIds[0], name: 'Sample Studio', handle: 'studio.example', network: 'bluesky',
           text: 'Which update got more replies? Compare two posts side by side in Builtiz.',
-          formatted: false, media: [], youtube: null, blockers: [] },
+          formatted: false, media: [], youtube: null, audience: 'public', blockers: [] },
         { socialAccountId: socialAccountIds[1], name: '#updates on Sample Studio', handle: '', network: 'discord',
           text: 'We added post comparisons! Open Analytics, pick two posts and tell us what you learn.',
-          formatted: false, media: [], youtube: null, blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [] },
+          formatted: false, media: [], youtube: null, audience: 'members-only', blockers: mode === 'blocked' ? ['Reconnect Discord in Social accounts.'] : [] },
       ],
     };
     if (mode !== 'blocked') {
       for (const [network, handle, text] of [
         ['linkedin', '', 'We just added side-by-side post comparisons. Choose two posts from the same account to see what got people talking.'],
         ['mastodon', 'studio@example.social', 'Our new comparison view keeps replies, favourites and boosts separate. What would you compare first?'],
-        ['threads', 'sample.studio', 'Two posts. One audience. Which one started a conversation? You can compare them in Builtiz now.'],
+        ['x', 'maya_builds', 'X update: compare two saved versions without changing the other accounts.'],
       ] as const) {
-        review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text });
+        const audience = network === 'linkedin' ? 'public' : 'Account default';
+        review.destinations.push({ ...review.destinations[0]!, socialAccountId: socialAccountIds[review.destinations.length], network, handle, text, audience });
       }
     }
     const submissions: unknown[] = [];
@@ -47,6 +48,11 @@ for (const mode of ['ready', 'blocked', 'expired'] as const) {
     });
     await page.goto('/drafts/' + draftId + '/review?' + params);
     for (const d of review.destinations) await expect(page.getByText(d.text, { exact: true }).first()).toBeVisible();
+    await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(mode === 'blocked' ? 1 : 2);
+    await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
+    await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(1);
+    await expect(page.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
+    if (mode !== 'blocked') await expect(page.getByText('Audience · Account default', { exact: true })).toHaveCount(2);
     expect(submissions).toHaveLength(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (process.env.BUILTIZ_ANALYTICS_SCREENSHOTS && mode !== 'expired') {
@@ -75,6 +81,7 @@ test('Review shows the end of long posts and the audience for a video before app
     text: network === 'youtube' ? 'A video walkthrough' : 'An update. '.repeat(50) + 'Final line on ' + network,
     media: network === 'youtube' ? [{ kind: 'video', id: randomUUID() }] : [],
     youtube: network === 'youtube' ? { videoTitle: 'A quick tour', madeForKids: false, madeWithAi: true, visibility: 'public' } : null,
+    audience: network === 'youtube' || network === 'linkedin' ? 'public' : 'Account default',
     blockers: [],
   }));
   for (const row of destinations) params.append('destination', row.socialAccountId);
@@ -109,13 +116,13 @@ test('signed-in review shows ordered attachment previews and keeps a file link w
   params.append('destination', threads);
   const destinations = [
     { socialAccountId: sky, network: 'bluesky', name: 'Studio', handle: 'studio.example', text: 'The full announcement.',
-      formatted: false, blockers: [], youtube: null,
+      formatted: false, blockers: [], youtube: null, audience: 'public',
       media: [{ id: second, kind: 'image', alt: 'A blue logo' }, { id: first, kind: 'image', alt: 'A red logo' }] },
     { socialAccountId: video, network: 'youtube', name: 'Studio', handle: '@studio', text: 'The video description.',
-      formatted: false, blockers: [], youtube: { videoTitle: 'The video', visibility: 'private', madeForKids: false },
+      formatted: false, blockers: [], youtube: { videoTitle: 'The video', visibility: 'private', madeForKids: false }, audience: 'private',
       media: [{ id: still, kind: 'video', alt: 'The first frame' }] },
     { socialAccountId: threads, network: 'threads', name: 'Studio', handle: '@studio', text: 'The short update.',
-      formatted: false, blockers: [], youtube: null,
+      formatted: false, blockers: [], youtube: null, audience: 'Account default',
       media: [{ id: movie, kind: 'video', alt: 'A video without a poster' }] },
   ];
   await page.route('**/api/assistants/review', route => route.fulfill({ json: {
@@ -153,4 +160,35 @@ test('signed-in review shows ordered attachment previews and keeps a file link w
   await expect(page.getByText('The full announcement.')).toBeVisible();
   await expect(page.getByText('The video description.')).toBeVisible();
   await expect(page.getByText('private', { exact: true })).toBeVisible();
+});
+
+test('distinguishes saved channel connections from their current audiences', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 800 });
+  const draftId = randomUUID();
+  const assistant = randomUUID();
+  const snapshot = 'a'.repeat(43);
+  const ids = [randomUUID(), randomUUID(), randomUUID()];
+  const params = new URLSearchParams({ assistant, mode: 'now', snapshot });
+  for (const id of ids) params.append('destination', id);
+  const destinations = [
+    { socialAccountId: ids[0], network: 'telegram', name: 'Staff', handle: null, audience: 'members-only' },
+    { socialAccountId: ids[1], network: 'telegram', name: 'Updates', handle: 'updates', audience: 'public' },
+    { socialAccountId: ids[2], network: 'discord', name: 'Planning', handle: '#planning', audience: 'members-only' },
+  ].map(destination => ({
+    ...destination, text: 'Library news', formatted: false, media: [], youtube: null, blockers: [],
+  }));
+  await page.route('**/api/assistants/review', route => route.fulfill({ json: {
+    draftId, snapshot, destinations, title: 'Library news', mode: 'now', timeZone: null, revision: 1,
+    ready: true, blockers: [], publishAt: null, confirmation: 'sample-review',
+  } }));
+  await page.goto('/drafts/' + draftId + '/review?' + params);
+  await expect(page.getByRole('heading', { name: /Staff.*Saved as private/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Telegram · @updates', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Discord.*#planning/ })).toBeVisible();
+  await expect(page.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(3);
+  await expect(page.getByText('Check current visibility in Telegram.', { exact: true })).toHaveCount(2);
+  await expect(page.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
+  await expect(page.getByText('Audience · public', { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 });

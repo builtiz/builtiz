@@ -70,9 +70,16 @@ function DestinationPreview({ destination: d, assistantId }: { destination: Revi
         <NetworkIcon network={d.network} className="size-4 shrink-0" />
         <span className="min-w-0 [overflow-wrap:anywhere]">{RULES[d.network].name} · {shownName(account)}
           {d.network === 'linkedin' && !d.handle ? ' · Personal profile' : null}
-          {d.network === 'telegram' && !d.handle ? ' · Private' : null}
+          {d.network === 'telegram' && !d.handle ? ' · Saved as private' : null}
         </span>
       </h3>
+      <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Audience · {['telegram', 'discord'].includes(d.network) ? "We don't know yet" : d.audience}</p>
+      {d.network === 'telegram' ? (
+        <p className="mb-3 text-sm text-ink-secondary">Check current visibility in Telegram.</p>
+      ) : null}
+      {d.network === 'discord' ? (
+        <p className="mb-3 text-sm text-ink-secondary">Check who can view this channel in Discord.</p>
+      ) : null}
       {d.telegramChatTitle ? (
         <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Title in Telegram · {d.telegramChatTitle}</p>
       ) : null}

@@ -600,7 +600,7 @@ describe('without sign-in', () => {
 });
 
 describe('reviewing a draft', () => {
-  it('publishes the review presentation guidance at initialization and in the tool list', async () => {
+  it('keeps presentation guidance in server instructions and the tool description functional', async () => {
     const initialized = await rpc(undefined, 'initialize', {
       protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' },
     });
@@ -608,12 +608,30 @@ describe('reviewing a draft', () => {
     const review = (message.result.tools as Array<{ name: string; description: string; _meta?: unknown }>)
       .find((one) => one.name === 'review_draft');
     expect(review?._meta).toMatchObject({ ui: { resourceUri: 'ui://builtiz/draft-review.html' } });
-    for (const guidance of [initialized.message.result.instructions, review?.description]) {
-      expect(guidance).toContain('Briefly summarize the review status and any blockers in plain text.');
-      expect(guidance).toContain('If you cannot tell whether the card appeared, use the same summary.');
-      expect(guidance).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
-      expect(guidance).toContain('In a known text-only client, show the exact words from each destination’s text field.');
-      expect(guidance).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
+
+    const instructions = initialized.message.result.instructions;
+    expect(instructions).toContain('Briefly summarize the review status and any blockers in plain text.');
+    expect(instructions).toContain('If you cannot tell whether the card appeared, use the same summary.');
+    expect(instructions).toContain('Do not say that the card appeared or failed to appear. Do not create a second card.');
+    expect(instructions).toContain('In a known text-only client, show the exact words from each destination’s text field.');
+    expect(instructions).toContain('Before asking for confirmation in chat, always show the exact words, attachments, audience, accounts and time.');
+    expect(instructions).toContain('Include savedAccountType and audience when present.');
+    expect(instructions).toContain('For Discord, ask the person to check who can view the channel in Discord.');
+    expect(instructions).toContain("When audience says We don't know yet or Account default");
+
+    expect(review?.description).toContain('Returns the exact words, saved files, audience labels, account checks and blockers');
+    expect(review?.description).toContain('Use it when a person wants to inspect the saved per-account versions before deciding whether to approve posting.');
+    expect(review?.description).toContain('This read-only tool never schedules or posts anything.');
+    for (const directive of [
+      'Briefly summarize',
+      'Do not say',
+      'Do not create',
+      'Before asking',
+      'always show',
+      'Include savedAccountType',
+      'Check the network',
+    ]) {
+      expect(review?.description, directive).not.toContain(directive);
     }
   });
 
@@ -652,6 +670,37 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('reports only the audience Builtiz can prove for six different destinations', async () => {
+    const person = await api.person();
+    const [x, telegram, discord, mastodon, threads, youtube] = await handle.db.insert(socialAccounts).values([
+      { accountId: person.accountId, network: 'x', networkAccountId: 'x:library', handle: 'library' },
+      { accountId: person.accountId, network: 'telegram', networkAccountId: '-1000000000110', handle: '', name: 'Library staff' },
+      { accountId: person.accountId, network: 'discord', networkAccountId: 'discord:staff-room', handle: 'staff-room' },
+      { accountId: person.accountId, network: 'mastodon', networkAccountId: 'mastodon:library', handle: 'library@mastodon.social' },
+      { accountId: person.accountId, network: 'threads', networkAccountId: 'threads:library', handle: 'library' },
+      { accountId: person.accountId, network: 'youtube', networkAccountId: 'UC-library', handle: 'library' },
+    ]).returning();
+    const socialAccountIds = [x!.id, telegram!.id, discord!.id, mastodon!.id, threads!.id, youtube!.id];
+    const token = await connect(person, { socialAccountIds });
+    const made = await tool(token, 'create_draft', {
+      text: 'Library update', socialAccountIds, youtube: { videoTitle: 'Library update', visibility: 'private' },
+    });
+    const checked = await tool(token, 'review_draft', { draftId: made.data.draft.id, socialAccountIds, mode: 'now' });
+    expect(checked.data.destinations.map((destination: { network: string; audience: string }) => ({
+      network: destination.network, audience: destination.audience,
+    }))).toEqual([
+      { network: 'x', audience: 'Account default' },
+      { network: 'telegram', audience: "We don't know yet" },
+      { network: 'discord', audience: "We don't know yet" },
+      { network: 'mastodon', audience: 'Account default' },
+      { network: 'threads', audience: 'Account default' },
+      { network: 'youtube', audience: 'private' },
+    ]);
+    expect(checked.text.split('\n\n')[0]).toContain('Check who can view this channel in Discord.');
+    expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
+    expect(await handle.db.select().from(posts)).toEqual([]);
   });
 
   it('distinguishes drafts-only access from a granted account with a read-only sign-in', async () => {
@@ -818,11 +867,12 @@ describe('reviewing a draft', () => {
     expect(checked.isError).toBe(false);
     expect(JSON.parse(checked.text.split('\n\n')[1]!)).toEqual(checked.data);
     expect(checked.data.destinations).toMatchObject([
-      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile' },
-      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private' },
-      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates' },
+      { socialAccountId: linkedin!.id, name: 'Library founder', handle: null, savedAccountType: 'Personal profile', audience: 'public' },
+      { socialAccountId: telegram!.id, name: 'Library staff', handle: null, savedAccountType: 'Private', audience: "We don't know yet" },
+      { socialAccountId: publicTelegram!.id, name: 'Library updates', handle: 'library_updates', audience: "We don't know yet" },
     ]);
     expect(checked.data.destinations[2]).not.toHaveProperty('savedAccountType');
+    expect(checked.text.split('\n\n')[0]).toContain('Check current visibility in Telegram.');
   });
 
   it('reports foreign destinations without revealing anything about them', async () => {
