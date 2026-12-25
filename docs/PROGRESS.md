@@ -6,7 +6,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
-- **Local five-account assistant review.** A mixed review keeps all five selected destinations visible when one account loses permission, shows that exact account's repair action and never exposes confirmation or submits.
+- **Local five-account assistant review.** A mixed review keeps all five selected destinations visible when one account loses permission, opens that exact account's repair action, returns without losing the review and never exposes confirmation, changes access or submits.
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
