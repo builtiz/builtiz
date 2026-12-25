@@ -145,6 +145,15 @@ describe('what a network page says', () => {
     expect(overLimit('youtube', 'あ'.repeat(1667))).toBeGreaterThan(0);
   });
 
+  it('sends YouTube connections to the channel owner with both required permissions', () => {
+    const steps = networkPage('youtube')!.steps;
+    expect(steps).toContainEqual({
+      title: 'Use the channel owner',
+      body: 'Choose the Google account that owns your YouTube channel. Invited managers and editors cannot connect it. Leave both permissions on: upload videos and see your YouTube channel.',
+    });
+    expect(steps.map((step) => step.body).join(' ')).not.toContain('manages your channel');
+  });
+
   it('says what the app says before leaving for a network that words its permission broadly', () => {
     for (const page of networkPages().filter((one) => !one.inReview)) {
       const broad = RULES[page.slug].beforeLeaving;
