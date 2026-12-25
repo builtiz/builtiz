@@ -120,7 +120,7 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
-- **25 Dec · Keeping public analytics out of page-load work.** Public pages now wait for the browser's first idle window after load before fetching analytics, with a two-second bound and a next-task fallback where idle callbacks are unavailable. The measured signed-out baseline moves six PostHog chunks (189 KB compressed) out of the immediate post-load window; analytics privacy gates, event allowlist and queued events stay unchanged.
+- **25 Dec · Keeping public analytics out of page-load work.** Public pages now wait for the browser's first idle window after load before fetching analytics, with a two-second bound and a next-task fallback where idle callbacks are unavailable. The measured signed-out baseline defers six PostHog chunks (189 KB compressed) until idle or the next task, outside page-load work; analytics privacy gates, event allowlist and queued events stay unchanged.
 
 - **23 Dec · Matching Profile Kit editors to the text direction.** Description and network-version editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. The preview already followed the text; browser checks cover phone and desktop widths and preserve a custom Arabic version across network changes.
 
