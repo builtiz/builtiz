@@ -365,7 +365,7 @@ test('keeps blocked accounts visible and switches previews without changing the 
 test('distinguishes duplicate handles and reveals the entire folded caption', async ({page}) => {
   await page.setViewportSize({width: 320, height: 720});
   const text = 'Our Sunday schedule is changing. '.repeat(10) + '#ToolLibrary';
-  const account = {...sample.destinations[0]!, network: 'instagram', text};
+  const account = {...sample.destinations[0]!, network: 'instagram' as const, text};
   const card = await showCard(page, {...sample, ready: true, destinations: [
     account, {...account, handle: '@second.place', text: 'Second photo'},
   ]}, true);
