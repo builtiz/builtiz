@@ -188,13 +188,12 @@ export function scheduleAnalyticsStart(
     if (stopped || began) return;
     began = true;
     if (finishDeferredStart === runOnce) finishDeferredStart = null;
-    browser.removeEventListener('load', start);
     if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
     if (timerHandle !== undefined) browser.clearTimeout(timerHandle);
     run();
   };
   const start = () => {
-    if (stopped) return;
+    if (stopped || began) return;
     if (browser.requestIdleCallback) {
       idleHandle = browser.requestIdleCallback(runOnce, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
     } else {
