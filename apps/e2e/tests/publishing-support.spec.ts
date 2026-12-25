@@ -97,7 +97,7 @@ test('keeps an uncertain delivery tied to its exact account and non-retryable th
   const mutations: string[] = [];
   page.on('request', request => {
     const path = new URL(request.url()).pathname;
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && /^\\/api\\/(?:posts|drafts)(?:\\/|$)/.test(path)) {
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && /^\/api\/(?:posts|drafts)(?:\/|$)/.test(path)) {
       mutations.push(`${request.method()} ${path}`);
     }
   });
