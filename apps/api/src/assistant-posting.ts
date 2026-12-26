@@ -823,13 +823,11 @@ export function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-/** The link opens a page and stops nothing by itself (a mail scanner opens links too), so the button never says it does. */
-const UNDO_BUTTON = 'Open the Undo page';
-
 /**
  * The email for an assistant's Post now, or a post it scheduled within the hour (`kind`), sent once the posts are
  * written. Builtiz's words first; the assistant's name and the post's words, which come from outside, only on their
- * own lines, never in the subject.
+ * own lines, never in the subject. The link opens a page and stops nothing by itself (a mail scanner opens links
+ * too), so the button never says it does.
  */
 export function undoEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date; kind?: 'now' | 'scheduled' }): Email {
   const asked = input.kind === 'scheduled' ? 'An AI assistant asked Builtiz to schedule this.' : 'An AI assistant asked Builtiz to post this now.';
@@ -843,7 +841,7 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
   const held = input.posts.filter((post) => post.state === 'on_hold' && post.problem !== 'needs_plan');
   const going = input.posts.filter((post) => post.state !== 'on_hold');
   const heldWhere = names(held);
-  const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
+  const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect. It posts there at its time only if you reconnect first.` : '';
   const planWords = forPlan.length > 0 ? ` On ${names(forPlan)} it is on hold, because your plan does not cover it in its month. Builtiz posts it at its time if your plan covers it by then.` : '';
   const where = names(going);
   // Every account on hold: nothing posts at the time unless the person reconnects first, or the plan covers it by
@@ -872,7 +870,7 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
     blocks: [
       say(opening),
       say("To stop it, open the Undo page before then and press Undo. You don't need to sign in, and it works once:"),
-      button(UNDO_BUTTON, input.undoLink),
+      button('Open the Undo page', input.undoLink),
       say('If you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:'),
       link('Open AI assistants', input.settingsLink),
       say(closing),
@@ -893,7 +891,7 @@ export function undoChangedEmail(input: { to: string; assistant: string; undoLin
     blocks: [
       say('An AI assistant asked Builtiz to post for you. The post changed while Builtiz was checking it. A post is still waiting.'),
       say("To stop any posts still waiting from this request, open the Undo page and press Undo. You don't need to sign in, and it works once:"),
-      button(UNDO_BUTTON, input.undoLink),
+      button('Open the Undo page', input.undoLink),
       say('If you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:'),
       link('Open AI assistants', input.settingsLink),
       box(`Assistant: ${input.assistant}`),

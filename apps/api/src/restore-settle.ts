@@ -172,7 +172,7 @@ export function restoreEmail(input: { to: string; backupAt: Date; timeZone: stri
   return writeEmail({
     to: input.to,
     subject: held > 0 ? (held === 1 ? 'Builtiz paused 1 of your posts' : `Builtiz paused ${held} of your posts`) : checking > 0 ? (checking === 1 ? 'Builtiz is checking 1 of your posts' : `Builtiz is checking ${checking} of your posts`) : 'Builtiz went back to a copy of its data',
-    preview: 'Some of what you did in Builtiz is gone. Check your posts.',
+    preview: 'Recent changes may be missing. Check your posts.',
     blocks: [...lines.map(say), button('Open Scheduled', input.link)],
   });
 }

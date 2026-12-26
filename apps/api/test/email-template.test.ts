@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative, sep } from 'node:path';
+import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { box, button, emailHtml, link, say, writeEmail } from '../src/email-template.js';
@@ -73,31 +73,43 @@ describe.each(all)('the email "%s"', (_name, email) => {
 it('speaks of one post as one', () => {
   const { 'needs-reconnecting-telegram': reconnect, 'restore-checking': restore } = everyEmail();
   expect(reconnect!.text).toContain('1 post is on hold. It posts at its time once you reconnect. If its time passes first, it waits for you.');
+  expect(reconnect!.preview).toBe('1 post waits on hold until you reconnect.');
   expect(restore!.text).toContain('Open Builtiz to see it:');
+});
+
+it('links each list of late posts it names, not only the one the button opens', () => {
+  const { 'late-both-kinds': both, 'late-failed-and-to-check': other } = everyEmail();
+  expect(both!.text).toContain(`The failed one is under Failed:\n\n${APP}/?view=failed`);
+  expect(other!.text).toContain(`say under Scheduled whether it is there:\n\n${APP}/?view=scheduled`);
 });
 
 describe('words from outside', () => {
   it('stay words: never a tag, an attribute or an address to press', () => {
-    let carried = 0;
+    const carried = { text: 0, box: 0 };
     for (const [name, email] of Object.entries(everyEmail(HOSTILE))) {
       const html = emailHtml(email, APP)!;
-      if (email.text.includes('evil.test')) carried += 1;
+      for (const block of email.blocks!) if ('text' in block && block.text.includes('evil.test')) carried[block.kind] += 1;
       expect(html.match(/<img /g), name).toHaveLength(1); // Builtiz's icon
       expect(html, name).not.toContain('onerror="');
       expect(linksIn(html).filter((url) => new URL(url).origin !== APP), name).toEqual([]);
       expect(`${email.subject} ${email.preview}`, name).not.toMatch(/evil|<|>/);
     }
-    // The case means nothing unless the words reached some emails (the assistant's name, its address, a post's words).
-    expect(carried).toBeGreaterThanOrEqual(7);
+    // The case means nothing unless the words reached both kinds: Builtiz's own sentences (a handle) and a box.
+    expect(carried.text).toBeGreaterThanOrEqual(5);
+    expect(carried.box).toBeGreaterThanOrEqual(7);
   });
 });
 
 it('writes every email a person gets with the shared template', () => {
   const src = join(dirname(fileURLToPath(import.meta.url)), '../src');
   const files = readdirSync(src, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.ts'));
-  const senders = files.filter((file) => /^\s*subject: /m.test(readFileSync(join(src, file), 'utf8'))).map((file) => relative(src, join(src, file)).split(sep).join('/'));
-  const plain = senders.filter((file) => !readFileSync(join(src, file), 'utf8').includes('writeEmail('));
-  expect(senders.length).toBeGreaterThan(6);
+  // Each subject written in a file is counted against its calls, so one email built by hand beside others is seen too.
+  const byHand = files.flatMap((file) => {
+    const code = readFileSync(join(src, file), 'utf8');
+    const subjects = code.match(/(?:^|[{,])\s*subject: (?!string|email\.subject)/gm)?.length ?? 0;
+    const written = code.match(/(?<!function )\bwriteEmail\(\{/g)?.length ?? 0;
+    return subjects === written ? [] : [file.split(sep).join('/')];
+  });
   // The owner's alert about Builtiz's own account, and a person's message to support, are read by whoever runs the copy.
-  expect(plain.sort()).toEqual(['networks/held-email.ts', 'support.controller.ts']);
+  expect(byHand.sort()).toEqual(['networks/held-email.ts', 'support.controller.ts']);
 });

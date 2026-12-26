@@ -69,7 +69,7 @@ export function needsReconnectingEmail(input: {
   return writeEmail({
     to: input.to,
     subject: `${name} needs reconnecting`,
-    preview: input.onHold === 0 ? 'Builtiz can post there again once you reconnect.' : 'Posts wait on hold until you reconnect.',
+    preview: input.onHold === 0 ? 'Builtiz can post there again once you reconnect.' : input.onHold === 1 ? '1 post waits on hold until you reconnect.' : 'Posts wait on hold until you reconnect.',
     blocks: [say(fact), say(held), say(next), button(`Reconnect ${name}`, input.link)],
   });
 }

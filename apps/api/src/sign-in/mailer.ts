@@ -480,13 +480,13 @@ export const emails = {
       to,
       anyoneCanAsk: 'notice',
       subject: 'You already have a Builtiz account',
-      preview: 'Nothing changed. Sign in, or choose a new password.',
+      preview: 'Nothing changed. Sign in, or reset your password.',
       blocks: [
         say('Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.'),
         say('Sign in here:'),
         button('Sign in', `${appUrl}/sign-in`),
-        say('If you forgot your password, choose a new one:'),
-        link('Choose a new password', `${appUrl}/forgot-password`),
+        say('If you forgot your password, reset it:'),
+        link('Reset your password', `${appUrl}/forgot-password`),
       ],
     }),
 };
