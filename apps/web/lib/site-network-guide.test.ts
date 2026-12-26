@@ -26,6 +26,12 @@ afterEach(() => {
 });
 
 describe('network guides', () => {
+  it('keeps the X image warning off other network guides', () => {
+    for (const page of networkPages().filter(({ slug }) => slug !== 'x')) {
+      expect(JSON.stringify(page), page.slug).not.toContain('Builtiz hasn’t confirmed image posts on X yet.');
+    }
+  });
+
   it('keeps setup and previews separate, and links every public page once', async () => {
     const { default: directory } = await import('../app/(site)/site/networks/page');
     const main = renderToStaticMarkup(directory()).split('<article')[1]!;
@@ -77,6 +83,7 @@ describe('network guides', () => {
       expect(answer).toContain(`up to ${plan.xLinkPostsPerMonth} with links or images`);
     }
     expect(answer).toContain('A post with both counts once.');
+    expect(answer).toContain('Builtiz hasn’t confirmed image posts on X yet.');
     expect(answer).toContain(`${X_FIRST_WEEK.postsPerDay} posts a day during its first week`);
   });
 
@@ -132,7 +139,8 @@ describe('network guides', () => {
       expect(visible).not.toContain(CLOSED_WORDS);
     } else {
       expect(visible).toContain(CLOSED_WORDS);
-      expect(main).toContain('A post holds up to');
+      if (page.slug === 'x') expect(main).not.toContain('A post holds up to');
+      else expect(main).toContain('A post holds up to');
     }
   });
 });
@@ -140,4 +148,21 @@ describe('network guides', () => {
 it.each(['mastodon', 'linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
   const page = networkPages().find((entry) => entry.slug === slug)!;
   expect(page.example.details).toContain('hasn’t confirmed image posts');
+});
+
+it('keeps the X guide consistent while image delivery is unconfirmed', async () => {
+  const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+  const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'x' }) }));
+  const page = networkPages().find((entry) => entry.slug === 'x')!;
+  expect(page.example.format).toBe('Text post');
+  expect(page.example.details).toContain('hasn’t confirmed image posts');
+  expect(page.limits).not.toContainEqual(expect.stringMatching(/A post holds up to.*images/));
+  expect(page.notDone).toContain('Builtiz hasn’t confirmed image posts on X yet.');
+  expect(page.access.join(' ')).toContain('uploading media');
+  expect(page.access.join(' ')).toContain('The upload permission is for images you add to a post.');
+  expect(page.access.join(' ')).not.toContain('It uploads only the images');
+  const visible = renderedText(html);
+  expect(visible).toContain('Use text and links for now. Builtiz hasn’t confirmed image posts on X yet.');
+  expect(visible).toContain('Builtiz hasn’t confirmed image posts on X yet.');
+  expect(visible).not.toMatch(/A post holds up to .*images/);
 });

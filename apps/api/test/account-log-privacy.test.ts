@@ -11,6 +11,9 @@ describe('social account failure logs', () => {
     expect(networkFailureLine({ kind: 'key_refusal_response' })).toBe(
       '[api] a key refusal could not be answered; private details omitted',
     );
+    expect(networkFailureLine({ kind: 'publish_sign_in_unreadable', network: 'linkedin' })).toBe(
+      '[publish] a linkedin sign-in could not be read; private details omitted',
+    );
     expect(networkFailureLine({ kind: 'connect_refused', problem: 'network_unreachable' })).toBe(
       '[social-accounts] connect refused: network_unreachable; private details omitted',
     );
