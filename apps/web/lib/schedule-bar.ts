@@ -214,7 +214,7 @@ export function checkKeys(plan: Pick<CheckPlan, 'left'>): { startOn: 'go' | 'fix
 
 /** "1 account posts", "3 accounts post". */
 export const accountsPost = (count: number) => (count === 1 ? '1 account posts' : `${number(count)} accounts post`);
-const postsScheduled = (count: number) => (count === 1 ? '1 post will be scheduled' : `${number(count)} posts will be scheduled`);
+const postsScheduled = (count: number) => (count === 1 ? 'Builtiz will schedule 1 post' : `Builtiz will schedule ${number(count)} posts`);
 
 export interface CheckWords {
   title: string;
