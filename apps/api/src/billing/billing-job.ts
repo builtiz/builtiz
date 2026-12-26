@@ -40,7 +40,7 @@ export const BILLING_ALARMS = {
   BILLING_EVENT_STUCK: 'a webhook event is still not applied 2 hours after it came: its job keeps failing, and is tried for a day',
   BILLING_EVENT_UNREADABLE: 'Paddle signed a webhook event that could not be read (its body, or a subscription event whose id is not in the known shape): it changed nothing; if Paddle changed a shape, every event ends this way. Paddle sends a refused body again, so one such event is reported once per delivery',
   BILLING_EVENT_ABANDONED: 'a webhook event is still not applied 4 days after it came: the sweep no longer queues it',
-  BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account was canceled at Paddle: refund it by hand in the dashboard',
+  BILLING_SECOND_SUBSCRIPTION: 'a second subscription for one account needs attention at Paddle: verify cancellation and refund status in the dashboard',
   BILLING_UNMATCHED: 'a subscription that is not canceled matches no account: find it in the dashboard',
   BILLING_SET_ASIDE: 'a webhook event was set aside for good (a price Builtiz does not sell, a refund with no transaction ID, or Paddle refused or does not have what it names): check the payment and plan',
   BILLING_UNSOLD_PRICE: 'a stored subscription changed to a price Builtiz does not sell: its plan is kept; check the price settings',
@@ -99,6 +99,22 @@ export const reportBillingAlarm = (
   return reportError(new BillingAlarm(code), { where, route: ALARM_ROUTE[code], each: true }, localReference);
 };
 
+const BILLING_DIAGNOSTICS = {
+  second_subscription_needs_review: '[billing] a second subscription needs attention at the provider. Verify cancellation and refund status',
+  event_set_aside: '[billing] a payment event was set aside',
+  event_simulated: '[billing] event simulated: not applied',
+  subscription_account_changed: '[billing] a subscription names another account now: kept on its own',
+  subscription_unmatched: '[billing] a subscription matches no account: nothing changed',
+  subscription_price_unknown: '[billing] a subscription has a price Builtiz does not sell: nothing changed',
+  subscription_price_removed: '[billing] a subscription has a price Builtiz does not sell now: its plan is kept, its status follows',
+  plan_recovered: '[billing] a stored plan was behind the provider and was brought up to date',
+  plan_read_failed: '[billing] a stored plan could not be read from the provider; it stays as stored',
+  refund_read_failed: '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
+  refund_found: '[billing] an unrecorded refund or chargeback ended a plan at the provider',
+} as const;
+
+export const billingDiagnostic = (event: keyof typeof BILLING_DIAGNOSTICS): string => BILLING_DIAGNOSTICS[event];
+
 const dropped = (answer: unknown): boolean => answer === 'dropped';
 
 type Outcome = 'applied' | 'older' | 'unmatched' | 'refused' | 'ignored';
@@ -146,7 +162,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       // (a sample subscription it does not have is set aside below), and nothing is written or canceled either way. Its
       // outcome is `refused` (or `ignored`), logged "simulated: not applied", and `detail.simulated` marks its row.
       if (subscriptionId) await deps.provider.subscription(subscriptionId);
-      console.log(`[billing] event ${event.eventType} simulated: not applied`);
+      console.log(billingDiagnostic('event_simulated'));
       return finish(subscriptionId ? 'refused' : 'ignored');
     }
     if ((detail.kind === 'checkout' || detail.kind === 'subscription') && detail.transactionId) {
@@ -181,7 +197,7 @@ export async function workBillingEvent(deps: BillingDeps, billingEventId: string
       // A subscription the provider does not have, or an answer it refused: final, and logged. For a real event that
       // needs a person (Register 13 Dec 2026, 18): someone may be paying, and a key of another Paddle account answers
       // this for every event. A simulated event names a sample the provider never has: expected, so not reported.
-      console.log(`[billing] event ${event.eventType} set aside: ${error.message}`);
+      console.log(billingDiagnostic('event_set_aside'));
       if (!detail.simulated) (deps.alarm ?? reportBillingAlarm)('BILLING_SET_ASIDE');
       return finish('refused');
     }
@@ -385,12 +401,12 @@ async function applyState(
       alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId: null };
     }
-    if (existing && state.accountId && state.accountId !== existing.accountId) console.log(`[billing] subscription ${state.id} names another account now: kept on its own`);
+    if (existing && state.accountId && state.accountId !== existing.accountId) console.log(billingDiagnostic('subscription_account_changed'));
     const accountId = existing?.accountId ?? checkoutBinding?.accountId ??
       (provider.env === 'sandbox' && deps.allowFixtureSandboxAccount ? state.accountId : null);
     const [account] = accountId ? await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, accountId)).for('share') : [];
     if (!accountId || !account) {
-      console.log(`[billing] subscription ${state.id} matches no account: nothing changed`);
+      console.log(billingDiagnostic('subscription_unmatched'));
       // Someone may be paying for nothing: a person looks for it in Paddle's dashboard.
       if (state.status !== 'canceled') alarm('BILLING_UNMATCHED');
       return { outcome: 'unmatched', accountId: null };
@@ -398,12 +414,12 @@ async function applyState(
     const sold = state.priceId ? provider.priceOf(state.priceId) : null;
     const price = sold ?? (existing ? { plan: existing.plan, billingInterval: existing.billingInterval } : null);
     if (!price) {
-      console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell: nothing changed`);
+      console.log(billingDiagnostic('subscription_price_unknown'));
       // Someone may be paying for a price the settings do not name: a person looks (Register 13 Dec 2026, 18).
       if (state.status !== 'canceled') alarm('BILLING_SET_ASIDE');
       return { outcome: 'refused', accountId };
     }
-    if (!sold) console.log(`[billing] subscription ${state.id} has a price Builtiz does not sell now: its plan is kept, its status follows`);
+    if (!sold) console.log(billingDiagnostic('subscription_price_removed'));
     // Keep the last non-overdue state across updates. A delayed notice from an earlier
     // failure must not consume the current payment's grace period, even on an equal read.
     const pastDueAfter = existing?.status === 'past_due' ? existing.pastDueAfter : existing?.providerUpdatedAt ?? null;
@@ -519,9 +535,9 @@ async function applyState(
       else await db.update(subscriptions).set({ status: 'canceled', stoppedAt: sql`coalesce(${subscriptions.stoppedAt}, date_trunc('milliseconds', now()))`, updatedAt: sql`now()` }).where(and(eq(subscriptions.providerEnv, provider.env), eq(subscriptions.providerSubscriptionId, other)));
       return applyState(deps, state, from, depth + 1, onWrite, checkoutBinding);
     }
-    // Paid for, and canceled without a refund: checkout (pull request 4) refuses a new one while another is live or
-    // paused, so this path is for two checkouts at once; the person is refunded by hand in Paddle's dashboard.
-    console.error(`[billing] a second subscription ${state.id} for one account: canceled at the provider; refund it by hand`);
+    // Two checkouts at once may both have paid. Report the duplicate before trying to cancel it, since the
+    // cancellation can fail. A person needs to verify cancellation and refund status in Paddle's dashboard.
+    console.error(billingDiagnostic('second_subscription_needs_review'));
     alarm('BILLING_SECOND_SUBSCRIPTION');
     const ended = state.status === 'canceled' ? state : await canceled(provider, state.id);
     await applyState(deps, ended, null, depth + 1, undefined, checkoutBinding);
@@ -811,7 +827,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       await overAMoment(deps, () =>
         applyState(deps, state, null, 0, () => {
           tally.applied += 1;
-          console.error(`[billing] subscription ${state.id} was behind Paddle: brought up to date by the sweep`);
+          console.error(billingDiagnostic('plan_recovered'));
           // A state minutes old may have its own event still on its way: only an old one says a webhook was lost.
           // A scheduled cancel is read an hour after its date, when the provider's state is about an hour old
           // too: the date is what says it.
@@ -862,7 +878,7 @@ export async function reconcilePlans(deps: BillingDeps, seen: PlanCheckMemory, {
       }
       // The provider does not have it, or refused: the plan is kept as stored, asked again in an hour or a day, and
       // reported once per plan (a key of another Paddle account answers this for every plan).
-      console.error(`[billing] subscription ${row.providerSubscriptionId} could not be read from Paddle: ${error.message}`);
+      console.error(billingDiagnostic('plan_read_failed'));
       // An alarm the limit kept back is not remembered: the plan is asked for, and said, again the next sweep.
       if (!seen.unread.has(row.id) && dropped(alarm('BILLING_PLAN_NOT_READ'))) continue;
       seen.checked.set(row.id, at);
@@ -886,7 +902,7 @@ function saidIfEnded(deps: BillingDeps, seen: PlanCheckMemory, row: { id: string
 }
 
 function saidRefund(deps: BillingDeps, row: { accountId: string; providerSubscriptionId: string; plan: 'builder' | 'pro' | null; billingInterval: 'month' | 'year' | null }): void {
-  console.error(`[billing] subscription ${row.providerSubscriptionId} had a refund or chargeback Builtiz had not applied: ended at Paddle by an earlier sweep`);
+  console.error(billingDiagnostic('refund_found'));
   (deps.alarm ?? reportBillingAlarm)('BILLING_REFUND_MISSED');
   const { plan, billingInterval } = row;
   // The same id as the event's job gives it, so a late event counts nothing twice.
@@ -971,7 +987,7 @@ async function lostRefund(
       if (Date.now() - since >= FAILING_ALARM_MS && !memory.said.has(row.id) && !dropped(alarm('BILLING_REFUNDS_NOT_READ'))) memory.said.add(row.id);
       return error.status === undefined || error.status === 429 ? 'stop' : 'soon';
     }
-    console.error(`[billing] subscription ${row.providerSubscriptionId}: its refunds could not be read from Paddle, or its cancel was refused: ${error.message}`);
+    console.error(billingDiagnostic('refund_read_failed'));
     if (!memory.said.has(row.id) && dropped(alarm('BILLING_REFUNDS_NOT_READ'))) return 'soon';
     memory.said.add(row.id);
     // An unreadable older payment must not delay the recheck already owed to a recent adjustment.
@@ -983,7 +999,7 @@ async function lostRefund(
   }
   memory.ending?.delete(row.id);
   const last = ended;
-  console.error(`[billing] subscription ${last.id} had a refund or chargeback Builtiz had not applied: ended at Paddle by the sweep`);
+  console.error(billingDiagnostic('refund_found'));
   alarm('BILLING_REFUND_MISSED');
   const price = last.priceId ? provider.priceOf(last.priceId) : null;
   // The same id as the event's job gives it, so a late event counts nothing twice.

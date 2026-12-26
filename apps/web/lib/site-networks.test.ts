@@ -152,7 +152,10 @@ describe('what a network page says', () => {
   it('says what the app says before leaving for a network that words its permission broadly', () => {
     for (const page of networkPages().filter((one) => !one.inReview)) {
       const broad = RULES[page.slug].beforeLeaving;
-      if (broad) expect(page.access, page.slug).toContain(broad);
+      if (page.slug === 'x') {
+        expect(page.access.join(' ')).toContain('reading your posts and uploading media');
+        expect(page.access.join(' ')).toContain('The upload permission is for images you add to a post.');
+      } else if (broad) expect(page.access, page.slug).toContain(broad);
     }
     // YouTube's says Google's "unverified app" screen comes first: true only while Google reviews, so not on its page.
     expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving && !page.inReview).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);

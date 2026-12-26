@@ -496,7 +496,7 @@ describe('the webhook and its job', () => {
     const log = vi.spyOn(console, 'log').mockImplementation((line: unknown) => void lines.push(String(line)));
     expect(await workBillingEvent(deps, (await received('subscription.canceled', real, simulated())).id)).toBe('refused');
     log.mockRestore();
-    expect(lines).toContain('[billing] event subscription.canceled simulated: not applied');
+    expect(lines).toContain('[billing] event simulated: not applied');
     // A simulated approved chargeback on it: nothing is canceled at Paddle and the plan stays.
     stand.subscriptions.set(real.id, real);
     stand.calls.length = 0;
@@ -507,6 +507,59 @@ describe('the webhook and its job', () => {
     expect(await planOf(maya)).toMatchObject({ name: 'pro' });
     // A simulated event naming no subscription is ignored.
     expect(await workBillingEvent(deps, (await received('transaction.completed', { id: paddleId('txn') }, simulated())).id)).toBe('ignored');
+  });
+
+  it('subscription diagnostics and simulations log fixed reasons without provider details', async () => {
+    const owner = await api.person();
+    const other = await api.person();
+    listed(owner, other);
+    const matched = standInSubscription(PRICES.builderMonth, owner.accountId);
+    const unmatched = standInSubscription(PRICES.builderMonth, null);
+    const unknown = standInSubscription(paddleId('pri'), owner.accountId);
+    for (const sub of [matched, unmatched, unknown]) stand.subscriptions.set(sub.id, sub);
+
+    const lines: string[] = [];
+    const recordLine = (...parts: unknown[]) => { lines.push(parts.map(String).join(' ')); };
+    using log = vi.spyOn(console, 'log').mockImplementation(recordLine);
+    using warn = vi.spyOn(console, 'warn').mockImplementation(recordLine);
+    using error = vi.spyOn(console, 'error').mockImplementation(recordLine);
+    using info = vi.spyOn(console, 'info').mockImplementation(recordLine);
+    expect(await workBillingEvent(deps, (await received('subscription.created', unknown)).id)).toBe('refused');
+    expect(await workBillingEvent(deps, (await received('subscription.created', unmatched)).id)).toBe('unmatched');
+    expect(await workBillingEvent(deps, (await received('subscription.created', matched)).id)).toBe('applied');
+
+    const changed = {
+      ...matched,
+      custom_data: { account_id: other.accountId },
+      items: unknown.items,
+      updated_at: new Date(Date.now() + 5000).toISOString(),
+    };
+    stand.subscriptions.set(matched.id, changed);
+    expect(await workBillingEvent(deps, (await received('subscription.updated', changed)).id)).toBe('applied');
+    const privateEventType = 'subscription.private-simulator-event';
+    const simulation = await received(privateEventType, changed, { eventId: `ntfsimevt_${paddleId('x').slice(2)}` });
+    expect(simulation.eventType).toBe(privateEventType);
+    expect(await workBillingEvent(deps, simulation.id)).toBe('refused');
+    expect(lines).toEqual(expect.arrayContaining([
+      '[billing] a subscription has a price Builtiz does not sell: nothing changed',
+      '[billing] a subscription matches no account: nothing changed',
+      '[billing] a subscription names another account now: kept on its own',
+      '[billing] a subscription has a price Builtiz does not sell now: its plan is kept, its status follows',
+      '[billing] event simulated: not applied',
+    ]));
+    const output = lines.join('\n');
+    for (const sub of [matched, unmatched, unknown]) {
+      expect(output).not.toContain(sub.id);
+      expect(output).not.toContain(sub.customer_id);
+    }
+    expect(output).not.toContain(unknown.items[0]!.price.id);
+    expect(output).not.toContain(owner.accountId);
+    expect(output).not.toContain(other.accountId);
+    expect(output).not.toContain(privateEventType);
+    expect(await handle.db.select().from(subscriptions)).toEqual([
+      expect.objectContaining({ providerSubscriptionId: matched.id, accountId: owner.accountId, plan: 'builder' }),
+    ]);
+    expect(alarms).toEqual(['BILLING_SET_ASIDE', 'BILLING_UNMATCHED', 'BILLING_UNSOLD_PRICE']);
   });
 
   it('Paddle busy or down: the job throws, the event stays received, and the next try applies it', async () => {
@@ -2067,6 +2120,42 @@ describe('the webhook and its job', () => {
     expect(alarms).toEqual(['BILLING_UNMATCHED']);
   });
 
+  it('a refused duplicate cancellation reports a review, and logs no provider detail or false success', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const first = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const second = standInSubscription(PRICES.proMonth, maya.accountId);
+    stand.subscriptions.set(first.id, first);
+    stand.subscriptions.set(second.id, second);
+    await workBillingEvent(deps, (await recorded('subscription.created', first.id)).id);
+    expect(alarms).toEqual([]);
+
+    const privateDetail = `provider reply https://private.example/${second.id}?token=private-value`;
+    const cancelNow = vi.fn(async () => { throw new ProviderError('refused', privateDetail, 400); });
+    const refused: BillingDeps = { ...deps, provider: { ...provider, cancelNow } };
+    const lines: string[] = [];
+    const recordLine = (...parts: unknown[]) => { lines.push(parts.map(String).join(' ')); };
+    const errors = vi.spyOn(console, 'error').mockImplementation(recordLine);
+    const logs = vi.spyOn(console, 'log').mockImplementation(recordLine);
+    try {
+      expect(await workBillingEvent(refused, (await recorded('subscription.created', second.id)).id)).toBe('refused');
+    } finally {
+      errors.mockRestore();
+      logs.mockRestore();
+    }
+    expect(cancelNow).toHaveBeenCalledExactlyOnceWith(second.id);
+    expect(alarms).toEqual(['BILLING_SECOND_SUBSCRIPTION', 'BILLING_SET_ASIDE']);
+    expect(lines).toContain('[billing] a second subscription needs attention at the provider. Verify cancellation and refund status');
+    expect(lines).toContain('[billing] a payment event was set aside');
+    expect(lines.join('\n')).not.toMatch(/was canceled|refund it by hand|private\.example|private-value/);
+    expect(lines.join('\n')).not.toContain(second.id);
+    expect(lines.join('\n')).not.toContain(first.id);
+    expect(stand.subscriptions.get(first.id)!.status).toBe('active');
+    expect(stand.subscriptions.get(second.id)!.status).toBe('active');
+    expect(await handle.db.select().from(subscriptions).where(eq(subscriptions.accountId, maya.accountId)))
+      .toMatchObject([{ providerSubscriptionId: first.id, status: 'active' }]);
+  });
+
   it('the sweep reports an event stuck 2 hours once, and one stuck 4 days once, by age, however late the worker came', async () => {
     const seen: BillingSweepMemory = { stuck: new Set(), abandoned: new Set() };
     const sweep = () => sweepBillingEvents(handle.db, queue, (code) => alarms.push(code), seen, deps.provider);
@@ -2804,6 +2893,38 @@ describe('the webhook and its job', () => {
     expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({ status: 'active' });
   }, 30_000);
 
+  it('keeps a refused plan read free of provider detail and leaves the stored plan for recovery', async () => {
+    const maya = await api.person();
+    listed(maya);
+    const gone = standInSubscription(PRICES.builderMonth, maya.accountId);
+    const row = await stored(maya, gone);
+    const privateDetail = `provider reply https://private.example/${gone.id}?token=private-value`;
+    const refused: BillingDeps = {
+      ...deps,
+      provider: {
+        ...provider,
+        subscription: async () => {
+          throw new ProviderError('refused', privateDetail, 400);
+        },
+      },
+    };
+    const lines: string[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await reconcilePlans(refused, fresh())).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(lines).toContain('[billing] a stored plan could not be read from the provider; it stays as stored');
+    expect(lines.join('\n')).not.toContain(privateDetail);
+    expect(lines.join('\n')).not.toContain(gone.id);
+    expect(alarms).toEqual(['BILLING_PLAN_NOT_READ']);
+    expect((await handle.db.select().from(subscriptions).where(eq(subscriptions.id, row.id)))[0]).toMatchObject({
+      status: 'active',
+      providerSubscriptionId: gone.id,
+    });
+  });
+
   it('an alarm the per-minute limit did not send is not remembered as said: the sweep says it again', async () => {
     const maya = await api.person();
     listed(maya);
@@ -3398,11 +3519,24 @@ describe('the webhook and its job', () => {
     expect(await status()).toBe('active');
     // The cancel itself refused, for good: the plan is kept as stored, a person hears once, and it is asked again in an hour.
     alarms.length = 0;
-    const noCancel: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async () => { throw new ProviderError('refused', 'paddle POST 400 subscription_update_not_allowed', 400); } } };
+    const privateDetail = `provider reply https://private.example/${sub.id}?token=private-value`;
+    const noCancel: BillingDeps = { ...deps, provider: { ...provider, cancelNow: async () => { throw new ProviderError('refused', privateDetail, 400); } } };
     const again = fresh();
-    expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
-    again.checked.set(row.id, Date.now() - 61 * 60_000);
-    expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    const lines: string[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+      again.checked.set(row.id, Date.now() - 61 * 60_000);
+      expect(await reconcilePlans(noCancel, again)).toEqual({ read: 1, applied: 0, failed: 1, unsettled: 0 });
+    } finally {
+      errors.mockRestore();
+    }
+    expect(lines).toEqual([
+      '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
+      '[billing] refunds could not be read or a cancellation was refused; it will be checked again',
+    ]);
+    expect(lines.join('\n')).not.toContain(privateDetail);
+    expect(lines.join('\n')).not.toContain(sub.id);
     expect(alarms).toEqual(['BILLING_REFUNDS_NOT_READ']);
     expect(await status()).toBe('active');
   });

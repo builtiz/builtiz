@@ -246,7 +246,10 @@ test.describe('Approvals', () => {
       await route.abort('failed');
     });
     await message(page).getByRole('button', { name: 'Undo' }).click();
-    await expect(page.getByText("Builtiz couldn't confirm the undo. Check Scheduled before trying again.")).toBeVisible();
+    const warning = "Builtiz couldn't confirm the undo. Check Scheduled before trying again.";
+    await expect(message(page).getByText(warning, { exact: true })).toBeVisible();
+    await expect(page.locator('#messages-alert')).toHaveAttribute('role', 'alert');
+    await expect(page.locator('#messages-alert')).toHaveText(warning);
     await expect(row(page, ALONE)).toBeVisible();
     await expect(menuCount(page)).toHaveText('6');
     expect(postsOf(ALONE)).toBe(0);

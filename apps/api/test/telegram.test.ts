@@ -331,7 +331,17 @@ describe('a Telegram group that became a supergroup', () => {
 
   it('follows the new id when the bot may post there, and the post goes once, at its next try', async () => {
     const { person, small, big, social, post } = await connectedGroup();
-    expect(await publishPost(deps(), post.id)).toBe('not_sent');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps(), post.id)).toBe('not_sent');
+      const moved = log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('moved at the network'));
+      expect(moved).toEqual(['[publish] social account moved at the network; private details omitted']);
+      for (const privateValue of [post.id, social.id, String(small.id), String(big.id)]) {
+        expect(JSON.stringify(moved)).not.toContain(privateValue);
+      }
+    } finally {
+      log.mockRestore();
+    }
     expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
     expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
     expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
