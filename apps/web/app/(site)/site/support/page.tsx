@@ -2,9 +2,13 @@ import type { Metadata } from 'next';
 import { H2_REFERENCE } from '@/components/site/site-pieces';
 import { TEXT_LINK } from '@/components/site/text-link';
 import { CONTACT_EMAIL } from '@/lib/site-claims';
+import { CANCEL_CONSEQUENCES, CANCEL_FALLBACK, CANCEL_PLAN_PATH, CANCEL_ROUTE_LABEL, CANCEL_ROUTE_PREFIX, CANCEL_ROUTE_SUFFIX, CANCEL_TIMING } from '@/lib/site-cancellation';
 import { pageMetadata } from '@/lib/site-map';
+import { readSiteSettings } from '@/lib/site-host';
 
 export const metadata: Metadata = pageMetadata('/support');
+
+const { appUrl } = readSiteSettings(process.env);
 
 export default function SupportPage() {
   return (
@@ -33,6 +37,14 @@ export default function SupportPage() {
           <li>If a delivery result is unclear, check the social network before trying again. Trying again without checking can create a duplicate.</li>
           <li>Share screenshots only after hiding names, email addresses, account handles and private post text.</li>
         </ul>
+      </section>
+
+      <section aria-labelledby="cancel-plan" className="mt-12">
+        <h2 id="cancel-plan" className={H2_REFERENCE}>Cancel a plan</h2>
+        <p className="mt-4 text-title leading-7">
+          {CANCEL_ROUTE_PREFIX}<a className={TEXT_LINK} href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</a>{CANCEL_ROUTE_SUFFIX} {CANCEL_FALLBACK}{' '}
+          {CANCEL_TIMING} {CANCEL_CONSEQUENCES}
+        </p>
       </section>
 
       <section aria-labelledby="data-help" className="mt-12">
