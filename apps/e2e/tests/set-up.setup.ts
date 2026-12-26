@@ -12,15 +12,66 @@ test('the app root explains Builtiz and links to its public pages before sign-in
   await page.goto('/');
   await expect(page).toHaveURL(url => url.pathname === '/');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Write once, shaped for each network.');
+  await expect(page.getByText('Builtiz is not open to new accounts yet.', { exact: true })).toBeVisible();
+  const signIn = page.getByRole('link', { name: 'Sign in', exact: true });
+  await expect(signIn).toHaveAccessibleDescription('Builtiz is not open to new accounts yet. Existing accounts can still sign in.');
   await expect(page.getByRole('link', { name: 'Explore Builtiz' })).toHaveAttribute('href', E2E.siteUrl);
   for (const label of ['Pricing', 'Terms', 'Privacy', 'Refunds']) {
     await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', `${E2E.siteUrl}/${label.toLowerCase()}`);
   }
   await expect(page.getByRole('link', { name: 'Support' })).toHaveAttribute('href', 'mailto:hello@builtiz.com');
 
-  await page.getByRole('link', { name: 'Sign in', exact: true }).click();
+  await signIn.click();
   await expect(page).toHaveURL(url => url.pathname === '/sign-in');
 });
+
+for (const width of [375, 1280]) {
+  test(`a password reset offers private recovery steps and returns to sign-in at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    const resetRequests: string[] = [];
+    await page.route('**/api/sign-in-options', (route) => route.fulfill({ json: { signUps: 'closed', networks: ['google'], email: true } }));
+    await page.route('**/api/auth/request-password-reset', (route) => {
+      resetRequests.push(route.request().postDataJSON().email);
+      return route.fulfill({ json: { ok: true } });
+    });
+
+    await page.goto('/forgot-password?next=%2Fcalendar');
+    const email = page.getByRole('textbox', { name: 'Email' });
+    const entered = 'reader@example.com';
+    await email.fill(entered);
+    await page.getByRole('button', { name: 'Send reset link' }).click();
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+    const result = page.getByRole('status').filter({ hasText: 'has a Builtiz account' });
+    await expect(result).toContainText(`If ${entered} has a Builtiz account, look for a password reset link.`);
+    await expect(result).toBeFocused();
+    await expect(page.getByText(/Check your spam folder and wait a few minutes/)).toBeVisible();
+    await expect(page.getByText(/If you usually sign in with another service/)).toBeVisible();
+    const support = page.getByRole('link', { name: 'Contact support' });
+    await expect(support).toHaveAttribute('href', 'mailto:hello@builtiz.com');
+    const back = page.getByRole('link', { name: 'Back to sign in' });
+    await expect(back).toHaveAttribute('href', '/sign-in?next=%2Fcalendar');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    expect(resetRequests).toEqual([entered]);
+
+    await page.keyboard.press('Tab');
+    const resend = page.getByRole('button', { name: 'Change email or try again' });
+    await expect(resend).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(email).toHaveValue(entered);
+    await expect(email).toBeFocused();
+    expect(resetRequests).toEqual([entered]);
+
+    // The request does not expose whether either address has an account. A person can correct the address and try again.
+    const corrected = 'different@example.com';
+    await email.fill(corrected);
+    await page.getByRole('button', { name: 'Send reset link' }).click();
+    await expect(result).toContainText(`If ${corrected} has a Builtiz account, look for a password reset link.`);
+    expect(resetRequests).toEqual([entered, corrected]);
+    await back.click();
+    await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === '/calendar');
+    await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
+  });
+}
 
 test('signed-out recovery links preserve the selected Write view through sign-in', async ({ page }) => {
   for (const view of ['failed', 'scheduled', 'posted']) {

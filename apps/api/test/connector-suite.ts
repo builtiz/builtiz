@@ -486,12 +486,15 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
       // The key it was stored under is not in TOKEN_KEYS: a wrong setting, not a sign-in the network ended.
       const other = { ...networks, keys: readTokenKeys(`other:${Buffer.alloc(32, 9).toString('base64')}`) };
       const lost: PublisherDeps = { ...deps, network: networkRouter(handle.db, other, fallback) };
-      const said = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const lines: string[] = [];
+      const said = vi.spyOn(console, 'error').mockImplementation((...args) => void lines.push(args.map(String).join(' ')));
       try {
         expect(await publishPost(lost, id)).toBe('not_sent');
       } finally {
         said.mockRestore();
       }
+      expect(lines).toContain(`[publish] a ${harness.network} sign-in could not be read; private details omitted`);
+      expect(lines.join(' ')).not.toContain(account.id);
       expect(await row(id)).toMatchObject({ status: 'scheduled' });
       expect(await social(account.id)).toMatchObject({ status: 'connected' });
       expect(harness.creates()).toBe(0);

@@ -8,15 +8,32 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local five-account assistant review.** A mixed review keeps all five selected destinations visible when one account loses permission, opens that exact account's repair action, returns without losing the review and never exposes confirmation, changes access or submits.
 
+- **Assistant review card metadata.** The static review card declares the Builtiz app origin and empty network and resource allowlists. It loads no outside data or assets; the assistant host supplies the signed-in review result.
+
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
+- **Assistant Undo mail diagnostics.** A failed Undo email records only the failed safe step; SMTP replies, addresses, credentials and post words stay out of process logs. The post keeps waiting and the assistant answer still gives the Builtiz unschedule link.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
-- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs.
+- **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs. A post whose stored sign-in cannot be read records only the network and a fixed safe step before it waits for a later retry.
+
+- **Media cleanup diagnostics.** Storage refusal details stay out of process logs while unfinished video uploads, stored-file deletions and backup deletion retries remain recoverable.
 
 - **Queue diagnostics.** A queue error records only one fixed diagnostic; database addresses, query values, provider details and other untrusted fields stay out of process logs.
 
-- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Later steps and the next heartbeat still run.
+- **Sign-in and publishing guidance.** The signed-out app explains who can sign in while registration is closed. Password recovery lets people correct an address and return to their original destination. The X guide and pricing table distinguish plan limits from verified image delivery.
+
+- **Local publisher diagnostics.** Publish outcomes and database-recording retries log only controlled outcomes and wait times; post IDs, attempt IDs and database error detail stay out of process logs.
+
+- **Local worker diagnostics.** Sweep-step and heartbeat failures record only one fixed retry line; database addresses, query values, provider replies and other untrusted detail stay out of process logs. Publish, delivery-check and billing job summaries omit queue-row identifiers; an expected billing retry keeps the original retry signal without logging the provider reply. Later steps and the next heartbeat still run.
+
+- **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
+
+- **Local migration-wait diagnostics.** A worker waiting for the API's migrations records only the failed safe step; database addresses, query values, credentials and other driver detail stay out of retry and final failure logs. The worker still retries and the running version stays when the limit expires.
+
+- **Local billing reconciliation diagnostics.** Worker logs name only fixed recovery steps; provider subscription IDs, replies and transport details stay out of process logs.
 
 - **Local limit cleanup diagnostics.** A failed cleanup records one fixed retry line; database addresses, query values and caller keys stay out of process logs.
+
+- **Local public support.** Builtiz has a public support page for account, assistant, social-account and post help. It tells people what evidence helps, what secrets never to send and how to avoid duplicate delivery after an unclear result. The directory domain challenge is not configured.
 
 - **Local startup diagnostics.** API, worker and video-worker start failures keep a bounded reason in one line while database query values and connection credentials stay out of logs.
 
@@ -47,6 +64,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold, resetting its owner-notification claim, clearing stale media or marking a moved destination for reconnect fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
+- **Local moved-account diagnostics.** When a network moves an account to a new destination, that move diagnostic records only the safe step and omits the post, account and provider destination identifiers.
+
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
 - **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.
@@ -57,9 +76,11 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local renewal recovery.** A delayed failure notice from before a recorded recovery can no longer cut short the next seven days of X posting. Plan & billing shows when X posting pauses and checks the plan again on return from the payment portal. Eligible future posts can resume after payment. Missed posts need a new time. These checks used a simulated provider.
 
-- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable without exposing database detail or reporting false delivery uncertainty. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
+- **Local support recovery.** An explicit refusal from the mail server allows a later submission. A known-unsent claim whose delete fails becomes immediately retryable. If both release writes fail, Builtiz keeps the claim reserved, returns the same safe reference and logs only a bounded recovery stage. A lost acknowledgment still prevents an immediate duplicate. Receipt and reply in the support inbox remain unverified.
 
 - **Local account deletion checks.** Before canceling a plan, Builtiz verifies the subscription and customer against the account's billing record. A failed lookup or a mismatch stops deletion. When a restored account needs deletion again, the command checks for an effective cancellation before attempting another one.
+
+- **Local account deletion diagnostics.** A restored account that cannot be deleted stays for the next run, while its identifier, storage reply and other private failure details stay out of process logs.
 
 - **Local rollback drill.** An older worker can mark a completed payment as ignored. With both checkout records intact, the current worker recovered one plan for the original buyer across two sweeps. A paused post resumed once at a test destination. Keep billing components compatible during a rollback. See [the recovery steps](backup-and-restore.md#rolling-back-an-application-release).
 
