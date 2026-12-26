@@ -300,7 +300,7 @@ test('labels the Builtiz link for the previews currently visible', async ({ page
   await expect(draftButton).toBeVisible();
 });
 
-test('ignores an older draft revision result after a newer review result', async ({ page }) => {
+test('ignores an older draft revision result across interleaved drafts', async ({ page }) => {
   const card = await showCard(page, sample, true);
   const newerUrl = new URL(draftUrl);
   newerUrl.searchParams.set('revision', '3');
@@ -311,19 +311,31 @@ test('ignores an older draft revision result after a newer review result', async
     link: newerUrl.href,
     destinations: [{ ...sample.destinations[0]!, text: 'Newest saved Bluesky version.' }, sample.destinations[1]!],
   };
-  await page.evaluate(([latest, stale]) => {
+  const otherDraftId = '49e04c0c-9366-44de-85eb-27a6342cb425';
+  const otherUrl = new URL(draftUrl);
+  otherUrl.pathname = `/drafts/${otherDraftId}/review`;
+  otherUrl.searchParams.set('revision', '1');
+  otherUrl.searchParams.set('snapshot', 'o'.repeat(43));
+  const other = {
+    ...sample,
+    draftId: otherDraftId,
+    title: 'Other current draft',
+    link: otherUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Other draft Bluesky version.' }, sample.destinations[1]!],
+  };
+  await page.evaluate(([latest, current, stale]) => {
     const frame = document.querySelector('iframe')!;
-    for (const result of [latest, stale]) {
+    for (const result of [latest, current, stale]) {
       frame.contentWindow!.postMessage({
         jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: result },
       }, 'https://sandbox.builtiz.test');
     }
-  }, [newer, sample]);
-  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Newest saved draft');
+  }, [newer, other, sample]);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Other current draft');
   await card.getByRole('button', { name: /^Bluesky/ }).click();
-  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', 'Newest saved Bluesky version.');
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', 'Other draft Bluesky version.');
   await card.getByRole('button', { name: 'View media in Builtiz' }).click();
-  await expect(page.locator('#opened')).toHaveText(newerUrl.href);
+  await expect(page.locator('#opened')).toHaveText(otherUrl.href);
 });
 
 test('falls back to UTC when the account has no time zone', async ({ page }) => {

@@ -166,7 +166,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   let hostOrigin;
   let canOpenLinks = false;
   const linkRequests = new Map();
-  let latestReview;
+  const latestReviews = new Map();
   let nextId = 2;
 
   function send(message) {
@@ -458,8 +458,13 @@ export function draftReviewCardHtml(appUrl: string): string {
 
   function render(result) {
     const version = reviewVersion(result);
-    if (version && latestReview?.draftId === version.draftId && version.revision < latestReview.revision) return;
-    if (version) latestReview = version;
+    if (version) {
+      const latestRevision = latestReviews.get(version.draftId);
+      if (typeof latestRevision === 'number' && version.revision < latestRevision) return;
+      latestReviews.delete(version.draftId);
+      latestReviews.set(version.draftId, version.revision);
+      if (latestReviews.size > 50) latestReviews.delete(latestReviews.keys().next().value);
+    }
     linkRequests.clear();
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
