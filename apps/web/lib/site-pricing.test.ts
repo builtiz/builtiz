@@ -21,6 +21,7 @@ import {
   yearlySaving,
   yearlyLabel,
 } from './site-pricing';
+import { cancellationAnswer } from './site-cancellation';
 import { pricingStructuredData } from './site-structured-data';
 
 const columns = planColumns();
@@ -71,15 +72,18 @@ describe('the pricing page', () => {
     expect(pricingQuestions().find((one) => one.q === 'Who takes the payment?')!.a).toContain('A plan renews each month or each year until you cancel.');
   });
 
-  it("says a cancel limits every network to Free, with Free's own number, as the billing job does", () => {
+  it("shows the cancellation control and limits every network to Free, as the billing job does", () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
+    expect(cancel).toBe(cancellationAnswer());
+    expect(cancel).toContain('Settings, then Plan');
+    expect(cancel).toContain('Manage billing in Paddle');
     expect(cancel).toContain('Then a new month on Free begins.');
-    expect(cancel).toContain(`${PLANS.free.postsPerMonth} posts a month outside X`);
-    expect(cancel).toContain('Builtiz puts X posts and any posts over the Free limit on hold.');
+    expect(cancel).toContain(`more than ${PLANS.free.postsPerMonth} posts a month on other networks wait for a plan.`);
+    expect(cancel).toContain('Nothing is deleted.');
+    expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
     expect(PLAN_ENDS).toContain('Posts sent while you had the plan do not count');
-    expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
     // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
     expect(PLAN_ENDS).toContain("Choose one before a post's time, and it posts then.");
