@@ -80,6 +80,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test:rest
+      - run: node --test scripts/ci-postgres.test.mjs
 
   api-tests:
     # The API's tests against real Postgres: about 10 minutes one file at a time, because every file shares one
@@ -95,24 +96,16 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
-    services:
-      postgres:
-        # Docker's official image from AWS's public mirror of it (same digest, same bytes): Docker Hub refused GitHub's
-        # runners on 16 Dec, and this registry asks no sign-in.
-        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-          POSTGRES_DB: builtiz
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres@localhost:5432/builtiz
+      DATABASE_URL: postgresql://postgres@127.0.0.1:5432/builtiz
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/test-postgres
+        id: postgres
+        with:
+          database: builtiz
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -179,6 +172,11 @@ jobs:
           path: ~/ffmpeg-debs
           key: ${{ steps.ffmpeg-key.outputs.key }}
       - run: pnpm --filter @builtiz/api exec vitest run --shard=${{ matrix.part }}/4
+      - name: Stop test Postgres
+        if: always() && steps.postgres.outputs.id != ''
+        env:
+          CONTAINER_ID: ${{ steps.postgres.outputs.id }}
+        run: docker rm -f "$CONTAINER_ID"
 
   api-tests-done:
     # One name for branch protection to require, whatever the number of parts: green only when every part passed.
@@ -223,23 +221,16 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    services:
-      postgres:
-        # Docker's official image from AWS's public mirror of it (same digest, same bytes): Docker Hub refused GitHub's
-        # runners on 16 Dec, and this registry asks no sign-in.
-        image: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s --health-timeout 5s --health-retries 10
     env:
-      E2E_POSTGRES_URL: postgresql://postgres@localhost:5432
+      E2E_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - uses: ./.github/actions/test-postgres
+        id: postgres
+        with:
+          database: postgres
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -248,7 +239,8 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # The API and what it needs; the run builds the web app itself, with the hosted copy's settings.
       - run: pnpm --filter "@builtiz/api..." run build
-      - run: pnpm --filter @builtiz/e2e exec playwright install --with-deps chromium
+      # All projects use the default headless shell. No test opens the headed Chromium binary.
+      - run: pnpm --filter @builtiz/e2e exec playwright install --with-deps --only-shell chromium
       - run: pnpm e2e
       # The billing regression attaches only its synthetic Plan & billing main region. Keep the exact-revision
       # evidence briefly for release review; no account chrome, provider page or live data is included.
@@ -260,6 +252,11 @@ jobs:
           path: apps/e2e/test-results/**/plan-return-*.png
           if-no-files-found: error
           retention-days: 1
+      - name: Stop test Postgres
+        if: always() && steps.postgres.outputs.id != ''
+        env:
+          CONTAINER_ID: ${{ steps.postgres.outputs.id }}
+        run: docker rm -f "$CONTAINER_ID"
 
   secrets:
     # Scans every commit on the branch for keys and passwords, because the repo is public with its history.
