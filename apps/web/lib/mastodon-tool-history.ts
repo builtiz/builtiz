@@ -102,18 +102,38 @@ function fallbackKey(value: unknown): string | null {
 /** Resolve one opaque key for this navigation entry without putting draft text in browser history. */
 export function mastodonToolEntryKey(target: MastodonToolEntryTarget): string {
   if (typeof target.navigationKey === 'string' && target.navigationKey) {
+    if (object(target.state) && 'builtizMastodonTool' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizMastodonTool;
+      try {
+        target.replaceState(state);
+      } catch {
+        // A denied legacy scrub must not prevent the Navigation API entry from continuing in memory.
+      }
+    }
     return `navigation:${target.navigationKey}`;
   }
   const carried = fallbackKey(target.state);
   const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
   const existing = carried ?? current;
   if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
+    if (object(target.state) && 'builtizMastodonTool' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizMastodonTool;
+      try {
+        target.replaceState({ ...state, [ENTRY_STATE_KEY]: existing });
+      } catch {
+        // A denied legacy scrub must not prevent the fallback entry from continuing in memory.
+      }
+    }
     touchFallbackUrl(existing, target.url);
     return existing;
   }
   const key = `${ENTRY_PREFIX}${target.createKey()}`;
   try {
-    target.replaceState({ ...(object(target.state) ? target.state : {}), [ENTRY_STATE_KEY]: key });
+    const state = object(target.state) ? { ...target.state } : {};
+    delete state.builtizMastodonTool;
+    target.replaceState({ ...state, [ENTRY_STATE_KEY]: key });
   } catch {
     // A denied history write only removes cross-mount restoration in older browsers. The open tool still works.
   }
