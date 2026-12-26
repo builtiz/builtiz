@@ -14,7 +14,7 @@
  */
 import { DRAFT_IMAGES_MAX, INSTAGRAM_CAROUSEL_MAX, INSTAGRAM_NAMES_MAX, INSTAGRAM_POSTS_PER_DAY, INSTAGRAM_RATIO, INSTAGRAM_TAGS_MAX, INSTAGRAM_VIDEO, RULES, X_FIRST_WEEK, YOUTUBE_TITLE_MAX, type Network } from '@builtiz/connectors/rules';
 import { VIDEO_MAX_DURATION_MS, VIDEO_MIN_DURATION_MS, VIDEO_UPLOAD_MAX_BYTES } from '@builtiz/contracts';
-import { HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER } from './site-claims';
+import { FEATURES, HOSTED_NETWORKS, NETWORK_LINES, reviewLine, SITE_NETWORK_ORDER, X_IMAGE_UNCONFIRMED } from './site-claims';
 import { PLANS } from './site-prices';
 import captureList from './site-captures.json';
 import { MASTODON_TOOL_HREF } from './site-tools';
@@ -175,8 +175,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'mastodon',
     example: {
       text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
-      format: 'Text post',
-      details: 'For now, use text. Builtiz hasn’t confirmed image posts on Mastodon yet.',
+      format: 'Sample photo post text',
+      details: 'A photo post with its image description was checked on a real Mastodon server.',
     },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
     destination: 'Mastodon account',
@@ -288,7 +288,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     example: {
       text: 'Free photo walk this Saturday morning. Library steps. Bring your phone! 📷',
       format: 'Text post',
-      details: 'For now, use text. Builtiz hasn’t confirmed image posts on X yet.',
+      ...(FEATURES.xImagePostsConfirmed ? {} : { details: `Use text and links for now. ${X_IMAGE_UNCONFIRMED}` }),
     },
     counts: `${number(x.text.max)} characters · Each link counts as 23`,
     destination: 'X account · Paid plan',
@@ -304,13 +304,14 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       'Chinese, Japanese and Korean characters count 2 each on X, and so does each emoji.',
       'If a post is too long, shorten the X version without changing the others.',
       'X makes the link preview itself.',
-      imagesLimit(x),
+      FEATURES.xImagePostsConfirmed ? imagesLimit(x) : 'Use text and links for now.',
     ],
     access: [
-      x.beforeLeaving ?? '',
+      FEATURES.xImagePostsConfirmed ? x.beforeLeaving ?? '' : "X's page lists reading your posts and uploading media. Builtiz reads only your newest posts, to check that a post it sent arrived. The upload permission is for images you add to a post.",
       'Builtiz reads your username, display name, picture and account ID, and posts what you schedule. It keeps the sign-in encrypted, and renews it.',
     ],
     notDone: [
+      ...(FEATURES.xImagePostsConfirmed ? [] : [X_IMAGE_UNCONFIRMED]),
       'Builtiz doesn’t post videos here.',
       'Builtiz posts individual updates. It doesn’t create threads.',
       'A post goes to one X account. X does not allow the same words on two accounts, so Builtiz does not send them.',
@@ -323,7 +324,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     faq: [
       {
         q: 'How many posts can I schedule on X?',
-        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images. Pro includes ${PLANS.pro.xPostsPerMonth}, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images. A post with both counts once. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.`,
+        a: `Builder includes ${PLANS.builder.xPostsPerMonth} X posts a month, up to ${PLANS.builder.xLinkPostsPerMonth} with links or images. Pro includes ${PLANS.pro.xPostsPerMonth}, up to ${PLANS.pro.xLinkPostsPerMonth} with links or images. A post with both counts once. These limits cover all your X accounts together. Each X account also has a limit of ${X_FIRST_WEEK.postsPerDay} posts a day during its first week on Builtiz.${FEATURES.xImagePostsConfirmed ? '' : ` ${X_IMAGE_UNCONFIRMED}`}`,
       },
       {
         q: 'Why does a short link count as 23 characters?',
@@ -353,7 +354,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     destination: 'Channel or group via bot',
     steps: [
       { title: 'Create a Telegram bot', body: 'In Telegram, send /newbot to @BotFather. Give your bot a name and username. Copy the bot token and keep it private.' },
-      { title: 'Add your bot as an admin', body: 'In your channel or group, open "Administrators", then "Add Admin". Select your bot and leave "Post messages" on.' },
+      { title: 'Give the bot permission to post', body: 'For a channel, add your bot as an admin and leave "Post messages" on. For a group, add the bot. If members cannot send messages, make the bot an admin.' },
       { title: 'Choose a channel or group', body: `${OPEN_SOCIAL_ACCOUNTS('Telegram')} Paste the bot token and press "Find my channels". Choose your channel or group and press "Connect". If private chats have the same name, open the right chat in Telegram Web A. Paste the number after # exactly, including the minus sign.` },
     ],
     capture: 'connect-telegram',
@@ -530,7 +531,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'instagram',
     example: {
       text: 'A few moments from our Saturday photo walk 📷 Next time, meet us on the library steps Saturday morning. Bring your phone!',
-      format: 'Reel caption preview',
+      format: 'Sample Reel caption',
+      details: 'This example shows the caption. Instagram needs a photo or video to post.',
     },
     counts: `Photo or Reel caption · Up to ${number(instagram.text.max)} characters`,
     destination: 'Business or Creator account',

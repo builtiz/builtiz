@@ -113,14 +113,15 @@ describe("the footer's groups", () => {
     ]);
   });
 
-  it('holds Builtiz, Networks, AI assistants, Free tools and Legal, in that order, each from the list', () => {
+  it('holds Builtiz, Networks, AI assistants, Free tools, Support and Legal, in that order, each from the list', () => {
     const groups = footerGroups(siteMap(day('2026-12-13')));
-    expect(groups.map((group) => group.title)).toEqual(['Builtiz', 'Networks', 'AI assistants', 'Free tools', 'Legal']);
+    expect(groups.map((group) => group.title)).toEqual(['Builtiz', 'Networks', 'AI assistants', 'Free tools', 'Support', 'Legal']);
     expect(groups[0]!.links).toEqual(SITE_PAGES.filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label })));
     expect(groups[1]!.links[0]).toEqual({ href: NETWORKS_HREF, label: 'All networks' });
     // A network in review is in the sitemap, not the footer (decision 1A, 14 Dec 2026).
     expect(groups[1]!.links.slice(1)).toEqual(networkPages().filter((page) => !page.inReview).map((page) => ({ href: page.href, label: page.name, mark: { network: page.slug } })));
-    expect(groups[4]!.links.map((link) => link.href)).toEqual(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
+    expect(groups[4]!.links.map((link) => link.href)).toEqual(['/support']);
+    expect(groups[5]!.links.map((link) => link.href)).toEqual(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
   });
 
   it('links every page the sitemap lists but home and a network in review, and nothing else', () => {

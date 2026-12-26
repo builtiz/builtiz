@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { CLOSED_WORDS, FEATURES, liveNetworks, networksSentence, SITE_PAGES } from './site-claims';
 import { barLinks } from './site-map';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS } from './site-prices';
@@ -74,9 +75,10 @@ describe('the pricing page', () => {
     const cancel = pricingQuestions().find((one) => one.q === 'What happens when I cancel?')!.a;
     expect(cancel).toContain('Then a new month on Free begins.');
     expect(cancel).toContain(`${PLANS.free.postsPerMonth} posts a month outside X`);
-    expect(cancel).toContain('Builtiz puts X posts and any posts over the free limit on hold.');
+    expect(cancel).toContain('Builtiz puts X posts and any posts over the Free limit on hold.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
     expect(PLAN_ENDS).toContain('your month on Free starts then.');
+    expect(PLAN_ENDS).toContain('Posts sent while you had the plan do not count');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     expect(PLAN_ENDS).toContain(`posts past ${PLANS.free.postsPerMonth} a month on other networks, wait for a plan.`);
     // Only holds still ahead are sent when a plan comes back (billing-job.ts): the terms promise no more.
@@ -147,8 +149,15 @@ describe('the pricing page', () => {
 
   it('distinguishes posts per account from plan months, including yearly billing', () => {
     expect(row('other').note).toBeNull();
-    expect(monthlyPostingExample()).toContain('One update to three accounts uses three posts.');
-    expect(dailyAssistantExample()).toContain('One request can cover all three accounts.');
+    expect(monthlyPostingExample()).toBe('One update to three accounts counts as three posts.');
+    expect(dailyAssistantExample()).toBe(`Your assistants share ${ASSISTANT_POSTS_PER_DAY} posting or scheduling requests a day. One request can cover several accounts.`);
+    const assistantQuestion = 'What counts toward the daily assistant limit?';
+    const assistantAnswer = pricingQuestions('before', true).find(({ q }) => q === assistantQuestion)?.a;
+    expect(assistantAnswer).toContain('Requests count when Builtiz schedules posts or accepts Post now.');
+    expect(assistantAnswer).toContain('Drafting, editing and scheduling posts yourself do not count.');
+    expect(assistantAnswer).toContain('Unscheduling does not restore a used request.');
+    expect(assistantAnswer).toContain('The limit resets at the start of each day in your account’s time zone.');
+    expect(pricingQuestions('before', false).map(({ q }) => q)).not.toContain(assistantQuestion);
     expect(pricingQuestions().map(({ q }) => q)).not.toContain('What counts as one post?');
     expect(row('x').note).toBe('Shared across your X accounts.');
     const reset = pricingQuestions().find((one) => one.q === 'When do my limits reset?')!;
@@ -160,6 +169,7 @@ describe('the pricing page', () => {
   it('counts a post with links and images once within the X total', () => {
     expect(row('x-links').name).toBe('X posts with links or images');
     expect(row('x-links').note).toContain('A post with both counts once.');
+    expect(row('x-links').note).toContain('Builtiz hasn’t confirmed image posts on X yet.');
     expect(row('x-links').note).toContain('Included in the X total.');
     expect(PRICING_WORDS.xFirstWeek).not.toMatch(/charges [^.]*images/i);
     const answer = pricingQuestions().find((one) => one.q === 'What happens at a limit?')!.a;

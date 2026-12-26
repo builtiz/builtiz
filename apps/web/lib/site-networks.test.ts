@@ -58,6 +58,10 @@ describe('which network pages exist', () => {
       expect(overLimit(page.slug, page.example.text), page.slug).toBe(0);
     }
     expect(networkPage('telegram')?.example.details).toContain('private Telegram channel');
+    const telegramSteps = networkPage('telegram')?.steps.map(({ title, body }) => `${title} ${body}`).join(' ') ?? '';
+    expect(telegramSteps).toContain('For a channel, add your bot as an admin');
+    expect(telegramSteps).toContain('For a group, add the bot.');
+    expect(telegramSteps).toContain('If members cannot send messages, make the bot an admin');
     expect(networkPage('discord')?.example.details).toContain('private channel');
     expect(networkPage('youtube')?.example.details).toBe('Visibility: Private');
   });
@@ -148,7 +152,10 @@ describe('what a network page says', () => {
   it('says what the app says before leaving for a network that words its permission broadly', () => {
     for (const page of networkPages().filter((one) => !one.inReview)) {
       const broad = RULES[page.slug].beforeLeaving;
-      if (broad) expect(page.access, page.slug).toContain(broad);
+      if (page.slug === 'x') {
+        expect(page.access.join(' ')).toContain('reading your posts and uploading media');
+        expect(page.access.join(' ')).toContain('The upload permission is for images you add to a post.');
+      } else if (broad) expect(page.access, page.slug).toContain(broad);
     }
     // YouTube's says Google's "unverified app" screen comes first: true only while Google reviews, so not on its page.
     expect(networkPages().filter((page) => RULES[page.slug].beforeLeaving && !page.inReview).map((page) => page.slug).sort()).toEqual(['linkedin', 'mastodon', 'x']);
