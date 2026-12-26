@@ -52,3 +52,96 @@ export function readKit(raw: string): Kit | null {
   }
   return { selected, brief: fields, edits: checked, tone, language };
 }
+
+
+
+const ENTRY_STATE_KEY = 'builtizProfileKitEntry';
+const ENTRY_PREFIX = 'profile:';
+const ENTRY_LIMIT = 16;
+const snapshots = new Map<string, { kit: string; active: Id }>();
+const fallbackUrls = new Map<string, string>();
+
+export type ProfileKitHistory = { kit: Kit; active: Id };
+export type ProfileKitEntryTarget = {
+  state: unknown;
+  navigationKey?: unknown;
+  currentKey?: string | null;
+  url: string;
+  createKey: () => string;
+  replaceState: (state: Record<string, unknown>) => void;
+};
+
+function touchFallbackUrl(key: string, url: string) {
+  fallbackUrls.delete(key);
+  fallbackUrls.set(key, url);
+  while (fallbackUrls.size > ENTRY_LIMIT) fallbackUrls.delete(fallbackUrls.keys().next().value!);
+}
+
+function fallbackKey(value: unknown): string | null {
+  if (!object(value)) return null;
+  const key = value[ENTRY_STATE_KEY];
+  return typeof key === 'string' && key.startsWith(ENTRY_PREFIX) && key.length <= 200 ? key : null;
+}
+
+/** Resolve one opaque key for this entry without putting Profile Kit text in browser history. */
+export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
+  if (typeof target.navigationKey === 'string' && target.navigationKey) {
+    if (object(target.state) && 'builtizProfileKit' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizProfileKit;
+      try {
+        target.replaceState(state);
+      } catch {
+        // A denied legacy scrub must not prevent the Navigation API entry from continuing in memory.
+      }
+    }
+    return `navigation:${target.navigationKey}`;
+  }
+  const carried = fallbackKey(target.state);
+  const current = target.currentKey?.startsWith(ENTRY_PREFIX) ? target.currentKey : null;
+  const existing = carried ?? current;
+  if (existing && (!fallbackUrls.has(existing) || fallbackUrls.get(existing) === target.url)) {
+    if (object(target.state) && 'builtizProfileKit' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizProfileKit;
+      try {
+        target.replaceState({ ...state, [ENTRY_STATE_KEY]: existing });
+      } catch {
+        // A denied scrub must not prevent the current entry from continuing in memory.
+      }
+    }
+    touchFallbackUrl(existing, target.url);
+    return existing;
+  }
+  const key = `${ENTRY_PREFIX}${target.createKey()}`;
+  try {
+    const state = object(target.state) ? { ...target.state } : {};
+    delete state.builtizProfileKit;
+    target.replaceState({ ...state, [ENTRY_STATE_KEY]: key });
+  } catch {
+    // A browser or embedded client may deny history writes. This mount can still use its in-memory key.
+  }
+  touchFallbackUrl(key, target.url);
+  return key;
+}
+
+function touch(key: string, value: { kit: string; active: Id }) {
+  snapshots.delete(key);
+  snapshots.set(key, value);
+  while (snapshots.size > ENTRY_LIMIT) snapshots.delete(snapshots.keys().next().value!);
+}
+
+/** Keep this entry's validated work in this tab only. */
+export function rememberProfileKit(key: string, kit: Kit, active: Id) {
+  touch(key, { kit: saveKit(kit), active });
+}
+
+/** Restore only this entry. A different entry or a fresh visit starts blank. */
+export function profileKitFromEntry(key: string): ProfileKitHistory | null {
+  const value = snapshots.get(key);
+  if (!value || !known(value.active)) return null;
+  const kit = readKit(value.kit);
+  if (!kit || !kit.selected.includes(value.active)) return null;
+  touch(key, value);
+  return { kit, active: value.active };
+}

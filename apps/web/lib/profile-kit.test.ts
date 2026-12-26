@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BLANK, MAX_FILE, currentBio, readKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
+import { BLANK, MAX_FILE, currentBio, profileKitEntryKey, profileKitFromEntry, readKit, rememberProfileKit, saveKit, textFile, type Id, type Kit } from './profile-kit';
 import { BIO_DESTINATIONS } from './site-bio-destinations';
 
 const destination = (id: Id) => BIO_DESTINATIONS.find((d) => d.id === id)!;
@@ -94,5 +94,135 @@ describe('portable profile kits', () => {
     const padded = file({ brief: BLANK, edits: {}, language: '' }).padEnd(MAX_FILE);
     expect(readKit(padded)).not.toBeNull();
     expect(readKit(padded + ' ')).toBeNull();
+  });
+});
+
+
+
+describe('Profile Kit browser entries', () => {
+  it('uses the Navigation API key without writing browser history', () => {
+    const writes: unknown[] = [];
+    const key = profileKitEntryKey({
+      state: { __NA: true },
+      navigationKey: 'native-entry',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('navigation:native-entry');
+    expect(writes).toEqual([]);
+  });
+
+  it('scrubs a legacy raw payload before using a Navigation API key', () => {
+    const writes: Record<string, unknown>[] = [];
+    const key = profileKitEntryKey({
+      state: {
+        __NA: true,
+        tree: ['site'],
+        builtizProfileKitEntry: 'profile:legacy',
+        builtizProfileKit: { brief: { description: 'legacy raw draft' } },
+      },
+      navigationKey: 'native-entry-with-legacy',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('navigation:native-entry-with-legacy');
+    expect(writes).toEqual([{ __NA: true, tree: ['site'], builtizProfileKitEntry: 'profile:legacy' }]);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
+  });
+
+  it('continues with a Navigation API key when the legacy scrub is denied', () => {
+    const key = profileKitEntryKey({
+      state: { __NA: true, builtizProfileKit: { brief: { description: 'legacy raw draft' } } },
+      navigationKey: 'native-entry-denied',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
+    });
+    expect(key).toBe('navigation:native-entry-denied');
+  });
+
+  it('writes one opaque fallback, preserves router state and keeps all text out of history', () => {
+    const writes: Record<string, unknown>[] = [];
+    const first = profileKitEntryKey({
+      state: { __NA: true, tree: ['site'], builtizProfileKit: { brief: { description: 'legacy raw draft' } } },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'entry-one',
+      replaceState: state => writes.push(state),
+    });
+    expect(first).toBe('profile:entry-one');
+    expect(writes).toEqual([{ __NA: true, tree: ['site'], builtizProfileKitEntry: first }]);
+    expect(JSON.stringify(writes)).not.toContain(kit.brief.description);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
+    expect(JSON.stringify(writes)).not.toContain(kit.edits.bluesky!);
+
+    const secondWrites: unknown[] = [];
+    expect(profileKitEntryKey({
+      state: writes[0],
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => secondWrites.push(state),
+    })).toBe(first);
+    expect(secondWrites).toEqual([]);
+  });
+
+  it('scrubs a legacy raw payload even when an opaque fallback already exists', () => {
+    const writes: Record<string, unknown>[] = [];
+    const key = profileKitEntryKey({
+      state: {
+        __NA: true,
+        builtizProfileKitEntry: 'profile:existing',
+        builtizProfileKit: { brief: { description: 'legacy raw draft' } },
+      },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('profile:existing');
+    expect(writes).toEqual([{ __NA: true, builtizProfileKitEntry: key }]);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
+  });
+
+  it('rotates the opaque fallback when an anchor creates another entry', () => {
+    const firstWrites: Record<string, unknown>[] = [];
+    const first = profileKitEntryKey({
+      state: { __NA: true },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'first',
+      replaceState: state => firstWrites.push(state),
+    });
+    const secondWrites: Record<string, unknown>[] = [];
+    const second = profileKitEntryKey({
+      state: firstWrites[0],
+      currentKey: first,
+      url: 'https://builtiz.test/tools/social-media-bio-generator#versions',
+      createKey: () => 'second',
+      replaceState: state => secondWrites.push(state),
+    });
+    expect(second).toBe('profile:second');
+    expect(secondWrites[0]).toMatchObject({ __NA: true, builtizProfileKitEntry: second });
+  });
+
+  it('keeps editing and restoration in memory when history writes are denied', () => {
+    const key = profileKitEntryKey({
+      state: { __NA: true },
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'denied',
+      replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
+    });
+    rememberProfileKit(key, kit, 'bluesky');
+    expect(profileKitFromEntry(key)).toStrictEqual({ kit, active: 'bluesky' });
+  });
+
+  it('keeps entries separate, validates the active bio and bounds tab memory', () => {
+    rememberProfileKit('entry:old', kit, 'bluesky');
+    expect(profileKitFromEntry('entry:fresh')).toBeNull();
+    for (let index = 0; index < 16; index++) rememberProfileKit(`entry:${index}`, kit, 'linkedin');
+    expect(profileKitFromEntry('entry:old')).toBeNull();
+    expect(profileKitFromEntry('entry:15')).toStrictEqual({ kit, active: 'linkedin' });
+
+    rememberProfileKit('entry:inactive', kit, 'mastodon');
+    expect(profileKitFromEntry('entry:inactive')).toBeNull();
   });
 });
