@@ -3,6 +3,7 @@ import type { ConnectRefused, Network } from '@builtiz/connectors';
 export type NetworkFailure =
   | { kind: 'key_not_in_use' }
   | { kind: 'key_refusal_response' }
+  | { kind: 'publish_sign_in_unreadable'; network: Network }
   | { kind: 'connect_refused'; problem: ConnectRefused['problem'] }
   | { kind: 'sign_in_not_finished'; network: Network; problem: 'canceled' | 'posting_not_allowed' }
   | { kind: 'return_refused'; network: Network; problem: ConnectRefused['problem'] }
@@ -22,6 +23,8 @@ export function networkFailureLine(failure: NetworkFailure): string {
       return '[social-accounts] a token key could not be used; private details omitted';
     case 'key_refusal_response':
       return '[api] a key refusal could not be answered; private details omitted';
+    case 'publish_sign_in_unreadable':
+      return `[publish] a ${failure.network} sign-in could not be read; private details omitted`;
     case 'connect_refused':
       return `[social-accounts] connect refused: ${failure.problem}; private details omitted`;
     case 'sign_in_not_finished':
