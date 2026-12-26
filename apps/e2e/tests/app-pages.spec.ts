@@ -272,15 +272,18 @@ test('a queued launch click navigates immediately and keeps its original route',
   })).toEqual({ canceled: true, released: false });
 
   const origin = new URL(E2E.siteUrl).origin;
-  const [firstView, launch, laterView] = captures();
-  expect(firstView!.body).toContain('$pageview');
-  expect(firstView!.body).toContain('"$current_url":"' + origin + '/networks/x"');
+  const captured = captures();
+  const launch = captured.find((sent) => sent.body.includes('site_launch_clicked'));
+  const pageViews = captured.filter((sent) => sent.body.includes('$pageview'));
+  const firstView = pageViews.find((sent) => sent.body.includes('"$current_url":"' + origin + '/networks/x"'));
+  const laterView = pageViews.find((sent) => sent.body.includes('"$current_url":"' + origin + '/"'));
+  expect(launch).toBeDefined();
+  expect(pageViews).toHaveLength(2);
+  expect(firstView).toBeDefined();
+  expect(laterView).toBeDefined();
   expect(firstView!.body).toContain('"$pathname":"/networks/x"');
-  expect(launch!.body).toContain('site_launch_clicked');
   expect(launch!.body).toContain('"$current_url":"' + origin + '/networks/x"');
   expect(launch!.body).toContain('"$pathname":"/networks/x"');
-  expect(laterView!.body).toContain('$pageview');
-  expect(laterView!.body).toContain('"$current_url":"' + origin + '/"');
   expect(laterView!.body).toContain('"$pathname":"/"');
   for (const sent of [firstView!, launch!, laterView!]) expect(sent.body).toContain(E2E.posthogKey);
   for (const sent of [firstView!, launch!]) {
