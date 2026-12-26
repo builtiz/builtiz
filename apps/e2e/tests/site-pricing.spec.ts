@@ -79,4 +79,21 @@ test.describe('Cancellation route', () => {
     await expect(question).toBeInViewport();
     await expect(plan).toBeVisible();
   });
+
+
+  test('keeps the expanded answer readable on a phone and desktop', async ({ page }, testInfo) => {
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
+      await page.getByRole('button', { name: 'What happens when I cancel?' }).click();
+      const answer = page.locator('#cancel-plan');
+      await expect(answer).toBeInViewport();
+      await expect(answer.getByRole('link', { name: 'Settings, then Plan', exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      await testInfo.attach(`cancel-plan-${width}`, {
+        body: await page.screenshot({ fullPage: true }),
+        contentType: 'image/png',
+      });
+    }
+  });
 });
