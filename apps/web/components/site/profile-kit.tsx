@@ -1,12 +1,12 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, Check, Copy, Download, Eye, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
 import { lengthNote } from '@/lib/profile-length';
 import { EXAMPLE, promptFor, type Brief } from '@/lib/profile-copy';
-import { BLANK, MAX_FILE, currentBio, readKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
+import { BLANK, MAX_FILE, currentBio, profileKitEntryKey, profileKitFromEntry, readKit, rememberProfileKit, saveKit, textFile, type Id, type Kit } from '@/lib/profile-kit';
 import { ProfileImages } from './profile-images';
 import { NetworkIcon } from './network-icon';
 import { STANDALONE_LINK } from './site-pieces';
@@ -77,6 +77,49 @@ export function ProfileKit() {
   const [hasPicture, setHasPicture] = useState(false);
   const [pictureSession, setPictureSession] = useState(0);
   const readId = useRef(0);
+  const [historyReady, setHistoryReady] = useState(false);
+  const entryKey = useRef<string | null>(null);
+  const resolveEntryKey = useCallback(() => {
+    const navigationKey = (window as Window & { navigation?: { currentEntry?: { key?: unknown } } }).navigation?.currentEntry?.key;
+    const key = profileKitEntryKey({
+      state: window.history.state,
+      navigationKey,
+      currentKey: entryKey.current,
+      url: window.location.href,
+      createKey: () => {
+        // getRandomValues also works on origins where randomUUID is unavailable.
+        try {
+          return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), word =>
+            word.toString(16).padStart(8, '0')).join('');
+        } catch {
+          // An opaque entry identifier does not grant access or carry any visitor text.
+          return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        }
+      },
+      replaceState: state => window.history.replaceState(state, ''),
+    });
+    entryKey.current = key;
+    return key;
+  }, []);
+  useLayoutEffect(() => {
+    const saved = profileKitFromEntry(resolveEntryKey());
+    if (saved) {
+      setKit(saved.kit);
+      setActive(saved.active);
+    }
+    setHistoryReady(true);
+  }, [resolveEntryKey]);
+  useLayoutEffect(() => {
+    if (!historyReady) return;
+    rememberProfileKit(resolveEntryKey(), kit, active);
+  }, [historyReady, kit, active, resolveEntryKey]);
+  useEffect(() => {
+    if (!historyReady) return;
+    const saveHashEntry = () => rememberProfileKit(resolveEntryKey(), kit, active);
+    window.addEventListener('hashchange', saveHashEntry);
+    return () => window.removeEventListener('hashchange', saveHashEntry);
+  }, [historyReady, kit, active, resolveEntryKey]);
+  const enabled = interactive && historyReady;
   const sample = !Object.values(kit.brief).some(value => value.trim()) && !Object.keys(kit.edits).length;
   const hasWork = !sample || !!kit.tone || !!kit.language || kit.selected.join() !== start.selected.join();
   const selected = choices.filter(d => kit.selected.includes(d.id));
@@ -126,7 +169,7 @@ export function ProfileKit() {
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">
           <h2 className="text-step font-semibold"><label htmlFor="description">Your description</label></h2>
-          <textarea id="description" dir="auto" disabled={!interactive} className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
+          <textarea id="description" dir="auto" disabled={!enabled} className={`${field} scroll-mt-36`} rows={3} maxLength={600} value={kit.brief.description} placeholder="I run free photo walks every Sunday." onChange={e => change('description', e.target.value)} />
           <div className="my-3 lg:hidden">
             <Button asChild variant="outline" className={`${quiet} w-full`}>
               <a href="#versions">{sample ? 'See example bios' : 'See my bios'}<ArrowDown aria-hidden className="size-4" /></a>
@@ -135,11 +178,11 @@ export function ProfileKit() {
           <details ref={details} className="border-t border-input-edge/40 lg:mt-4">
             <summary className={disclosure}>{kit.brief.name || kit.brief.audience || kit.brief.action || kit.brief.link ? 'Edit your details' : 'Add details (optional)'}</summary>
             <label className="block text-lead font-semibold">Name or brand
-              <input ref={nameInput} disabled={!interactive} className={`${field} scroll-mt-28`} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
+              <input ref={nameInput} disabled={!enabled} className={`${field} scroll-mt-28`} maxLength={200} value={kit.brief.name} placeholder={EXAMPLE.name} onChange={e => change('name', e.target.value)} />
             </label>
             {([['audience', 'Who it’s for', EXAMPLE.audience], ['action', 'What to do next', EXAMPLE.action], ['link', 'Link', 'https://example.com']] as const).map(([key, label, placeholder]) => (
               <label key={key} className="mt-3 block text-lead font-semibold">{label}
-                <input disabled={!interactive} className={field} maxLength={200} value={kit.brief[key]} placeholder={placeholder} onChange={e => change(key, e.target.value)} />
+                <input disabled={!enabled} className={field} maxLength={200} value={kit.brief[key]} placeholder={placeholder} onChange={e => change(key, e.target.value)} />
               </label>
             ))}
           </details>
@@ -215,7 +258,7 @@ export function ProfileKit() {
         <p className={`mt-3 ${note}`}>This prompt uses your details, including any link. It leaves out edits to individual bios. To use your edits, copy the bio itself. Review before pasting into your AI chat.</p>
         <div className="my-4 grid gap-4 sm:grid-cols-2">
           {(['tone', 'language'] as const).map(key => <label key={key} className="text-lead font-semibold">{key === 'tone' ? 'Tone' : 'Language by network'}
-            <input disabled={!interactive} className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'X in French, rest in English'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
+            <input disabled={!enabled} className={field} maxLength={80} placeholder={key === 'tone' ? 'Warm and direct' : 'X in French, rest in English'} value={kit[key]} onChange={e => setKit({ ...kit, [key]: e.target.value })} />
           </label>)}
         </div>
         {sample ? <p className={note}>Enter a description first to create your prompt.</p> : <><textarea aria-label="Prompt for your assistant" className={`${field} mb-4`} readOnly value={prompt} rows={5} />
@@ -224,7 +267,7 @@ export function ProfileKit() {
       <div className="flex flex-wrap items-center gap-3">
         <Button className={quiet} variant="outline" disabled={sample} onClick={() => download('bios.txt', textFile(kit))}><Download aria-hidden />Download bios</Button>
         <Button className={quiet} variant="outline" disabled={!hasWork} onClick={() => download('profile-kit.json', saveKit(kit))}><Download aria-hidden />Save kit</Button>
-        <Button className={quiet} variant="outline" disabled={!interactive} onClick={() => input.current?.click()}><FolderOpen aria-hidden />Open kit</Button>
+        <Button className={quiet} variant="outline" disabled={!enabled} onClick={() => input.current?.click()}><FolderOpen aria-hidden />Open kit</Button>
         <input ref={input} type="file" hidden accept=".json" aria-label="Choose a saved kit" onChange={e => {
           const file = e.target.files?.[0];
           e.target.value = '';

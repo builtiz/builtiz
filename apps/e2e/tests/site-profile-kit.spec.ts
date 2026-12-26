@@ -28,6 +28,112 @@ test('profile text stays local and never inherits the sample from a tone or netw
   expect(errors).toEqual([]);
 });
 
+
+test('the mounted editor keeps working when its opaque history write is denied', async ({ page }) => {
+  await page.addInitScript(() => {
+    // Exercise the fallback path as it runs in browsers without the optional Navigation API.
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+    const replaceState = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (state, title, url) => {
+      if (state && typeof state === 'object' && 'builtizProfileKitEntry' in state) {
+        (window as Window & { __builtizProfileWriteDenied?: boolean }).__builtizProfileWriteDenied = true;
+        throw new DOMException('Denied', 'SecurityError');
+      }
+      replaceState(state, title, url);
+    };
+  });
+  await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  await description.fill('Denied history writes still leave this editor usable.');
+  await expect(description).toHaveValue('Denied history writes still leave this editor usable.');
+  expect(await page.evaluate(
+    () => (window as Window & { __builtizProfileWriteDenied?: boolean }).__builtizProfileWriteDenied,
+  )).toBe(true);
+  await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(
+    'Denied history writes still leave this editor usable.',
+  );
+});
+
+
+test('a browser without navigation or randomUUID keeps the same draft through Back', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  const draft = 'A local community photo walk every Sunday.';
+  await description.fill(draft);
+  expect(await page.evaluate(() => window.history.state.builtizProfileKitEntry)).toMatch(/^profile:[a-f0-9]{32}$/);
+  expect(await page.evaluate(() => JSON.stringify(window.history.state))).not.toContain(draft);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(description).toHaveValue(draft);
+  await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(draft);
+  expect(errors).toEqual([]);
+});
+
+
+test('a phone visitor returns to the same local kit without leaking it into a new visit', async ({ page, traffic }) => {
+  await page.setViewportSize({ width: 375, height: 740 });
+  const address = `${E2E.siteUrl}/tools/social-media-bio-generator`;
+  await page.goto(address);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  const arabic = 'مرحبا بكم في جولات التصوير المجانية كل يوم أحد — 東京の友だちも歓迎します';
+  const finalText = arabic + '؟';
+  const longName = 'مبادرة جولات التصوير المجتمعية ذات الاسم الطويل جدًا جدًا';
+
+  await description.fill(arabic);
+  await editor.getByText('Add details (optional)', { exact: true }).click();
+  await editor.getByRole('textbox', { name: 'Name or brand' }).fill(longName);
+  // Navigate on the next discrete action after the final character; it must not restore a stale draft.
+  await description.pressSequentially('؟');
+  const entryState = await page.evaluate(() => JSON.stringify(window.history.state));
+  expect(entryState).not.toContain(finalText);
+  expect(entryState).not.toContain(longName);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+
+  await expect(page).toHaveURL(address);
+  await expect(description).toHaveValue(finalText);
+  await expect(description).toHaveCSS('direction', 'rtl');
+  await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
+
+  // Keep Next's ordinary route entries usable in both directions before adding a same-document anchor entry.
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(page).toHaveURL(address);
+  await expect(description).toHaveValue(finalText);
+
+  // The anchor reaches the bios; after a real route change, Back restores the kit even when Next normalizes the hash.
+  await editor.getByRole('link', { name: 'See my bios' }).click();
+  await expect(page).toHaveURL(`${address}#versions`);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/tools\/social-media-bio-generator(?:#versions)?$/);
+  await expect(description).toHaveValue(finalText);
+
+  // A real client-side revisit creates a fresh entry, not a shared browser-session draft.
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  const menu = page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText('Menu', { exact: true }),
+  });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Social media bio generator' }).click();
+  await expect(page).toHaveURL(address);
+  await expect(description).toHaveValue('');
+  expect(traffic.sent.some(request => request.url.includes(encodeURIComponent(arabic)) || request.body.includes(arabic))).toBe(false);
+});
+
 test('a phone visitor can reach a bio, choose another network and reopen an edit', async ({ page, traffic }) => {
   await page.setViewportSize({ width: 375, height: 740 });
   await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
