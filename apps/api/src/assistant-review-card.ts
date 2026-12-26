@@ -166,6 +166,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   let hostOrigin;
   let canOpenLinks = false;
   const linkRequests = new Map();
+  let latestReview;
   let nextId = 2;
 
   function send(message) {
@@ -201,6 +202,16 @@ export function draftReviewCardHtml(appUrl: string): string {
       // The response can still be rendered when a link is absent.
     }
     return '';
+  }
+
+  function reviewVersion(result) {
+    const href = draftUrl(result);
+    if (!href) return null;
+    const url = new URL(href);
+    const values = url.searchParams.getAll('revision');
+    if (values.length !== 1 || !/^\\d+$/.test(values[0])) return null;
+    const revision = Number(values[0]);
+    return Number.isSafeInteger(revision) ? { draftId: text(result.draftId), revision } : null;
   }
 
   function showList(parent, label, values, ordered = false) {
@@ -446,6 +457,9 @@ export function draftReviewCardHtml(appUrl: string): string {
   }
 
   function render(result) {
+    const version = reviewVersion(result);
+    if (version && latestReview?.draftId === version.draftId && version.revision < latestReview.revision) return;
+    if (version) latestReview = version;
     linkRequests.clear();
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';

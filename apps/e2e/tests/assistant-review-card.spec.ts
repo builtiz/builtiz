@@ -300,6 +300,32 @@ test('labels the Builtiz link for the previews currently visible', async ({ page
   await expect(draftButton).toBeVisible();
 });
 
+test('ignores an older draft revision result after a newer review result', async ({ page }) => {
+  const card = await showCard(page, sample, true);
+  const newerUrl = new URL(draftUrl);
+  newerUrl.searchParams.set('revision', '3');
+  newerUrl.searchParams.set('snapshot', 'n'.repeat(43));
+  const newer = {
+    ...sample,
+    title: 'Newest saved draft',
+    link: newerUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Newest saved Bluesky version.' }, sample.destinations[1]!],
+  };
+  await page.evaluate(([latest, stale]) => {
+    const frame = document.querySelector('iframe')!;
+    for (const result of [latest, stale]) {
+      frame.contentWindow!.postMessage({
+        jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: result },
+      }, 'https://sandbox.builtiz.test');
+    }
+  }, [newer, sample]);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Newest saved draft');
+  await card.getByRole('button', { name: /^Bluesky/ }).click();
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', 'Newest saved Bluesky version.');
+  await card.getByRole('button', { name: 'View media in Builtiz' }).click();
+  await expect(page.locator('#opened')).toHaveText(newerUrl.href);
+});
+
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);
   await expect(card.getByText(/Dec 22, 2026.*5:30:00 PM UTC/)).toBeVisible();

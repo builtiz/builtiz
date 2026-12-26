@@ -6,6 +6,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
+- **Assistant review card freshness.** A late result for an older revision of the same draft cannot replace a newer review already shown in the card. Different drafts and same-revision account updates still render.
+
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
 - **Assistant Undo mail diagnostics.** A failed Undo email records only the failed safe step; SMTP replies, addresses, credentials and post words stay out of process logs. The post keeps waiting and the assistant answer still gives the Builtiz unschedule link.
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
