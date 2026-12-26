@@ -214,6 +214,7 @@ export function checkKeys(plan: Pick<CheckPlan, 'left'>): { startOn: 'go' | 'fix
 
 /** "1 account posts", "3 accounts post". */
 export const accountsPost = (count: number) => (count === 1 ? '1 account posts' : `${number(count)} accounts post`);
+const postsScheduled = (count: number) => (count === 1 ? '1 post will be scheduled' : `${number(count)} posts will be scheduled`);
 
 export interface CheckWords {
   title: string;
@@ -226,7 +227,7 @@ export interface CheckWords {
 export function checkWords(plan: CheckPlan, at: number | 'now', zone: string, now: number): CheckWords {
   const where = buttonWhere(plan.goes.map((one) => one.network));
   if (at === 'now') return { title: `Post now on ${where}?`, line: `${accountsPost(plan.accounts)} in ${POST_NOW_SECONDS} seconds. You can cancel until then.`, button: `Post now on ${where}` };
-  return { title: `Schedule on ${where}?`, line: `${accountsPost(plan.accounts)} on ${dayWords(at, zone, now)} at ${timeWords(at, zone)} (${zoneName(zone)}).`, button: `Schedule on ${where}` };
+  return { title: `Schedule on ${where}?`, line: `${postsScheduled(plan.accounts)} for ${dayWords(at, zone, now)} at ${timeWords(at, zone)} (${zoneName(zone)}).`, button: `Schedule on ${where}` };
 }
 
 /** "Goes to · 2 networks". */
