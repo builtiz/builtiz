@@ -33,7 +33,10 @@ test('the mounted editor keeps working when its opaque history write is denied',
   await page.addInitScript(() => {
     const navigation = (window as Window & { navigation?: { currentEntry?: object } }).navigation;
     if (navigation?.currentEntry) {
-      Object.defineProperty(navigation.currentEntry, 'key', { configurable: true, value: undefined });
+      Object.defineProperty(Object.getPrototypeOf(navigation.currentEntry), 'key', {
+        configurable: true,
+        get: () => undefined,
+      });
     }
     const replaceState = window.history.replaceState.bind(window.history);
     window.history.replaceState = (state, title, url) => {
@@ -85,18 +88,19 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   await expect(description).toHaveCSS('direction', 'rtl');
   await expect(page.getByRole('region', { name: 'Profile preview' }).getByText(longName, { exact: true })).toBeVisible();
 
+  // Keep Next's ordinary route entries usable in both directions before adding a same-document anchor entry.
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(page).toHaveURL(address);
+  await expect(description).toHaveValue(finalText);
+
   // The anchor reaches the bios; after a real route change, Back restores the kit even when Next normalizes the hash.
   await editor.getByRole('link', { name: 'See my bios' }).click();
   await expect(page).toHaveURL(`${address}#versions`);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await page.goBack();
   await expect(page).toHaveURL(/\/tools\/social-media-bio-generator(?:#versions)?$/);
-  await expect(description).toHaveValue(finalText);
-
-  // Keep Next's own history entries usable in both directions.
-  await page.goForward();
-  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
-  await page.goBack();
   await expect(description).toHaveValue(finalText);
 
   // A real client-side revisit creates a fresh entry, not a shared browser-session draft.
