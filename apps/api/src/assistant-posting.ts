@@ -890,9 +890,10 @@ async function emailUndo(deps: PostingDeps, assistant: LiveAssistant, written: P
       return;
     }
     await deps.mailer.send(undoEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink, settingsLink: settings, kind: now ? 'now' : 'scheduled' }));
-  } catch (error) {
+  } catch {
     // The post still waits for its time; the tool's answer gave the link to unschedule it in Builtiz too.
-    (deps.log ?? console.error)(`The email with Undo for ${undo.id} was not sent: ${error instanceof Error ? error.message : String(error)}`);
+    // A mail refusal can echo an address, credentials, provider replies or the post's words.
+    (deps.log ?? console.error)('[assistant-posting] the Undo email was not sent; private details omitted');
   }
 }
 

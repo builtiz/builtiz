@@ -5,7 +5,7 @@ import { publishLane } from './lane.js';
 import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
-import { errorLabel, reportError } from './error-reports.js';
+import { reportError } from './error-reports.js';
 import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
@@ -104,6 +104,14 @@ const claimable = (postId: string) =>
   );
 const RECORD_DEADLINE_MS = 9 * 60_000;
 
+export function publishOutcomeLine(outcome: AttemptOutcome, step: 'before sending' | 'after sending'): string {
+  return `[publish] ${outcome} ${step}; private details omitted`;
+}
+
+export function publishRecordRetryLine(waitSeconds: number): string {
+  return `[publish] outcome recording failed; retrying in ${waitSeconds} s; private details omitted`;
+}
+
 /**
  * Step 1, the claim: one transaction moves the post out of `scheduled` only if it
  * is still scheduled, due by the database clock, past its not-before time and, on a
@@ -187,8 +195,8 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     // again on its own: the post waits for the person to look, as after a lost reply.
     const outcome: AttemptOutcome = said === 'unknown' ? (e instanceof SendError && e.more.problem === 'unclear' ? 'unknown' : 'not_sent') : said;
     const error = (e instanceof Error ? e.message : String(e)).slice(0, 500);
-    console.log(`[publish] ${claimed.post.id} attempt=${claimed.attemptId} ${outcome} before sending`);
-    return recordWithRetry(claimed, () => record(deps, claimed, outcome, null, error, e instanceof SendError ? e.more : {}, 'preparing'));
+    console.log(publishOutcomeLine(outcome, 'before sending'));
+    return recordWithRetry(() => record(deps, claimed, outcome, null, error, e instanceof SendError ? e.more : {}, 'preparing'));
   }
 
   // Arm: only an attempt still preparing may send. One the sweeper abandoned cannot.
@@ -216,8 +224,8 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     if (e instanceof SendError) more = e.more;
   }
   // Written before recording, so the outcome survives even if the database is down.
-  console.log(`[publish] ${claimed.post.id} attempt=${claimed.attemptId} ${outcome}`);
-  return recordWithRetry(claimed, () => record(deps, claimed, outcome, externalId, error, more, 'sending'));
+  console.log(publishOutcomeLine(outcome, 'after sending'));
+  return recordWithRetry(() => record(deps, claimed, outcome, externalId, error, more, 'sending'));
 }
 
 export async function publishPost(deps: PublisherDeps, postId: string, signal?: AbortSignal): Promise<PublishResult> {
@@ -358,14 +366,14 @@ async function record(
 }
 
 /** The outcome is known; only the database is in the way. Keep trying for 9 minutes. */
-async function recordWithRetry<T>(claimed: Claimed, write: () => Promise<T>): Promise<T> {
+export async function recordWithRetry<T>(write: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + RECORD_DEADLINE_MS;
   for (let wait = 1_000; ; wait = Math.min(wait * 2, 30_000)) {
     try {
       return await write();
     } catch (error) {
       if (Date.now() + wait > deadline) throw error;
-      console.error(`[publish] ${claimed.post.id} attempt=${claimed.attemptId} could not record an outcome (${errorLabel(error)}), retrying in ${wait / 1000} s`);
+      console.error(publishRecordRetryLine(wait / 1000));
       await new Promise((resolve) => setTimeout(resolve, wait));
     }
   }
