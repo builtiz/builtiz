@@ -31,10 +31,33 @@ describe('Mastodon tool browser entries', () => {
     expect(writes).toEqual([]);
   });
 
+  it('scrubs a legacy raw payload before using a Navigation API key', () => {
+    const writes: Record<string, unknown>[] = [];
+    expect(mastodonToolEntryKey({
+      state: { __NA: true, tree: ['route'], builtizMastodonTool: value },
+      navigationKey: 'native-entry-with-legacy',
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    })).toBe('navigation:native-entry-with-legacy');
+    expect(writes).toEqual([{ __NA: true, tree: ['route'] }]);
+    expect(JSON.stringify(writes)).not.toContain(value.post);
+  });
+
+  it('continues with a Navigation API key when a legacy scrub is denied', () => {
+    expect(mastodonToolEntryKey({
+      state: { __NA: true, builtizMastodonTool: value },
+      navigationKey: 'native-entry-denied',
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
+      createKey: () => 'unused',
+      replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
+    })).toBe('navigation:native-entry-denied');
+  });
+
   it('adds one opaque fallback while preserving router state and excluding drafts', () => {
     const writes: Record<string, unknown>[] = [];
     const key = mastodonToolEntryKey({
-      state: { __NA: true, tree: ['route'] },
+      state: { __NA: true, tree: ['route'], builtizMastodonTool: value },
       url: 'https://builtiz.test/tools/mastodon-character-limit',
       createKey: () => 'entry-one',
       replaceState: state => writes.push(state),
@@ -52,6 +75,19 @@ describe('Mastodon tool browser entries', () => {
       replaceState: state => moreWrites.push(state),
     })).toBe(key);
     expect(moreWrites).toEqual([]);
+  });
+
+  it('scrubs a legacy raw payload when reusing an opaque fallback', () => {
+    const writes: Record<string, unknown>[] = [];
+    const key = mastodonToolEntryKey({
+      state: { __NA: true, builtizMastodonToolEntry: 'mastodon:existing', builtizMastodonTool: value },
+      url: 'https://builtiz.test/tools/mastodon-character-limit',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('mastodon:existing');
+    expect(writes).toEqual([{ __NA: true, builtizMastodonToolEntry: key }]);
+    expect(JSON.stringify(writes)).not.toContain(value.post);
   });
 
   it('rotates a fallback for a new same-document entry but keeps guarded address changes on one entry', () => {
