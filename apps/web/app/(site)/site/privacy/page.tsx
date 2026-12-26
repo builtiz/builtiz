@@ -226,7 +226,7 @@ export default function PrivacyPage() {
 
           <H3>The free tools</H3>
           <P>
-            {`The post, link and image checkers work in your browser. Your words, links, photos and descriptions stay in this tab. The character counter and Mastodon tool can restore recent edits when you go back. Builtiz receives the Mastodon server address you look up and asks that Mastodon server for its limit. The Mastodon server name appears in the share link. Builtiz remembers the limit for 10 minutes. To limit lookups, Builtiz counts them by IP address. It keeps that address only in a scrambled form, for about 2 days.`}
+            {`The post, link and image checkers work in your browser. Your words, links, photos and descriptions stay in this tab. The character counter, link checker and Mastodon tool can restore recent edits when you go back. Builtiz receives the Mastodon server address you look up and asks that Mastodon server for its limit. The Mastodon server name appears in the share link. Builtiz remembers the limit for 10 minutes. To limit lookups, Builtiz counts them by IP address. It keeps that address only in a scrambled form, for about 2 days.`}
           </P>
 
           <h3 id="app-analytics" className="mt-8 scroll-mt-24 text-step font-bold">How you use the app</h3>
