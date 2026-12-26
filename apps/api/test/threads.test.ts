@@ -1,6 +1,6 @@
 import { connectors as realConnectors } from '@builtiz/connectors';
 import { startThreadsStandIn, type ThreadsStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, media, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { connectStarts, drafts, media, posts, publishAttempts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
@@ -22,6 +22,7 @@ import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_
 const DAY = 86_400_000;
 const MAYA = '17841400000000001';
 const SAM = '17841400000000002';
+const RINA = '17841400000000003';
 
 /**
  * Threads, against a stand-in Threads: the person allows Builtiz on its page, a post is a container then its publish,
@@ -97,6 +98,7 @@ beforeAll(async () => {
   stand = await startThreadsStandIn();
   stand.addPerson(MAYA, 'maya.builds', 'Maya Chen');
   stand.addPerson(SAM, 'sam.ships', 'Sam Lee', { private: true });
+  stand.addPerson(RINA, 'rina.makes', 'Rina Rao');
   files = await startStorageStandIn();
   storage = createStorage({ endpoint: files.url, bucket: 'files', accessKeyId: files.accessKeyId, secretAccessKey: files.secretAccessKey, region: 'auto' });
   networks = { ...createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret }), storage };
@@ -369,6 +371,475 @@ describe('posting to Threads', () => {
     expect(await publishPost(deps, postId)).toBe('posted');
     expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]!.postKey).toBe(key);
     expect(stand.containerCreates).toBe(containers + 1);
+  });
+
+  it('keeps a Threads container when a person tries to change accounts or move it to drafts after posting started', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+    const postId = await schedule(person, first, 'keep the first account container');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.next('limited');
+    const containers = stand.containerCreates;
+
+    expect(await publishPost(deps, postId)).toBe('limited');
+    const [before] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(before).toMatchObject({ status: 'scheduled', socialAccountId: first });
+    expect(before!.postKey).toBeTruthy();
+
+    const moved = await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: second });
+    expectStatus(moved, 400);
+    expect(moved.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was changed. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const movedToDrafts = await person.agent.post(`/api/posts/${postId}/cancel`).send({});
+    expectStatus(movedToDrafts, 400);
+    expect(movedToDrafts.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const wholeMovedToDrafts = await person.agent.post(`/api/drafts/${before!.draftId}/cancel`).send({});
+    expectStatus(wholeMovedToDrafts, 400);
+    expect(wholeMovedToDrafts.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const draft = (await person.agent.get(`/api/drafts/${before!.draftId}`)).body;
+    const scheduledElsewhere = await person.agent.post(`/api/drafts/${before!.draftId}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(scheduledElsewhere, 400);
+    expect(scheduledElsewhere.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was scheduled. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
+    );
+    const keptRows = await handle.db.select().from(posts).where(eq(posts.draftId, before!.draftId));
+    expect(keptRows).toHaveLength(1);
+    expect(keptRows[0]).toMatchObject({ id: postId, status: 'scheduled', socialAccountId: first, postKey: before!.postKey });
+    expect(stand.containerCreates).toBe(containers + 1);
+
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, postId));
+    expect(await publishPost(deps, postId)).toBe('posted');
+    expect(stand.containerCreates).toBe(containers + 1);
+    expect(stand.postsOf(MAYA, { text: 'keep the first account container' })).toBe(1);
+    expect(stand.postsOf(SAM, { text: 'keep the first account container' })).toBe(0);
+  });
+
+
+  it('refuses whole-draft Move to drafts atomically when one Threads container has started', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'atomic whole-draft move' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    }), 201).body;
+    const started = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === first);
+    const waiting = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === second);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, started.id));
+    stand.next('limited');
+    expect(await publishPost(deps, started.id)).toBe('limited');
+
+    const moved = await person.agent.post(`/api/drafts/${draft.id}/cancel`).send({});
+    expectStatus(moved, 400);
+    expect(moved.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was moved to drafts. Leave it scheduled until Builtiz confirms what happened.',
+    );
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === started.id)).toMatchObject({
+      status: 'scheduled',
+      socialAccountId: first,
+      postKey: expect.any(String),
+    });
+    expect(rows.find((row) => row.id === waiting.id)).toMatchObject({
+      status: 'scheduled',
+      socialAccountId: second,
+      postKey: null,
+    });
+  });
+
+  it('keeps the original accounts when one Threads container has started and refuses a new destination', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(RINA);
+    const third = await connectThreads(person);
+    stand.signInAs(MAYA);
+    const containers = stand.containerCreates;
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'same Threads accounts' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    }), 201).body;
+    const firstPost = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === first);
+    const secondPost = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === second);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, firstPost.id));
+    stand.next('limited');
+    expect(await publishPost(deps, firstPost.id)).toBe('limited');
+
+    const unchanged = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second],
+    });
+    expectStatus(unchanged, 200);
+    expect(unchanged.body.posts.map((post: { id: string }) => post.id).sort()).toEqual([firstPost.id, secondPost.id].sort());
+    const same = await person.agent.patch(`/api/posts/${secondPost.id}`).send({ socialAccountId: second });
+    expectStatus(same, 200);
+    const transferred = await person.agent.patch(`/api/posts/${secondPost.id}`).send({ socialAccountId: third });
+    expectStatus(transferred, 400);
+    expect(transferred.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was changed. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
+    );
+
+    const added = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second, third],
+    });
+    expectStatus(added, 400);
+    expect(added.body.message).toBe(
+      'Builtiz has already started posting this. Nothing was scheduled. Wait for Builtiz to confirm the original Threads post before choosing another Threads account.',
+    );
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === secondPost.id)).toMatchObject({ status: 'scheduled', socialAccountId: second, postKey: null });
+    expect(stand.containerCreates - containers).toBe(1);
+    await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.id, firstPost.id));
+    expect(await publishPost(deps, firstPost.id)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'same Threads accounts' })).toBe(1);
+    expect(stand.postsOf(RINA, { text: 'same Threads accounts' })).toBe(0);
+  });
+
+  it('refuses adding or moving to another Threads account while a worker is creating its first container', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(RINA);
+    const third = await connectThreads(person);
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'Threads first container in flight' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second, third],
+    }), 201).body;
+    const thirdPost = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === third);
+    expectStatus(await person.agent.post(`/api/posts/${thirdPost.id}/cancel`).send({}), 200);
+    const firstPost = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === first);
+    const secondPost = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === second);
+    // The claimed row is publishing even before the generated key or provider container is written.
+    await handle.db.update(posts).set({ status: 'publishing' }).where(eq(posts.id, firstPost.id));
+    const added = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountIds: [first, second, third],
+    });
+    expectStatus(added, 400);
+    expectStatus(await person.agent.patch(`/api/posts/${secondPost.id}`).send({ socialAccountId: third }), 400);
+    expectStatus(await person.agent.post(`/api/posts/${thirdPost.id}/restore`).send({}), 400);
+    expectStatus(await person.agent.post(`/api/drafts/${draft.id}/cancel`).send({}), 400);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(3);
+    expect(rows.find((row) => row.id === thirdPost.id)).toMatchObject({ status: 'canceled', socialAccountId: third, postKey: null });
+    expect(rows.find((row) => row.id === firstPost.id)).toMatchObject({ status: 'publishing', socialAccountId: first, postKey: null });
+    expect(rows.find((row) => row.id === secondPost.id)).toMatchObject({ status: 'scheduled', socialAccountId: second, postKey: null });
+  });
+
+  it('lets a person change accounts or move a Threads post to drafts when preparation never created a provider container', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    // A rate limit on container creation leaves the local per-attempt UUID. A real container has a numeric key.
+    const postId = await schedule(person, first, 'container creation refused');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, postId));
+    stand.nextContainer('limited');
+    expect(await publishPost(deps, postId)).toBe('limited');
+    const [before] = await handle.db.select().from(posts).where(eq(posts.id, postId));
+    expect(before).toMatchObject({ status: 'scheduled', socialAccountId: first, postKey: expect.stringMatching(/^builtiz-/) });
+    expectStatus(await person.agent.patch(`/api/posts/${postId}`).send({ socialAccountId: second }), 200);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, postId)))[0]).toMatchObject({
+      socialAccountId: second, postKey: null,
+    });
+
+    const nextId = await schedule(person, first, 'move before container creation');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, nextId));
+    stand.nextContainer('limited');
+    expect(await publishPost(deps, nextId)).toBe('limited');
+    const [pending] = await handle.db.select().from(posts).where(eq(posts.id, nextId));
+    expect(pending!.postKey).toMatch(/^builtiz-/);
+    // Undo requires a future publish time, so move this local fixture's next attempt into the future.
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() + 3_600_000) }).where(eq(posts.id, nextId));
+    expectStatus(await person.agent.post(`/api/posts/${nextId}/cancel`).send({}), 200);
+    expectStatus(await person.agent.post(`/api/posts/${nextId}/restore`).send({}), 200);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, nextId)))[0]).toMatchObject({ status: 'scheduled', postKey: pending!.postKey });
+    expectStatus(await person.agent.post(`/api/posts/${nextId}/cancel`).send({}), 200);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, nextId)))[0]).toMatchObject({ status: 'canceled', postKey: pending!.postKey });
+    const draft = (await person.agent.get(`/api/drafts/${pending!.draftId}`)).body;
+    expectStatus(await person.agent.post(`/api/drafts/${pending!.draftId}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    }), 201);
+
+    const wholeId = await schedule(person, first, 'whole draft before container creation');
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, wholeId));
+    stand.nextContainer('limited');
+    expect(await publishPost(deps, wholeId)).toBe('limited');
+    const [wholeRow] = await handle.db.select().from(posts).where(eq(posts.id, wholeId));
+    expect(wholeRow!.postKey).toMatch(/^builtiz-/);
+    expectStatus(await person.agent.post(`/api/drafts/${wholeRow!.draftId}/cancel`).send({}), 200);
+    expect((await handle.db.select().from(posts).where(eq(posts.id, wholeId)))[0]).toMatchObject({ status: 'canceled' });
+    expect(stand.posts).toHaveLength(0);
+  });
+
+  it.each(['failed', 'on_hold'] as const)(
+    'rechecks a canceled Threads container before replacing a %s destination and refuses once the earlier post is found',
+    async (retryState) => {
+      const person = await api.person();
+      const first = await connectThreads(person);
+      stand.signInAs(SAM);
+      const second = await connectThreads(person);
+      stand.signInAs(MAYA);
+
+      const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'older Threads delivery before retry' })).body;
+      const when = new Date(Date.now() + 3_600_000).toISOString();
+      const request = { revision: draft.revision, publishAt: when, socialAccountIds: [first, second] };
+      const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send(request), 201).body;
+      const original = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === first);
+      const retry = scheduled.posts.find((post: { socialAccount: { id: string } }) => post.socialAccount.id === second);
+      await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, original.id));
+      stand.next('stored_limited');
+      expect(await publishPost(deps, original.id)).toBe('unconfirmed');
+      await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, original.id));
+      await handle.db.update(posts).set({ status: retryState }).where(eq(posts.id, retry.id));
+
+      // The retry to the already chosen second account needs a new delivery, so it must settle the old key first.
+      const retryRequest = { revision: draft.revision, publishAt: when, socialAccountId: second };
+      const refused = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send(retryRequest);
+      expectStatus(refused, 400);
+      expect(refused.body.message).toBe(
+        'Builtiz found the earlier post on Threads after it was moved to drafts. Nothing was scheduled. It is on Threads already. Do not schedule this draft on another Threads account.',
+      );
+      // A repeated retry after the old row became posted must remain refused.
+      expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send(retryRequest), 400);
+      const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+      expect(rows).toHaveLength(2);
+      expect(rows.find((row) => row.id === original.id)).toMatchObject({ status: 'posted', socialAccountId: first });
+      expect(rows.find((row) => row.id === retry.id)).toMatchObject({ status: retryState, socialAccountId: second });
+      expect(stand.postsOf(MAYA, { text: 'older Threads delivery before retry' })).toBe(1);
+      expect(stand.postsOf(SAM, { text: 'older Threads delivery before retry' })).toBe(0);
+    },
+  );
+
+  it('settles a Threads container canceled by an older server before another account is scheduled', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const absentDraft = (await person.agent.post('/api/drafts').send({ title: '', text: 'older canceled Threads container' })).body;
+    const absentScheduled = expectStatus(await person.agent.post(`/api/drafts/${absentDraft.id}/schedule`).send({
+      revision: absentDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const absentId = absentScheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, absentId));
+    stand.next('limited');
+    expect(await publishPost(deps, absentId)).toBe('limited');
+    await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, absentId));
+
+    const moved = expectStatus(await person.agent.post(`/api/drafts/${absentDraft.id}/schedule`).send({
+      revision: absentDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    }), 201).body;
+    const movedId = moved.posts[0].id as string;
+    const [cleared] = await handle.db.select().from(posts).where(eq(posts.id, absentId));
+    expect(cleared).toMatchObject({ status: 'canceled', postKey: null, socialAccountId: first });
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, movedId));
+    expect(await publishPost(deps, movedId)).toBe('posted');
+    expect(stand.postsOf(MAYA, { text: 'older canceled Threads container' })).toBe(0);
+    expect(stand.postsOf(SAM, { text: 'older canceled Threads container' })).toBe(1);
+
+    stand.signInAs(MAYA);
+    const foundDraft = (await person.agent.post('/api/drafts').send({ title: '', text: 'older canceled Threads post that arrived' })).body;
+    const foundScheduled = expectStatus(await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const foundId = foundScheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, foundId));
+    stand.next('stored_limited');
+    expect(await publishPost(deps, foundId)).toBe('unconfirmed');
+    await handle.db.update(posts).set({ status: 'canceled', canceledAt: new Date() }).where(eq(posts.id, foundId));
+
+    const refused = await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(refused, 400);
+    expect(refused.body.message).toBe(
+      'Builtiz found the earlier post on Threads after it was moved to drafts. Nothing was scheduled. It is on Threads already. Do not schedule this draft on another Threads account.',
+    );
+    const foundRows = await handle.db.select().from(posts).where(eq(posts.draftId, foundDraft.id));
+    expect(foundRows).toHaveLength(1);
+    expect(foundRows[0]).toMatchObject({ id: foundId, status: 'posted', socialAccountId: first });
+    expect(stand.postsOf(MAYA, { text: 'older canceled Threads post that arrived' })).toBe(1);
+    expect(stand.postsOf(SAM, { text: 'older canceled Threads post that arrived' })).toBe(0);
+
+    const refusedAgain = await person.agent.post(`/api/drafts/${foundDraft.id}/schedule`).send({
+      revision: foundDraft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(refusedAgain, 400);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, foundDraft.id)))).toHaveLength(1);
+  });
+
+  it('asks the person about an unreadable canceled Threads post 24 hours after cancellation', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'expired canceled Threads container' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const oldId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
+    stand.next('limited_reads_too');
+    expect(await publishPost(deps, oldId)).toBe('unconfirmed');
+    await handle.db.update(publishAttempts).set({
+      armedAt: new Date(Date.now() - 26 * 3_600_000),
+    }).where(eq(publishAttempts.postId, oldId));
+    await handle.db.update(posts).set({
+      status: 'canceled',
+      canceledAt: new Date(Date.now() - 23 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+
+    const stillLive = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(stillLive, 400);
+    expect(stillLive.body.message).toBe(
+      "Builtiz couldn't confirm whether the earlier Threads post went out. Nothing was scheduled. Check the original Threads account before trying another one.",
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
+
+    await handle.db.update(posts).set({
+      canceledAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+
+    const needsAnswer = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    stand.statusLimited = false;
+    expectStatus(needsAnswer, 400);
+    expect(needsAnswer.body.message).toBe(
+      'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([
+      expect.objectContaining({ id: oldId, status: 'unconfirmed', problem: 'unclear', socialAccountId: first }),
+    ]);
+
+    const retryBeforeAnswer = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    });
+    expectStatus(retryBeforeAnswer, 400);
+    expect((await handle.db.select().from(posts).where(eq(posts.draftId, draft.id)))).toHaveLength(1);
+
+    expectStatus(await person.agent.post(`/api/posts/${oldId}/settle`).send({ posted: false }), 200);
+    const moved = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: second,
+    }), 201).body;
+    // Schedule answers every non-canceled row of the draft, so the settled failed row remains beside the
+    // one new active delivery. Prove the response and storage each contain exactly that pair.
+    expect(moved.posts).toHaveLength(2);
+    expect(moved.posts.find((post: { id: string }) => post.id === oldId)).toMatchObject({
+      state: 'failed',
+      problem: 'not_on_network',
+      socialAccount: { id: first },
+    });
+    expect(moved.posts.filter((post: { state: string }) => post.state === 'scheduled')).toEqual([
+      expect.objectContaining({ socialAccount: expect.objectContaining({ id: second }) }),
+    ]);
+    const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === oldId)).toMatchObject({ status: 'failed', problem: 'not_on_network', socialAccountId: first });
+    expect(rows.filter((row) => row.status === 'scheduled')).toEqual([
+      expect.objectContaining({ socialAccountId: second }),
+    ]);
+  });
+
+  it('settles an older canceled Threads key before omitted-account fallback uses a new default', async () => {
+    const person = await api.person();
+    const first = await connectThreads(person);
+    stand.signInAs(SAM);
+    const second = await connectThreads(person);
+    stand.signInAs(MAYA);
+
+    const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'default Threads recovery' })).body;
+    const scheduled = expectStatus(await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+      socialAccountId: first,
+    }), 201).body;
+    const oldId = scheduled.posts[0].id as string;
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, oldId));
+    stand.next('limited_reads_too');
+    expect(await publishPost(deps, oldId)).toBe('unconfirmed');
+    await handle.db.update(publishAttempts).set({
+      armedAt: new Date(Date.now() - 26 * 3_600_000),
+    }).where(eq(publishAttempts.postId, oldId));
+    await handle.db.update(posts).set({
+      status: 'canceled',
+      canceledAt: new Date(Date.now() - 25 * 3_600_000),
+    }).where(eq(posts.id, oldId));
+    expectStatus(await person.agent.delete(`/api/social-accounts/${first}`), 200);
+
+    const fallback = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision,
+      publishAt: new Date(Date.now() + 3_600_000).toISOString(),
+    });
+    stand.statusLimited = false;
+    expectStatus(fallback, 400);
+    expect(fallback.body.message).toBe(
+      'Builtiz couldn\'t confirm whether the earlier Threads post went out. Nothing was scheduled. That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+    );
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual([
+      expect.objectContaining({ id: oldId, status: 'unconfirmed', problem: 'unclear', socialAccountId: first }),
+    ]);
+    expect(second).not.toBe(first);
   });
 
   it('a post Threads stored and still answered with a limit is never sent twice: not by Move to drafts and Schedule again, not by choosing the account again (audit, 13 Dec)', async () => {

@@ -39,7 +39,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **LinkedIn link cards.** An optional card picture is checked until LinkedIn finishes processing it. If LinkedIn cannot process or no longer has that picture, the title and description still post without it.
 
-- **Local Threads late delivery recovery.** After an unclear publish is called absent, Schedule again reuses the earlier container when the words and images still match, so it does not create a second container while the first may still finish.
+- **Local Threads late delivery recovery.** After an unclear publish is called absent, Schedule again reuses the earlier container when the words and images still match, so it does not create a second container while the first may still finish. An unreadable row canceled by an older server blocks an account change for 24 hours after cancellation, then moves to Checking for the person's answer. While Threads is posting or holding a provider container, the draft retains its scheduled accounts and refuses new Threads destinations, including retries that would create a fresh delivery on a failed or reconnected account. A preparation stopped before any provider container exists remains movable. A retry and “It's on Threads” remain blocked; only “It's not there” permits a replacement.
 
 - **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide. The daily assistant limit counts requests shared by all assistants, with several accounts allowed in one request. Pricing shows a short example and puts details about counting, resets and unscheduling in an expandable question and the terms.
 
