@@ -85,10 +85,10 @@ describe('the check before Schedule and Post now', () => {
     expect(plan.accounts).toBe(2);
   });
 
-  it('says how many posts will be scheduled, when, and in which zone', () => {
+  it('says this post will be scheduled on how many accounts, when, and in which zone', () => {
     const plan = checkPlan([SKY, SKY2, LI], rail(['sky', 'sky2', 'li']));
-    expect(checkWords(plan, WED_905, ZONE, NOW)).toEqual({ title: 'Schedule on 2 networks?', line: 'Builtiz will schedule 3 posts for Wed, Nov 25 at 9:05 AM (Los Angeles time).', button: 'Schedule on 2 networks' });
-    expect(checkWords(checkPlan([LI], rail(['li'])), WED_905, ZONE, NOW).line).toBe('Builtiz will schedule 1 post for Wed, Nov 25 at 9:05 AM (Los Angeles time).');
+    expect(checkWords(plan, WED_905, ZONE, NOW)).toEqual({ title: 'Schedule on 2 networks?', line: 'Builtiz will schedule this post for Wed, Nov 25 at 9:05 AM (Los Angeles time) on 3 accounts.', button: 'Schedule on 2 networks' });
+    expect(checkWords(checkPlan([LI], rail(['li'])), WED_905, ZONE, NOW).line).toBe('Builtiz will schedule this post for Wed, Nov 25 at 9:05 AM (Los Angeles time) on 1 account.');
     expect(checkWords(checkPlan([LI], rail(['li'])), 'now', ZONE, NOW)).toEqual({ title: 'Post now on LinkedIn?', line: '1 account posts in 15 seconds. You can cancel until then.', button: 'Post now on LinkedIn' });
     expect(goesToWords(2)).toBe('Goes to · 2 networks');
   });
