@@ -44,6 +44,7 @@ const sample = {
 };
 
 type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtLocal'> & {
+  revision?: number;
   timeZone: string | null;
   publishAtLocal: string | null;
   destinations: Array<(typeof sample.destinations)[number] & {
@@ -299,6 +300,124 @@ test('labels the Builtiz link for the previews currently visible', async ({ page
   await expect(discord).toHaveAttribute('aria-pressed', 'true');
   await expect(draftButton).toBeVisible();
 });
+
+test('ignores an older draft revision result across interleaved drafts', async ({ page }) => {
+  const card = await showCard(page, sample, true);
+  const newerUrl = new URL(draftUrl);
+  newerUrl.searchParams.set('revision', '3');
+  newerUrl.searchParams.set('snapshot', 'n'.repeat(43));
+  const newer = {
+    ...sample,
+    title: 'Newest saved draft',
+    link: newerUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Newest saved Bluesky version.' }, sample.destinations[1]!],
+  };
+  const otherDraftId = '49e04c0c-9366-44de-85eb-27a6342cb425';
+  const otherUrl = new URL(draftUrl);
+  otherUrl.pathname = `/drafts/${otherDraftId}/review`;
+  otherUrl.searchParams.set('revision', '1');
+  otherUrl.searchParams.set('snapshot', 'o'.repeat(43));
+  const other = {
+    ...sample,
+    draftId: otherDraftId,
+    title: 'Other current draft',
+    link: otherUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Other draft Bluesky version.' }, sample.destinations[1]!],
+  };
+  await page.evaluate(([latest, current, stale]) => {
+    const frame = document.querySelector('iframe')!;
+    for (const result of [latest, current, stale]) {
+      frame.contentWindow!.postMessage({
+        jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: result },
+      }, 'https://sandbox.builtiz.test');
+    }
+  }, [newer, other, sample]);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Other current draft');
+  await card.getByRole('button', { name: /^Bluesky/ }).click();
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', 'Other draft Bluesky version.');
+  await card.getByRole('button', { name: 'View media in Builtiz' }).click();
+  await expect(page.locator('#opened')).toHaveText(otherUrl.href);
+});
+
+// A ping after each notification lets assertions run after the card handled that message.
+async function notifyCard(page: Page, message: { method: string; params?: unknown } | { id: number; result: unknown }) {
+  await page.evaluate(async payload => {
+    const frame = document.querySelector('iframe')!;
+    const origin = 'https://sandbox.builtiz.test';
+    const send = (value: object) => frame.contentWindow!.postMessage({ jsonrpc: '2.0', ...value }, origin);
+    await new Promise<void>(resolve => {
+      function onReply(event: MessageEvent) {
+        if (event.source !== frame.contentWindow || event.origin !== origin || event.data?.id !== 1001) return;
+        window.removeEventListener('message', onReply);
+        resolve();
+      }
+      window.addEventListener('message', onReply);
+      send(payload);
+      send({ id: 1001, method: 'ping' });
+    });
+  }, message);
+}
+
+test('tracks the saved revision when the link has no requested revision', async ({ page }) => {
+  const unpinned = new URL(draftUrl);
+  unpinned.searchParams.delete('revision');
+  const newest = { ...sample, revision: 3, link: unpinned.href, title: 'Latest saved draft' };
+  const card = await showCard(page, newest, true);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(newest.title);
+  const older = { ...sample, revision: 2, link: unpinned.href, title: 'Earlier saved draft' };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: older } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(newest.title);
+  const rechecked = { ...newest, title: 'Rechecked latest draft', ready: true, destinations: [{ ...sample.destinations[0]!, media: [] }] };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: rechecked } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Rechecked latest draft');
+  await expect(card.getByText('1 destination · Ready to review')).toBeVisible();
+  // A late result without a requested revision must still leave the latest review intact.
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: older } });
+  await card.getByRole('button', { name: 'Open draft in Builtiz' }).click();
+  await expect(page.locator('#opened')).toHaveText(unpinned.href);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Rechecked latest draft');
+});
+
+test('uses the returned saved revision for a blocked response to an older request', async ({ page }) => {
+  const currentUrl = new URL(draftUrl);
+  currentUrl.searchParams.set('revision', '3');
+  const card = await showCard(page, { ...sample, link: currentUrl.href, revision: 3, title: 'Prior review', ready: true }, true);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Prior review');
+  // The link still contains the requested revision (2), but the server read saved revision 4.
+  const blocked = { ...sample, revision: 4, title: 'Changed draft', blockers: ['This draft changed. Review the latest version.'] };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: blocked } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(blocked.title);
+  await expect(card.getByText(blocked.blockers[0]!)).toBeVisible();
+  await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+});
+
+for (const notification of [
+  { name: 'cancelled review', message: { method: 'ui/notifications/tool-cancelled' } },
+  { name: 'missing result', message: { method: 'ui/notifications/tool-result', params: {} } },
+  { name: 'malformed result', message: { method: 'ui/notifications/tool-result', params: { structuredContent: { draftId, link: draftUrl, title: 'Incomplete review' } } } },
+  { name: 'result with an invalid saved revision', message: { method: 'ui/notifications/tool-result', params: { structuredContent: { ...sample, revision: 0 } } } },
+]) {
+  test(`clears a previous review after a ${notification.name}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const card = await showCard(page, sample, true);
+    await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toBeVisible();
+    await card.getByRole('button', { name: 'Open draft in Builtiz' }).click();
+    await expect(page.locator('#opened')).toHaveText(draftUrl);
+    await notifyCard(page, notification.message);
+    await expect(card.getByRole('heading', { level: 1 })).toHaveText('Review draft');
+    await expect(card.getByText('Draft review unavailable. Check the reply in this chat.')).toBeVisible();
+    await expect(card.locator('#review')).toBeEmpty();
+    await expect(card.locator('#link-box')).toBeHidden();
+    await expect(card.locator('#draft-link')).toHaveValue('');
+    const requestId = Number(await page.locator('#opened').getAttribute('data-request-id'));
+    await notifyCard(page, { id: requestId, result: { isError: true } });
+    await expect(card.locator('#link-status')).toBeEmpty();
+    await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
 
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);

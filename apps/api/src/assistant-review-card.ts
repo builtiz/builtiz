@@ -173,6 +173,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   let hostOrigin;
   let canOpenLinks = false;
   const linkRequests = new Map();
+  const latestReviews = new Map();
   let nextId = 2;
 
   function send(message) {
@@ -194,7 +195,7 @@ export function draftReviewCardHtml(appUrl: string): string {
   };
 
   function draftUrl(result) {
-    if (!/^[a-z0-9-]+$/i.test(text(result.draftId))) return '';
+    if (!result || typeof result !== 'object' || !/^[a-z0-9-]+$/i.test(text(result.draftId))) return '';
     try {
       const url = new URL(text(result.link));
       const allowed = new Set(['assistant', 'mode', 'snapshot', 'destination', 'at', 'revision', 'scope']);
@@ -208,6 +209,25 @@ export function draftReviewCardHtml(appUrl: string): string {
       // The response can still be rendered when a link is absent.
     }
     return '';
+  }
+
+  const validRevision = value => Number.isSafeInteger(value) && value > 0;
+
+  function reviewVersion(result) {
+    const href = draftUrl(result);
+    if (!href) return null;
+    // The response names the saved revision. The link may name an older request or none at all.
+    if (result.revision !== undefined) {
+      return validRevision(result.revision)
+        ? { draftId: text(result.draftId), revision: result.revision }
+        : null;
+    }
+    // Older responses supplied a revision only in the link.
+    const url = new URL(href);
+    const values = url.searchParams.getAll('revision');
+    if (values.length !== 1 || !/^[0-9]+$/.test(values[0])) return null;
+    const revision = Number(values[0]);
+    return validRevision(revision) ? { draftId: text(result.draftId), revision } : null;
   }
 
   function showList(parent, label, values, ordered = false) {
@@ -453,12 +473,22 @@ export function draftReviewCardHtml(appUrl: string): string {
   }
 
   function render(result) {
+    if (!result || typeof result !== 'object' || Array.isArray(result) || !Array.isArray(result.destinations) ||
+        (result.revision !== undefined && !validRevision(result.revision))) result = null;
+    const version = reviewVersion(result);
+    if (version) {
+      const latestRevision = latestReviews.get(version.draftId);
+      if (typeof latestRevision === 'number' && version.revision < latestRevision) return;
+      latestReviews.delete(version.draftId);
+      latestReviews.set(version.draftId, version.revision);
+      if (latestReviews.size > 50) latestReviews.delete(latestReviews.keys().next().value);
+    }
     linkRequests.clear();
     review.replaceChildren();
     title.textContent = text(result?.title) || 'Review draft';
     const destinations = items(result?.destinations).filter(value => value && typeof value === 'object');
     const count = destinations.length;
-    status.textContent = !result || !Array.isArray(result.destinations)
+    status.textContent = !result
       ? 'Draft review unavailable. Check the reply in this chat.'
       : (count === 1 ? '1 destination' : count + ' destinations') + (result.ready === true ? ' · Ready to review' : ' · Needs attention');
     status.classList.toggle('ready', result?.ready === true);
