@@ -1,6 +1,7 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS } from './site-claims';
 import { demoNote, DEMO_MOMENTS, type DemoMoment, type DemoVersions } from './site-demo';
+import { PUBLIC_USE_CASE_EXAMPLES, type PublicUseCaseExample } from './public-use-case-examples';
 
 export const SCHEDULE_NETWORKS = ['bluesky', 'linkedin', 'discord'] as const;
 export function canPreviewSchedule(destinations: readonly Network[] = SCHEDULE_NETWORKS): boolean {
@@ -11,7 +12,7 @@ export type ScheduleNetwork = (typeof SCHEDULE_NETWORKS)[number];
 export const SAMPLE_TIMES = ['9:00 AM', '12:30 PM', '4:00 PM'] as const;
 
 // Only examples have prewritten versions. Typing a new post never rewrites it.
-const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
+const BASE_EXAMPLES: Record<Exclude<DemoMoment['id'], PublicUseCaseExample['id']>, Partial<Record<Network, string>>> = {
   event: {
     bluesky: 'Join our free photo walk Saturday morning. Meet at the library steps. Bring your phone.',
     linkedin: 'Join our free community photo walk this Saturday morning. We will meet at the library steps. First time taking photos? A phone is all you need.',
@@ -37,6 +38,18 @@ const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
     linkedin: 'Builtiz now supports six networks. We keep the short announcement, the LinkedIn story and the community update in one draft. We can review all three together.',
     discord: 'Discord is one of six places you can post with Builtiz. The others are Bluesky, Mastodon, LinkedIn, Telegram and X.',
   },
+};
+
+const PAIRED_EXAMPLES = Object.fromEntries(
+  PUBLIC_USE_CASE_EXAMPLES.map((example) => [
+    example.id,
+    Object.fromEntries(example.versions.map((version) => [version.network, version.text])),
+  ]),
+) as Record<PublicUseCaseExample['id'], Partial<Record<Network, string>>>;
+
+const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
+  ...BASE_EXAMPLES,
+  ...PAIRED_EXAMPLES,
 };
 
 export function changeVersion(versions: DemoVersions, network: Network, text: string | null, currentText = ''): DemoVersions {

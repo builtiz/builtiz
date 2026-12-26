@@ -126,7 +126,7 @@ for (const width of [320, 375, 390, 1280]) {
     await field.press('Escape');
     await expect(edit).toBeFocused();
     await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
-    await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
+    await page.getByLabel('Start from a sample').selectOption('fix');
     await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
     // Typing through a held draft's exact words must not move its Discord version to this new draft.
     await shared.fill(first);
@@ -203,11 +203,12 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
 
   // Turn off the schedule variants to inspect the shared caption's limits.
   await pane.getByRole('button', { name: 'Close preview' }).click();
-  await page.getByRole('button', { name: 'Test limits', exact: true }).click();
+  const samples = page.getByLabel('Start from a sample');
+  await samples.selectOption('release');
   await expect(page.getByText('Too long for 2 of 7 networks.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bluesky · 3 characters over' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'X · 10 characters over' })).toBeVisible();
-  await page.getByRole('button', { name: 'Photo walk', exact: true }).click();
+  await samples.selectOption('event');
   await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
 });
 
@@ -254,4 +255,142 @@ test('Home keeps full LinkedIn posts with emoji and explains the demo limit in b
   await expect(linkedIn).toHaveValue(capped);
   await expect(pane.getByRole('status')).toHaveText(capNotice);
   await expect(shared).toHaveValue('Short shared post');
+});
+
+
+for (const width of [375, 1280]) {
+  test(`Home keeps a private draft while trying paired audience samples at ${width} px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(E2E.siteUrl);
+    await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+
+    const field = page.getByLabel('Type your own post');
+    const own = `PrivateAudienceDraft${width}`;
+    await field.fill(own);
+
+    const cases = [
+      {
+        id: 'photo-walk',
+        name: 'Photo walk morning',
+        first: 'LinkedIn',
+        second: 'Discord',
+        detail: 'Photo walk morning sample audiences and times',
+        labels: [
+          'LinkedIn · Public photo-walk guests · Friday at 9:00 AM in that account’s time zone',
+          'Discord · Private photo-walk crew · Friday at 8:45 AM in that account’s time zone',
+        ],
+        card: 'Private photo-walk crew: Meet in the library lobby at 9:15 AM.',
+      },
+      {
+        id: 'workshop-time-change',
+        name: 'Workshop time change',
+        first: 'Telegram',
+        second: 'Discord',
+        detail: 'Workshop time change sample audiences and times',
+        labels: [
+          'Telegram · Workshop attendees · Friday at 12:00 PM in that account’s time zone',
+          'Discord · Workshop mentors · Friday at 11:45 AM in that account’s time zone',
+        ],
+        card: 'Mentors: The workshop now starts at 2:30 PM.',
+      },
+      {
+        id: 'transit-map-release',
+        name: 'Transit map release',
+        first: 'Bluesky',
+        second: 'LinkedIn',
+        detail: 'Transit map release sample audiences and times',
+        labels: [
+          'Bluesky · Daily riders · Friday at 10:00 AM in that account’s time zone',
+          'LinkedIn · Transit planners · Friday at 10:00 AM in that account’s time zone',
+        ],
+        card: 'We released a new neighborhood transit map',
+      },
+    ] as const;
+
+    for (const sample of cases) {
+      const samples = page.getByLabel('Start from a sample');
+      if (width === 375 && sample.id === 'transit-map-release') {
+        await samples.focus();
+        await expect(samples).toBeFocused();
+        await samples.press('t');
+        await samples.press('r');
+      } else {
+        await samples.selectOption(sample.id);
+      }
+      await expect(samples).toHaveValue(sample.id);
+      const details = page.getByRole('list', { name: sample.detail });
+      for (const label of sample.labels) await expect(details.getByText(label, { exact: true })).toBeVisible();
+
+      const previews = page.getByRole('group', { name: 'Selected network previews' });
+      await expect(previews.getByRole('button', { name: sample.first, pressed: true })).toBeVisible();
+      await previews.getByRole('button', { name: sample.second }).press('Enter');
+      await expect(page.locator(`[data-network="${sample.second.toLowerCase()}"]:visible`)).toContainText(sample.card);
+      await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
+      await expect(page.getByText('The account-local sample times are shown above. Nothing was scheduled.')).toBeVisible();
+
+      if (sample.name === 'Workshop time change') {
+        await page.evaluate(() => document.documentElement.setAttribute('dir', 'rtl'));
+      }
+      if (sample.name === 'Transit map release' && width === 1280) {
+        // Browser zoom halves the CSS viewport: 1280 physical px at 200% reflows like a 640 px viewport.
+        await page.setViewportSize({ width: 640, height: 450 });
+      }
+      const widths = await page.locator('html').evaluate((html) => ({ client: html.clientWidth, scroll: html.scrollWidth }));
+      expect(widths.scroll).toBeLessThanOrEqual(widths.client + 1);
+      await page.evaluate(() => {
+        document.documentElement.removeAttribute('dir');
+      });
+      if (sample.name === 'Transit map release' && width === 1280) {
+        await page.setViewportSize({ width, height: 900 });
+      }
+
+      const restore = page.getByRole('button', { name: /Put my (other )?words back/ });
+      await restore.press('Enter');
+      await expect(field).toHaveValue(own);
+      await expect(page.getByRole('list', { name: sample.detail })).toHaveCount(0);
+    }
+
+    const writes = traffic.sent.filter(({ method }) => !['GET', 'HEAD', 'OPTIONS'].includes(method));
+    expect(JSON.stringify(writes)).not.toContain(own);
+  });
+}
+
+
+test('paired sample edits keep the other audience and return with their pair', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 900 });
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+
+  const field = page.getByLabel('Type your own post');
+  await field.fill('My untouched launch draft');
+  const samples = page.getByLabel('Start from a sample');
+  await samples.selectOption('workshop-time-change');
+  await field.fill('Attendees: the workshop still starts at 2:30 PM.');
+  await expect(samples).toHaveValue('workshop-time-change');
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
+  const previews = page.getByRole('group', { name: 'Selected network previews' });
+  await previews.getByRole('button', { name: 'Discord' }).press('Enter');
+  await expect(page.locator('[data-network="discord"]:visible')).toContainText('Mentors: The workshop now starts at 2:30 PM.');
+
+  await samples.selectOption('transit-map-release');
+  await page.getByRole('button', { name: 'Put my words back', exact: true }).press('Enter');
+  await expect(field).toHaveValue('Attendees: the workshop still starts at 2:30 PM.');
+  await expect(samples).toHaveValue('workshop-time-change');
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
+  await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+  await previews.getByRole('button', { name: 'Discord' }).press('Enter');
+  await expect(page.locator('[data-network="discord"]:visible')).toContainText('Mentors: The workshop now starts at 2:30 PM.');
+
+  // A comparison change waits behind the explicit sample return instead of splitting its text from its audience pair.
+  await page.getByRole('button', { name: 'Use an AI assistant', exact: true }).click();
+  await page.getByRole('group', { name: 'Compare networks' }).getByRole('button', { name: 'Bluesky', exact: true }).click();
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toBeVisible();
+  await expect(previews.getByRole('button', { name: 'Telegram' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Try a schedule' })).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Put my other words back' }).press('Enter');
+  await expect(field).toHaveValue('My untouched launch draft');
+  await expect(page.getByRole('list', { name: 'Workshop time change sample audiences and times' })).toHaveCount(0);
+  await expect(previews.getByRole('button', { name: 'Bluesky' })).toBeVisible();
 });

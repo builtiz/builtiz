@@ -9,6 +9,7 @@ import { linksOver, overLimit, RULES, countText, type Network } from '@builtiz/c
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
+import { PUBLIC_USE_CASE_EXAMPLES, type PublicUseCaseExample } from './public-use-case-examples';
 
 /** The first sample fits on every network in the editor. */
 export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
@@ -257,14 +258,15 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
 }
 
 /** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
+export type DemoMomentId = 'event' | 'release' | 'fix' | 'launch' | 'milestone' | PublicUseCaseExample['id'];
 export interface DemoMoment {
-  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone';
+  id: DemoMomentId;
   label: string;
   text: string;
 }
 
-/** The editor opens with an event post. Other samples show product announcements and what happens at a network’s limit. */
-export const DEMO_MOMENTS: readonly DemoMoment[] = [
+/** The editor opens with an event post. Other samples show product announcements and realistic two-audience cases. */
+const BASE_DEMO_MOMENTS: readonly DemoMoment[] = [
   { id: 'event', label: 'Photo walk', text: SAMPLE_POST },
   { id: 'release', label: 'Test limits', text: LIMITS_SAMPLE_POST },
   {
@@ -292,6 +294,15 @@ Write a post once, and see how it looks on each of them.`,
   },
 ];
 
+const PAIRED_DEMO_MOMENTS: readonly DemoMoment[] = PUBLIC_USE_CASE_EXAMPLES.map((example) => ({
+  id: example.id,
+  label: example.name,
+  text: example.versions[0].text,
+}));
+const PAIRED_DEMO_IDS: ReadonlySet<DemoMoment['id']> = new Set(PUBLIC_USE_CASE_EXAMPLES.map(({ id }) => id));
+
+export const DEMO_MOMENTS: readonly DemoMoment[] = [...BASE_DEMO_MOMENTS, ...PAIRED_DEMO_MOMENTS];
+
 /** True when the box holds one of the samples, not the visitor's own words. */
 export function isSampleText(text: string): boolean {
   return DEMO_MOMENTS.some((moment) => moment.text === text);
@@ -304,16 +315,16 @@ export const NO_VERSIONS: DemoVersions = {};
 interface DemoDraft {
   text: string;
   versions: DemoVersions;
+  /** The sample context keeps a restored two-audience draft with its original pair. */
+  moment: DemoMoment['id'];
 }
 
-/** The shared box and its network versions travel together when a visitor switches drafts. */
+/** The shared box, sample context and network versions travel together when a visitor switches drafts. */
 export interface DemoBox extends DemoDraft {
   /** Replaced drafts, oldest first. Each versioned draft has its own snapshot, even with identical shared words. */
   kept: readonly DemoDraft[];
   /** A sample's network edits return when that sample is chosen again. */
   sampleVersions: Partial<Record<DemoMoment['id'], DemoVersions>>;
-  /** The sample last put in the box: "Put the sample back" restores this one. */
-  moment: DemoMoment['id'];
 }
 
 export type DemoBoxAction = { type: 'typed'; text: string } | { type: 'moment'; moment: DemoMoment } | { type: 'putSampleBack' } | { type: 'putWordsBack' };
@@ -340,7 +351,7 @@ function sameWords(first: DemoDraft, second: DemoDraft): boolean {
 
 function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
   if (!isOwnDraft(box) || kept.some((draft) => sameWords(box, draft))) return kept;
-  const draft = { text: box.text, versions: box.versions };
+  const draft = { text: box.text, versions: box.versions, moment: box.moment };
   return newest ? [...kept, draft] : [draft, ...kept];
 }
 
@@ -365,7 +376,8 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
         return { ...chooseSample(box, sample, kept), moment: box.moment };
       }
       if (isSampleText(box.text)) {
-        return { ...box, text: action.text, versions: NO_VERSIONS, sampleVersions: sampleEdits(box) };
+        const versions = PAIRED_DEMO_IDS.has(box.moment) ? box.versions : NO_VERSIONS;
+        return { ...box, text: action.text, versions, sampleVersions: sampleEdits(box) };
       }
       // Typing changes the current draft without taking a snapshot out of the history.
       return { ...box, text: action.text };

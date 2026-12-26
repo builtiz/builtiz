@@ -12,6 +12,7 @@ import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
 import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { PUBLIC_USE_CASE_EXAMPLES, type PublicUseCaseExample } from '@/lib/public-use-case-examples';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -24,6 +25,12 @@ const DOT: Record<NoteTone, string> = {
 };
 
 const BOX_ID = 'demo-post';
+
+function sampleTime({ weekday, localTime }: PublicUseCaseExample['versions'][number]['publishAt']): string {
+  const [hours, minutes] = localTime.split(':').map(Number) as [number, number];
+  const hour = hours % 12 || 12;
+  return `${weekday} at ${hour}:${String(minutes).padStart(2, '0')} ${hours < 12 ? 'AM' : 'PM'} in that account’s time zone`;
+}
 
 /**
  * What a pressable thing in the demo does under the pointer and while pressed (15 Dec audits: none answered, so a
@@ -63,11 +70,16 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // `demoBox`, where the rule that never loses the visitor's words lives, with its tests).
   const [boxState, setBoxState] = useState(DEMO_BOX_START);
   const { text, versions } = boxState;
-  const destinations = useContext(DemoDestinations);
+  const providedDestinations = useContext(DemoDestinations);
+  const [sampleDestinations, setSampleDestinations] = useState<readonly [Network, Network] | null>(null);
+  const destinations = sampleDestinations ?? providedDestinations;
+  const activeSample = sampleDestinations
+    ? PUBLIC_USE_CASE_EXAMPLES.find((example) => example.id === boxState.moment) ?? null
+    : null;
   // Pair identity ignores order: choosing the same two destinations in the other order keeps the open preview.
   const pairKey = destinations ? [...destinations].sort().join(',') : '';
   const [scheduledPair, setScheduledPair] = useState<string | null>(null);
-  const canSchedule = canPreviewSchedule(destinations ?? undefined);
+  const canSchedule = !activeSample && canPreviewSchedule(destinations ?? undefined);
   const scheduling = canSchedule && scheduledPair === pairKey;
   const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
   const toggleSchedule = useRef<HTMLButtonElement>(null);
@@ -218,10 +230,29 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // `focus`: the links under the box put the cursor back in it; a moment chip leaves it, so a phone's keyboard does not
   // open over the cards.
   const act = (action: DemoBoxAction, focus = false) => {
-    const next = demoBox(boxState, action);
+    let next = demoBox(boxState, action);
+    const sampleId = action.type === 'moment'
+      ? action.moment.id
+      : action.type === 'putSampleBack' || action.type === 'putWordsBack'
+        ? next.moment
+        : null;
+    const sample = sampleId ? PUBLIC_USE_CASE_EXAMPLES.find((example) => example.id === sampleId) : null;
+    if (sample) {
+      const defaults = Object.fromEntries(sample.versions.slice(1).map((version) => [version.network, version.text]));
+      next = { ...next, versions: { ...defaults, ...next.versions } };
+      const [first, second] = sample.versions;
+      setSampleDestinations([first.network, second.network]);
+      const details = sample.versions.map((version) => {
+        const name = networks.find((one) => one.network === version.network)?.name ?? version.network;
+        return `${name}, ${version.intendedAudience}, ${sampleTime(version.publishAt)}`;
+      });
+      setSaid(`${sample.name}. Sample only. ${details.join('; ')}.`);
+    } else if (action.type === 'moment' || action.type === 'putWordsBack') {
+      setSampleDestinations(null);
+    }
     if (action.type !== 'typed' && box.current) box.current.value = next.text;
     if (action.type === 'typed') countTyped();
-    changed.current = true;
+    changed.current = !sample;
     setReviewing(false);
     setBoxState(next);
     flow();
@@ -236,23 +267,37 @@ export function Demo({ intro }: { intro: ReactNode }) {
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] gap-x-24 gap-y-10 lg:grid-cols-[minmax(0,30rem)_minmax(0,1fr)] xl:gap-x-32">
       <div className="flex min-w-0 flex-col">
         {intro}
-        <div role="group" aria-labelledby="demo-moments" className="mt-8 flex flex-wrap items-center gap-2 sm:mt-10">
-          <span id="demo-moments" className="mr-1 text-body text-ink-secondary">
-            Start from a sample:
-          </span>
-          {DEMO_MOMENTS.map((moment) => (
-            <button
-              key={moment.id}
-              type="button"
-              aria-current={text === moment.text ? 'true' : undefined}
-              onClick={() => act({ type: 'moment', moment })}
-              className={cn('inline-flex min-h-8 items-center gap-1.5 rounded-full bg-card px-3 text-body font-semibold text-foreground shadow-card ring-1 ring-input-edge/60 aria-[current=true]:bg-accent pointer-coarse:min-h-11', PILL)}
-            >
-              {text === moment.text ? <Check aria-hidden="true" className="size-4 shrink-0" /> : null}
-              {moment.label}
-            </button>
-          ))}
+        <div className="mt-8 flex items-center gap-3 sm:mt-10">
+          <label htmlFor="demo-moments" className="shrink-0 text-body text-ink-secondary">
+            Start from a sample
+          </label>
+          <select
+            id="demo-moments"
+            value={boxState.moment}
+            onChange={(event) => {
+              const moment = DEMO_MOMENTS.find((one) => one.id === event.currentTarget.value);
+              if (moment) act({ type: 'moment', moment });
+            }}
+            className="min-h-11 min-w-0 flex-1 rounded-xl border border-input-edge bg-card px-3 text-body font-semibold text-foreground shadow-card transition-[border-color,box-shadow] duration-150 hover:border-foreground/45"
+          >
+            {DEMO_MOMENTS.map((moment) => (
+              <option key={moment.id} value={moment.id}>{moment.label}</option>
+            ))}
+          </select>
         </div>
+        {activeSample ? (
+          <div className="mt-3 rounded-2xl border border-border bg-card px-4 py-3 text-body">
+            <p className="font-semibold text-foreground">{activeSample.name} · Sample only</p>
+            <ul className="mt-1 space-y-1 text-ink-secondary" aria-label={`${activeSample.name} sample audiences and times`}>
+              {activeSample.versions.map((version) => (
+                <li key={version.network}>
+                  <span className="font-semibold text-foreground">{networks.find((one) => one.network === version.network)?.name ?? version.network}</span>
+                  {' · '}{version.intendedAudience}{' · '}{sampleTime(version.publishAt)}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         <div
           ref={writeCard}
           className="mt-4 rounded-panel bg-card px-5 pt-4 pb-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-7 sm:pt-6 sm:pb-4"
@@ -296,7 +341,11 @@ export function Demo({ intro }: { intro: ReactNode }) {
         <p id="demo-kept" className="mt-4 text-body text-muted-foreground">
           No account needed. Nothing you type here is sent or kept.
         </p>
-        {canSchedule ? (
+        {activeSample ? (
+          <p className="mt-4 text-body text-muted-foreground">
+            The account-local sample times are shown above. Nothing was scheduled.
+          </p>
+        ) : canSchedule ? (
           <button
             type="button"
             ref={toggleSchedule}
