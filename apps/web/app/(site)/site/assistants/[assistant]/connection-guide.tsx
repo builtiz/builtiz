@@ -25,6 +25,7 @@ type GuideProps = {
   heading: string;
   account: string;
   address: string;
+  reviewLinks: { calendar: string; approvals: string } | null;
   renderStep: (step: ConnectStep, number: number) => ReactNode;
   fixes: ReactNode;
   faq: AssistantPage['faq'];
@@ -49,7 +50,7 @@ function Permissions({ name }: { name: string }) {
 }
 
 /** One walkthrough for terminal commands, forms and browser setup. The public route still checks test freshness. */
-export function ConnectionGuide({ assistant, page, connect, heading, account, address, renderStep, fixes, faq }: GuideProps) {
+export function ConnectionGuide({ assistant, page, connect, heading, account, address, reviewLinks, renderStep, fixes, faq }: GuideProps) {
   const { id, name } = assistant;
   const { steps, guide, tryIt } = connect;
   const existingConnection = guide.shortcut;
@@ -136,6 +137,10 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
           ) : null}
           <HelpRow title={`How do I disconnect ${name}?`}>
             <p>{DISCONNECT_IN_BUILTIZ}</p>
+            <p className="mt-3">
+              Review scheduled posts in {reviewLinks ? <TextLink href={reviewLinks.calendar}>Calendar</TextLink> : 'Calendar'} and unfinished assistant drafts in{' '}
+              {reviewLinks ? <TextLink href={reviewLinks.approvals}>Approvals</TextLink> : 'Approvals'} before disconnecting.
+            </p>
             <p className="mt-3">{wordsWithCode(page.disconnect)}</p>
           </HelpRow>
         </div>

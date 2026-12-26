@@ -13,6 +13,64 @@ function sql(statement: string): string {
   return execFileSync('psql', ['-X', database, '-Atq', '-v', 'ON_ERROR_STOP=1', '-c', statement]).toString().trim();
 }
 
+test('a lost manual answer stays scoped to the exact account among two on the same network', async ({ page }) => {
+  const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
+  if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
+  const needsAnswer = randomUUID(), sibling = randomUUID(), draft = randomUUID(), uncertainPost = randomUUID(), siblingPost = randomUUID();
+  const readPost = (id: string) => sql(`select row_to_json(p)::text from posts p where id = '${id}'`);
+  sql(`begin;
+    insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+    values
+      ('${needsAnswer}', '${account}', 'mastodon', 'https://unreachable.invalid/@needs-answer', 'needs-answer@unreachable.invalid', ''),
+      ('${sibling}', '${account}', 'mastodon', 'https://unreachable.invalid/@sibling', 'sibling@unreachable.invalid', '');
+    insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'Scoped manual answer fixture');
+    insert into draft_texts (draft_id, text) values ('${draft}', 'Scoped manual answer fixture');
+    insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${needsAnswer}'), ('${draft}', '${sibling}');
+    insert into posts (id, account_id, draft_id, text, network, status, problem, publish_at, social_account_id, post_key)
+    values
+      ('${uncertainPost}', '${account}', '${draft}', 'Scoped manual answer fixture', 'mastodon', 'unconfirmed', 'unclear', now() - interval '2 hours', '${needsAnswer}', gen_random_uuid()::text),
+      ('${siblingPost}', '${account}', '${draft}', 'Scoped manual answer fixture', 'mastodon', 'scheduled', null, now() + interval '1 day', '${sibling}', gen_random_uuid()::text);
+    commit;`);
+  const siblingBefore = readPost(siblingPost);
+  let writes = 0, committed = false;
+  try {
+    await page.route(url => url.pathname === `/api/posts/${uncertainPost}/settle`, async route => {
+      writes++;
+      const result = await route.fetch();
+      expect(result.ok()).toBeTruthy();
+      committed = true;
+      await route.abort('failed');
+    });
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(`/drafts/${draft}`);
+    const uncertainRow = page.locator(`[data-post-id="${uncertainPost}"]`);
+    const siblingRow = page.locator(`[data-post-id="${siblingPost}"]`);
+    await expect(uncertainRow.getByRole('button', { name: /^It's on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
+    await expect(uncertainRow.getByRole('button', { name: /^It's not there\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
+    await expect(siblingRow.getByText('@sibling@unreachable.invalid', { exact: true })).toBeVisible();
+
+    await uncertainRow.getByRole('button', { name: /^It's not there\s*, @needs-answer@unreachable\.invalid$/ }).click();
+    await expect.poll(() => committed).toBe(true);
+    await expect.poll(() => sql(`select status from posts where id = '${uncertainPost}'`)).toBe('failed');
+    await page.reload();
+
+    const failedRow = page.locator(`[data-post-id="${uncertainPost}"]`);
+    const unchangedRow = page.locator(`[data-post-id="${siblingPost}"]`);
+    await expect(failedRow.getByRole('button', { name: /^Try again on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
+    await expect(unchangedRow.getByRole('button', { name: /Try again on Mastodon/ })).toHaveCount(0);
+    await expect(unchangedRow.getByText('@sibling@unreachable.invalid', { exact: true })).toBeVisible();
+    await expect(unchangedRow.getByText('Scheduled', { exact: true })).toBeVisible();
+    expect(writes).toBe(1);
+    expect(readPost(siblingPost)).toBe(siblingBefore);
+  } finally {
+    sql(`begin;
+      delete from posts where id in ('${uncertainPost}', '${siblingPost}');
+      delete from drafts where id = '${draft}';
+      delete from social_accounts where id in ('${needsAnswer}', '${sibling}');
+      commit;`);
+  }
+});
+
 for (const posted of [true, false]) {
   test(`a lost reply after marking ${posted ? 'posted' : 'not there'} reconciles the row without another write`, async ({ page }) => {
     const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);

@@ -69,6 +69,7 @@ export default async function AssistantPage({ params }: { params: Promise<{ assi
         connect={connect}
         account={account}
         address={address}
+        reviewLinks={!prelaunch && settings.appUrl ? { calendar: `${settings.appUrl}/calendar`, approvals: `${settings.appUrl}/approvals` } : null}
         faq={faq}
         fixes={connect.fixes?.length ? <Fixes fixes={connect.fixes} /> : null}
         renderStep={(step, number) => (

@@ -54,3 +54,52 @@ test.describe('Comparing prices before paid plans open', () => {
     await expect(page.locator('#early-access-email')).toBeInViewport();
   });
 });
+
+
+test.describe('Cancellation route', () => {
+  test.use({ viewport: { width: 375, height: 844 } });
+
+  test('a signed-out visitor can use the exact plan route and return to the same answer by keyboard', async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
+
+    const question = page.locator('#cancel-plan summary');
+    await question.focus();
+    await page.keyboard.press('Enter');
+
+    const plan = page.locator('#cancel-plan a[href$="/settings/plan"]');
+    await expect(plan).toHaveAttribute('href', `${E2E.appUrl}/settings/plan`);
+    await expect(plan).toBeInViewport();
+    await plan.focus();
+    await page.keyboard.press('Enter');
+
+    await expect(page).toHaveURL(`${E2E.appUrl}/sign-in?next=%2Fsettings%2Fplan`);
+    await page.goBack();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/pricing#cancel-plan`);
+    await expect(question).toBeInViewport();
+    if (!await page.locator('#cancel-plan details').evaluate((element) => element instanceof HTMLDetailsElement && element.open)) {
+      await question.press('Enter');
+    }
+    await expect(plan).toBeVisible();
+  });
+
+
+  test('keeps the expanded answer readable on a phone and desktop', async ({ page }, testInfo) => {
+    for (const width of [375, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
+      const answer = page.locator('#cancel-plan');
+      if (!await answer.locator('details').evaluate((element) => element instanceof HTMLDetailsElement && element.open)) {
+        await answer.locator('summary').click();
+      }
+      await expect(answer).toBeInViewport();
+      await expect(answer.locator('a[href$="/settings/plan"]')).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      const screenshot = await page.screenshot({ fullPage: true });
+      await testInfo.attach(`cancel-plan-${width}`, {
+        body: screenshot,
+        contentType: 'image/png',
+      });
+    }
+  });
+});

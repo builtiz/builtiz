@@ -60,7 +60,7 @@ export const MASTODON_TOOL_WORDS = {
     },
     {
       q: 'Does Builtiz keep what I type?',
-      a: "No, Builtiz saves nothing you type. It remembers each Mastodon server's limit for 10 minutes, so many lookups of one server don't each ask it.",
+      a: "Your post stays in this tab so you can return with Back. Builtiz receives the Mastodon server address to look up its limit and remembers the limit for 10 minutes.",
     },
     {
       q: 'What if my server does not run Mastodon?',

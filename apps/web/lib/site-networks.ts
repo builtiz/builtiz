@@ -270,7 +270,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       },
       {
         q: 'What happens to my posts if the sign-in ends?',
-        a: 'Posts due after it ends wait, on hold. When you reconnect, Builtiz schedules the ones still ahead again.',
+        a: 'Posts due after it ends wait, on hold. When you reconnect, Builtiz schedules the ones still ahead again. A post whose time passed stays on hold. Open it and schedule it again, or move it to drafts.',
       },
       {
         q: 'What happens if LinkedIn does not answer when a post is due?',
@@ -476,7 +476,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     destination: 'YouTube channel',
     steps: [
       { title: 'Choose YouTube', body: OPEN_SOCIAL_ACCOUNTS('YouTube') },
-      { title: 'Review Google permissions', body: 'Choose the Google account that manages your channel. Review access to your YouTube account and video uploads.' },
+      { title: 'Use the channel owner', body: 'Choose the Google account that owns your YouTube channel. Invited managers and editors cannot connect it. Leave both permissions on: upload videos and see your YouTube channel.' },
       { title: 'Check the channel', body: 'Back in Builtiz, look for your YouTube channel in Social accounts.' },
     ],
     capture: 'connect-youtube',

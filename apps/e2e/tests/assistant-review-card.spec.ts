@@ -1,4 +1,4 @@
-import { type ReviewAccessAction } from '../../../packages/contracts/src/index.js';
+import { type ReviewAccessAction, type SocialNetwork } from '../../../packages/contracts/src/index.js';
 import { expect, test, type Page } from '@playwright/test';
 import { draftReviewCardHtml, draftReviewParts } from '../../api/src/assistant-review-card.js';
 
@@ -27,14 +27,14 @@ const sample = {
   publishAtLocal: '2026-12-22T09:30:00-08:00',
   blockers: [],
   destinations: [{
-    network: 'bluesky',
+    network: 'bluesky' as const,
     name: 'Builtiz',
     handle: '@builtiz.test',
     text: launchText,
     media: [{ kind: 'image', alt: 'Orange Builtiz logo' }],
     blockers: [],
   }, {
-    network: 'discord',
+    network: 'discord' as const,
     name: 'Team notes',
     handle: '#announcements',
     text: 'New release for the team.',
@@ -44,11 +44,17 @@ const sample = {
 };
 
 type CardFixture = Omit<typeof sample, 'destinations' | 'timeZone' | 'publishAtLocal'> & {
+  revision?: number;
   timeZone: string | null;
   publishAtLocal: string | null;
-  destinations: Array<(typeof sample.destinations)[number] & {
+  destinations: Array<Omit<(typeof sample.destinations)[number], 'network' | 'name' | 'handle' | 'text'> & {
+    network: SocialNetwork | null;
+    name: string | null;
+    handle: string | null;
+    text: string | null;
     socialAccountId?: string;
     accessActions?: ReviewAccessAction[];
+    audience?: 'public' | 'members-only' | 'unlisted' | 'private' | 'Account default' | "We don't know yet";
     previewParts?: ReturnType<typeof draftReviewParts>;
     youtube?: { videoTitle?: string; visibility?: 'private' | 'public' | 'unlisted'; madeForKids?: boolean; madeWithAi?: boolean };
   }>;
@@ -98,6 +104,7 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await expect(card.getByRole('heading', { level: 1 })).toHaveText(sample.title);
   await expect(card.locator('img, b')).toHaveCount(0);
   await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+  await expect(card.getByRole('article', { name: /^Discord/ }).getByText("Audience · We don't know yet", { exact: true })).toBeVisible();
   await expect(card.getByText(/Dec 22, 2026.*9:30:00 AM PST/)).toBeVisible();
   await expect(card.getByText('Connect this account again.')).toBeVisible();
   await card.getByRole('button', { name: 'Bluesky · Builtiz · @builtiz.test' }).click();
@@ -109,6 +116,41 @@ test('shows each destination, exact text and blocked steps and opens the Builtiz
   await card.getByRole('button', { name: 'View media in Builtiz' }).press('Enter');
   await expect(page.locator('#opened')).toHaveText(draftUrl);
 });
+
+for (const width of [375, 1280]) {
+  test(`shows conservative audiences for five networks and an unavailable account at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 960 });
+    const base = { ...sample.destinations[0]!, media: [], blockers: [] };
+    const card = await showCard(page, {
+      ...sample,
+      ready: true,
+      destinations: [
+        { ...base, network: 'x', name: 'Maya', handle: 'maya_builds', text: 'X version', audience: 'Account default' },
+        { ...base, network: 'linkedin', name: 'Library', handle: '', text: 'LinkedIn version', audience: 'public' },
+        { ...base, network: 'telegram', name: 'Members', handle: '', text: 'Telegram version', audience: "We don't know yet" },
+        { ...base, network: 'discord', name: 'Staff', handle: '#staff', text: 'Discord version', audience: 'members-only' },
+        {
+          ...base, network: 'youtube', name: 'Builtiz', handle: 'builtiz', text: 'YouTube version', audience: 'private',
+          youtube: { videoTitle: 'Private walkthrough', visibility: 'private', madeForKids: false, madeWithAi: false },
+        },
+        { ...base, network: null, name: null, handle: null, text: null, audience: "We don't know yet" },
+      ],
+    }, true);
+
+    for (const network of ['X', 'LinkedIn', 'Telegram', 'Discord', 'YouTube']) {
+      await card.getByRole('button', { name: new RegExp('^' + network) }).click();
+    }
+    await card.getByRole('button', { name: 'Show all' }).click();
+    await expect(card.getByText('Audience · Account default', { exact: true })).toHaveCount(1);
+    await expect(card.getByText('Audience · public', { exact: true })).toHaveCount(1);
+    await expect(card.getByText('Audience · members-only', { exact: true })).toHaveCount(0);
+    await expect(card.getByText('Audience · private', { exact: true })).toHaveCount(1);
+    await expect(card.getByText("Audience · We don't know yet", { exact: true })).toHaveCount(3);
+    await expect(card.getByText('Check current visibility in Telegram.', { exact: true })).toBeVisible();
+    await expect(card.getByText('Check who can view this channel in Discord.', { exact: true })).toBeVisible();
+    expect(await card.locator('main').evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  });
+}
 
 for (const openLinks of [true, false]) {
   test(`shows account-specific permission links when the host ${openLinks ? 'can' : 'cannot'} open links`, async ({ page }) => {
@@ -300,6 +342,124 @@ test('labels the Builtiz link for the previews currently visible', async ({ page
   await expect(draftButton).toBeVisible();
 });
 
+test('ignores an older draft revision result across interleaved drafts', async ({ page }) => {
+  const card = await showCard(page, sample, true);
+  const newerUrl = new URL(draftUrl);
+  newerUrl.searchParams.set('revision', '3');
+  newerUrl.searchParams.set('snapshot', 'n'.repeat(43));
+  const newer = {
+    ...sample,
+    title: 'Newest saved draft',
+    link: newerUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Newest saved Bluesky version.' }, sample.destinations[1]!],
+  };
+  const otherDraftId = '49e04c0c-9366-44de-85eb-27a6342cb425';
+  const otherUrl = new URL(draftUrl);
+  otherUrl.pathname = `/drafts/${otherDraftId}/review`;
+  otherUrl.searchParams.set('revision', '1');
+  otherUrl.searchParams.set('snapshot', 'o'.repeat(43));
+  const other = {
+    ...sample,
+    draftId: otherDraftId,
+    title: 'Other current draft',
+    link: otherUrl.href,
+    destinations: [{ ...sample.destinations[0]!, text: 'Other draft Bluesky version.' }, sample.destinations[1]!],
+  };
+  await page.evaluate(([latest, current, stale]) => {
+    const frame = document.querySelector('iframe')!;
+    for (const result of [latest, current, stale]) {
+      frame.contentWindow!.postMessage({
+        jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: result },
+      }, 'https://sandbox.builtiz.test');
+    }
+  }, [newer, other, sample]);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Other current draft');
+  await card.getByRole('button', { name: /^Bluesky/ }).click();
+  await expect(card.locator('.version').first()).toHaveJSProperty('textContent', 'Other draft Bluesky version.');
+  await card.getByRole('button', { name: 'View media in Builtiz' }).click();
+  await expect(page.locator('#opened')).toHaveText(otherUrl.href);
+});
+
+// A ping after each notification lets assertions run after the card handled that message.
+async function notifyCard(page: Page, message: { method: string; params?: unknown } | { id: number; result: unknown }) {
+  await page.evaluate(async payload => {
+    const frame = document.querySelector('iframe')!;
+    const origin = 'https://sandbox.builtiz.test';
+    const send = (value: object) => frame.contentWindow!.postMessage({ jsonrpc: '2.0', ...value }, origin);
+    await new Promise<void>(resolve => {
+      function onReply(event: MessageEvent) {
+        if (event.source !== frame.contentWindow || event.origin !== origin || event.data?.id !== 1001) return;
+        window.removeEventListener('message', onReply);
+        resolve();
+      }
+      window.addEventListener('message', onReply);
+      send(payload);
+      send({ id: 1001, method: 'ping' });
+    });
+  }, message);
+}
+
+test('tracks the saved revision when the link has no requested revision', async ({ page }) => {
+  const unpinned = new URL(draftUrl);
+  unpinned.searchParams.delete('revision');
+  const newest = { ...sample, revision: 3, link: unpinned.href, title: 'Latest saved draft' };
+  const card = await showCard(page, newest, true);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(newest.title);
+  const older = { ...sample, revision: 2, link: unpinned.href, title: 'Earlier saved draft' };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: older } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(newest.title);
+  const rechecked = { ...newest, title: 'Rechecked latest draft', ready: true, destinations: [{ ...sample.destinations[0]!, media: [] }] };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: rechecked } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Rechecked latest draft');
+  await expect(card.getByText('1 destination · Ready to review')).toBeVisible();
+  // A late result without a requested revision must still leave the latest review intact.
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: older } });
+  await card.getByRole('button', { name: 'Open draft in Builtiz' }).click();
+  await expect(page.locator('#opened')).toHaveText(unpinned.href);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Rechecked latest draft');
+});
+
+test('uses the returned saved revision for a blocked response to an older request', async ({ page }) => {
+  const currentUrl = new URL(draftUrl);
+  currentUrl.searchParams.set('revision', '3');
+  const card = await showCard(page, { ...sample, link: currentUrl.href, revision: 3, title: 'Prior review', ready: true }, true);
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText('Prior review');
+  // The link still contains the requested revision (2), but the server read saved revision 4.
+  const blocked = { ...sample, revision: 4, title: 'Changed draft', blockers: ['This draft changed. Review the latest version.'] };
+  await notifyCard(page, { method: 'ui/notifications/tool-result', params: { structuredContent: blocked } });
+  await expect(card.getByRole('heading', { level: 1 })).toHaveText(blocked.title);
+  await expect(card.getByText(blocked.blockers[0]!)).toBeVisible();
+  await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+});
+
+for (const notification of [
+  { name: 'cancelled review', message: { method: 'ui/notifications/tool-cancelled' } },
+  { name: 'missing result', message: { method: 'ui/notifications/tool-result', params: {} } },
+  { name: 'malformed result', message: { method: 'ui/notifications/tool-result', params: { structuredContent: { draftId, link: draftUrl, title: 'Incomplete review' } } } },
+  { name: 'result with an invalid saved revision', message: { method: 'ui/notifications/tool-result', params: { structuredContent: { ...sample, revision: 0 } } } },
+]) {
+  test(`clears a previous review after a ${notification.name}`, async ({ page }) => {
+    const errors: string[] = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const card = await showCard(page, sample, true);
+    await expect(card.getByText('2 destinations · Needs attention')).toBeVisible();
+    await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toBeVisible();
+    await card.getByRole('button', { name: 'Open draft in Builtiz' }).click();
+    await expect(page.locator('#opened')).toHaveText(draftUrl);
+    await notifyCard(page, notification.message);
+    await expect(card.getByRole('heading', { level: 1 })).toHaveText('Review draft');
+    await expect(card.getByText('Draft review unavailable. Check the reply in this chat.')).toBeVisible();
+    await expect(card.locator('#review')).toBeEmpty();
+    await expect(card.locator('#link-box')).toBeHidden();
+    await expect(card.locator('#draft-link')).toHaveValue('');
+    const requestId = Number(await page.locator('#opened').getAttribute('data-request-id'));
+    await notifyCard(page, { id: requestId, result: { isError: true } });
+    await expect(card.locator('#link-status')).toBeEmpty();
+    await expect(card.getByRole('button', { name: 'Open draft in Builtiz' })).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+}
+
 test('falls back to UTC when the account has no time zone', async ({ page }) => {
   const card = await showCard(page, { ...sample, timeZone: null, publishAtLocal: null }, true);
   await expect(card.getByText(/Dec 22, 2026.*5:30:00 PM UTC/)).toBeVisible();
@@ -326,7 +486,7 @@ test('keeps blocked accounts visible and switches previews without changing the 
 test('distinguishes duplicate handles and reveals the entire folded caption', async ({page}) => {
   await page.setViewportSize({width: 320, height: 720});
   const text = 'Our Sunday schedule is changing. '.repeat(10) + '#ToolLibrary';
-  const account = {...sample.destinations[0]!, network: 'instagram', text};
+  const account = {...sample.destinations[0]!, network: 'instagram' as const, text};
   const card = await showCard(page, {...sample, ready: true, destinations: [
     account, {...account, handle: '@second.place', text: 'Second photo'},
   ]}, true);
@@ -355,10 +515,14 @@ test('shows network formatting and identifies where the post goes', async ({ pag
     ],
   }, true);
   await card.getByRole('button', { name: 'Show all' }).click();
-  const privateChannel = card.getByRole('article', { name: 'Telegram · Members · Private preview' });
-  await expect(privateChannel.getByText('Private', { exact: true })).toBeVisible();
+  const privateChannel = card.getByRole('article', { name: 'Telegram · Members · Saved as private preview' });
+  await expect(privateChannel.getByText('Saved as private', { exact: true })).toBeVisible();
   const publicChannel = card.getByRole('article', { name: 'Telegram · Updates · @updates preview' });
   await expect(publicChannel.locator('.version')).toHaveText(words);
+  for (const channel of [privateChannel, publicChannel]) {
+    await expect(channel.getByText("Audience · We don't know yet", { exact: true })).toBeVisible();
+    await expect(channel.getByText('Check current visibility in Telegram.', { exact: true })).toBeVisible();
+  }
   for (const preview of [privateChannel, card.getByRole('article', { name: 'Discord · Announcements · #announcements preview' })]) {
     await expect(preview.locator('.version strong')).toHaveText('Hours');
     await expect(preview.locator('.version em')).toHaveText('details');

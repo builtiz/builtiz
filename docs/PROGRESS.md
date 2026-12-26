@@ -4,6 +4,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Publishing and account help.** Six examples link to local post, image and link checks. The Mastodon tool restores work on return. Pricing and guides explain Free destinations, cancellation, YouTube ownership, LinkedIn holds and what disconnecting an assistant leaves scheduled.
+- **Review and recovery.** Assistant reviews keep the selected accounts and audience labels visible and recover from expired requests. Regression tests cover review freshness, uncertain delivery, settling one account, launch attribution and Free signup after a worker recovers. Registration and billing settings are unchanged.
+
 - **Telegram channel and group permissions.** The public guide, connect steps and connection refusals now distinguish the two: a channel needs the bot as an admin with "Post messages", while a group needs the bot to be able to send messages. A group that restricts its members can grant the bot admin access to send without changing the members’ permissions.
 
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.

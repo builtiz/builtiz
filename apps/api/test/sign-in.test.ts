@@ -506,8 +506,13 @@ it('requires a current matching worker before opening hosted signup links or cre
   expect(await people()).toHaveLength(0);
 
   await markBillingMode(handle.db, 'worker', 'free');
-  await api.browser().post(`${signup}/finish`).send({ token, password: TEST_PASSWORD }).expect(200);
-  expect(await people()).toHaveLength(1);
+  const browser = api.browser();
+  const finished = await browser.post(`${signup}/finish`).send({ token, password: TEST_PASSWORD }).expect(200);
+  expect(await people()).toEqual([email]);
+  // Supertest runs over HTTP, so pass the hosted HTTPS cookie explicitly.
+  const cookie = (finished.headers['set-cookie'] as unknown as string[]).map((entry) => entry.split(';')[0]).join('; ');
+  await browser.get('/api/me').set('cookie', cookie).expect(200);
+  expect((await browser.get('/api/plan').set('cookie', cookie).expect(200)).body).toEqual({ plan: 'free', checkoutAvailable: false });
 });
 
 it('keeps the hosted plan gate for different spellings of the same hostname', async () => {
