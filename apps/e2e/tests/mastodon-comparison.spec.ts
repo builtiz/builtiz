@@ -266,6 +266,59 @@ test("keeps this entry's private drafts through delayed and hash lookups, then s
 });
 
 
+test('keeps the newer server address when a lookup finishes in a browser without navigation or randomUUID', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  let releaseLookup!: () => void;
+  let markLookupStarted!: () => void;
+  const lookupReleased = new Promise<void>(resolve => { releaseLookup = resolve; });
+  const lookupStarted = new Promise<void>(resolve => { markLookupStarted = resolve; });
+  await page.route('**/api/tools/mastodon-limit', async route => {
+    const { server } = route.request().postDataJSON();
+    if (server === 'slow.example') {
+      markLookupStarted();
+      await lookupReleased;
+    }
+    await route.fulfill({ json: { server, maxCharacters: server === 'slow.example' ? 650 : 800, stated: true } });
+  });
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const server = page.locator('#mastodon-server');
+  const mastodon = page.locator('#mastodon-post');
+  const count = page.locator('#mastodon-post-count');
+  const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+  await mastodon.fill('My private post');
+  await server.fill('slow.example');
+  await lookup.click();
+  await lookupStarted;
+  try {
+    await server.fill('newer.example');
+    const data = await page.evaluate(() => window.history.state);
+    expect(data.builtizMastodonToolEntry).toMatch(/^mastodon:[a-f0-9]{32}$/);
+    expect(JSON.stringify(data)).not.toContain('My private post');
+  } finally {
+    releaseLookup();
+  }
+  await expect(page.getByText('characters in a post on slow.example')).toBeVisible();
+  await expect(count).toContainText('slow.example');
+  await expect(server).toHaveValue('newer.example');
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(server).toHaveValue('newer.example');
+  await expect(mastodon).toHaveValue('My private post');
+  await expect(count).toContainText('slow.example');
+  await lookup.click();
+  await expect(page.getByText('characters in a post on newer.example')).toBeVisible();
+  await expect(count).toContainText('800 characters');
+  await expect(count).toContainText('newer.example');
+  expect(errors).toEqual([]);
+});
+
+
 test('keeps editing and lookup usable when a client denies the tool address write', async ({ page }) => {
   await page.addInitScript(() => {
     const replace = window.history.replaceState.bind(window.history);

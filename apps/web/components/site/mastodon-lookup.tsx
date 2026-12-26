@@ -62,7 +62,16 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       navigationKey,
       currentKey: entryKey.current,
       url: window.location.href,
-      createKey: () => window.crypto.randomUUID(),
+      createKey: () => {
+        // getRandomValues also works on origins where randomUUID is unavailable.
+        try {
+          return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), word =>
+            word.toString(16).padStart(8, '0')).join('');
+        } catch {
+          // An opaque entry identifier does not grant access or carry any visitor text.
+          return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        }
+      },
       replaceState: state => window.history.replaceState(state, ''),
     });
     entryKey.current = key;
@@ -149,13 +158,13 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       setShown(nextShown);
       setLastRead(found.limit);
       // The address now names the server, after the `#`: shared, it opens on the same lookup.
-      saveHistory({ server: found.limit.server, shown: nextShown, lastRead: found.limit }, hashOf(found.limit.server));
+      saveHistory({ shown: nextShown, lastRead: found.limit }, hashOf(found.limit.server));
     } else {
       setShown(null);
       // The address no longer names a lookup the page shows, so a shared link never opens on an older one.
       const address = window.location.hash ? window.location.pathname + window.location.search : undefined;
-      saveHistory({ server: typed, shown: null }, address);
-      field.current?.focus();
+      saveHistory({ shown: null }, address);
+      if (field.current?.value === typed) field.current.focus();
     }
   }, [saveHistory]);
 
