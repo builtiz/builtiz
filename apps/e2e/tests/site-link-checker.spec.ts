@@ -39,7 +39,8 @@ test('a phone visitor can check a shared link and copy the finished post without
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
   expect(await page.evaluate(() => JSON.stringify([location.href, history.state, localStorage, sessionStorage]))).not.toMatch(/PRIVATE_(LINK|MESSAGE)_MARKER/);
-  expect(traffic.sent.some((sent) => sent.url.includes('sharing.example.com') || /PRIVATE_(LINK|MESSAGE)_MARKER/.test(JSON.stringify(sent)))).toBe(false);
+  expect(traffic.sent.map(({ url }) => new URL(url).hostname)).not.toContain(new URL(url).hostname);
+  expect(JSON.stringify(traffic.sent)).not.toMatch(/sharing\.example\.com|PRIVATE_(LINK|MESSAGE)_MARKER/);
 });
 
 test('private-token links never produce a copyable post and the visitor can fix the address', async ({ page }) => {
