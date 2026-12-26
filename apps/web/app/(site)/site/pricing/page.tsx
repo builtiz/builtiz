@@ -12,7 +12,7 @@ import { H2, H2_REFERENCE } from '@/components/site/site-pieces';
 import { emailListOpen, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
-import { type BillingPeriod, dailyAssistantExample, freeNetworks, monthlyPostingExample, periodAnnouncement, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, yearlyLabel } from '@/lib/site-pricing';
+import { type BillingPeriod, dailyAssistantExample, monthlyPostingExample, periodAnnouncement, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, yearlyLabel } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, pricingStructuredData } from '@/lib/site-structured-data';
 import { TextLink } from '@/components/site/text-link';
@@ -100,8 +100,6 @@ export default function PricingPage() {
                 <dd>{dailyAssistantExample()}</dd>
               </>
             ) : null}
-            <dt className="mt-2 font-semibold text-foreground sm:mt-0">Free networks</dt>
-            <dd>{freeNetworks()}</dd>
             <dt className="mt-2 font-semibold text-foreground sm:mt-0">X</dt>
             <dd>
               <TextLink href="/networks/x">Posting on X</TextLink> requires a paid plan. {PRICING_WORDS.xFirstWeek}

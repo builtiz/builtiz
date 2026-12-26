@@ -122,7 +122,7 @@ export function planRows(): PlanRow[] {
     {
       id: 'other',
       name: 'Posts on available networks except X',
-      note: `${freeNetworks()}. Networks not open yet are not included.`,
+      note: freeNetworks(),
       cells: cells((limits) => (limits.postsPerMonth === null ? { value: 'No limit', unit: 'on posts' } : { value: String(limits.postsPerMonth), unit: 'posts a month' })),
     },
     {
