@@ -12,6 +12,7 @@
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
+import { CANCEL_QUESTION, cancellationAnswer } from './site-cancellation';
 import { shownAssistants } from './site-assistants';
 import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence, phaseFrom, X_IMAGE_UNCONFIRMED } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
@@ -228,8 +229,8 @@ export function pricingQuestions(status = pricingStatus(), hasAssistants = shown
       a: 'Builtiz tells you before you schedule and shows when your limit resets. Nothing you scheduled is deleted. At the limit for X posts with links or images, you may still have room for plain text.',
     },
     {
-      q: 'What happens when I cancel?',
-      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still send ${PLANS.free.postsPerMonth} posts a month outside X. Builtiz puts X posts and any posts over the Free limit on hold.`,
+      q: CANCEL_QUESTION,
+      a: cancellationAnswer(),
     },
     {
       q: 'Who takes the payment?',
