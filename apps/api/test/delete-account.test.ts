@@ -1044,6 +1044,25 @@ describe('delete-account while a video is uploading', () => {
     expect(await sendPart(open)).toBe(404);
   });
 
+  it('keeps a restored account identifier and storage failure out of --again logs', async () => {
+    const ada = await videos.person();
+    const open = await startVideo(ada);
+    await handle.pool.query(`insert into deleted_accounts (account_id, deleted_at) values ($1, now())`, [ada.accountId]);
+    files.failNext(new RegExp(`^DELETE /files/uploads/${open.media.id}$`), 500, 3);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await deleteAgain(handle.db, videoNetworks, { confirm: true, storage })).toEqual({ found: 1, deleted: 0, busy: 0, noTokenKeys: 0, noAnalyticsKeys: 0, planNotEnded: 0, noStorage: 0, refused: 0, failed: 1 });
+      expect(errors).toHaveBeenCalledWith('[delete-account] a restored account could not be deleted; it is left for the next run.');
+      const written = errors.mock.calls.flat().join(' ');
+      expect(written).not.toContain(ada.accountId);
+      expect(written).not.toContain(open.media.id);
+      expect((await handle.pool.query('select count(*) from accounts where id = $1', [ada.accountId])).rows[0].count).toBe('1');
+      expect(await sendPart(open)).toBe(200);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
   it('names each storage setting missing when storage is half set up, never a value', () => {
     const half = storageForDeletion({ STORAGE_ENDPOINT: 'https://storage.example', STORAGE_BUCKET: 'files', STORAGE_ACCESS_KEY_ID: 'secret-id-value' });
     expect(half).toMatchObject({ missing: expect.arrayContaining(['STORAGE_SECRET_ACCESS_KEY']) });
