@@ -8,6 +8,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
+- **Local five-account assistant review.** A mixed review keeps all five selected destinations visible when one account loses permission, opens that exact account's repair action, returns without losing the review and never exposes confirmation, changes access or submits.
+
 - **Assistant review card metadata.** The static review card declares the Builtiz app origin and empty network and resource allowlists. It loads no outside data or assets; the assistant host supplies the signed-in review result.
 
 - **Mail failure diagnostics.** Held-network, reconnect, late-post, sign-in-reminder and mail-counter failures record only the failed safe step; SMTP replies, addresses, database details, credentials and other transport details stay out of process logs.
