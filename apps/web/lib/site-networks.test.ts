@@ -130,6 +130,12 @@ describe('what a network page says', () => {
     expect(networkPage('linkedin')!.faq.map((item) => item.a).join(' ')).toContain(`${RULES.linkedin.signInDays} days`);
   });
 
+  it('gives a next action for LinkedIn posts whose time passes while the sign-in is unavailable', () => {
+    const answer = networkPage('linkedin')!.faq.find((item) => item.q === 'What happens to my posts if the sign-in ends?')?.a;
+    expect(answer).toContain('A post whose time passed stays on hold');
+    expect(answer).toContain('schedule it again, or move it to drafts');
+  });
+
   it.each([
     ['youtube', '1 second to 10 minutes', '1 GB'],
     ['instagram', '3 seconds to 10 minutes', '300 MB'],
@@ -147,6 +153,15 @@ describe('what a network page says', () => {
     expect(page.limits.join(' ')).toContain('5,000 bytes');
     expect(overLimit('youtube', 'あ'.repeat(1666))).toBe(0);
     expect(overLimit('youtube', 'あ'.repeat(1667))).toBeGreaterThan(0);
+  });
+
+  it('sends YouTube connections to the channel owner with both required permissions', () => {
+    const steps = networkPage('youtube')!.steps;
+    expect(steps).toContainEqual({
+      title: 'Use the channel owner',
+      body: 'Choose the Google account that owns your YouTube channel. Invited managers and editors cannot connect it. Leave both permissions on: upload videos and see your YouTube channel.',
+    });
+    expect(steps.map((step) => step.body).join(' ')).not.toContain('manages your channel');
   });
 
   it('says what the app says before leaving for a network that words its permission broadly', () => {

@@ -3,7 +3,7 @@
  * search fields each joining the lists by hand): home, then the network part (its list, then a page per live network),
  * the assistant part (its list, then a page per assistant shown that day), then the site's own pages
  * (lib/site-pages.ts). The sitemap and the analytics list are its addresses (lib/site-crawl.ts), the bar its list pages
- * and its Builtiz pages (`barLinks`), the footer its groups (`footerGroups`), and every page's title and description its
+ * and pricing (`barLinks`), the footer its groups (`footerGroups`), and every page's title and description its
  * `seo` (`pageMetadata`).
  *
  * Read on the server only: at build, and at each redraw, since an assistant hides 90 days after its test
@@ -90,7 +90,7 @@ export function sitemapPaths(day: Date = new Date(), lists?: Partial<SiteLists>)
  * The order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1 (docs/site-guide.md, "Navigation").
  */
 export function barLinks(map: readonly SitePage[] = siteMap()): { href: string; label: string }[] {
-  return map.filter((page) => page.all !== undefined || page.group === 'builtiz').map(({ href, label }) => ({ href, label }));
+  return map.filter((page) => page.all !== undefined || (page.group === 'builtiz' && page.href !== '/use-cases')).map(({ href, label }) => ({ href, label }));
 }
 
 /** One link in the footer, with its mark when it is a network's or an assistant's page. */

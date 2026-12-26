@@ -1,6 +1,8 @@
 import { authSessions, authSignInMethods, authUsers, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq } from 'drizzle-orm';
+import { markBillingMode } from '../src/billing/billing-agree.js';
+import { createNetworks } from '../src/networks/networks.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
 
@@ -158,4 +160,36 @@ describe('a network sign-in joining an account with the same email', () => {
     expect(again.landed).not.toContain('error');
     await api.browser().post('/api/auth/sign-in/email').send({ email: VICTIM, password: TEST_PASSWORD }).expect(200);
   });
+});
+
+it('checks worker agreement again when a hosted network signup returns, then enrolls a Free account on recovery', async () => {
+  await api.close();
+  api = await testApp(handle, queue, {
+    signIn: { appUrl: 'https://app.builtiz.com', networks: { github: { clientId: 'stand-in-id', clientSecret: 'stand-in-secret' } } },
+    networks: createNetworks({ X_POST_CAPS: 'on', BILLING: 'free' }),
+  });
+  standInGitHub(VICTIM, true);
+  await markBillingMode(handle.db, 'worker', 'free');
+  expect((await api.browser().get('/api/sign-in-options').expect(200)).body.signUps).toBe('open');
+
+  // Supertest runs over HTTP, so copy the HTTPS state and session cookies explicitly.
+  const cookieOf = (response: { headers: Record<string, unknown> }) => (response.headers['set-cookie'] as string[]).map((entry) => entry.split(';')[0]).join('; ');
+  async function hostedCallback(invalidateWorker: boolean) {
+    const browser = api.browser();
+    const started = await browser.post('/api/auth/sign-in/social').send({ provider: 'github', callbackURL: '/', errorCallbackURL: '/sign-in' }).expect(200);
+    const state = new URL(started.body.url as string).searchParams.get('state');
+    if (invalidateWorker) await markBillingMode(handle.db, 'worker', 'off');
+    return browser.get(`/api/auth/callback/github?code=stand-in-code&state=${state}`).set('cookie', cookieOf(started)).expect(302);
+  }
+
+  const refused = await hostedCallback(true);
+  expect(refused.headers.location).toContain('error=sign_ups_closed');
+  expect(await userId(VICTIM)).toBeUndefined();
+
+  await markBillingMode(handle.db, 'worker', 'free');
+  const recovery = await hostedCallback(false);
+  expect(recovery.headers.location).not.toContain('error=');
+  const session = cookieOf(recovery);
+  await api.browser().get('/api/me').set('cookie', session).expect(200);
+  expect((await api.browser().get('/api/plan').set('cookie', session).expect(200)).body).toEqual({ plan: 'free', checkoutAvailable: false });
 });

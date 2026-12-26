@@ -13,7 +13,10 @@ export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'supp
   { href: '/pricing', label: 'Pricing', group: 'builtiz' },
   // Public help for people and directory reviewers, linked in the footer and sitemap.
   { href: '/support', label: 'Support', group: 'support' },
-  // The free tools (lib/site-tools.ts): in the footer, and in the bar once there are 3 (decided 9 Dec 2026).
+  { href: '/use-cases', label: 'Use cases', group: 'builtiz' },
+  { href: '/tools/social-post-checker', label: 'Character counter', group: 'tools' },
+  { href: '/tools/social-image-checker', label: 'Image checker', group: 'tools' },
+  { href: '/tools/social-link-checker', label: 'Link length checker', group: 'tools' },
   { href: '/tools/social-media-bio-generator', label: 'Social media bio generator', group: 'tools' },
   { href: '/tools/mastodon-character-limit', label: 'Mastodon character limit', group: 'tools' },
   { href: '/privacy', label: 'Privacy policy', group: 'legal' },

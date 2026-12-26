@@ -26,7 +26,8 @@ function NetworkHeading({ href, label, mark }: { href?: string; label: string; m
 export function FirstDraftPreview({
   linkToGuides = false,
   assistant,
-}: { linkToGuides?: boolean; assistant?: string } = {}) {
+  heading = 'One draft, two versions',
+}: { linkToGuides?: boolean; assistant?: string; heading?: string } = {}) {
   const networks = firstDraftNetworks();
   if (!networks) return null;
   const guideHref = (href: string) => linkToGuides
@@ -36,7 +37,7 @@ export function FirstDraftPreview({
   return (
     <section aria-labelledby="first-draft-title" className="mt-5 grid gap-4 rounded-3xl border border-input-edge/25 bg-card p-4 shadow-card sm:p-6 lg:grid-cols-[0.8fr_1.2fr]">
       <div>
-        <h2 id="first-draft-title" className="scroll-mt-24 text-step">One draft, two versions</h2>
+        <h2 id="first-draft-title" className="scroll-mt-24 text-step">{heading}</h2>
         <blockquote className="mt-1 text-lead leading-6 text-ink-secondary">
           “Save a draft in Builtiz for Saturday’s photo walk. Write a Bluesky invite and a Discord reminder.”
         </blockquote>

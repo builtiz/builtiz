@@ -59,6 +59,7 @@ describe('draft review card resource', () => {
     expect(metadata['openai/widgetDomain']).toBe('https://app.builtiz.test');
     expect(metadata.ui).not.toHaveProperty('domain');
     expect(resource.result.contents[0].text).not.toContain('tools/call');
+    expect(resource.result.contents[0].text).toContain('Audience · ');
   });
 });
 

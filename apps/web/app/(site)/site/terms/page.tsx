@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES, HOSTED_NETWORKS, reviewLine, reviewNetworks } from '@/lib/site-claims';
-import { ASSISTANT_REQUEST_DETAILS, dailyAssistantExample, PLAN_ENDS } from '@/lib/site-pricing';
+import { CANCEL_CONSEQUENCES, CANCEL_FALLBACK, CANCEL_PLAN_DETAILS, CANCEL_PLAN_PATH, CANCEL_ROUTE_LABEL, CANCEL_ROUTE_PREFIX, CANCEL_ROUTE_SUFFIX, CANCEL_TIMING } from '@/lib/site-cancellation';
+import { ASSISTANT_REQUEST_DETAILS, dailyAssistantExample } from '@/lib/site-pricing';
 import { pageMetadata } from '@/lib/site-map';
+import { readSiteSettings } from '@/lib/site-host';
 
 /**
  * The terms of service (builtiz.com/terms), drafted 26 Nov 2026 under the 25 Nov decisions: no personal name, the
@@ -11,6 +13,8 @@ import { pageMetadata } from '@/lib/site-map';
  * setting, never from the repo.
  */
 export const metadata: Metadata = pageMetadata('/terms');
+
+const { appUrl } = readSiteSettings(process.env);
 
 export default function TermsPage() {
   const hello = <A href={`mailto:${CONTACT_EMAIL}`}>{CONTACT_EMAIL}</A>;
@@ -130,10 +134,10 @@ export default function TermsPage() {
             least 30 days before they do.
           </P>
           <P>
-            You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
-            your money back.
+            {CANCEL_ROUTE_PREFIX}<A href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</A>{CANCEL_ROUTE_SUFFIX} {CANCEL_FALLBACK}
           </P>
-          <P>{PLAN_ENDS}</P>
+          <P>{CANCEL_TIMING} The <A href="/refunds">refund policy</A> says when you get your money back.</P>
+          <P>{CANCEL_CONSEQUENCES} {CANCEL_PLAN_DETAILS}</P>
         </>
       ) : FEATURES.plansShown ? (
         <>
@@ -146,10 +150,10 @@ export default function TermsPage() {
             least 30 days before they do.
           </P>
           <P>
-            You can cancel at any time. You keep the plan until the end of the time you paid for. The <A href="/refunds">refund policy</A> says when you get
-            your money back.
+            {CANCEL_ROUTE_PREFIX}<A href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</A>{CANCEL_ROUTE_SUFFIX} {CANCEL_FALLBACK}
           </P>
-          <P>{PLAN_ENDS}</P>
+          <P>{CANCEL_TIMING} The <A href="/refunds">refund policy</A> says when you get your money back.</P>
+          <P>{CANCEL_CONSEQUENCES} {CANCEL_PLAN_DETAILS}</P>
         </>
       ) : (
         <P>Builtiz has no paid plans yet. Before any plan costs money, these terms will say its price and how payment works.</P>

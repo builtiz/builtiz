@@ -75,6 +75,55 @@ for (const manual of [true, false]) {
   });
 }
 
+test('keeps an uncertain delivery tied to its exact account and non-retryable through refresh', async ({ page }) => {
+  const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
+  if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
+  const checking = randomUUID(), other = randomUUID(), draft = randomUUID(), post = randomUUID();
+  const draftPath = `/drafts/${draft}`;
+  const readPost = () => sql(`select row_to_json(p)::text from posts p where id = '${post}'`);
+  sql(`begin;
+    insert into social_accounts (id, account_id, network, network_account_id, handle, name)
+    values
+      ('${checking}', '${account}', 'bluesky', 'did:plc:${checking.replace(/-/g, '')}', 'checking.bsky.social', ''),
+      ('${other}', '${account}', 'bluesky', 'did:plc:${other.replace(/-/g, '')}', 'other.bsky.social', '');
+    insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'Uncertain delivery fixture');
+    insert into draft_texts (draft_id, text) values ('${draft}', 'Uncertain delivery fixture');
+    insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${checking}'), ('${draft}', '${other}');
+    insert into posts (id, account_id, draft_id, text, network, status, problem, publish_at, requeued_at, social_account_id, post_key)
+    values ('${post}', '${account}', '${draft}', 'Uncertain delivery fixture', 'bluesky',
+      'unconfirmed', null, now() - interval '2 hours', now() + interval '1 day', '${checking}', gen_random_uuid()::text);
+    commit;`);
+  const original = readPost();
+  const mutations: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && /^\/api\/(?:posts|drafts)(?:\/|$)/.test(path)) {
+      mutations.push(`${request.method()} ${path}`);
+    }
+  });
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(draftPath);
+    for (let visit = 0; visit < 2; visit++) {
+      const row = page.locator(`[data-post-id="${post}"]`);
+      await expect(row.getByText('@checking.bsky.social', { exact: true })).toBeVisible();
+      await expect(row.getByText('@other.bsky.social', { exact: true })).toHaveCount(0);
+      await expect(row.getByText('Checking', { exact: true })).toBeVisible();
+      await expect(row.getByRole('button', { name: /It's on Bluesky/ })).toHaveCount(0);
+      await expect(row.getByRole('button', { name: /^Try again on Bluesky/ })).toHaveCount(0);
+      if (visit === 0) await page.reload();
+    }
+    expect(mutations).toEqual([]);
+    expect(readPost()).toBe(original);
+  } finally {
+    sql(`begin;
+      delete from posts where id = '${post}';
+      delete from drafts where id = '${draft}';
+      delete from social_accounts where id in ('${checking}', '${other}');
+      commit;`);
+  }
+});
+
 test('names the exact account to repair and opens its reconnect path without changing delivery', async ({ page }) => {
   const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
   if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
