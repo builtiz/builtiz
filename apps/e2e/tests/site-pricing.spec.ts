@@ -77,6 +77,9 @@ test.describe('Cancellation route', () => {
     await page.goBack();
     await expect(page).toHaveURL(`${E2E.siteUrl}/pricing#cancel-plan`);
     await expect(question).toBeInViewport();
+    if (!await page.locator('#cancel-plan details').evaluate((element) => element instanceof HTMLDetailsElement && element.open)) {
+      await question.press('Enter');
+    }
     await expect(plan).toBeVisible();
   });
 
@@ -85,8 +88,10 @@ test.describe('Cancellation route', () => {
     for (const width of [375, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
-      await page.locator('#cancel-plan summary').click();
       const answer = page.locator('#cancel-plan');
+      if (!await answer.locator('details').evaluate((element) => element instanceof HTMLDetailsElement && element.open)) {
+        await answer.locator('summary').click();
+      }
       await expect(answer).toBeInViewport();
       await expect(answer.locator('a[href$="/settings/plan"]')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
