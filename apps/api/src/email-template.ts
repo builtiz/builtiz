@@ -34,7 +34,8 @@ const INK = '#1b1d22';
 const QUIET = '#676c7c';
 const LINK = '#c23800';
 const FONT = "font-family:Figtree,-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
-const PARAGRAPH = `margin:0 0 16px;font-size:16px;line-height:24px;color:${INK}`;
+/** A handle has no spaces and can be longer than a phone is wide, so a sentence breaks inside a word when it must. */
+const PARAGRAPH = `margin:0 0 16px;font-size:16px;line-height:24px;color:${INK};overflow-wrap:anywhere;word-break:break-word`;
 
 function blockHtml(block: EmailBlock): string {
   switch (block.kind) {
