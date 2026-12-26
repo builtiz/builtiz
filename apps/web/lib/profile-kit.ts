@@ -86,6 +86,15 @@ function fallbackKey(value: unknown): string | null {
 /** Resolve one opaque key for this entry without putting Profile Kit text in browser history. */
 export function profileKitEntryKey(target: ProfileKitEntryTarget): string {
   if (typeof target.navigationKey === 'string' && target.navigationKey) {
+    if (object(target.state) && 'builtizProfileKit' in target.state) {
+      const state = { ...target.state };
+      delete state.builtizProfileKit;
+      try {
+        target.replaceState(state);
+      } catch {
+        // A denied legacy scrub must not prevent the Navigation API entry from continuing in memory.
+      }
+    }
     return `navigation:${target.navigationKey}`;
   }
   const carried = fallbackKey(target.state);
