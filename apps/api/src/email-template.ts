@@ -41,14 +41,20 @@ function blockHtml(block: EmailBlock): string {
     case 'text':
       return `<p style="${PARAGRAPH}">${escaped(block.text)}</p>`;
     case 'box':
-      return `<p style="${PARAGRAPH};padding:12px 16px;background:#f2f3f7;border-radius:10px;overflow-wrap:anywhere;word-break:break-word">${escaped(block.text).replace(/\r\n|\r|\n/g, '<br>')}</p>`;
+      // A table, as the button is: Outlook on Windows draws no padding on a paragraph.
+      return (
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 16px"><tr>` +
+        `<td bgcolor="#f2f3f7" style="padding:12px 16px;background:#f2f3f7;border-radius:10px;font-size:16px;line-height:24px;color:${INK};overflow-wrap:anywhere;word-break:break-word">` +
+        `${escaped(block.text).replace(/\r\n|\r|\n/g, '<br>')}</td></tr></table>`
+      );
     case 'link':
       return `<p style="${PARAGRAPH}"><a href="${escaped(block.url)}" style="color:${LINK};font-weight:600">${escaped(block.label)}</a></p>`;
     case 'button':
-      // A table cell carries the color: Outlook on Windows draws no padding or color on a link alone.
+      // Outlook on Windows draws no padding on a link, so there the cell has it (`mso-padding-alt`, read by Outlook alone);
+      // everywhere else the link has it, so the whole button can be pressed.
       return (
-        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px"><tr><td bgcolor="#ff4f00" style="background:#ff4f00;border-radius:12px">` +
-        `<a href="${escaped(block.url)}" style="display:inline-block;padding:12px 24px;font-size:16px;line-height:24px;font-weight:600;color:#111111;text-decoration:none">${escaped(block.label)}</a></td></tr></table>` +
+        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px"><tr><td bgcolor="#ff4f00" style="background:#ff4f00;border-radius:12px;mso-padding-alt:12px 24px">` +
+        `<a href="${escaped(block.url)}" style="display:inline-block;padding:12px 24px;mso-padding-alt:0;font-size:16px;line-height:24px;font-weight:600;color:#111111;text-decoration:none">${escaped(block.label)}</a></td></tr></table>` +
         `<p style="margin:0 0 16px;font-size:14px;line-height:20px;color:${QUIET}">If the button does not work, open this link:<br>` +
         `<a href="${escaped(block.url)}" style="color:${LINK};word-break:break-all">${escaped(block.url)}</a></p>`
       );
