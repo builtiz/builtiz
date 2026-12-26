@@ -51,6 +51,11 @@ describe('pricing before checkout', () => {
       expect(comparison).toContain(year.price);
     }
     expect(html).not.toContain('What counts as one post?');
+    expect(html).toContain('Posts on available networks except X');
+    const freeNames = 'Bluesky, Mastodon, Discord, LinkedIn and Telegram';
+    expect(comparison).toContain(freeNames);
+    expect(html.split(freeNames)).toHaveLength(2);
+    expect(html).not.toContain('Posts on all networks except X');
     expect(html).toContain(monthlyPostingExample());
     expect(html).toContain(dailyAssistantExample());
     expect(html).toContain('role="status"');
