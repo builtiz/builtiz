@@ -63,7 +63,7 @@ test.describe('Cancellation route', () => {
     await page.context().clearCookies();
     await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
 
-    const question = page.getByRole('button', { name: 'What happens when I cancel?' });
+    const question = page.locator('#cancel-plan summary');
     await question.focus();
     await page.keyboard.press('Enter');
 
@@ -85,7 +85,7 @@ test.describe('Cancellation route', () => {
     for (const width of [375, 1280]) {
       await page.setViewportSize({ width, height: 900 });
       await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
-      await page.getByRole('button', { name: 'What happens when I cancel?' }).click();
+      await page.locator('#cancel-plan summary').click();
       const answer = page.locator('#cancel-plan');
       await expect(answer).toBeInViewport();
       await expect(answer.getByRole('link', { name: 'Settings, then Plan', exact: true })).toBeVisible();
