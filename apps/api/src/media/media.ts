@@ -434,8 +434,8 @@ async function stopOpenParts({ db, storage }: MediaDeps): Promise<void> {
   for (const row of open) {
     try {
       await storage.stopParts(uploadKey(row.id), row.uploadId!);
-    } catch (error) {
-      console.error(`[media] an unfinished video upload could not be stopped and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+    } catch {
+      console.error('[media] an unfinished video upload could not be stopped and stays for the next sweep; private details omitted');
       continue;
     }
     await db.update(media).set({ uploadId: null }).where(and(eq(media.id, row.id), eq(media.uploadId, row.uploadId!)));
@@ -459,8 +459,8 @@ export async function removeDeletedFiles({ db, storage }: MediaDeps, waitMinutes
   for (const row of due) {
     try {
       await storage.remove(row.storageKey);
-    } catch (error) {
-      console.error(`[media] a stored file could not be removed and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+    } catch {
+      console.error('[media] a stored file could not be removed and stays for the next sweep; private details omitted');
       continue;
     }
     if (storage.config.backupBucket) await db.update(storageDeletions).set({ removedAt: sql`now()` }).where(eq(storageDeletions.id, row.id));

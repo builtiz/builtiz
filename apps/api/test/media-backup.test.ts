@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { accounts, createDb, jobRuns, media, storageDeletions, type DbHandle } from '@builtiz/db';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { BACKUP_JOB, BACKUP_KEPT_DAYS, backUpFiles, removeOldBackups } from '../src/media/backup.js';
 import { checkUpload, removeDeletedFiles, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
@@ -110,12 +110,17 @@ describe('the nightly second copy of stored files', () => {
     expect(copies().has(second.key)).toBe(true);
   });
 
-  it('skips a file that is gone from the main bucket, and still copies the ones behind it', async () => {
+  it('skips a missing file without logging its private row or storage key, and still copies the ones behind it', async () => {
     const gone = [await kept(1, { stored: false }), await kept(2, { stored: false }), await kept(3, { stored: false })];
     const good = await kept(4);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     expect(await backUpFiles(deps(), { now: NIGHT, page: 2 })).toEqual({ ran: true, copied: 1, missing: 3, finished: true });
+    expect(logged).toHaveBeenCalledWith('[media] a kept file is not in the main bucket, so it has no copy; private details omitted');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(gone[0]!.id);
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(gone[0]!.key);
     expect(copies().has(good.key)).toBe(true);
     expect(await backedUp(gone[0]!.id)).toBe(false);
+    logged.mockRestore();
   });
 
   it('never lets missing files use up a sweep: the ones behind them are reached however few it may copy', async () => {
@@ -208,15 +213,18 @@ describe('the copy of a deleted file', () => {
     expect(copies().has(key)).toBe(false);
   });
 
-  it('stays written down when storage fails, and goes at the next sweep', async () => {
+  it('stays written down when storage fails, logs no storage detail, and goes at the next sweep', async () => {
     const key = await deletedWithCopy();
     await handle.db.update(storageDeletions).set({ removedAt: REMOVED });
     const due = new Date(REMOVED.getTime() + retentionMs);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     stand.failNext(/^DELETE \/files-backup\//, 500, 3);
     expect(await removeOldBackups(deps(), due)).toBe(0);
+    expect(logged).toHaveBeenCalledWith("[media] a file's copy could not be removed and stays for the next sweep; private details omitted");
     expect(await handle.db.select().from(storageDeletions)).toHaveLength(1);
     expect(await removeOldBackups(deps(), due)).toBe(1);
     expect(copies().has(key)).toBe(false);
+    logged.mockRestore();
   });
 });
 

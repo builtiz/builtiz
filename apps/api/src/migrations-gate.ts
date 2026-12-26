@@ -27,8 +27,10 @@ export async function waitForMigrations({
     let reason = 'not applied yet';
     try {
       if (await applied()) return;
-    } catch (error) {
-      reason = `the database did not answer (${error instanceof Error ? error.message : String(error)})`;
+    } catch {
+      // Driver failures can contain connection credentials, query values and other private detail. The safe step is
+      // enough here; the worker keeps retrying and the outer startup report records the failure class separately.
+      reason = 'the database did not answer';
     }
     if (Date.now() + intervalMs > deadline) {
       throw new Error(
