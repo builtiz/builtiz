@@ -41,7 +41,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local Threads late delivery recovery.** After an unclear publish is called absent, Schedule again reuses the earlier container when the words and images still match, so it does not create a second container while the first may still finish.
 
-- **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide.
+- **Local pricing.** The paid plan requirement beside the first-week X limit links to the X posting guide. The daily assistant limit counts requests shared by all assistants, with several accounts allowed in one request. Pricing shows a short example and puts details about counting, resets and unscheduling in an expandable question and the terms.
 
 - **Local registration and scheduling.** New accounts can have Free limits while checkout stays closed. The hosted app checks worker agreement before signup. Changing a scheduled time preserves the saved occurrence across a clock change. Duplicate private Telegram chats have distinct labels in account choices, assistant permissions and review.
 
