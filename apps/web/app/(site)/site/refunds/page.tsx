@@ -1,7 +1,9 @@
 import type { Metadata } from 'next';
 import { A, LegalPage, List, P, type LegalSection } from '@/components/site/legal-page';
 import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { CANCEL_CONSEQUENCES, CANCEL_FALLBACK, CANCEL_PLAN_PATH, CANCEL_ROUTE_LABEL, CANCEL_ROUTE_PREFIX, CANCEL_ROUTE_SUFFIX, CANCEL_TIMING } from '@/lib/site-cancellation';
 import { pageMetadata } from '@/lib/site-map';
+import { readSiteSettings } from '@/lib/site-host';
 
 /**
  * The refund policy (builtiz.com/refunds): a full refund within 14 days of a first payment (decision 5b, 25 Nov
@@ -9,6 +11,8 @@ import { pageMetadata } from '@/lib/site-map';
  * once `FEATURES.billing` is on; until then the page says plans cannot be paid for yet.
  */
 export const metadata: Metadata = pageMetadata('/refunds');
+
+const { appUrl } = readSiteSettings(process.env);
 
 export default function RefundsPage() {
   const hello = <A href={`mailto:${CONTACT_EMAIL}?subject=Refund`}>{CONTACT_EMAIL}</A>;
@@ -35,7 +39,10 @@ export default function RefundsPage() {
       body: (
         <List>
           <li>Builtiz does not refund later payments, except as the next section says.</li>
-          <li>You can cancel at any time. You keep the plan until the end of the time you paid for, and you pay nothing more.</li>
+          <li>
+            {CANCEL_ROUTE_PREFIX}<A href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</A>{CANCEL_ROUTE_SUFFIX} {CANCEL_FALLBACK}{' '}
+            {CANCEL_TIMING} {CANCEL_CONSEQUENCES}
+          </li>
           <li>To ask Builtiz to remove your account and its data, follow the <A href="/data-deletion">account deletion steps</A>.</li>
         </List>
       ),
