@@ -121,7 +121,7 @@ export default function PricingPage() {
             <p className="mt-2 text-lead"><TextLink href="/refunds">Read the refund policy</TextLink></p>
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
-            {pricingQuestions(status).map(({ q, a }) => <HelpRow key={q} title={q}>{a}</HelpRow>)}
+            {pricingQuestions(status, hasAssistants).map(({ q, a }) => <HelpRow key={q} title={q}>{a}</HelpRow>)}
             <div id="promise" className="scroll-mt-24">
               <HelpRow title={words.promise}>{words.promiseWhile} {words.promiseX} {words.promiseYearly}</HelpRow>
             </div>

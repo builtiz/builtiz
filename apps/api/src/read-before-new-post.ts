@@ -1,6 +1,6 @@
 import { RULES } from '@builtiz/connectors/rules';
 import type { PostNetwork } from '@builtiz/contracts';
-import { posts, publishAttempts, type Database } from '@builtiz/db';
+import { LIVE_POST_STATUSES, posts, publishAttempts, socialAccounts, type Database } from '@builtiz/db';
 import { postImageCount } from './billing/plans.js';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gt, inArray, isNotNull, ne, or, sql } from 'drizzle-orm';
@@ -9,7 +9,7 @@ import { FakeNetwork } from './fake-network.js';
 import { networkRouter } from './networks/network-router.js';
 import type { RefusalWithOutcome } from './networks/schedule-checks.js';
 import type { Networks } from './networks/social-accounts.js';
-import { cancel } from './posts.js';
+import { cancel, threadsKeptDestination, threadsProviderKey } from './posts.js';
 import { checkPost } from './publisher.js';
 
 /**
@@ -45,13 +45,151 @@ export type ReadFirst = (db: Database, accountId: string, which: { draftId: stri
 export function readBeforeNewPost(networks: Networks, timeoutMs = READ_FIRST_MS, reader: 'person' | 'assistant' = 'person', queue?: Pick<Queue, 'schedulePublish'>): ReadFirst {
   return async (db, accountId, which) => {
     const settle = () => (queue ? settleAfterChange({ db, queue, billing: networks.billing }, accountId) : Promise.resolve([]));
+    // One limit for the whole press: several provider reads are made one after another, and the waits add up.
+    const until = Date.now() + timeoutMs;
+
+    // Before this guard shipped, Move to drafts could cancel a Threads row after the provider had returned a
+    // container key. That container can still finish on its original account. Settle that saved key before a new
+    // Threads account is allowed: clearly absent releases it; found or unreadable refuses the new delivery.
+    if ('draftId' in which && Array.isArray(which.socialAccountIds) && which.socialAccountIds.length > 0) {
+      const requestedThreads = await db
+        .select({ id: socialAccounts.id, status: socialAccounts.status })
+        .from(socialAccounts)
+        .where(and(
+          eq(socialAccounts.accountId, accountId),
+          eq(socialAccounts.network, 'threads'),
+          inArray(socialAccounts.id, which.socialAccountIds),
+        ));
+      if (requestedThreads.length > 0) {
+        const live = await db
+          .select({ socialAccountId: posts.socialAccountId, status: posts.status })
+          .from(posts)
+          .where(and(eq(posts.accountId, accountId), eq(posts.draftId, which.draftId),
+            eq(posts.network, 'threads'), inArray(posts.status, [...LIVE_POST_STATUSES])));
+        const existing = new Set(live.filter((row) => threadsKeptDestination(
+          row.status, requestedThreads.some((place) => place.id === row.socialAccountId && place.status === 'connected')
+        )).map((row) => row.socialAccountId));
+        const added = requestedThreads.filter((place) => !existing.has(place.id));
+        const earlier = await db
+          .select({
+            id: posts.id,
+            postKey: posts.postKey,
+            socialAccountId: posts.socialAccountId,
+            status: posts.status,
+          })
+          .from(posts)
+          .where(and(
+            eq(posts.accountId, accountId),
+            eq(posts.draftId, which.draftId),
+            eq(posts.network, 'threads'),
+            or(
+              inArray(posts.status, ['canceled', 'unconfirmed']),
+              and(eq(posts.status, 'posted'), isNotNull(posts.canceledAt)),
+            ),
+            threadsProviderKey,
+            isNotNull(posts.socialAccountId),
+          ));
+        for (const post of earlier) {
+          const postKey = post.postKey;
+          if (!postKey || added.every((place) => place.id === post.socialAccountId)) continue;
+          if (post.status === 'posted') {
+            return {
+              refusal: {
+                reason: 'Builtiz found the earlier post on Threads after it was moved to drafts.',
+                more: 'It is on Threads already. Do not schedule this draft on another Threads account.',
+              },
+            };
+          }
+          if (post.status === 'unconfirmed') {
+            return {
+              refusal: {
+                reason: `Builtiz couldn't confirm whether the earlier Threads post went out.`,
+                more:
+                  reader === 'assistant'
+                    ? 'That post waits for the person under Scheduled in Builtiz. Ask them to look for it on Threads, then to say in Builtiz whether it is there.'
+                    : 'That post waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+              },
+            };
+          }
+          let timer: NodeJS.Timeout | undefined;
+          let result: Awaited<ReturnType<typeof checkPost>> | 'timeout' | 'threw';
+          try {
+            const network = networkRouter(db, networks, new FakeNetwork());
+            const read = checkPost({ db, network, queue: NO_QUEUE }, post.id, { includeCanceled: true });
+            read.catch(() => undefined);
+            result = await Promise.race([
+              read,
+              new Promise<'timeout'>((resolve) => {
+                timer = setTimeout(() => resolve('timeout'), Math.max(0, until - Date.now()));
+              }),
+            ]);
+          } catch {
+            console.error('[schedule] the read before changing a Threads account failed');
+            result = 'threw';
+          } finally {
+            clearTimeout(timer);
+          }
+          if (result === 'absent') {
+            const cleared = await db
+              .update(posts)
+              .set({ postKey: null })
+              .where(and(
+                eq(posts.id, post.id),
+                eq(posts.accountId, accountId),
+                eq(posts.status, 'canceled'),
+                eq(posts.postKey, postKey),
+              ))
+              .returning({ id: posts.id });
+            if (cleared.length > 0) continue;
+          }
+          if (result === 'posted') {
+            return {
+              refusal: {
+                reason: 'Builtiz found the earlier post on Threads after it was moved to drafts.',
+                more: 'It is on Threads already. Do not schedule this draft on another Threads account.',
+              },
+            };
+          }
+          // Time cannot prove that a post is absent: the container may have published before it expired.
+          // After a day of unreadable checks, hand the existing row to the person instead of blocking invisibly.
+          const asked = await db
+            .update(posts)
+            .set({ status: 'unconfirmed', problem: 'unclear', lastError: 'The read before changing a Threads account could not be made.' })
+            .where(and(
+              eq(posts.id, post.id),
+              eq(posts.accountId, accountId),
+              eq(posts.status, 'canceled'),
+              eq(posts.postKey, postKey),
+              sql`${posts.canceledAt} <= now() - interval '24 hours'`,
+            ))
+            .returning({ id: posts.id });
+          if (asked.length > 0) {
+            await settle();
+            return {
+              refusal: {
+                reason: `Builtiz couldn't confirm whether the earlier Threads post went out.`,
+                more:
+                  reader === 'assistant'
+                    ? 'That post now waits for the person under Scheduled in Builtiz. Ask them to look for it on Threads, then to say in Builtiz whether it is there.'
+                    : 'That post now waits for you under Scheduled. Look for it on Threads, then press "It\'s on Threads" or "It\'s not there".',
+              },
+            };
+          }
+          return {
+            refusal: {
+              reason: `Builtiz couldn't confirm whether the earlier Threads post went out.`,
+              more: 'Check the original Threads account before trying another one.',
+            },
+          };
+        }
+      }
+    }
+
     const failed = await db
       .select({ id: posts.id, network: posts.network, socialAccountId: posts.socialAccountId, draftId: posts.draftId, createdAt: posts.createdAt, imageCount: postImageCount })
       .from(posts)
       .where(and(eq(posts.accountId, accountId), 'postId' in which ? eq(posts.id, which.postId) : eq(posts.draftId, which.draftId), eq(posts.status, 'failed'), eq(posts.problem, 'not_found_after_check'), isNotNull(posts.socialAccountId)));
     const absent: string[] = [];
-    // One limit for the whole press: several failed posts are read one after another, and the waits add up.
-    const until = Date.now() + timeoutMs;
     for (const post of failed) {
       const rules = post.network ? RULES[post.network as PostNetwork] : undefined;
       if (!rules?.readAgainBeforeNewPost) continue;
