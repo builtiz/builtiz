@@ -145,7 +145,7 @@ describe('network guides', () => {
   });
 });
 
-it.each(['mastodon', 'linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
+it.each(['linkedin', 'x'])('flags unconfirmed image posts on %s before setup', (slug) => {
   const page = networkPages().find((entry) => entry.slug === slug)!;
   expect(page.example.details).toContain('hasn’t confirmed image posts');
 });
@@ -165,4 +165,20 @@ it('keeps the X guide consistent while image delivery is unconfirmed', async () 
   expect(visible).toContain('Use text and links for now. Builtiz hasn’t confirmed image posts on X yet.');
   expect(visible).toContain('Builtiz hasn’t confirmed image posts on X yet.');
   expect(visible).not.toMatch(/A post holds up to .*images/);
+});
+
+it('records the checked Mastodon photo path without weakening its limits', () => {
+  const page = networkPages().find((entry) => entry.slug === 'mastodon')!;
+  expect(page.example.format).toBe('Sample photo post text');
+  expect(page.example.details).toContain('checked on a real Mastodon server');
+  expect(page.limits.join(' ')).toContain('up to 4 images');
+  expect(page.limits.join(' ')).toContain('description of up to 1,500 characters');
+});
+
+it('shows an Instagram caption example without suggesting it can be published alone', async () => {
+  const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+  const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'instagram' }) }));
+  const visible = renderedText(html);
+  expect(visible).toContain('Sample Reel caption');
+  expect(visible).toContain('Instagram needs a photo or video to post.');
 });

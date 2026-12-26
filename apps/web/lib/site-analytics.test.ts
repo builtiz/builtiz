@@ -1,14 +1,17 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  ANALYTICS_IDLE_TIMEOUT_MS,
   analyticsKey,
   browserSaysNo,
   keepOnly,
   POSTHOG_HOST,
   POSTHOG_SETTINGS,
   resetAnalyticsForTests,
+  scheduleAnalyticsStart,
   SENT_FIELDS,
   SITE_EVENTS,
   siteEvent,
+  sitePageView,
   startAnalytics,
   type AnalyticsClient,
 } from './site-analytics';
@@ -36,6 +39,7 @@ function fakeClient() {
 }
 
 beforeEach(() => resetAnalyticsForTests());
+afterEach(() => vi.unstubAllGlobals());
 
 describe('analytics is off until the key is set', () => {
   it('reads only a PostHog project key', () => {
@@ -118,6 +122,7 @@ describe('the decided settings', () => {
       disable_surveys: true,
       advanced_disable_flags: true,
       disable_external_dependency_loading: true,
+      capture_pageview: false,
       // Where a visit came from rides on each event only when this is on; it is kept in memory, never in storage.
       save_referrer: true,
     });
@@ -224,5 +229,209 @@ describe('what leaves the page', () => {
         '$viewport_width', '$viewport_height', '$browser_language', '$timezone', '$time', '$insert_id',
       ].sort(),
     );
+  });
+});
+
+
+describe('analytics starts outside the page load work', () => {
+  function browser(readyState: string, idle = true) {
+    let load: (() => void) | undefined;
+    let idleCallback: (() => void) | undefined;
+    let timerCallback: (() => void) | undefined;
+    const source = {
+      document: { readyState },
+      addEventListener: vi.fn((_type: 'load', listener: () => void) => { load = listener; }),
+      removeEventListener: vi.fn(),
+      requestIdleCallback: idle ? vi.fn((callback: () => void) => { idleCallback = callback; return 7; }) : undefined,
+      cancelIdleCallback: idle ? vi.fn() : undefined,
+      setTimeout: vi.fn((callback: () => void) => { timerCallback = callback; return 11 as unknown as ReturnType<typeof setTimeout>; }),
+      clearTimeout: vi.fn(),
+    };
+    return { source, load: () => load?.(), idle: () => idleCallback?.(), timer: () => timerCallback?.() };
+  }
+
+  it('waits for load and an idle window, with a bounded timeout', () => {
+    const run = vi.fn();
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(run, waiting.source);
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
+
+    waiting.load();
+    expect(waiting.source.requestIdleCallback).toHaveBeenCalledWith(expect.any(Function), { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
+    expect(run).not.toHaveBeenCalled();
+    waiting.idle();
+    expect(run).toHaveBeenCalledTimes(1);
+
+    cancel();
+    expect(waiting.source.removeEventListener).toHaveBeenCalledWith('load', expect.any(Function));
+    expect(waiting.source.cancelIdleCallback).toHaveBeenCalledWith(7);
+  });
+
+  it('uses the next task without requestIdleCallback and cancels it on unmount', () => {
+    const run = vi.fn();
+    const fallback = browser('complete', false);
+    const cancel = scheduleAnalyticsStart(run, fallback.source);
+    expect(fallback.source.setTimeout).toHaveBeenCalledWith(expect.any(Function), 0);
+    expect(run).not.toHaveBeenCalled();
+
+    cancel();
+    fallback.timer();
+    expect(run).not.toHaveBeenCalled();
+    expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
+  });
+
+  it('starts immediately when a real event is queued before the fallback task', async () => {
+    const { client, sent } = fakeClient();
+    const fallback = browser('complete', false);
+    scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
+    }, fallback.source);
+    siteEvent(SITE_EVENTS.demoTyped);
+    expect(fallback.source.clearTimeout).toHaveBeenCalledWith(11);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(sent).toEqual(['site_demo_typed']);
+    fallback.timer();
+    expect(sent).toEqual(['site_demo_typed']);
+  });
+
+  it('keeps the original page view, campaign and conversion when the route changes before import', async () => {
+    const { client } = fakeClient();
+    let finishLoad: ((value: AnalyticsClient) => void) | undefined;
+    let start!: ReturnType<typeof startAnalytics>;
+    const load = vi.fn(() => new Promise<AnalyticsClient>((resolve) => { finishLoad = resolve; }));
+    const location = {
+      href: 'https://builtiz.com/networks/x?utm_source=x&utm_medium=social&utm_campaign=launch',
+    };
+    vi.stubGlobal('window', { location });
+    vi.stubGlobal('document', { referrer: 'https://example.test/from?visitor=42' });
+
+    const waiting = browser('complete');
+    const cancel = scheduleAnalyticsStart(() => {
+      start = startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, waiting.source);
+
+    sitePageView();
+    siteEvent(SITE_EVENTS.launchClicked);
+    location.href = 'https://builtiz.com/pricing';
+    sitePageView();
+    cancel();
+    expect(load).toHaveBeenCalledTimes(1);
+
+    // The import finishes on the later route, but both original captures retain their own sanitized attribution.
+    finishLoad?.(client);
+    await start;
+    const original = {
+      $current_url: 'https://builtiz.com/networks/x',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/',
+      utm_source: 'x',
+      utm_medium: 'social',
+      utm_campaign: 'launch',
+    };
+    expect(vi.mocked(client.capture).mock.calls).toEqual([
+      ['$pageview', original],
+      [SITE_EVENTS.launchClicked, original],
+      ['$pageview', {
+        $current_url: 'https://builtiz.com/pricing',
+        $pathname: '/pricing',
+        $referrer: 'https://example.test/',
+      }],
+    ]);
+
+    const beforeSend = client.settings?.before_send as (event: {
+      event: string;
+      properties: Record<string, unknown>;
+    }) => { properties: Record<string, unknown> } | null;
+    expect(beforeSend({ event: '$pageview', properties: original })?.properties).toEqual({
+      $current_url: 'https://builtiz.com/networks/x',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/',
+      utm_source: 'x',
+      utm_medium: 'social',
+      utm_campaign: 'launch',
+    });
+  });
+
+  it('starts already queued conversions as soon as the scheduler registers', async () => {
+    const { client, sent } = fakeClient();
+    const load = vi.fn(async () => client);
+    const context = { $pathname: '/networks/x', $current_url: 'https://builtiz.com/networks/x' };
+
+    // The page view and a click can be queued before the layout's passive effect registers.
+    sitePageView(context);
+    siteEvent(SITE_EVENTS.launchClicked, context);
+    const source = browser('loading');
+    const cancel = scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, source.source);
+
+    expect(load).toHaveBeenCalledTimes(1);
+    cancel();
+    source.load();
+    source.idle();
+    await Promise.resolve();
+    expect(sent).toEqual(['$pageview', SITE_EVENTS.launchClicked]);
+    expect(source.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { key: null, privacy: BROWSER },
+    { key: PROJECT, privacy: { doNotTrack: '1' } },
+    { key: PROJECT, privacy: { globalPrivacyControl: true } },
+  ])('keeps the privacy gate when a conversion predates the scheduler: %j', async ({ key, privacy }) => {
+    siteEvent(SITE_EVENTS.launchClicked);
+    const load = vi.fn();
+    const run = vi.fn(() => startAnalytics({ pages: [...PAGES], key, browser: privacy, load }));
+    const source = browser('complete');
+    scheduleAnalyticsStart(run, source.source);
+    expect(run).toHaveBeenCalledTimes(1);
+    await expect(run.mock.results[0]?.value).resolves.toBeNull();
+    expect(source.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it('starts a queued conversion immediately, before document load or exit', async () => {
+    const { client } = fakeClient();
+    const load = vi.fn(async () => client);
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(() => {
+      void startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load });
+    }, waiting.source);
+
+    siteEvent(SITE_EVENTS.launchClicked, {
+      $current_url: 'https://builtiz.com/networks/x?utm_source=x&utm_content=visitor-42',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/from?visitor=42',
+      utm_source: 'x',
+    });
+    expect(load).toHaveBeenCalledTimes(1);
+    cancel();
+    await Promise.resolve();
+
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(client.capture).toHaveBeenCalledWith(SITE_EVENTS.launchClicked, {
+      $current_url: 'https://builtiz.com/networks/x',
+      $pathname: '/networks/x',
+      $referrer: 'https://example.test/',
+      utm_source: 'x',
+    });
+    waiting.load();
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
+    waiting.idle();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('cancels before load without scheduling the analytics import', () => {
+    const run = vi.fn();
+    const waiting = browser('loading');
+    const cancel = scheduleAnalyticsStart(run, waiting.source);
+    cancel();
+    waiting.load();
+    waiting.idle();
+    expect(waiting.source.requestIdleCallback).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 });

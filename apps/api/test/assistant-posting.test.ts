@@ -1103,6 +1103,40 @@ describe('unschedule_post', () => {
     expect(await states()).toEqual(['canceled', 'canceled', 'scheduled', 'scheduled']);
   });
 
+  it('keeps a started Threads container when an assistant, approval or email Undo tries to unschedule it', async () => {
+    const { person, claude, draft } = await ready();
+    await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
+    const [post] = await livePosts(draft.id);
+    await handle.db.update(posts)
+      .set({ network: 'threads', postKey: 'container-in-progress' })
+      .where(eq(posts.id, post!.id));
+
+    const answer = await tool(claude.token, 'unschedule_post', { id: post!.id });
+    expect(answer.text).toBe('Builtiz has already started posting this. Nothing was changed. Leave it scheduled until Builtiz confirms what happened.');
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0])
+      .toMatchObject({ status: 'scheduled', postKey: 'container-in-progress' });
+
+    expect(await cancelMany(handle.db, person.accountId, [post!.id])).toEqual({
+      canceled: [],
+      kept: [{
+        id: post!.id,
+        reason: 'Builtiz has already started posting this. Nothing was changed. Leave it scheduled until Builtiz confirms what happened.',
+      }],
+    });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0])
+      .toMatchObject({ status: 'scheduled', postKey: 'container-in-progress' });
+
+    const token = randomBytes(32).toString('base64url');
+    const [link] = await handle.db
+      .insert(undoLinks)
+      .values({ accountId: person.accountId, draftId: draft.id, postIds: [post!.id], tokenHash: hashToken(token), expiresAt: new Date(Date.now() + 3_600_000) })
+      .returning();
+    const undo = await api.browser().post(`/api/undo-links/${link!.id}`).send({ token }).expect(200);
+    expect(undo.body).toEqual({ outcome: 'too_late', moved: 0, kept: 1, checking: 0 });
+    expect((await handle.db.select().from(posts).where(eq(posts.id, post!.id)))[0])
+      .toMatchObject({ status: 'scheduled', postKey: 'container-in-progress' });
+  });
+
   it('moves a waiting post on an allowed account back to drafts, and records it', async () => {
     const { claude, draft } = await ready();
     await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
