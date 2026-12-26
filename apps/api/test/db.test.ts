@@ -1,4 +1,4 @@
-import { createDb, logText } from '@builtiz/db';
+import { createDb, inTransaction, logText } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
 import { testDatabaseUrl } from './helpers.js';
@@ -34,6 +34,44 @@ describe('database pool', () => {
     } finally {
       errors.mockRestore();
       await handle.pool.end();
+      await admin.pool.end();
+    }
+  });
+  it('survives a dropped connection between statements and rejects the uncommitted transaction', async () => {
+    const handle = createDb(testDatabaseUrl(), 1, 'builtiz-transaction-test');
+    const admin = createDb(testDatabaseUrl(), 1);
+    const lines: string[] = [];
+    const errors = vi.spyOn(console, 'error').mockImplementation((line: unknown) => lines.push(String(line)));
+    try {
+      await admin.pool.query('create table builtiz_db_disconnect_regression (id int)');
+      const transaction = inTransaction(handle.db, async ({ executor }) => {
+        const { rows: [row] } = await executor.executeSql(
+          'insert into builtiz_db_disconnect_regression values (1) returning pg_backend_pid() as pid',
+        );
+        const { pid } = row as { pid: number };
+        expect(Number.isInteger(pid)).toBe(true);
+        const killed = await admin.pool.query('select pg_terminate_backend($1) as killed', [pid]);
+        expect(killed.rows[0].killed).toBe(true);
+
+        // Wait for the driver's asynchronous fatal error while the client is held
+        // by the transaction, with no query in flight.
+        await expect.poll(() => lines.includes('[db] checked-out connection lost; the pool will open another')).toBe(true);
+        await executor.executeSql('select 1');
+      });
+      await expect(transaction).rejects.toThrow(/terminating connection|connection error and is not queryable/);
+      expect((await admin.pool.query('select count(*)::int as n from builtiz_db_disconnect_regression')).rows[0].n).toBe(0);
+
+      // The failed connection is gone and the same pool can commit new work.
+      await inTransaction(handle.db, async ({ executor }) => {
+        await executor.executeSql('insert into builtiz_db_disconnect_regression values (2)');
+      });
+      expect((await admin.pool.query('select id from builtiz_db_disconnect_regression')).rows).toEqual([{ id: 2 }]);
+      expect(lines.every((line) => line === '[db] checked-out connection lost; the pool will open another'
+        || line === '[db] idle connection lost; the pool will open another')).toBe(true);
+    } finally {
+      errors.mockRestore();
+      await handle.pool.end();
+      await admin.pool.query('drop table if exists builtiz_db_disconnect_regression');
       await admin.pool.end();
     }
   });
