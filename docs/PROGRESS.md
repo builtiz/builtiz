@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Database disconnections.** The application's pool now handles driver errors while a client is checked out, as well as while it is idle. A real Postgres regression disconnects a transaction between statements, checks that its incomplete write rolls back and commits another write through the same pool.
+
 - **Publishing and account help.** Six examples link to local post, image and link checks. The Mastodon tool restores work on return. Pricing and guides explain Free destinations, cancellation, YouTube ownership, LinkedIn holds and what disconnecting an assistant leaves scheduled.
 - **Review and recovery.** Assistant reviews keep the selected accounts and audience labels visible and recover from expired requests. Regression tests cover review freshness, uncertain delivery, settling one account, launch attribution and Free signup after a worker recovers. Registration and billing settings are unchanged.
 
