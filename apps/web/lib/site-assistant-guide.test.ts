@@ -86,7 +86,7 @@ describe('assistant guides', () => {
     const text = renderedText(html);
     expect(text).toContain('This removes the assistant’s future access only.');
     expect(text).toContain('They can still post unless you unschedule them.');
-    expect(text).toContain('Review scheduled posts in Calendar or Approvals before disconnecting.');
+    expect(text).toContain('Review scheduled posts in Calendar and unfinished assistant drafts in Approvals before disconnecting.');
     expect(text).toContain('Scheduled posts for that account wait on hold until it reconnects.');
     expect(text).not.toContain('Disconnecting does not cancel scheduled posts.');
   });
