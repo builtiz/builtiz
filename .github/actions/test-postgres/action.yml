@@ -1,0 +1,20 @@
+name: Start test Postgres
+description: Start the same pinned Postgres image from either official registry on a fresh runner.
+inputs:
+  database:
+    description: Database the test starts with
+    required: true
+outputs:
+  id:
+    description: Container to remove after testing
+    value: ${{ steps.start.outputs.id }}
+runs:
+  using: composite
+  steps:
+    - id: start
+      shell: bash
+      env:
+        PG_PRIMARY: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        PG_MIRROR: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+        POSTGRES_DB: ${{ inputs.database }}
+      run: bash "$GITHUB_ACTION_PATH/start.sh"
