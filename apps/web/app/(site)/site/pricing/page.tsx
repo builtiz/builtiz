@@ -122,16 +122,14 @@ export default function PricingPage() {
             <p className="mt-2 text-lead"><TextLink href="/refunds">Read the refund policy</TextLink></p>
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
-            {pricingQuestions(status, hasAssistants).map(({ q, a }) => (
-              <HelpRow key={q} title={q}>
-                {q === CANCEL_QUESTION ? (
-                  <>
-                    {CANCEL_ROUTE_PREFIX}<TextLink href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</TextLink>{CANCEL_ROUTE_SUFFIX}{' '}
-                    {CANCEL_FALLBACK} {CANCEL_TIMING} {CANCEL_CONSEQUENCES}
-                  </>
-                ) : a}
-              </HelpRow>
-            ))}
+            {pricingQuestions(status, hasAssistants).map(({ q, a }) => q === CANCEL_QUESTION ? (
+              <div id="cancel-plan" key={q} className="scroll-mt-24">
+                <HelpRow title={q}>
+                  {CANCEL_ROUTE_PREFIX}<TextLink href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</TextLink>{CANCEL_ROUTE_SUFFIX}{' '}
+                  {CANCEL_FALLBACK} {CANCEL_TIMING} {CANCEL_CONSEQUENCES}
+                </HelpRow>
+              </div>
+            ) : <HelpRow key={q} title={q}>{a}</HelpRow>)}
             <div id="promise" className="scroll-mt-24">
               <HelpRow title={words.promise}>{words.promiseWhile} {words.promiseX} {words.promiseYearly}</HelpRow>
             </div>
