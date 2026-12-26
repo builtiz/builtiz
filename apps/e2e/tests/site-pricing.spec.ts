@@ -100,7 +100,6 @@ test.describe('Cancellation route', () => {
         body: screenshot,
         contentType: 'image/png',
       });
-      console.log(`PR341_SCREENSHOT_${width}:${screenshot.toString('base64')}`);
     }
   });
 });
