@@ -122,6 +122,6 @@ export class SignInController {
     // As for a changed or reset password: an assistant someone else connected does not outlive it.
     const disconnected = await disconnectEveryAssistant(this.db, who.userId);
     // Not waited for: the password is set whether or not the mail service answers.
-    if (this.config.mail) void this.mailer.send(emails.passwordChanged(who.email, disconnected)).catch(() => undefined);
+    if (this.config.mail) void this.mailer.send(emails.passwordChanged(who.email, this.config.appUrl, disconnected)).catch(() => undefined);
   }
 }

@@ -4,6 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Emails to people.** Every email a person gets (13 of them) has one look, on a computer and a phone, with one button and the same words as plain text. "Your password changed" now links to the page that resets it. The copy check reads all of them; it had skipped the sign-in, Undo and restore emails. Before this is live, click and open tracking must be off for the sending domain, since the links hold secrets. Not sent by any code yet: deletion done, payment failed or plan ended, a change of terms, launch day, a post a network refused.
 - **Publishing and account help.** Six examples link to local post, image and link checks. The Mastodon tool restores work on return. Pricing and guides explain Free destinations, cancellation, YouTube ownership, LinkedIn holds and what disconnecting an assistant leaves scheduled.
 - **Review and recovery.** Assistant reviews keep the selected accounts and audience labels visible and recover from expired requests. Regression tests cover review freshness, uncertain delivery, settling one account, launch attribution and Free signup after a worker recovers. Registration and billing settings are unchanged.
 

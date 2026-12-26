@@ -2,6 +2,7 @@ import { accounts, authUsers, inTransaction, memberships, posts, type Database }
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gte, sql } from 'drizzle-orm';
 import { sameYear } from './networks/email-name.js';
+import { button, say, writeEmail } from './email-template.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
 /** Posts due within this long of the restore wait for the person's "Post as planned" (Register 13 Dec 2026, 17). */
@@ -166,13 +167,14 @@ export function restoreEmail(input: { to: string; backupAt: Date; timeZone: stri
       : checking > 1
         ? `${checking} posts whose time has passed are being checked with their networks. Each one that is already there shows as posted. Each one Builtiz cannot find waits for you. Builtiz does not post any of them again by itself.`
         : null,
-    later > 0 ? `${held + checking > 0 ? 'Posts due later keep their times' : 'Your scheduled posts keep their times'}. If you changed or unscheduled one after that time, change it again. Check them:` : 'Open Builtiz to see them:',
+    later > 0 ? `${held + checking > 0 ? 'Posts due later keep their times' : 'Your scheduled posts keep their times'}. If you changed or unscheduled one after that time, change it again. Check them:` : held + checking === 1 ? 'Open Builtiz to see it:' : 'Open Builtiz to see them:',
   ].filter((line) => line !== null);
-  return {
+  return writeEmail({
     to: input.to,
     subject: held > 0 ? (held === 1 ? 'Builtiz paused 1 of your posts' : `Builtiz paused ${held} of your posts`) : checking > 0 ? (checking === 1 ? 'Builtiz is checking 1 of your posts' : `Builtiz is checking ${checking} of your posts`) : 'Builtiz went back to a copy of its data',
-    text: `${lines.join('\n\n')}\n\n${input.link}`,
-  };
+    preview: 'Some of what you did in Builtiz is gone. Check your posts.',
+    blocks: [...lines.map(say), button('Open Scheduled', input.link)],
+  });
 }
 
 /**

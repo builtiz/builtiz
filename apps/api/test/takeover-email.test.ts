@@ -4,7 +4,7 @@ import { emails } from '../src/sign-in/mailer.js';
 
 /** The "password changed" email after an account is taken back: what it says about what the account held. */
 const kept = (socialAccounts: Array<{ network: 'bluesky' | 'linkedin' | 'discord'; handle: string; name: string }>, posts: number) =>
-  emails.passwordChanged('owner@builtiz.test', 0, { socialAccounts, posts }).text;
+  emails.passwordChanged('owner@builtiz.test', 'https://app.builtiz.test', 0, { socialAccounts, posts }).text;
 
 describe('the email after a takeover', () => {
   it('names an account with no @name by its name, and one with neither by its network', () => {
@@ -34,6 +34,8 @@ describe('the email after a takeover', () => {
     expect(text).not.toMatch(/Settings, under Social accounts/);
     expect(text).toContain('1 post scheduled or on hold');
     expect(text).toContain('check it in Calendar');
+    expect(text).toContain('https://app.builtiz.test/social-accounts');
+    expect(text).toContain('https://app.builtiz.test/calendar');
   });
 
   it('says only what is there: no "0 posts", and no "disconnect" with nothing connected', () => {
@@ -43,6 +45,10 @@ describe('the email after a takeover', () => {
     expect(postsOnly).not.toMatch(/disconnect/i);
     expect(kept([], 0)).not.toMatch(/someone else/);
   });
+});
+
+it('gives a person who did not change the password the page that resets it', () => {
+  expect(emails.passwordChanged('owner@builtiz.test', 'https://app.builtiz.test').text).toMatch(/reset your password now:\n\nhttps:\/\/app\.builtiz\.test\/forgot-password$/);
 });
 
 describe('whether a reset may take over an account never confirmed', () => {
