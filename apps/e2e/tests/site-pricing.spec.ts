@@ -95,10 +95,12 @@ test.describe('Cancellation route', () => {
       await expect(answer).toBeInViewport();
       await expect(answer.locator('a[href$="/settings/plan"]')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+      const screenshot = await page.screenshot({ fullPage: true });
       await testInfo.attach(`cancel-plan-${width}`, {
-        body: await page.screenshot({ fullPage: true }),
+        body: screenshot,
         contentType: 'image/png',
       });
+      console.log(`PR341_SCREENSHOT_${width}:${screenshot.toString('base64')}`);
     }
   });
 });
