@@ -82,7 +82,7 @@ export async function backUpFiles({ db, storage }: MediaDeps, options: BackupOpt
     for (const row of rows) {
       if (copied >= most || Date.now() >= until) return { ran: true, copied, missing, finished: false };
       if ((await storage.copyToBackup(row.storageKey!)) === 'missing') {
-        console.error(`[media] a kept file is not in the main bucket, so it has no copy: ${row.id}`);
+        console.error('[media] a kept file is not in the main bucket, so it has no copy; private details omitted');
         missing += 1;
       } else {
         await db.update(media).set({ backedUpAt: sql`now()` }).where(eq(media.id, row.id));
@@ -118,8 +118,8 @@ export async function removeOldBackups({ db, storage }: MediaDeps, now?: Date): 
   for (const row of due) {
     try {
       await storage.remove(row.storageKey, backupBucket);
-    } catch (error) {
-      console.error(`[media] a file's copy could not be removed and stays for the next sweep: ${error instanceof Error ? error.message.slice(0, 200) : 'unknown'}`);
+    } catch {
+      console.error("[media] a file's copy could not be removed and stays for the next sweep; private details omitted");
       continue;
     }
     await db.delete(storageDeletions).where(eq(storageDeletions.id, row.id));

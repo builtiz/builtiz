@@ -5,7 +5,7 @@ import { draftMedia, drafts, media, MEDIA_DESCRIPTION_MAX, postMedia, posts, sto
 import { createQueue, SWEEP_CRON, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import sharp from 'sharp';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkUpload, DELETION_WAIT_MINUTES, deleteMedia, OPEN_UPLOADS_MAX, removeDeletedFiles, STORED_BYTES_MAX, STORED_IMAGES_MAX, sweepMedia, UNFINISHED_HOURS, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
@@ -423,17 +423,37 @@ describe('the sweep of files', () => {
     expect(files().has(row!.storageKey!)).toBe(true);
   });
 
-  it('keeps the deletion when storage fails, and removes the file at the next sweep', async () => {
+  it('keeps the deletion when storage fails, logs no storage detail, and removes the file at the next sweep', async () => {
     const image = await ready();
     await http().delete(`/api/media/${image.id}`).expect(204);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     // Three keys (the upload's, the stored file's and its small copy's), three tries each.
     stand.failNext(/^DELETE /, 500, 9);
     expect(await removeDeletedFiles({ db: handle.db, storage }, 0)).toBe(0);
+    expect(logged).toHaveBeenCalledWith('[media] a stored file could not be removed and stays for the next sweep; private details omitted');
     expect(await dueNow()).toHaveLength(3);
     await removeDeletedFiles({ db: handle.db, storage }, 0);
     // With a backup bucket the rows stay, marked removed, until the copies' 7 days end (media-backup.test.ts).
     expect(await dueNow()).toHaveLength(0);
     expect(files().size).toBe(0);
+    logged.mockRestore();
+  });
+
+  it('keeps an unfinished video upload for recovery without logging the storage refusal', async () => {
+    const marker = 's3://access:private-secret@bucket.example uploads/private-file';
+    const [row] = await handle.db
+      .insert(media)
+      .values({ accountId: me.accountId, kind: 'video', uploadId: 'private-upload', deletedAt: sql`now()` })
+      .returning();
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const refusing: Storage = { ...storage, stopParts: async () => { throw new Error(marker); } };
+    await sweepMedia({ db: handle.db, storage: refusing });
+    expect(logged).toHaveBeenCalledWith('[media] an unfinished video upload could not be stopped and stays for the next sweep; private details omitted');
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(marker);
+    expect((await handle.db.select().from(media).where(eq(media.id, row!.id)))[0]!.uploadId).toBe('private-upload');
+    await sweepMedia({ db: handle.db, storage: { ...storage, stopParts: async () => undefined } });
+    expect((await handle.db.select().from(media).where(eq(media.id, row!.id)))[0]!.uploadId).toBeNull();
+    logged.mockRestore();
   });
 });
 

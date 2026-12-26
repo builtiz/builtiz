@@ -45,8 +45,19 @@ describe('draft review card resource', () => {
       uri: DRAFT_REVIEW_RESOURCE_URI,
       mimeType: 'text/html;profile=mcp-app',
       text: expect.stringContaining('<!doctype html>'),
-      _meta: { ui: { prefersBorder: false } },
+      _meta: {
+        ui: {
+          prefersBorder: false,
+          csp: { connectDomains: [], resourceDomains: [] },
+        },
+        'openai/widgetDomain': 'https://app.builtiz.test',
+      },
     }]);
+    const metadata = resource.result.contents[0]._meta;
+    // ChatGPT reads its compatibility alias. Claude and other MCP Apps hosts
+    // see no host-specific standard domain and choose their own sandbox origin.
+    expect(metadata['openai/widgetDomain']).toBe('https://app.builtiz.test');
+    expect(metadata.ui).not.toHaveProperty('domain');
     expect(resource.result.contents[0].text).not.toContain('tools/call');
   });
 });

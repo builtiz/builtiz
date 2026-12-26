@@ -23,7 +23,7 @@ import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
 import { checkPlanModeAtStart, liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
-import { ProviderError } from './billing/provider.js';
+import { privateBillingOutcome, workerJobLine } from './worker-job-privacy.js';
 import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.js';
 import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
 import { startupErrorLine } from './startup-error.js';
@@ -126,11 +126,11 @@ async function main(): Promise<void> {
   await queue.startPublishWorker(async ({ postId }, signal) => {
     // Only the stop's own abort goes unreported; any other error, even one thrown while stopping, is reported.
     const result = await reportedJob('publish', () => publishPost(deps, postId, signal), (error) => isStopAbort(stopping, error, signal));
-    if (result !== 'posted' && result !== 'skipped') console.log(`[worker] ${postId}: ${result}`);
+    if (result !== 'posted' && result !== 'skipped') console.log(workerJobLine({ job: 'publish', outcome: result }));
   });
   await queue.startCheckWorker(async ({ postId }, signal) => {
     const result = await reportedJob('check', () => checkPost(deps, postId, { signal }), (error) => isStopAbort(stopping, error, signal));
-    console.log(`[worker] check ${postId}: ${result}`);
+    console.log(workerJobLine({ job: 'check', outcome: result }));
   });
   // Uploaded images (STORAGE_ values set): each upload's job checks it and stores the one converted file.
   if (storage) {
@@ -154,9 +154,9 @@ async function main(): Promise<void> {
       // A "try again" (Paddle busy, a post being changed) is expected: logged, thrown for the queue's retry, not
       // reported. What needs a person (a refused key, a second subscription, one with no account, an event set aside
       // for good, a price Builtiz does not sell) the job reports itself.
-      const outcome = await reportedJob('billing', () => workBillingEvent(billingDeps, billingEventId).catch((error: unknown) => (error instanceof ProviderError && error.kind === 'retry' ? (`retry: ${error.message}` as const) : Promise.reject(error))), endedByStop);
-      console.log(`[worker] billing event ${billingEventId}: ${outcome}`);
-      if (outcome.startsWith('retry:')) throw new Error(outcome);
+      const result = await reportedJob('billing', () => privateBillingOutcome(() => workBillingEvent(billingDeps, billingEventId)), endedByStop);
+      console.log(workerJobLine({ job: 'billing', outcome: result.outcome }));
+      if (result.retry) throw result.retry;
     });
   }
   // Billing's alarms reach a person only through Sentry: without it they are lines in this log.
