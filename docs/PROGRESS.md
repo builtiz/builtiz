@@ -11,7 +11,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 - **Local late-post notification diagnostics.** An unexpected failure outside the mailer's private boundary records only the failed safe step; SMTP replies, addresses and credentials stay out of process logs. The sweep still finishes and later posts keep their recovered times.
 - **Account connection diagnostics.** Connect, address discovery, token-key and renewal failures record only the network and structured refusal; provider replies, account identifiers, addresses and credentials stay out of process logs. A post whose stored sign-in cannot be read records only the network and a fixed safe step before it waits for a later retry.
 
-- **Assistant review card freshness.** A late result for an older revision of the same draft cannot replace a newer review already shown in the card. Different drafts and same-revision account updates still render.
+- **Assistant review card freshness.** A late result for an older saved revision of the same draft cannot replace a newer review already shown in the card, even when the review link names an older request or no revision. Different drafts and same-revision account updates still render. A cancelled or incomplete result clears the preview and its links.
 
 - **Media cleanup diagnostics.** Storage refusal details stay out of process logs while unfinished video uploads, stored-file deletions and backup deletion retries remain recoverable.
 
