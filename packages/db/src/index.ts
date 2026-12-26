@@ -162,6 +162,13 @@ export function createDb(connectionString: string, max = 5, applicationName?: st
   pool.on('error', () => {
     console.error('[db] idle connection lost; the pool will open another');
   });
+  // pg-pool removes its idle error listener on checkout. If Postgres drops the
+  // connection between statements in a transaction, the client emits 'error'
+  // itself. Keep the process alive while the caller gets a rejected query and
+  // releases the failed client. Never log the driver's private details.
+  const connectionLost = () => console.error('[db] checked-out connection lost; the pool will open another');
+  pool.on('acquire', (client) => client.on('error', connectionLost));
+  pool.on('release', (_error, client) => client.removeListener('error', connectionLost));
   return { db: drizzle(pool, { schema }), pool };
 }
 
