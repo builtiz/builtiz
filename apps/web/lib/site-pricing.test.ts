@@ -78,7 +78,7 @@ describe('the pricing page', () => {
     expect(cancel).toContain('Settings, then Plan');
     expect(cancel).toContain('Manage billing in Paddle');
     expect(cancel).toContain('Then a new month on Free begins.');
-    expect(cancel).toContain(`posts above ${PLANS.free.postsPerMonth} a month on other networks wait for a plan.`);
+    expect(cancel).toContain(`more than ${PLANS.free.postsPerMonth} posts a month on other networks wait for a plan.`);
     expect(cancel).toContain('Nothing is deleted.');
     expect(cancel).not.toContain('Posts you already scheduled on other networks still post.');
     // Each person's own month (Register 11 Dec 2026, 8): a plan's end starts a month on Free.
