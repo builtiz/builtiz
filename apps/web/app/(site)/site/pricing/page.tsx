@@ -3,6 +3,7 @@ import { PenLine, Send } from 'lucide-react';
 import { GuideIntro } from '@/components/site/guide-intro';
 import { HelpRow } from '@/components/site/guide-help';
 import { shownAssistants } from '@/lib/site-assistants';
+import { CANCEL_PLAN_PATH, CANCEL_QUESTION, CANCEL_ROUTE_LABEL, CANCEL_ROUTE_PREFIX, CANCEL_ROUTE_SUFFIX, CANCEL_FALLBACK, CANCEL_TIMING, CANCEL_CONSEQUENCES } from '@/lib/site-cancellation';
 import { ChoiceOfTwo, Either } from '@/components/site/choice-of-two';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
@@ -121,7 +122,16 @@ export default function PricingPage() {
             <p className="mt-2 text-lead"><TextLink href="/refunds">Read the refund policy</TextLink></p>
           </div>
           <div className="min-w-0 divide-y divide-input-edge/30 border-b border-input-edge/30 lg:-mt-3">
-            {pricingQuestions(status, hasAssistants).map(({ q, a }) => <HelpRow key={q} title={q}>{a}</HelpRow>)}
+            {pricingQuestions(status, hasAssistants).map(({ q, a }) => (
+              <HelpRow key={q} title={q}>
+                {q === CANCEL_QUESTION ? (
+                  <>
+                    {CANCEL_ROUTE_PREFIX}<TextLink href={`${appUrl ?? ''}${CANCEL_PLAN_PATH}`}>{CANCEL_ROUTE_LABEL}</TextLink>{CANCEL_ROUTE_SUFFIX}{' '}
+                    {CANCEL_FALLBACK} {CANCEL_TIMING} {CANCEL_CONSEQUENCES}
+                  </>
+                ) : a}
+              </HelpRow>
+            ))}
             <div id="promise" className="scroll-mt-24">
               <HelpRow title={words.promise}>{words.promiseWhile} {words.promiseX} {words.promiseYearly}</HelpRow>
             </div>
