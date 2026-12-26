@@ -209,7 +209,7 @@ export function draftReviewCardHtml(appUrl: string): string {
     if (!href) return null;
     const url = new URL(href);
     const values = url.searchParams.getAll('revision');
-    if (values.length !== 1 || !/^\\d+$/.test(values[0])) return null;
+    if (values.length !== 1 || !/^[0-9]+$/.test(values[0])) return null;
     const revision = Number(values[0]);
     return Number.isSafeInteger(revision) ? { draftId: text(result.draftId), revision } : null;
   }
