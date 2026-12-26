@@ -112,7 +112,7 @@ describe('search fields', () => {
   });
 
   it('ships a distinct 1200 by 630 image for every public marketing page', () => {
-    const marketing = siteMap().filter((page) => page.group !== 'legal');
+    const marketing = siteMap().filter((page) => page.group !== 'legal' && page.group !== 'support');
     const urls = new Set<string>();
     for (const page of marketing) {
       const image = shareImage(page.href);

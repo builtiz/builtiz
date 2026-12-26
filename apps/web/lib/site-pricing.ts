@@ -13,7 +13,7 @@ import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
 import { shownAssistants } from './site-assistants';
-import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
+import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence, phaseFrom, X_IMAGE_UNCONFIRMED } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
 export const PRICING_HREF = '/pricing';
@@ -144,7 +144,9 @@ export function planRows(): PlanRow[] {
     {
       id: 'x-links',
       name: 'X posts with links or images',
-      note: 'Included in the X total. A post with both counts once.',
+      note: FEATURES.xImagePostsConfirmed
+        ? 'Included in the X total. A post with both counts once.'
+        : `Included in the X total. A post with both counts once. ${X_IMAGE_UNCONFIRMED}`,
       cells: cells((limits) => (limits.xPostsPerMonth === 0 ? { ...noX, value: 'None' } : { value: String(limits.xLinkPostsPerMonth), unit: `of the ${limits.xPostsPerMonth}` })),
     },
   ];

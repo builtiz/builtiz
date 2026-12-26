@@ -710,8 +710,9 @@ describe('post_now', () => {
     const { claude, draft } = await ready();
     const send = api.mailer.send;
     const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const marker = 'smtp://person:secret@example.test private words';
     api.mailer.send = async () => {
-      throw new Error('smtp down');
+      throw new Error(marker);
     };
     try {
       const done = await tool(claude.token, 'post_now', draft.reviewed);
@@ -719,7 +720,8 @@ describe('post_now', () => {
       expect(done.text).not.toContain('emailed');
       expect(done.text).toContain(`the person can also unschedule it in Builtiz until then: ${api.config.appUrl}/drafts/${draft.id}`);
       expect((await livePosts(draft.id))[0]!.status).toBe('scheduled');
-      expect(logged.mock.calls.some((call) => String(call[0]).includes('was not sent: smtp down'))).toBe(true);
+      expect(logged.mock.calls).toEqual([['[assistant-posting] the Undo email was not sent; private details omitted']]);
+      expect(logged.mock.calls.flat().join(' ')).not.toContain(marker);
     } finally {
       api.mailer.send = send;
       logged.mockRestore();
