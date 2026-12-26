@@ -172,7 +172,7 @@ export const ASSISTANT_CAN = [
 ] as const;
 
 /** Builtiz's own side of disconnecting, the same for every assistant (Settings, AI assistants). */
-export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Open the assistant menu and choose Disconnect. This removes the assistant’s future access only. It does not cancel scheduled posts or put them on hold. They can still post unless you unschedule them. Review scheduled posts in Calendar and unfinished assistant drafts in Approvals before disconnecting. Disconnecting a social account is different. Scheduled posts for that account wait on hold until it reconnects.';
+export const DISCONNECT_IN_BUILTIZ = 'In Builtiz, open Settings, then AI assistants. Open the assistant menu and choose Disconnect. This removes the assistant’s future access only. It does not cancel scheduled posts or put them on hold. They can still post unless you unschedule them. Disconnecting a social account is different. Scheduled posts for that account wait on hold until it reconnects.';
 
 /**
  * The account line's words, in the phase they are true in. Before launch they are the pricing page's own, so the two
