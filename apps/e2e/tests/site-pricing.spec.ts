@@ -54,3 +54,29 @@ test.describe('Comparing prices before paid plans open', () => {
     await expect(page.locator('#early-access-email')).toBeInViewport();
   });
 });
+
+
+test.describe('Cancellation route', () => {
+  test.use({ viewport: { width: 375, height: 844 } });
+
+  test('a signed-out visitor can use the exact plan route and return to the same answer by keyboard', async ({ page }) => {
+    await page.context().clearCookies();
+    await page.goto(`${E2E.siteUrl}/pricing#cancel-plan`);
+
+    const question = page.getByRole('button', { name: 'What happens when I cancel?' });
+    await question.focus();
+    await page.keyboard.press('Enter');
+
+    const plan = page.getByRole('link', { name: 'Settings, then Plan', exact: true });
+    await expect(plan).toHaveAttribute('href', `${E2E.appUrl}/settings/plan`);
+    await expect(plan).toBeInViewport();
+    await plan.focus();
+    await page.keyboard.press('Enter');
+
+    await expect(page).toHaveURL(`${E2E.appUrl}/sign-in?next=%2Fsettings%2Fplan`);
+    await page.goBack();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/pricing#cancel-plan`);
+    await expect(question).toBeInViewport();
+    await expect(plan).toBeVisible();
+  });
+});
