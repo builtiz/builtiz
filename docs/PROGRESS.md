@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Free post checks and examples.** Visitors can compare two network versions, count a link in context and check an image and its description in the browser. Six publishing examples open editable pairs. New network versions inherit the public text, keeping volunteer and response instructions separate. Each tool and the examples page has a direct link and a sitemap entry.
+
 - **Assistant tool annotations.** The complete 21-tool list has exact titles and read-only, destructive and open-world annotations locked by one regression; changing a tool or its effect must update the expected annotation set.
 
 - **Assistant review card metadata.** The static review card declares the Builtiz app origin and empty network and resource allowlists. It loads no outside data or assets; the assistant host supplies the signed-in review result.

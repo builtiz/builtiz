@@ -1,5 +1,9 @@
 {
   "/": ["Social post scheduler", "One update. A different post for each network.", "See how your announcement reads on each network.", "LinkedIn", "Join our free photo walk this Saturday.", "Discord", "Saturday crew, bring your phone and a friend!"],
+  "/use-cases": ["Use cases", "One update, two audiences", "Try six examples, each written two ways.", "LinkedIn", "Learn to fix a bike puncture this Sunday.", "Telegram", "Bring your bike and arrive 10 minutes early."],
+  "/tools/social-image-checker": ["Free tool", "Check your photo and description", "Compare one photo across five networks.", "Your photo", "Check its file size and dimensions.", "Image description", "The sign shows the new weekend hours."],
+  "/tools/social-link-checker": ["Free tool", "How much room does a link take?", "Check your post on four networks.", "X", "A link counts as 23 characters.", "Bluesky", "The length depends on the URL."],
+  "/tools/social-post-checker": ["Free tool", "Social media character counter", "Check two versions as you write.", "Bluesky", "Try our new invoice export. What would you add?", "LinkedIn", "Download one file with every paid invoice for the month."],
   "/networks": ["Supported destinations", "Where Builtiz posts", "See which accounts you can connect.", "LinkedIn", "Personal profile", "Discord", "Text or announcement channel"],
   "/networks/bluesky": ["Bluesky guide", "Schedule posts for Bluesky", "A short update, with room to make it your own.", "Sample post", "Free photo walk this Saturday. Meet at the library at 10."],
   "/networks/mastodon": ["Mastodon guide", "Schedule posts for Mastodon", "Check your server’s character limit before posting.", "Sample post", "Join us for a free photo walk. Meet at the library at 10."],

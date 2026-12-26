@@ -47,6 +47,22 @@ export const SITE_SEO = {
     title: 'Support',
     description: 'Get help with a Builtiz account, assistant, social account or post, and learn what to include when asking for support.',
   },
+  '/use-cases': {
+    title: 'Social media post examples for different audiences',
+    description: 'Compare six social media examples, from a newsletter launch to a change in shop hours. Edit two versions for different audiences without signing in.',
+  },
+  '/tools/social-post-checker': {
+    title: 'Free social media character counter',
+    description: 'Check a post against two network limits at once. Count links and emoji, edit each version separately and copy the results without signing in.',
+  },
+  '/tools/social-image-checker': {
+    title: 'Free social media image and alt text checker',
+    description: 'Check a JPEG or PNG, its size and its image description for five social networks. Your photo stays in your browser.',
+  },
+  '/tools/social-link-checker': {
+    title: 'Free social media link length checker',
+    description: 'Compare how a link counts on X, Mastodon, Bluesky and LinkedIn. See how much space you have left and copy your post without signing in.',
+  },
   '/privacy': {
     title: 'Privacy policy',
     description: 'What Builtiz keeps about you, why, who else sees it, how long it stays, and how to delete it.',

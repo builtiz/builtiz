@@ -55,7 +55,7 @@ export default function NetworksPage() {
       <article className="pt-4 pb-16 sm:pt-6 lg:pb-24">
         <GuideIntro source={<PenLine className="size-7" />} destination={<Send className="size-6" />}>
           <h1 className="text-hero-phone text-balance sm:text-hero">Where Builtiz posts</h1>
-          <p className={`mt-3 ${LEAD}`}>Schedule one update across your social accounts. Change the wording for each network without starting a new draft.</p>
+          <p className={`mt-3 ${LEAD}`}>Schedule one update across your social accounts. <TextLink href="/tools/social-post-checker">Compare character limits</TextLink> and adapt your wording for each network.</p>
           <ClosedLine />
         </GuideIntro>
 
