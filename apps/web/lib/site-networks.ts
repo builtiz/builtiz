@@ -175,8 +175,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'mastodon',
     example: {
       text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
-      format: 'Text post',
-      details: 'For now, use text. Builtiz hasn’t confirmed image posts on Mastodon yet.',
+      format: 'Sample photo post text',
+      details: 'A photo post with its image description was checked on a real Mastodon server.',
     },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
     destination: 'Mastodon account',
@@ -531,7 +531,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'instagram',
     example: {
       text: 'A few moments from our Saturday photo walk 📷 Next time, meet us on the library steps Saturday morning. Bring your phone!',
-      format: 'Reel caption preview',
+      format: 'Sample Reel caption',
+      details: 'This example shows the caption. Instagram needs a photo or video to post.',
     },
     counts: `Photo or Reel caption · Up to ${number(instagram.text.max)} characters`,
     destination: 'Business or Creator account',
