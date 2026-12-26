@@ -113,6 +113,36 @@ describe('Profile Kit browser entries', () => {
     expect(writes).toEqual([]);
   });
 
+  it('scrubs a legacy raw payload before using a Navigation API key', () => {
+    const writes: Record<string, unknown>[] = [];
+    const key = profileKitEntryKey({
+      state: {
+        __NA: true,
+        tree: ['site'],
+        builtizProfileKitEntry: 'profile:legacy',
+        builtizProfileKit: { brief: { description: 'legacy raw draft' } },
+      },
+      navigationKey: 'native-entry-with-legacy',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: state => writes.push(state),
+    });
+    expect(key).toBe('navigation:native-entry-with-legacy');
+    expect(writes).toEqual([{ __NA: true, tree: ['site'], builtizProfileKitEntry: 'profile:legacy' }]);
+    expect(JSON.stringify(writes)).not.toContain('legacy raw draft');
+  });
+
+  it('continues with a Navigation API key when the legacy scrub is denied', () => {
+    const key = profileKitEntryKey({
+      state: { __NA: true, builtizProfileKit: { brief: { description: 'legacy raw draft' } } },
+      navigationKey: 'native-entry-denied',
+      url: 'https://builtiz.test/tools/social-media-bio-generator',
+      createKey: () => 'unused',
+      replaceState: () => { throw new DOMException('Denied', 'SecurityError'); },
+    });
+    expect(key).toBe('navigation:native-entry-denied');
+  });
+
   it('writes one opaque fallback, preserves router state and keeps all text out of history', () => {
     const writes: Record<string, unknown>[] = [];
     const first = profileKitEntryKey({
