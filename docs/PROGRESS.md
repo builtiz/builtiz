@@ -60,6 +60,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local provider diagnostics.** A network hold still keeps the provider answer privately for recovery, while process logs name only the network and retry time. If recording the hold, resetting its owner-notification claim, clearing stale media or marking a moved destination for reconnect fails, the log keeps database addresses, query values and credentials private. A duplicate look-back failure and a read before Schedule again record only the failed step and network, never the provider answer.
 
+- **Local moved-account diagnostics.** When a network moves an account to a new destination, that move diagnostic records only the safe step and omits the post, account and provider destination identifiers.
+
 - **Local billing incident control.** An operator can pause live checkout starts, retries and replacements without disabling existing plans, payment links or payment processing. This control is optional and cannot open sales. Live purchases remain disabled.
 
 - **Local checkout recovery.** If the payment form does not respond in 15 seconds, customers can check their plan from either the payment link or the plan screen. A late confirmation for the same order still counts. A stale status check cannot offer a second payment. Verification used a simulated provider.
