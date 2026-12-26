@@ -17,7 +17,7 @@ import { NETWORKS_HREF, networkPages, type ShownNetworkPage } from './site-netwo
 import { SITE_PAGES } from './site-pages';
 import { assistantSeo, metadataOf, SITE_SEO, type PageSeo, type SitePath } from './site-seo';
 
-export type SiteGroup = 'home' | 'networks' | 'assistants' | 'builtiz' | 'tools' | 'legal';
+export type SiteGroup = 'home' | 'networks' | 'assistants' | 'builtiz' | 'support' | 'tools' | 'legal';
 
 export interface SitePage {
   /** Its one address on the site's host. */
@@ -39,7 +39,7 @@ export interface SitePage {
 export interface SiteLists {
   networks: readonly (Pick<ShownNetworkPage, 'href' | 'name' | 'slug'> & { inReview?: boolean })[];
   assistants: readonly Pick<Assistant, 'id' | 'name'>[];
-  pages: ReadonlyArray<{ href: string; label: string; group: 'builtiz' | 'tools' | 'legal' }>;
+  pages: ReadonlyArray<{ href: string; label: string; group: 'builtiz' | 'support' | 'tools' | 'legal' }>;
 }
 
 /** A hand-written page's search fields; a page drawn without them stops the build. */
@@ -102,8 +102,8 @@ export interface FooterLink {
 
 /**
  * The footer's groups, each under its heading: Builtiz (the site's own pages; the footer adds Sign in, on the app's
- * host), Networks and AI assistants (the list as "All networks", then each page, Register 10 Dec, 6), Free tools and
- * Legal. A group with no page is left out, but Builtiz, which always holds Sign in.
+ * host), Networks and AI assistants (the list as "All networks", then each page, Register 10 Dec, 6), Free tools,
+ * Support and Legal. A group with no page is left out, but Builtiz, which always holds Sign in.
  */
 export function footerGroups(map: readonly SitePage[] = siteMap()): { title: string; links: FooterLink[] }[] {
   const link = (page: SitePage): FooterLink => ({ href: page.href, label: page.label, ...(page.mark ? { mark: page.mark } : {}) });
@@ -112,8 +112,8 @@ export function footerGroups(map: readonly SitePage[] = siteMap()): { title: str
     const [list, ...pages] = map.filter((page) => page.group === group && !page.inReview);
     return list ? { title: list.label, links: [{ href: list.href, label: list.all ?? list.label }, ...pages.map(link)] } : null;
   };
-  const own = (group: 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });
-  return [{ title: 'Builtiz', links: map.filter((page) => page.group === 'builtiz').map(link) }, part('networks'), part('assistants'), own('tools', 'Free tools'), own('legal', 'Legal')].filter(
+  const own = (group: 'support' | 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });
+  return [{ title: 'Builtiz', links: map.filter((page) => page.group === 'builtiz').map(link) }, part('networks'), part('assistants'), own('tools', 'Free tools'), own('support', 'Support'), own('legal', 'Legal')].filter(
     (group): group is { title: string; links: FooterLink[] } => group !== null && (group.title === 'Builtiz' || group.links.length > 0),
   );
 }

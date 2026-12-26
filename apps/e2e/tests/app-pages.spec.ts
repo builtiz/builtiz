@@ -186,6 +186,122 @@ test('the tab icons answer on both hosts, signed out too', async ({ playwright }
   await request.dispose();
 });
 
+
+type AnalyticsIdleTrace = {
+  callback: (() => void) | null;
+  canceled: boolean;
+  milestones: string[];
+  released: boolean;
+};
+
+/** Hold only the public analytics idle callback; other page idle work still uses the browser scheduler. */
+async function holdAnalyticsIdle(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const nativeRequest = window.requestIdleCallback?.bind(window);
+    const nativeCancel = window.cancelIdleCallback?.bind(window);
+    const heldHandle = 2_000_001;
+    const trace: AnalyticsIdleTrace = { callback: null, canceled: false, milestones: [], released: false };
+    Object.defineProperty(window, '__builtizAnalyticsIdleTrace', { value: trace, configurable: true });
+    window.addEventListener('load', () => trace.milestones.push('load'), { once: true });
+    window.requestIdleCallback = (callback, options) => {
+      if (options?.timeout === 2_000) {
+        trace.callback = () => callback({ didTimeout: false, timeRemaining: () => 50 });
+        trace.milestones.push('idle scheduled');
+        return heldHandle;
+      }
+      if (nativeRequest) return nativeRequest(callback, options);
+      return window.setTimeout(() => callback({ didTimeout: false, timeRemaining: () => 0 }), 0);
+    };
+    window.cancelIdleCallback = (handle) => {
+      if (handle === heldHandle) {
+        trace.canceled = true;
+        return;
+      }
+      nativeCancel?.(handle);
+    };
+  });
+}
+
+async function releaseAnalyticsIdle(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const trace = (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace;
+    trace.released = true;
+    trace.milestones.push('idle released');
+    trace.callback?.();
+  });
+}
+
+test('public analytics waits for load and idle before it sends a page view', async ({ page, traffic }) => {
+  await holdAnalyticsIdle(page);
+  await page.goto(E2E.siteUrl + '/networks/x');
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace.milestones,
+  )).toEqual(['load', 'idle scheduled']);
+  expect(traffic.sent.filter(isPostHog)).toEqual([]);
+
+  await releaseAnalyticsIdle(page);
+  const captures = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('$pageview'));
+  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(1);
+  expect(captures()[0]!.body).toContain('/networks/x');
+  expect(captures()[0]!.body).toContain(E2E.posthogKey);
+});
+
+test('a queued launch click navigates immediately and keeps its original route', async ({ page, traffic }) => {
+  await holdAnalyticsIdle(page);
+  await page.goto(
+    E2E.siteUrl + '/networks/x?utm_source=threads&utm_medium=social&utm_campaign=build-in-public&utm_content=private-visitor',
+    { referer: 'http://news.example/private/item?id=secret' },
+  );
+  await expect.poll(() => page.evaluate(() =>
+    (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace.milestones,
+  )).toEqual(['load', 'idle scheduled']);
+  expect(traffic.sent.filter(isPostHog)).toEqual([]);
+
+  const banner = page.getByRole('banner');
+  const captures = () => traffic.sent.filter((sent) =>
+    isPostHog(sent) && (sent.body.includes('$pageview') || sent.body.includes('site_launch_clicked')),
+  );
+  // Follow the real launch link straight to the form, with no wait for the analytics request.
+  await banner.getByRole('link', { name: /Email me/ }).click();
+  await expect(page).toHaveURL(/\/#early-access$/);
+  await expect(page.locator('#early-access')).toBeInViewport();
+  await expect.poll(() => captures().length, { timeout: 20_000 }).toBe(3);
+  expect(await page.evaluate(() => {
+    const trace = (window as unknown as { __builtizAnalyticsIdleTrace: AnalyticsIdleTrace }).__builtizAnalyticsIdleTrace;
+    return { canceled: trace.canceled, released: trace.released };
+  })).toEqual({ canceled: true, released: false });
+
+  const origin = new URL(E2E.siteUrl).origin;
+  const [firstView, launch, laterView] = captures();
+  expect(firstView!.body).toContain('$pageview');
+  expect(firstView!.body).toContain('"$current_url":"' + origin + '/networks/x"');
+  expect(firstView!.body).toContain('"$pathname":"/networks/x"');
+  expect(launch!.body).toContain('site_launch_clicked');
+  expect(launch!.body).toContain('"$current_url":"' + origin + '/networks/x"');
+  expect(launch!.body).toContain('"$pathname":"/networks/x"');
+  expect(laterView!.body).toContain('$pageview');
+  expect(laterView!.body).toContain('"$current_url":"' + origin + '/"');
+  expect(laterView!.body).toContain('"$pathname":"/"');
+  for (const sent of [firstView!, launch!, laterView!]) expect(sent.body).toContain(E2E.posthogKey);
+  for (const sent of [firstView!, launch!]) {
+    expect(sent.body).toContain('"utm_source":"threads"');
+    expect(sent.body).toContain('"utm_medium":"social"');
+    expect(sent.body).toContain('"utm_campaign":"build-in-public"');
+    expect(sent.body).toContain('"$referring_domain":"news.example"');
+    expect(sent.body).toContain('"$referrer":"http://news.example/"');
+  }
+  const allPostHogBodies = traffic.sent.filter(isPostHog).map((sent) => sent.body).join('\n');
+  expect(allPostHogBodies).not.toContain('private-visitor');
+  expect(allPostHogBodies).not.toContain('private/item');
+  expect(allPostHogBodies).not.toContain('id=secret');
+  expect(await page.evaluate(() => [localStorage.length, sessionStorage.length, document.cookie])).toEqual([0, 0, '']);
+  expect(await page.context().cookies(E2E.siteUrl)).toEqual([]);
+
+  // Releasing the now-stale idle callback cannot duplicate the route or conversion.
+  await releaseAnalyticsIdle(page);
+  expect(captures()).toHaveLength(3);
+});
+
 test('the public pages do count visits, so the check above can fail', async ({ page, traffic }) => {
   await page.goto(`${E2E.siteUrl}/`);
   // A page view sent with the build's key: PostHog's code loaded, started and was not stopped as an automated browser.

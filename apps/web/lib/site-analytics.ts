@@ -105,7 +105,9 @@ export const POSTHOG_SETTINGS = {
   capture_heatmaps: false,
   capture_exceptions: false,
   capture_performance: false,
-  capture_pageview: 'history_change',
+  // The site queues one sanitized page view per Next route. This preserves the route that existed before a deferred
+  // import resolves; SiteAnalytics follows later history changes with usePathname.
+  capture_pageview: false,
   capture_pageleave: false,
   // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
   request_batching: false,
@@ -153,6 +155,63 @@ export function readBrowserPrivacy(): BrowserPrivacy | undefined {
   const nav = navigator as Navigator & { msDoNotTrack?: string | null; globalPrivacyControl?: boolean };
   const win = typeof window === 'undefined' ? undefined : (window as Window & { doNotTrack?: string | null });
   return { doNotTrack: nav.doNotTrack, windowDoNotTrack: win?.doNotTrack ?? null, msDoNotTrack: nav.msDoNotTrack ?? null, globalPrivacyControl: nav.globalPrivacyControl === true };
+}
+
+/** At most this long after load before analytics starts when the browser never becomes idle. */
+export const ANALYTICS_IDLE_TIMEOUT_MS = 2_000;
+
+/** The small browser surface used to move the analytics import out of the page's load work. */
+export interface AnalyticsBrowser {
+  document: { readyState: string };
+  addEventListener(type: 'load', listener: () => void, options?: { once: boolean }): void;
+  removeEventListener(type: 'load', listener: () => void): void;
+  requestIdleCallback?: (callback: () => void, options: { timeout: number }) => number;
+  cancelIdleCallback?: (handle: number) => void;
+  setTimeout(callback: () => void, timeout: number): ReturnType<typeof setTimeout>;
+  clearTimeout(handle: ReturnType<typeof setTimeout>): void;
+}
+
+/**
+ * Run analytics only after the page load and an idle window. The timeout keeps the page view bounded on a busy page;
+ * browsers without requestIdleCallback start in the next task after load. A real conversion starts pending work
+ * immediately, before a cross-document exit can discard it; unmounting cancels only visit-only pending work.
+ */
+export function scheduleAnalyticsStart(
+  run: () => void,
+  browser: AnalyticsBrowser = window as unknown as AnalyticsBrowser,
+): () => void {
+  let stopped = false;
+  let began = false;
+  let idleHandle: number | undefined;
+  let timerHandle: ReturnType<typeof setTimeout> | undefined;
+  const runOnce = () => {
+    if (stopped || began) return;
+    began = true;
+    if (finishDeferredStart === runOnce) finishDeferredStart = null;
+    if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
+    if (timerHandle !== undefined) browser.clearTimeout(timerHandle);
+    run();
+  };
+  const start = () => {
+    if (stopped || began) return;
+    if (browser.requestIdleCallback) {
+      idleHandle = browser.requestIdleCallback(runOnce, { timeout: ANALYTICS_IDLE_TIMEOUT_MS });
+    } else {
+      timerHandle = browser.setTimeout(runOnce, 0);
+    }
+  };
+  finishDeferredStart = runOnce;
+  // A conversion may already be waiting before the layout effect registered its scheduler.
+  if (waiting.some(({ event }) => event !== '$pageview')) runOnce();
+  else if (browser.document.readyState === 'complete') start();
+  else browser.addEventListener('load', start, { once: true });
+  return () => {
+    if (finishDeferredStart === runOnce) finishDeferredStart = null;
+    stopped = true;
+    browser.removeEventListener('load', start);
+    if (idleHandle !== undefined) browser.cancelIdleCallback?.(idleHandle);
+    if (timerHandle !== undefined) browser.clearTimeout(timerHandle);
+  };
 }
 
 /** The address with no query or fragment, so nothing typed after a question mark is sent. */
@@ -213,12 +272,63 @@ export function shouldLoad(key: string | null, browser: BrowserPrivacy | undefin
 /** The part of PostHog's client the site uses. */
 export interface AnalyticsClient {
   init(key: string, settings: Record<string, unknown>): unknown;
-  capture(event: string): unknown;
+  capture(event: string, properties?: Record<string, unknown>): unknown;
+}
+
+export interface SiteEventContext extends Record<string, unknown> {
+  $current_url?: string;
+  $pathname?: string;
+  $referrer?: string;
+  utm_source?: string;
+  utm_medium?: string;
+  utm_campaign?: string;
+}
+
+type CapturedEvent = '$pageview' | SiteEvent;
+
+interface WaitingEvent {
+  event: CapturedEvent;
+  properties: SiteEventContext;
 }
 
 let started: Promise<AnalyticsClient | null> | null = null;
-/** Events counted before `startAnalytics` ran (a key typed before the page's code loaded), sent once it starts. */
-let waiting: SiteEvent[] = [];
+/** Events counted before `startAnalytics` ran, with the route attribution from the moment they happened. */
+let waiting: WaitingEvent[] = [];
+/** Starts a deferred client immediately when a real conversion is queued, so an early document exit cannot lose it. */
+let finishDeferredStart: (() => void) | null = null;
+
+/** Reduce attribution before it enters the memory-only queue, not only immediately before network send. */
+function sanitizeSiteEventContext(input: SiteEventContext): SiteEventContext {
+  const properties: SiteEventContext = {};
+  const currentUrl = pagePath(input.$current_url);
+  if (currentUrl) properties.$current_url = currentUrl;
+  if (typeof input.$pathname === 'string') properties.$pathname = input.$pathname;
+  if ('$referrer' in input) properties.$referrer = referrerHost(input.$referrer);
+  for (const [field, labels] of CAMPAIGN_LABELS) {
+    const value = input[field];
+    if (typeof value === 'string' && labels.has(value)) properties[field] = value;
+  }
+  return properties;
+}
+
+/** Public route and allowlisted campaign labels at the instant an event happened; no arbitrary query value survives. */
+export function readSiteEventContext(): SiteEventContext {
+  if (typeof window === 'undefined') return {};
+  const url = new URL(window.location.href);
+  return sanitizeSiteEventContext({
+    $current_url: url.href,
+    $pathname: url.pathname,
+    $referrer: document.referrer,
+    utm_source: url.searchParams.get('utm_source') ?? undefined,
+    utm_medium: url.searchParams.get('utm_medium') ?? undefined,
+    utm_campaign: url.searchParams.get('utm_campaign') ?? undefined,
+  });
+}
+
+function captureSiteEvent(client: AnalyticsClient, event: CapturedEvent, properties: SiteEventContext): void {
+  if (Object.keys(properties).length > 0) client.capture(event, properties);
+  else client.capture(event);
+}
 
 /**
  * Starts counting once per page load, if `shouldLoad` says so: only then is `load` called, which fetches PostHog's
@@ -244,24 +354,41 @@ export function startAnalytics(input: {
     .load()
     .then((client) => {
       client.init(key, { ...POSTHOG_SETTINGS, before_send: (event: OutgoingEvent | null) => keepOnly(event, pages) });
-      for (const event of early) client.capture(event);
+      for (const { event, properties } of early) captureSiteEvent(client, event, properties);
       return client;
     })
     .catch(() => null);
   return started;
 }
 
-/** Counts one site event, if analytics started. Never waits for it and never fails the page. */
-export function siteEvent(event: SiteEvent): void {
+/** Counts one sanitized page view for the current Next route, even when the client is still deferred. */
+export function sitePageView(properties: SiteEventContext = readSiteEventContext()): void {
+  properties = sanitizeSiteEventContext(properties);
   if (!started) {
-    if (!waiting.includes(event)) waiting.push(event);
+    const last = waiting.at(-1);
+    if (last?.event !== '$pageview' || last.properties.$current_url !== properties.$current_url) {
+      waiting.push({ event: '$pageview', properties });
+    }
     return;
   }
-  void started.then((client) => client?.capture(event)).catch(() => undefined);
+  void started.then((client) => { if (client) captureSiteEvent(client, '$pageview', properties); }).catch(() => undefined);
+}
+
+/** Counts one site event, if analytics started. Never waits for it and never fails the page. */
+export function siteEvent(event: SiteEvent, properties: SiteEventContext = readSiteEventContext()): void {
+  properties = sanitizeSiteEventContext(properties);
+  if (!started) {
+    if (!waiting.some((one) => one.event === event)) waiting.push({ event, properties });
+    // A conversion may be followed by a cross-document exit, where React cleanup is not guaranteed to run.
+    finishDeferredStart?.();
+    return;
+  }
+  void started.then((client) => { if (client) captureSiteEvent(client, event, properties); }).catch(() => undefined);
 }
 
 /** For tests only: forget the started client. */
 export function resetAnalyticsForTests(): void {
   started = null;
   waiting = [];
+  finishDeferredStart = null;
 }

@@ -12,7 +12,8 @@
 import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
-import { CLOSED_WORDS, HOME_WORDS, liveNetworks, networksSentence, phaseFrom } from './site-claims';
+import { shownAssistants } from './site-assistants';
+import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence, phaseFrom, X_IMAGE_UNCONFIRMED } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
 export const PRICING_HREF = '/pricing';
@@ -59,12 +60,15 @@ const PLAN_FIT: Record<PlanName, string> = {
 };
 
 export function monthlyPostingExample(): string {
-  return 'One update to three accounts uses three posts.';
+  return 'One update to three accounts counts as three posts.';
 }
 
 export function dailyAssistantExample(): string {
-  return `All assistants share ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests a day. One request can cover all three accounts.`;
+  return `Your assistants share ${ASSISTANT_POSTS_PER_DAY} posting or scheduling requests a day. One request can cover several accounts.`;
 }
+
+export const ASSISTANT_REQUEST_DETAILS =
+  'Requests count when Builtiz schedules posts or accepts Post now. Drafting, editing and scheduling posts yourself do not count. Unscheduling does not restore a used request. The limit resets at the start of each day in your account’s time zone.';
 
 /** Whole dollars, as the table draws them. */
 function dollars(amount: number): string {
@@ -140,7 +144,9 @@ export function planRows(): PlanRow[] {
     {
       id: 'x-links',
       name: 'X posts with links or images',
-      note: 'Included in the X total. A post with both counts once.',
+      note: FEATURES.xImagePostsConfirmed
+        ? 'Included in the X total. A post with both counts once.'
+        : `Included in the X total. A post with both counts once. ${X_IMAGE_UNCONFIRMED}`,
       cells: cells((limits) => (limits.xPostsPerMonth === 0 ? { ...noX, value: 'None' } : { value: String(limits.xLinkPostsPerMonth), unit: `of the ${limits.xPostsPerMonth}` })),
     },
   ];
@@ -213,16 +219,17 @@ export function freeNetworks(): string {
   return networksSentence(liveNetworks().filter(({ network }) => network !== 'x').map(({ name }) => name));
 }
 
-export function pricingQuestions(status = pricingStatus()): { q: string; a: string }[] {
+export function pricingQuestions(status = pricingStatus(), hasAssistants = shownAssistants().length > 0): { q: string; a: string }[] {
   return [
     { q: 'When do my limits reset?', a: 'On Free, your month starts when you create your account. On a paid plan, it starts when your plan begins. Yearly plans also reset monthly.' },
+    ...(hasAssistants ? [{ q: 'What counts toward the daily assistant limit?', a: ASSISTANT_REQUEST_DETAILS }] : []),
     {
       q: 'What happens at a limit?',
       a: 'Builtiz tells you before you schedule and shows when your limit resets. Nothing you scheduled is deleted. At the limit for X posts with links or images, you may still have room for plain text.',
     },
     {
       q: 'What happens when I cancel?',
-      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still send ${PLANS.free.postsPerMonth} posts a month outside X. Builtiz puts X posts and any posts over the free limit on hold.`,
+      a: `You keep your plan until the end of the period you paid for. Then a new month on Free begins. You can still send ${PLANS.free.postsPerMonth} posts a month outside X. Builtiz puts X posts and any posts over the Free limit on hold.`,
     },
     {
       q: 'Who takes the payment?',

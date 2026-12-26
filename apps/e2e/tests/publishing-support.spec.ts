@@ -75,6 +75,55 @@ for (const manual of [true, false]) {
   });
 }
 
+test('names the exact account to repair and opens its reconnect path without changing delivery', async ({ page }) => {
+  const account = sql(`select m.account_id from memberships m join auth_users u on u.id = m.user_id where u.email = '${PERSON.email}'`);
+  if (!/^[0-9a-f-]{36}$/.test(account)) throw new Error('The signed-in test account was not found.');
+  const needsHelp = randomUUID(), other = randomUUID(), draft = randomUUID(), post = randomUUID();
+  const draftPath = `/drafts/${draft}`;
+  const readPost = () => sql(`select row_to_json(p)::text from posts p where id = '${post}'`);
+  sql(`begin;
+    insert into social_accounts (id, account_id, network, network_account_id, handle, name, status, problem)
+    values
+      ('${needsHelp}', '${account}', 'bluesky', 'did:plc:${needsHelp.replace(/-/g, '')}', 'needs-help.bsky.social', '', 'needs_reconnecting', 'needs_reconnecting'),
+      ('${other}', '${account}', 'bluesky', 'did:plc:${other.replace(/-/g, '')}', 'other.bsky.social', '', 'connected', null);
+    insert into drafts (id, account_id, title) values ('${draft}', '${account}', 'Account recovery fixture');
+    insert into draft_texts (draft_id, text) values ('${draft}', 'Account recovery fixture');
+    insert into draft_social_accounts (draft_id, social_account_id) values ('${draft}', '${needsHelp}'), ('${draft}', '${other}');
+    insert into posts (id, account_id, draft_id, text, network, status, problem, publish_at, social_account_id, post_key)
+    values ('${post}', '${account}', '${draft}', 'Account recovery fixture', 'bluesky',
+      'on_hold', 'needs_reconnecting', now() - interval '2 hours', '${needsHelp}', gen_random_uuid()::text);
+    commit;`);
+  const original = readPost();
+  const mutations: string[] = [];
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method()) && /^\/api\/(?:posts|drafts|social-accounts)(?:\/|$)/.test(path)) {
+      mutations.push(`${request.method()} ${path}`);
+    }
+  });
+  try {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto(draftPath);
+    const row = page.locator(`[data-post-id="${post}"]`);
+    await expect(row.getByText('@needs-help.bsky.social', { exact: true })).toBeVisible();
+    await expect(row.getByText('Bluesky needs reconnecting. Nothing was posted.', { exact: true })).toBeVisible();
+    await expect(row.getByText('@other.bsky.social', { exact: true })).toHaveCount(0);
+    const reconnect = row.getByRole('button', { name: /^Reconnect\s*, @needs-help\.bsky\.social$/ });
+    await expect(reconnect).toBeVisible();
+    await reconnect.click();
+    await expect(page.getByRole('heading', { name: 'Reconnect @needs-help.bsky.social' })).toBeVisible();
+    await expect(page.getByLabel('App password')).toBeVisible();
+    expect(mutations).toEqual([]);
+    expect(readPost()).toBe(original);
+  } finally {
+    sql(`begin;
+      delete from posts where id = '${post}';
+      delete from drafts where id = '${draft}';
+      delete from social_accounts where id in ('${needsHelp}', '${other}');
+      commit;`);
+  }
+});
+
 test('a legacy support link still prefills the Billing topic and reference', async ({ page }) => {
   const reference = randomUUID();
   await page.goto(`/settings/support?ref=${reference}`);

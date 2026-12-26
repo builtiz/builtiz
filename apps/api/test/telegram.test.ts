@@ -177,7 +177,12 @@ describe('connecting Telegram through the API', () => {
     expect(missing.body.problem).toBe('chat_not_found');
     const quiet = stand.addChat({ type: 'channel', title: 'Quiet', username: `quiet_${Math.random().toString(36).slice(2, 8)}` });
     stand.addAdmin(bot, quiet, { canPost: false });
-    expect((await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${quiet.username}`, botToken: bot.token }).expect(400)).body.problem).toBe('bot_cannot_post');
+    const cannotPost = await person.agent.post('/api/social-accounts/telegram').send({ handle: `@${quiet.username}`, botToken: bot.token }).expect(400);
+    expect(cannotPost.body).toMatchObject({
+      problem: 'bot_cannot_post',
+      message: expect.stringContaining('For a channel, make it an admin with "Post messages" on.'),
+    });
+    expect(cannotPost.body.message).toContain('For a group, give the bot permission to send messages. If members cannot send messages, make the bot an admin.');
     expect((await person.agent.post('/api/social-accounts/telegram').send({ handle: '', botToken: bot.token }).expect(400)).body.problem).toBe('chat_shape');
     expect((await person.agent.post('/api/social-accounts/telegram').send({ handle: '@x_channel' }).expect(400)).body.problem).toBe('bot_token_refused');
     expect(await handle.db.select().from(socialAccounts)).toHaveLength(0);
@@ -326,7 +331,17 @@ describe('a Telegram group that became a supergroup', () => {
 
   it('follows the new id when the bot may post there, and the post goes once, at its next try', async () => {
     const { person, small, big, social, post } = await connectedGroup();
-    expect(await publishPost(deps(), post.id)).toBe('not_sent');
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      expect(await publishPost(deps(), post.id)).toBe('not_sent');
+      const moved = log.mock.calls.map(([line]) => String(line)).filter((line) => line.includes('moved at the network'));
+      expect(moved).toEqual(['[publish] social account moved at the network; private details omitted']);
+      for (const privateValue of [post.id, social.id, String(small.id), String(big.id)]) {
+        expect(JSON.stringify(moved)).not.toContain(privateValue);
+      }
+    } finally {
+      log.mockRestore();
+    }
     expect(stand.messagesIn(big.id) + stand.messagesIn(small.id)).toBe(0);
     expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
     expect(await row(post.id)).toMatchObject({ status: 'scheduled' });
