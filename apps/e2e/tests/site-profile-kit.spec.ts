@@ -31,13 +31,8 @@ test('profile text stays local and never inherits the sample from a tone or netw
 
 test('the mounted editor keeps working when its opaque history write is denied', async ({ page }) => {
   await page.addInitScript(() => {
-    const navigation = (window as Window & { navigation?: { currentEntry?: object } }).navigation;
-    if (navigation?.currentEntry) {
-      Object.defineProperty(Object.getPrototypeOf(navigation.currentEntry), 'key', {
-        configurable: true,
-        get: () => undefined,
-      });
-    }
+    // Exercise the fallback path as it runs in browsers without the optional Navigation API.
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
     const replaceState = window.history.replaceState.bind(window.history);
     window.history.replaceState = (state, title, url) => {
       if (state && typeof state === 'object' && 'builtizProfileKitEntry' in state) {
