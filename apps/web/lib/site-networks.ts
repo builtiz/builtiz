@@ -354,7 +354,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     destination: 'Channel or group via bot',
     steps: [
       { title: 'Create a Telegram bot', body: 'In Telegram, send /newbot to @BotFather. Give your bot a name and username. Copy the bot token and keep it private.' },
-      { title: 'Add your bot as an admin', body: 'In your channel or group, open "Administrators", then "Add Admin". Select your bot and leave "Post messages" on.' },
+      { title: 'Give the bot permission to post', body: 'For a channel, add your bot as an admin and leave "Post messages" on. For a group, add the bot. If members cannot send messages, make the bot an admin.' },
       { title: 'Choose a channel or group', body: `${OPEN_SOCIAL_ACCOUNTS('Telegram')} Paste the bot token and press "Find my channels". Choose your channel or group and press "Connect". If private chats have the same name, open the right chat in Telegram Web A. Paste the number after # exactly, including the minus sign.` },
     ],
     capture: 'connect-telegram',
