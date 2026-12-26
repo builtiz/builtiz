@@ -79,6 +79,18 @@ describe('assistant guides', () => {
     }
   });
 
+  it('distinguishes assistant disconnect from social account disconnect', async () => {
+    vi.stubEnv('SIGNUPS', 'open');
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
+    const text = renderedText(html);
+    expect(text).toContain('This removes the assistant’s future access only.');
+    expect(text).toContain('They can still post unless you unschedule them.');
+    expect(text).toContain('Review scheduled posts in Calendar or Approvals before disconnecting.');
+    expect(text).toContain('Scheduled posts for that account wait on hold until it reconnects.');
+    expect(text).not.toContain('Disconnecting does not cancel scheduled posts.');
+  });
+
   describe.each(clients)('%s', (assistant, name, setupText, requirement, action) => {
     it.each(['open', 'closed'])('provides the full guide when registration is %s', async (mode) => {
       vi.stubEnv('SIGNUPS', mode);
