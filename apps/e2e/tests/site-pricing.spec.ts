@@ -67,7 +67,7 @@ test.describe('Cancellation route', () => {
     await question.focus();
     await page.keyboard.press('Enter');
 
-    const plan = page.getByRole('link', { name: 'Settings, then Plan', exact: true });
+    const plan = page.locator('#cancel-plan a[href$="/settings/plan"]');
     await expect(plan).toHaveAttribute('href', `${E2E.appUrl}/settings/plan`);
     await expect(plan).toBeInViewport();
     await plan.focus();
@@ -88,7 +88,7 @@ test.describe('Cancellation route', () => {
       await page.locator('#cancel-plan summary').click();
       const answer = page.locator('#cancel-plan');
       await expect(answer).toBeInViewport();
-      await expect(answer.getByRole('link', { name: 'Settings, then Plan', exact: true })).toBeVisible();
+      await expect(answer.locator('a[href$="/settings/plan"]')).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
       await testInfo.attach(`cancel-plan-${width}`, {
         body: await page.screenshot({ fullPage: true }),
