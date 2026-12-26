@@ -177,3 +177,168 @@ for (const width of [375, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   });
 }
+
+
+test("keeps this entry's private drafts through delayed and hash lookups, then starts a fresh visit clean", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  const traffic: { url: string; body: string | null }[] = [];
+  let releaseLookup!: () => void;
+  let markLookupStarted!: () => void;
+  const lookupReleased = new Promise<void>((resolve) => { releaseLookup = resolve; });
+  const lookupStarted = new Promise<void>((resolve) => { markLookupStarted = resolve; });
+  page.on('request', (request) => traffic.push({ url: request.url(), body: request.postData() }));
+  await page.route('**/api/tools/mastodon-limit', async (route) => {
+    const { server } = route.request().postDataJSON();
+    if (server === 'return-check.example') {
+      markLookupStarted();
+      await lookupReleased;
+    }
+    await route.fulfill({ json: { server, maxCharacters: 650, stated: true } });
+  });
+
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const server = page.locator('#mastodon-server');
+  const mastodon = page.locator('#mastodon-post');
+  const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+  const delayedServer = 'return-check.example';
+  const finalServer = 'hash-change.example';
+  const privateDraft = 'عودة آمنة لمسودة طويلة باسم Community Photography Collective — final';
+  const privateBluesky = 'Separate Bluesky copy for a very long community name — final';
+
+  await server.fill(delayedServer);
+  await lookup.focus();
+  await lookup.press('Enter');
+  await lookupStarted;
+  await mastodon.fill(privateDraft.slice(0, -1));
+  await mastodon.pressSequentially(privateDraft.at(-1)!);
+  const compare = page.getByRole('button', { name: 'Compare with Bluesky' });
+  await compare.focus();
+  await compare.press('Enter');
+  const bluesky = page.getByRole('textbox', { name: 'Bluesky version' });
+  await bluesky.fill(privateBluesky.slice(0, -1));
+  await bluesky.pressSequentially(privateBluesky.at(-1)!);
+  const entryState = await page.evaluate(() => JSON.stringify(window.history.state));
+  expect(entryState).not.toContain(privateDraft);
+  expect(entryState).not.toContain(privateBluesky);
+  releaseLookup();
+  await expect(page.getByText(`characters in a post on ${delayedServer}`)).toBeVisible();
+
+  await page.evaluate((hash) => { window.location.hash = hash; }, `server=${finalServer}`);
+  await expect(server).toHaveValue(finalServer);
+  await expect(page.getByText(`characters in a post on ${finalServer}`)).toBeVisible();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  expect(new URL(page.url()).hash).toBe(`#server=${finalServer}`);
+  await expect(server).toHaveValue(finalServer);
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(mastodon).toHaveCSS('direction', 'rtl');
+  await expect(bluesky).toHaveValue(privateBluesky);
+  await expect(bluesky).toBeVisible();
+  await expect(page.locator('#mastodon-post-count')).toContainText('650 characters');
+
+  await page.goForward();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(mastodon).toHaveValue(privateDraft);
+  await expect(bluesky).toHaveValue(privateBluesky);
+
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  const menu = page.getByRole('banner').locator('details').filter({
+    has: page.locator('summary').getByText('Menu', { exact: true }),
+  });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Mastodon character limit' }).click();
+  await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit$'));
+  await expect(server).not.toHaveValue(finalServer);
+  await expect(mastodon).toHaveValue('');
+  await expect(page.getByRole('button', { name: 'Compare with Bluesky' })).toBeHidden();
+
+  for (const request of traffic) {
+    expect(request.url).not.toContain(encodeURIComponent(privateDraft));
+    expect(request.url).not.toContain(encodeURIComponent(privateBluesky));
+    expect(request.body ?? '').not.toContain(privateDraft);
+    expect(request.body ?? '').not.toContain(privateBluesky);
+  }
+});
+
+
+test('keeps the newer server address when a lookup finishes in a browser without navigation or randomUUID', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  let releaseLookup!: () => void;
+  let markLookupStarted!: () => void;
+  const lookupReleased = new Promise<void>(resolve => { releaseLookup = resolve; });
+  const lookupStarted = new Promise<void>(resolve => { markLookupStarted = resolve; });
+  await page.route('**/api/tools/mastodon-limit', async route => {
+    const { server } = route.request().postDataJSON();
+    if (server === 'slow.example') {
+      markLookupStarted();
+      await lookupReleased;
+    }
+    await route.fulfill({ json: { server, maxCharacters: server === 'slow.example' ? 650 : 800, stated: true } });
+  });
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const server = page.locator('#mastodon-server');
+  const mastodon = page.locator('#mastodon-post');
+  const count = page.locator('#mastodon-post-count');
+  const lookup = page.getByRole('button', { name: 'Look up', exact: true });
+  await mastodon.fill('My private post');
+  await server.fill('slow.example');
+  await lookup.click();
+  await lookupStarted;
+  try {
+    await server.fill('newer.example');
+    const data = await page.evaluate(() => window.history.state);
+    expect(data.builtizMastodonToolEntry).toMatch(/^mastodon:[a-f0-9]{32}$/);
+    expect(JSON.stringify(data)).not.toContain('My private post');
+  } finally {
+    releaseLookup();
+  }
+  await expect(page.getByText('characters in a post on slow.example')).toBeVisible();
+  await expect(count).toContainText('slow.example');
+  await expect(server).toHaveValue('newer.example');
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(server).toHaveValue('newer.example');
+  await expect(mastodon).toHaveValue('My private post');
+  await expect(count).toContainText('slow.example');
+  await lookup.click();
+  await expect(page.getByText('characters in a post on newer.example')).toBeVisible();
+  await expect(count).toContainText('800 characters');
+  await expect(count).toContainText('newer.example');
+  expect(errors).toEqual([]);
+});
+
+
+test('keeps editing and lookup usable when a client denies the tool address write', async ({ page }) => {
+  await page.addInitScript(() => {
+    const replace = window.history.replaceState.bind(window.history);
+    window.history.replaceState = (state, title, url) => {
+      if (typeof url === 'string' && url.includes('#server=denied.example')) {
+        throw new DOMException('Denied', 'SecurityError');
+      }
+      return replace(state, title, url);
+    };
+  });
+  await page.route('**/api/tools/mastodon-limit', async (route) => {
+    await route.fulfill({ json: { server: 'denied.example', maxCharacters: 650, stated: true } });
+  });
+  await page.goto(`${E2E.siteUrl}/tools/mastodon-character-limit`);
+  const mastodon = page.locator('#mastodon-post');
+  await mastodon.fill('Draft survives a denied history write');
+  await page.locator('#mastodon-server').fill('denied.example');
+  await page.getByRole('button', { name: 'Look up', exact: true }).click();
+  await expect(page.getByText('characters in a post on denied.example')).toBeVisible();
+  await expect(mastodon).toHaveValue('Draft survives a denied history write');
+  await page.getByRole('button', { name: 'Compare with Bluesky' }).click();
+  await expect(page.getByRole('textbox', { name: 'Bluesky version' })).toHaveValue('Draft survives a denied history write');
+});
