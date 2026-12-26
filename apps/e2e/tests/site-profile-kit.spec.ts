@@ -33,6 +33,7 @@ test('the mounted editor keeps working when its opaque history write is denied',
   await page.addInitScript(() => {
     // Exercise the fallback path as it runs in browsers without the optional Navigation API.
     Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
     const replaceState = window.history.replaceState.bind(window.history);
     window.history.replaceState = (state, title, url) => {
       if (state && typeof state === 'object' && 'builtizProfileKitEntry' in state) {
@@ -53,6 +54,29 @@ test('the mounted editor keeps working when its opaque history write is denied',
   await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(
     'Denied history writes still leave this editor usable.',
   );
+});
+
+
+test('a browser without navigation or randomUUID keeps the same draft through Back', async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, 'navigation', { configurable: true, value: undefined });
+    Object.defineProperty(window.crypto, 'randomUUID', { configurable: true, value: undefined });
+  });
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(`${E2E.siteUrl}/tools/social-media-bio-generator`);
+  const editor = page.getByRole('region', { name: 'Write bios' });
+  const description = editor.getByRole('textbox', { name: 'Your description' });
+  const draft = 'A local community photo walk every Sunday.';
+  await description.fill(draft);
+  expect(await page.evaluate(() => window.history.state.builtizProfileKitEntry)).toMatch(/^profile:[a-f0-9]{32}$/);
+  expect(await page.evaluate(() => JSON.stringify(window.history.state))).not.toContain(draft);
+  await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
+  await page.goBack();
+  await expect(description).toHaveValue(draft);
+  await expect(editor.getByRole('textbox', { name: 'Bluesky · Bio' })).toHaveValue(draft);
+  expect(errors).toEqual([]);
 });
 
 

@@ -86,7 +86,16 @@ export function ProfileKit() {
       navigationKey,
       currentKey: entryKey.current,
       url: window.location.href,
-      createKey: () => window.crypto.randomUUID(),
+      createKey: () => {
+        // getRandomValues also works on origins where randomUUID is unavailable.
+        try {
+          return Array.from(window.crypto.getRandomValues(new Uint32Array(4)), word =>
+            word.toString(16).padStart(8, '0')).join('');
+        } catch {
+          // An opaque entry identifier does not grant access or carry any visitor text.
+          return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+        }
+      },
       replaceState: state => window.history.replaceState(state, ''),
     });
     entryKey.current = key;
