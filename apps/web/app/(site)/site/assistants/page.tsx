@@ -135,7 +135,7 @@ export default function AssistantsPage() {
             <Question q="Can I try it without a Builtiz account?">
               For bios and social posts, try the <TextLink href="/tools/social-media-bio-generator#skills">free AI writing skills</TextLink> in your own chat.
               If your assistant supports it, you can preview a post without signing in to Builtiz.
-              Sign in to Builtiz to save drafts or schedule posts.
+              See <TextLink href="/use-cases">examples for different audiences</TextLink>. Sign in to Builtiz to save drafts or schedule posts.
             </Question>
           </Questions>
         </section>

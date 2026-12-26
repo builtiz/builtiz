@@ -206,3 +206,27 @@ export function toolStructuredData(origin: string, href: SitePath): Record<strin
 export function jsonLd(data: Record<string, unknown>): string {
   return JSON.stringify(data).replace(/</g, '\\u003c');
 }
+
+/** Each example is a section of the collection. Its public anchor opens the two sample posts. */
+export function exampleCollection(origin: string, scenarios: readonly { id: string; title: string }[]) {
+  const url = origin + '/use-cases';
+  const seo = SITE_SEO['/use-cases'];
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    url,
+    name: seo.title,
+    description: seo.description,
+    isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: origin + '/' },
+    mainEntity: {
+      '@type': 'ItemList',
+      numberOfItems: scenarios.length,
+      itemListElement: scenarios.map(({ id, title }, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        name: title,
+        url: url + '#' + id,
+      })),
+    },
+  };
+}

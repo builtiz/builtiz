@@ -189,6 +189,22 @@ Before adding another guide, review the whole flow on a phone and desktop in bot
 
 **Tests:** a pair is drawn only when the assistant is shown, the network is `live`, and the pair is in `testedNetworks`; the overlap check, which matters most here.
 
+### Publishing examples (`/use-cases`)
+
+Show the same news to two audiences. Include the actual posts and explain what to keep private. Link to both network guides. “Edit these posts” sends only the public example ID to the character counter. A new network always starts with the public version. Keep member and responder instructions in the team version. Link to examples from the relevant guide or directory. Avoid repeating these links in the top bar.
+
+### Character counter (`/tools/social-post-checker`)
+
+Visitors can compare two networks, change either version, restore an edit and copy their work without an account. The table uses the same default limits as the editor. Make exceptions clear, including different Mastodon servers and X accounts. Checking is free even where scheduling requires a paid plan. Keep draft text in this tab’s memory and out of links, history state, analytics and persistent storage. Back from a guide restores edits for up to four recent checker entries when the browser supports it. A fresh visit starts clean.
+
+### Link and image checks
+
+The link checker (`/tools/social-link-checker`) counts the combined message and URL with the editor rules for four networks. It does not fetch the destination or guarantee a preview. Check the message and the link field for common private link parameters before enabling copy.
+
+The image checker (`/tools/social-image-checker`) checks a local JPEG or PNG and its description against five sets of editor limits. It does not send the image anywhere or promise that a provider will accept it. Open related guides in a clearly labelled new tab to preserve the selected file.
+
+Both tools and the character counter have a visible explanation, a matching web application description and a breadcrumb. The example list comes from the same six scenarios as the visible posts. Keep page titles, the sitemap, the share images and internal links in sync.
+
 ### Profile Kit (`/tools/social-media-bio-generator`)
 
 The free page works without a Builtiz account. Reach it from Home, Free tools, network guides, the assistant directory or Social accounts on the hosted copy. Write and edit profile text for ten destinations. LinkedIn uses the personal headline, Discord uses a channel topic, and Telegram uses a channel description. The kit shows field-specific limits where known and points to the account editor when limits vary. A separate copy action helps with website fields where offered.
