@@ -31,6 +31,7 @@ import { hostedSignupsHavePlan } from '../billing/billing-agree.js';
 import type { BillingMode } from '../billing/plans.js';
 import type { SignInConfig } from './config.js';
 import { and, eq } from 'drizzle-orm';
+import { newSignIn } from './devices.js';
 import { cookieFrom, countPeople, forgetUnconfirmedPeople, isWaitingCodeHash, makeFirstPersonCode, PASS_COOKIE, readPass, useFirstPersonCode } from './first-person.js';
 import { emails, type Email, type Mailer } from './mailer.js';
 import { NOTHING_TAKEN_OVER, signUpByLink, takeOver, type TakenOver } from './sign-up-by-link.js';
@@ -335,6 +336,18 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
             // Made by a network that confirmed the email. One made from the emailed link is not confirmed yet here:
             // its welcome waits until its password is in (sign-up-by-link.ts).
             if (withMail && user.emailVerified) send(emails.welcome(user.email, appUrl));
+          },
+        },
+      },
+      // Every way to sign in ends here: a password, a network, Create account's link, a changed password's new session.
+      session: {
+        create: {
+          // Not awaited, and it never throws: an email never delays or stops a sign-in.
+          after: async (session) => {
+            if (!withMail) return;
+            void newSignIn(db, session)
+              .then((found) => found && send(emails.newSignIn(found.email, { ...found, appUrl })))
+              .catch(() => log('[api] A new sign-in could not be checked for its email.'));
           },
         },
       },

@@ -3,6 +3,7 @@ import { createTransport } from 'nodemailer';
 import { RULES } from '@builtiz/connectors';
 import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
+import { cityTime } from '../city-time.js';
 import { box, button, emailHtml, link, say, writeEmail, type EmailBlock } from '../email-template.js';
 import { nameForEmail } from '../networks/email-name.js';
 
@@ -27,10 +28,10 @@ export interface Email {
   anyoneCanAsk?: 'link' | 'notice';
   /**
    * An email that tells a person their account changed in a way an attacker would want kept quiet (password changed,
-   * an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
+   * a new sign-in, an AI assistant connected or allowed more). One address gets a few an hour and a day, counted from the
    * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
    */
-  security?: 'password' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
+  security?: 'password' | 'signed-in' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
   /**
    * An email sent to many people in a short time: the welcome on a day of many sign-ups, a change of the terms to
    * everyone. Each of the two uses at most a quarter of the general budget, counted apart, so neither uses up the
@@ -489,6 +490,20 @@ export const emails = {
         ...aboutKept(kept, appUrl),
         say('If you did not change it, reset your password now:'),
         button('Reset your password', `${appUrl}/forgot-password`),
+      ],
+    }),
+  /** A security email: a sign-in on a browser and system the person is not signed in on (`newSignIn`, devices.ts). It says what happened, never that Builtiz has not seen the device. */
+  newSignIn: (to: string, input: { browser: string; system: string; at: Date; timeZone: string | null; appUrl: string; now?: Date }): Email =>
+    writeEmail({
+      to,
+      security: 'signed-in',
+      subject: 'New sign-in to your Builtiz account',
+      preview: 'If this was not you, reset your password now.',
+      blocks: [
+        say(`Your Builtiz account was signed in to with ${input.browser === 'A browser' ? 'a browser' : input.browser} on ${input.system}, on ${cityTime(input.at, input.timeZone, input.now)}.`),
+        say('If this was you, there is nothing to do.'),
+        say('If it was not, reset your password. That signs out every device:'),
+        button('Reset your password', `${input.appUrl}/forgot-password`),
       ],
     }),
   /**
