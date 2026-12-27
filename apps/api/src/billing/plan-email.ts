@@ -82,12 +82,14 @@ export async function emailPlans(deps: TellDeps, appUrl: string, billing: Pick<B
     // A cancel taken back: the same end date, chosen again, is told again.
     await db.update(subscriptions).set({ endToldFor: null }).where(and(isNotNull(subscriptions.endToldFor), isNull(subscriptions.endsAt)));
     const xEndsAt = sql`(${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS}))`;
-    // To the minute, as the email says it: a date put right by seconds is no news.
-    const paymentDue = and(eq(subscriptions.status, 'past_due'), isNotNull(subscriptions.pastDueSince), sql`date_trunc('minute', ${subscriptions.pastDueToldFor}) is distinct from date_trunc('minute', ${subscriptions.pastDueSince})`);
+    // Another date than the one told. The email says it to the minute, so one put right by seconds is no news.
+    const another = (date: typeof subscriptions.endsAt | typeof subscriptions.pastDueSince, told: typeof subscriptions.endToldFor | typeof subscriptions.pastDueToldFor) =>
+      sql`(${told} is null or abs(extract(epoch from (${date} - ${told}))) >= 60)`;
+    const paymentDue = and(eq(subscriptions.status, 'past_due'), isNotNull(subscriptions.pastDueSince), another(subscriptions.pastDueSince, subscriptions.pastDueToldFor));
     const endDue = and(
       inArray(subscriptions.status, ['active', 'past_due']),
       sql`${subscriptions.endsAt} > ${moment} and ${subscriptions.endsAt} <= ${moment} + make_interval(days => ${PLAN_ENDS_DAYS})`,
-      sql`${subscriptions.endToldFor} is distinct from ${subscriptions.endsAt}`,
+      another(subscriptions.endsAt, subscriptions.endToldFor),
     );
     // Posts still to go after a time, as the person counts them: one per draft.
     const after = (time: ReturnType<typeof sql>, onX: boolean) =>
@@ -111,6 +113,7 @@ export async function emailPlans(deps: TellDeps, appUrl: string, billing: Pick<B
       .from(subscriptions)
       .innerJoin(accounts, eq(accounts.id, subscriptions.accountId))
       .where(and(eq(subscriptions.providerEnv, world), billing.accounts ? inArray(subscriptions.accountId, [...billing.accounts]) : undefined, or(paymentDue, endDue)))
+      .orderBy(sql`random()`)
       .limit(200);
     for (const row of rows) {
       // Each row on its own: one that cannot be read (a time zone this runtime does not know) never stops the others.

@@ -7,9 +7,8 @@ import { callLimits, type CallLimits } from '../src/call-limit.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { publishPost } from '../src/publisher.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, memoryMailer, type Mailer } from '../src/sign-in/mailer.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, memoryMailer, type Email, type Mailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
-import { TRIED_AGAIN_PER_DAY } from '../src/tell-owners.js';
 import { collide, forgetEveryone, freshDb, seedPost, testDatabaseUrl } from './helpers.js';
 
 const APP = 'https://app.builtiz.test';
@@ -46,6 +45,8 @@ const failed = async (who: Owner, place = 0, more: Partial<NewPost> = {}) =>
   seedPost(handle, { text: 'words of the post', publishAt: new Date(Date.now() - 60_000), accountId: who.accountId, socialAccountId: who.places[place]!.id, network: who.places[place]!.network, status: 'failed', problem: 'refused', ...more });
 const toldAt = async (id: string) => (await handle.db.select({ at: posts.failureToldAt }).from(posts).where(eq(posts.id, id)))[0]!.at;
 const run = (mailer: Mailer, limits: CallLimits = callLimits(handle.db)) => emailFailedPosts({ db: handle.db, limits, mailer }, APP);
+/** What the mail library throws when the service refuses the one address of an email. */
+const noSuchAddress = () => Object.assign(new Error('550 no such mailbox'), { code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 });
 /** An hour passes for every count kept by the hour. */
 const anHourLater = () => handle.pool.query(`update call_limits set window_started_at = window_started_at - interval '61 minutes'`);
 const count = async (key: string) => (await handle.pool.query<{ calls: number }>('select calls from call_limits where key = $1', [key])).rows[0]?.calls ?? 0;
@@ -135,53 +136,83 @@ describe('the email about posts that failed', () => {
     expect(await run(mailer)).toBe(1);
   });
 
-  it('gives the claim back when the email reached nobody, tries that account again an hour later, and tells the others meanwhile', async () => {
-    const one = await owner('bluesky');
-    const two = await owner('bluesky');
-    const lost = await failed(one);
-    const told = await failed(two);
-    const good = memoryMailer();
-    const refusesOne: Mailer = { send: async (email) => (email.to === one.email ? Promise.reject(new Error(`550 ${one.email}`)) : good.send(email)) };
-    // One sweep stops at the refusal, wherever it falls in the list; the next goes on without that account.
-    await run(refusesOne);
-    await run(refusesOne);
-    expect(good.sent.map((email) => email.to)).toEqual([two.email]);
-    expect(await toldAt(lost.id)).toBeNull();
-    expect(await toldAt(told.id)).not.toBeNull();
-    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).not.toContain(one.email);
-    expect(await run(good)).toBe(0);
-    await anHourLater();
-    expect(await run(good)).toBe(1);
-  });
-
-  it('never uses up the day of emails on a mail service that takes none', async () => {
-    for (let n = 0; n < 3; n++) await failed(await owner('bluesky'));
+  it('tries again an hour after the mail service did not answer, and loses nothing', async () => {
+    const who = [await owner('bluesky'), await owner('bluesky'), await owner('bluesky')];
+    const ids = [];
+    for (const one of who) ids.push((await failed(one)).id);
     const limits = callLimits(handle.db);
-    const down = cappedMailer({ send: async () => Promise.reject(new Error('down')) }, limits, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
-    // One sweep stops at the first email not taken: each wait for a mail service that hangs holds the sweep.
-    await run(down, limits);
-    expect(await count('email-day')).toBe(1);
-    // The rest of two hours of sweeps, one every 5 minutes.
-    for (let sweeps = 1; sweeps < 24; sweeps++) await run(down, limits);
-    expect(await count('email-day')).toBe(3);
-    // Two days of hours, each with its own sweeps: 3 first tries, and no more than the tries a day allows after them.
-    for (let hour = 0; hour < 20; hour++) {
+    const send = vi.fn(async (email: Email) => Promise.reject(new Error(`connect ETIMEDOUT for ${email.to}`)));
+    const down = cappedMailer({ send }, limits, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
+    // An hour of sweeps, one every 5 minutes: one try for everyone, since each wait holds the sweep.
+    for (let sweeps = 0; sweeps < 12; sweeps++) expect(await run(down, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(1);
+    // The rest of the day, a new hour each time (the process forgets its rest, the database its hour).
+    for (let hour = 1; hour < 24; hour++) {
       await handle.pool.query(`delete from call_limits where key like 'tell-owners:%' or key = 'email-hour'`);
-      for (let sweeps = 0; sweeps < 4; sweeps++) await run(down);
+      const thisHour = callLimits(handle.db);
+      const stillDown = cappedMailer({ send }, thisHour, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
+      for (let sweeps = 0; sweeps < 3; sweeps++) await run(stillDown, thisHour);
     }
-    expect(await count('tell-owners-again')).toBeGreaterThanOrEqual(TRIED_AGAIN_PER_DAY);
-    expect(await count('email-day')).toBeLessThanOrEqual(3 + TRIED_AGAIN_PER_DAY);
-    expect(await run(memoryMailer())).toBe(0);
+    // Of the 50 emails of the day, 24.
+    expect(await count('email-day')).toBe(24);
+    for (const id of ids) expect(await toldAt(id)).toBeNull();
+    expect(vi.mocked(console.error).mock.calls.flat().join(' ')).not.toContain('@builtiz.test');
+    await anHourLater();
+    const back = memoryMailer();
+    expect(await run(back)).toBe(3);
+    expect(back.sent.map((email) => email.to).sort()).toEqual(who.map((one) => one.email).sort());
   });
 
-  it('keeps a post to tell about when a cap held the email, without spending a try', async () => {
+  it('goes on to everyone else when one address takes no mail, and does not write to that one again', async () => {
+    const dead = await owner('bluesky');
+    const others = [await owner('bluesky'), await owner('bluesky')];
+    for (const one of [dead, ...others]) await failed(one);
+    const good = memoryMailer();
+    const send = vi.fn(async (email: Email) => (email.to === dead.email ? Promise.reject(noSuchAddress()) : good.send(email)));
+    const limits = callLimits(handle.db);
+    expect(await run({ send }, limits)).toBe(2);
+    expect(good.sent.map((email) => email.to).sort()).toEqual(others.map((one) => one.email).sort());
+    await anHourLater();
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(3);
+  });
+
+  it('writes to each owner once, also when the other one could not be reached', async () => {
+    const who = await owner('bluesky');
+    const [second] = await handle.db.insert(authUsers).values({ email: 'second@builtiz.test', name: '', emailVerified: true }).returning();
+    await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+    for (const error of [noSuchAddress(), new Error('down')]) {
+      const post = await failed(who);
+      const good = memoryMailer();
+      const mailer: Mailer = { send: async (email) => (good.sent.length > 0 ? Promise.reject(error) : good.send(email)) };
+      expect(await run(mailer)).toBe(1);
+      expect(await toldAt(post.id)).not.toBeNull();
+      await anHourLater();
+      expect(await run(good)).toBe(0);
+    }
+  });
+
+  it('keeps the posts of an account with no owner, and goes on', async () => {
+    const nobody = await owner('bluesky');
+    const post = await failed(nobody);
+    await handle.db.delete(memberships).where(eq(memberships.accountId, nobody.accountId));
+    await failed(await owner('bluesky'));
+    expect(await run(memoryMailer())).toBe(1);
+    expect(await toldAt(post.id)).toBeNull();
+  });
+
+  it('keeps a post to tell about when a cap held the email', async () => {
     const post = await failed(await owner('bluesky'));
+    await failed(await owner('bluesky'));
     const limits = callLimits(handle.db);
     const none = cappedMailer(memoryMailer(), limits, { ...DEFAULT_EMAIL_CAPS, perHour: 1 }, () => undefined, () => undefined);
     await none.send({ to: 'someone@builtiz.test', subject: 'x', text: 'x' });
     expect(await run(none, limits)).toBe(0);
     expect(await toldAt(post.id)).toBeNull();
-    expect(await count('tell-owners-again')).toBe(0);
+    // The sweep stopped there, so the other account has its try of this hour left.
+    expect((await handle.pool.query(`select key from call_limits where key like 'tell-owners:%'`)).rows).toHaveLength(1);
+    // Not the mail service's doing, so nobody's emails rest for it.
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
   });
 
   it('two sweeps at once write once, also when the count of tries lets both in', async () => {

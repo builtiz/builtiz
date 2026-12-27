@@ -65,10 +65,11 @@ describe('a payment that failed', () => {
 
   it('is told the new day when the first failure turns out to be earlier, and not for a change of seconds', async () => {
     const since = inDays(-1);
-    const who = await subscriber({ status: 'past_due', pastDueSince: new Date(since.getTime() + 40_000) });
+    const who = await subscriber({ status: 'past_due', pastDueSince: new Date(since.getTime() + 1000) });
     const mailer = memoryMailer();
     expect(await run(mailer)).toBe(1);
-    await handle.db.update(subscriptions).set({ pastDueSince: since }).where(eq(subscriptions.id, who.id));
+    // Two seconds, across the end of a minute.
+    await handle.db.update(subscriptions).set({ pastDueSince: new Date(since.getTime() - 1000) }).where(eq(subscriptions.id, who.id));
     expect(await run(mailer)).toBe(0);
     await handle.db.update(subscriptions).set({ pastDueSince: new Date(since.getTime() - 5 * 3_600_000) }).where(eq(subscriptions.id, who.id));
     expect(await run(mailer)).toBe(1);

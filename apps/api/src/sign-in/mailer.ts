@@ -95,6 +95,12 @@ function smtpRefusal(error: unknown): SupportMailRefused | undefined {
   }
 }
 
+/** The mail service said for good that this one address takes no mail (a 5xx answer to it), so the service itself is up. */
+export function addressRefused(error: unknown): boolean {
+  if (!(error instanceof Error) || !('responseCode' in error) || !('command' in error)) return false;
+  return error.command === 'RCPT TO' && typeof error.responseCode === 'number' && error.responseCode >= 500 && error.responseCode < 600;
+}
+
 /**
  * How long one email waits for the mail service, in milliseconds. The library's own (2 minutes to connect, 10 of
  * silence) would hold the worker's sweep, and every post it looks after, behind a service that hangs. A value in
@@ -138,8 +144,8 @@ export interface EmailCaps {
 }
 /** Sized so both budgets together sit under the smallest allowance in use, 100 emails a day (the mail service's free plan): the cap reports before the service refuses. */
 export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 30, perDay: 50, signInPerHour: 20, signInPerDay: 40 };
-/** How many emails of one `Email.toMany` kind go out in an hour and a day: a quarter of the general budget, and at least 1. */
-export const toManyCaps = (caps: EmailCaps) => ({ perHour: Math.max(1, Math.floor(caps.perHour / 4)), perDay: Math.max(1, Math.floor(caps.perDay / 4)) });
+/** How many emails of one `Email.toMany` kind go out in an hour and a day: a quarter of the general budget, rounded down, so with fewer than 4 none do. */
+export const toManyCaps = (caps: EmailCaps) => ({ perHour: Math.floor(caps.perHour / 4), perDay: Math.floor(caps.perDay / 4) });
 /** Emails anyone can ask for (`Email.anyoneCanAsk`) that one address gets in an hour, whoever asks. */
 export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
 const HOUR_SECONDS = 3600;

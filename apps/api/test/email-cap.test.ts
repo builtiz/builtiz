@@ -49,6 +49,12 @@ describe('the welcome and a change of the terms each use at most a quarter of th
     expect(api.alarms.map((reached) => reached.budget)).toEqual(['terms-change', 'welcome', 'all']);
   });
 
+  it('is none of a budget too small to share: the emails about posts have it all', async () => {
+    const api = process_({ perHour: 3, perDay: 3 });
+    await expect(api.mailer.send(welcome(1))).rejects.toMatchObject({ code: 'EMAIL_CAP_WELCOME_HOUR', cap: 0 });
+    for (let n = 0; n < 3; n++) await api.mailer.send(email(n));
+  });
+
   it('is sent uncounted when the count cannot be made, as any email but support', async () => {
     const inner = memoryMailer();
     const broken = { take: async () => Promise.reject(new Error('down')), refused: () => undefined, remember: () => undefined };
