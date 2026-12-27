@@ -10,6 +10,7 @@ import { emailHeldNetwork } from './networks/held-email.js';
 import { networkRouter, ownerTold } from './networks/network-router.js';
 import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
+import { emailFailedPosts } from './failed-posts-email.js';
 import { emailLatePosts } from './late-posts-email.js';
 import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
@@ -20,6 +21,7 @@ import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-pos
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { HEARTBEAT_SECONDS, recordRun, recordWorkerHeartbeat, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
 import { checkPost, publishPost, type PublisherDeps } from './publisher.js';
+import { emailPlans } from './billing/plan-email.js';
 import { checkPlanModeAtStart, liveNeedsErrorReports, planHold } from './billing/plans.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { reconcilePlans, reportBillingAlarm, planSettleSweep, sweepBillingEvents, workBillingEvent, type BillingSweepMemory, type PlanCheckMemory } from './billing/billing-job.js';
@@ -89,12 +91,18 @@ async function main(): Promise<void> {
   let remind: (() => Promise<number>) | undefined;
   // And told, once a sweep, when it stopped posts that were more than 24 hours late.
   let tellLate: PublisherDeps['tellLate'];
+  // And told of posts that failed, and of a plan that is about to stop covering posts, after each sweep.
+  let tellFailed: (() => Promise<number>) | undefined;
+  let tellPlans: (() => Promise<number>) | undefined;
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
     // The same caps as the API's emails, on the same count (mailer.ts).
     const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
+    tellFailed = () => emailFailedPosts(db, mailer, new URL(appUrl).origin);
+    const { billing } = networks;
+    if (billing) tellPlans = () => emailPlans(db, mailer, new URL(appUrl).origin, billing);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
     // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
     const owner = process.env.OWNER_EMAIL?.trim();
@@ -308,6 +316,21 @@ async function main(): Promise<void> {
     run: async () => {
       const reminded = (await remind?.()) ?? 0;
       if (reminded > 0) console.log(`[worker] reminders before a sign-in ends: ${reminded}`);
+    },
+  });
+  steps.push({
+    name: 'emails about failed posts',
+    run: async () => {
+      const told = (await tellFailed?.()) ?? 0;
+      if (told > 0) console.log(`[worker] emails about failed posts: ${told}`);
+    },
+  });
+  steps.push({
+    name: 'emails about plans',
+    route: 'billing',
+    run: async () => {
+      const told = (await tellPlans?.()) ?? 0;
+      if (told > 0) console.log(`[worker] emails about plans: ${told}`);
     },
   });
   let resumeAt = 0;

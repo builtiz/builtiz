@@ -1,5 +1,6 @@
 import { jobRuns, type Database } from '@builtiz/db';
 import { and, like, ne, sql } from 'drizzle-orm';
+import { isHosted } from '../hosted.js';
 import { recordRun } from '../job-runs.js';
 import type { BillingMode } from './plans.js';
 
@@ -63,8 +64,7 @@ export function billingDisagreement(seen: Partial<Record<BillingService, string>
 export async function hostedSignupsHavePlan(db: Database, appUrl: string, mode: BillingMode): Promise<boolean> {
   try {
     // The plan gate follows the hosted DNS name even if the configured scheme or port changes.
-    const hostname = new URL(appUrl).hostname.replace(/\.$/, '');
-    if (hostname !== 'app.builtiz.com') return true;
+    if (!isHosted(appUrl)) return true;
     if (mode !== 'free' && mode !== 'live') return false;
     const seen = await billingModesSeen(db, 10);
     return seen.worker === mode;

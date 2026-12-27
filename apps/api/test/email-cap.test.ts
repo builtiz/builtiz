@@ -31,6 +31,29 @@ function process_(some: { perHour: number; perDay: number; signInPerHour?: numbe
   return { inner, alarms, lines, mailer };
 }
 
+describe('an email that can wait uses at most half of the general budget', () => {
+  const welcome = (n: number) => emails.welcome(`person-${n}@builtiz.test`, 'https://app.builtiz.test');
+
+  it('leaves the other half for the emails about posts, however many people sign up', async () => {
+    const api = process_({ perHour: 6, perDay: 100 });
+    for (let n = 0; n < 3; n++) await api.mailer.send(welcome(n));
+    for (let n = 3; n < 10; n++) await expect(api.mailer.send(welcome(n))).rejects.toBeInstanceOf(EmailCapReached);
+    await expect(api.mailer.send(welcome(11))).rejects.toMatchObject({ code: 'EMAIL_CAP_CAN_WAIT_HOUR', cap: 3 });
+    // The refused ones took nothing from the budget the others share.
+    expect(await counts()).toMatchObject({ 'email-hour': 3 });
+    for (let n = 0; n < 3; n++) await api.mailer.send(email(n));
+    await expect(api.mailer.send(email(4))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    expect(api.alarms.map((reached) => reached.budget)).toEqual(['can-wait', 'all']);
+  });
+
+  it('is sent uncounted when the count cannot be made, as any email but support', async () => {
+    const inner = memoryMailer();
+    const broken = { take: async () => Promise.reject(new Error('down')), refused: () => undefined, remember: () => undefined };
+    await cappedMailer(inner, broken, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined).send(welcome(1));
+    expect(inner.sent).toHaveLength(1);
+  });
+});
+
 describe('Support uses only part of the general mail budget', () => {
   const support: Email = { to: 'help@builtiz.test', verifiedReplyTo: 'ada@builtiz.test', subject: 'Builtiz support', text: 'Question' };
 

@@ -1,0 +1,132 @@
+import { accounts, authUsers, memberships, posts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { eq, sql } from 'drizzle-orm';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { emailPlans } from '../src/billing/plan-email.js';
+import { memoryMailer, type Mailer } from '../src/sign-in/mailer.js';
+import { forgetEveryone, freshDb, seedPost } from './helpers.js';
+
+const APP = 'https://app.builtiz.test';
+const DAY = 86_400_000;
+/** Noon in Los Angeles. */
+const NOW = new Date('2026-12-08T20:00:00Z');
+const inDays = (days: number) => new Date(NOW.getTime() + days * DAY);
+let handle: DbHandle;
+
+beforeAll(async () => {
+  handle = await freshDb();
+});
+beforeEach(async () => {
+  await forgetEveryone(handle);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${subscriptions} cascade`);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+});
+afterAll(async () => {
+  await handle.pool.end();
+});
+
+let n = 0;
+async function subscriber(values: Partial<typeof subscriptions.$inferInsert> = {}) {
+  const email = `payer-${++n}@builtiz.test`;
+  const [account] = await handle.db.insert(accounts).values({ timeZone: 'America/Los_Angeles' }).returning();
+  const [user] = await handle.db.insert(authUsers).values({ email, name: '', emailVerified: true }).returning();
+  await handle.db.insert(memberships).values({ accountId: account!.id, userId: user!.id, role: 'owner' });
+  const [row] = await handle.db.insert(subscriptions).values({ accountId: account!.id, provider: 'paddle', providerEnv: 'live', providerSubscriptionId: `sub_${n}`, providerCustomerId: `ctm_${n}`, plan: 'builder', billingInterval: 'month', status: 'active', providerUpdatedAt: NOW, ...values }).returning();
+  const [x] = await handle.db.insert(socialAccounts).values({ accountId: account!.id, network: 'x', networkAccountId: `x:${n}`, handle: 'ada' }).returning();
+  const post = (publishAt: Date, network = 'x') => seedPost(handle, { text: 'words', publishAt, accountId: account!.id, socialAccountId: x!.id, network });
+  return { email, id: row!.id, accountId: account!.id, post };
+}
+const run = (mailer: Mailer, at = NOW, accountsListed: string[] | null = null) => emailPlans(handle.db, mailer, APP, { mode: 'live', accounts: accountsListed }, at);
+
+describe('a payment that failed', () => {
+  it('is told once, with the date X pauses and that the other networks go on', async () => {
+    const who = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    await who.post(inDays(7));
+    await who.post(inDays(2));
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(1);
+    expect(await run(mailer)).toBe(0);
+    expect(mailer.sent[0]).toMatchObject({ to: who.email, subject: 'Your Builtiz payment failed' });
+    expect(mailer.sent[0]!.text).toContain('Posting on X pauses on Mon, Dec 14, 12:00 PM (Los Angeles time), unless a payment works before then. Your other networks keep posting.');
+    expect(mailer.sent[0]!.text).toContain('1 X post is scheduled after that. It goes on hold then.\n\nA post whose time passes on hold needs a new time.');
+  });
+
+  it('is told again when a later payment fails, and not when the date of this one is put right', async () => {
+    const who = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    const mailer = memoryMailer();
+    await run(mailer);
+    await handle.db.update(subscriptions).set({ pastDueSince: inDays(-2) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(0);
+    await handle.db.update(subscriptions).set({ status: 'active', pastDueSince: null }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(0);
+    await handle.db.update(subscriptions).set({ status: 'past_due', pastDueSince: inDays(0) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(1);
+  });
+
+  it('says X is on hold once the 7 days are over', async () => {
+    await subscriber({ status: 'past_due', pastDueSince: inDays(-7) });
+    const mailer = memoryMailer();
+    await run(mailer);
+    expect(mailer.sent[0]!.text).toContain('Posting on X is on hold until a payment works.');
+  });
+});
+
+describe('a plan that ends', () => {
+  it('is told in its last 7 days, once per end date, only when posts are scheduled after it', async () => {
+    const who = await subscriber({ endsAt: inDays(8) });
+    const mailer = memoryMailer();
+    await who.post(inDays(9));
+    expect(await run(mailer)).toBe(0);
+    expect(await run(mailer, inDays(1))).toBe(1);
+    expect(await run(mailer, inDays(2))).toBe(0);
+    expect(mailer.sent[0]).toMatchObject({ to: who.email, subject: 'Your Builtiz Builder plan ends soon' });
+    expect(mailer.sent[0]!.text).toContain('Your Builder plan ends on Wed, Dec 16, 12:00 PM (Los Angeles time).');
+    expect(mailer.sent[0]!.text).toContain('1 post is scheduled after that. Free covers 15 posts a month and none on X.');
+    await handle.db.update(subscriptions).set({ endsAt: inDays(8.5) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer, inDays(2))).toBe(1);
+  });
+
+  it('says nothing while no post is scheduled after it, then tells once one is', async () => {
+    const who = await subscriber({ endsAt: inDays(3) });
+    await who.post(inDays(2));
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(0);
+    await who.post(inDays(4));
+    expect(await run(mailer)).toBe(1);
+  });
+
+  it('says nothing when the cancel was taken back, or the plan already ended', async () => {
+    const kept = await subscriber({ endsAt: null });
+    const gone = await subscriber({ endsAt: inDays(-1), status: 'canceled' });
+    await kept.post(inDays(4));
+    await gone.post(inDays(4));
+    expect(await run(memoryMailer())).toBe(0);
+  });
+});
+
+describe('both', () => {
+  it('wait for the day in the zone of the account', async () => {
+    await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    const mailer = memoryMailer();
+    expect(await run(mailer, new Date('2026-12-08T16:59:00Z'))).toBe(0); // 8:59
+    expect(await run(mailer, new Date('2026-12-09T05:00:00Z'))).toBe(0); // 21:00
+    expect(await run(mailer, new Date('2026-12-08T17:00:00Z'))).toBe(1); // 9:00
+  });
+
+  it('read only the world BILLING names, and on the sandbox only its accounts', async () => {
+    const other = await subscriber({ providerEnv: 'sandbox', status: 'past_due', pastDueSince: inDays(-1) });
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(0);
+    const sandbox = (listed: string[]) => emailPlans(handle.db, mailer, APP, { mode: 'sandbox', accounts: listed }, NOW);
+    expect(await sandbox([])).toBe(0);
+    expect(await sandbox(['00000000-0000-0000-0000-000000000000'])).toBe(0);
+    expect(await sandbox([other.accountId])).toBe(1);
+    expect(await emailPlans(handle.db, mailer, APP, { mode: 'free', accounts: null }, NOW)).toBe(0);
+  });
+
+  it('give the claim back when the email reached nobody, and two sweeps at once write once', async () => {
+    await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    expect(await run({ send: async () => Promise.reject(new Error('down')) })).toBe(0);
+    const mailer = memoryMailer();
+    expect((await Promise.all([run(mailer), run(mailer)])).sort()).toEqual([0, 1]);
+  });
+});

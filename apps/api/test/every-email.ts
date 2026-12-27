@@ -1,3 +1,7 @@
+import { accountDeletedEmail } from '../src/account-deleted-email.js';
+import { paymentFailedEmail, planEndsEmail } from '../src/billing/plan-email.js';
+import { failedPostsEmail } from '../src/failed-posts-email.js';
+import { noticeEmail } from '../src/notice-email.js';
 import { restoreEmail } from '../src/restore-settle.js';
 import { latePostsEmail } from '../src/late-posts-email.js';
 import { needsReconnectingEmail } from '../src/networks/reconnect-email.js';
@@ -29,7 +33,23 @@ export function everyEmail(outside = 'Claude'): Record<string, Email> {
   const ends = { to, network: 'linkedin' as const, handle: '', name: 'Ada Lovelace', endsAt: at, timeZone, after: 2, link: `${APP}/social-accounts?reconnect=1` };
   const restore = { to, backupAt: at, timeZone, held: 0, checking: 0, link: `${APP}/?view=scheduled`, now: at };
   const kept = { socialAccounts: Array.from({ length: 12 }, (_, n) => ({ network: 'bluesky' as const, handle: `ada${n}.bsky.social`, name: outside })), posts: 2 };
+  const failed = (network: string, name = '') => ({ draftId: `draft-${network}`, network, handle: name ? '' : handle, name, publishAt: at });
+  const payment = { to, plan: 'builder' as const, xEndsAt: at, over: false, waiting: 0, timeZone, appUrl: APP, now: at };
+  const notice = { to, document: 'terms' as const, startsOn: '2027-02-01', changes: ['Builtiz may now change a price once a year.', 'Refunds are paid within 5 days.'], now: at };
   return {
+    welcome: emails.welcome(to, APP),
+    'account-deleted': accountDeletedEmail({ to, hosted: true, networks: true }),
+    'account-deleted-no-networks': accountDeletedEmail({ to, hosted: true, networks: false }),
+    'account-deleted-self-hosted': accountDeletedEmail({ to, hosted: false, networks: true }),
+    'post-failed': failedPostsEmail({ to, posts: [failed('bluesky')], timeZone, appUrl: APP, now: at }),
+    'post-failed-on-two': failedPostsEmail({ to, posts: [failed('bluesky'), { ...failed('linkedin', outside), draftId: 'draft-bluesky' }], timeZone, appUrl: APP, now: at }),
+    'posts-failed': failedPostsEmail({ to, posts: ['bluesky', 'mastodon', 'x', 'threads', 'telegram', 'discord', 'youtube'].map((network) => failed(network)), timeZone, appUrl: APP, now: at }),
+    'payment-failed': paymentFailedEmail(payment),
+    'payment-failed-posts-wait': paymentFailedEmail({ ...payment, waiting: 1 }),
+    'payment-failed-over': paymentFailedEmail({ ...payment, over: true, waiting: 3 }),
+    'plan-ends': planEndsEmail({ to, plan: 'pro', endsAt: at, waiting: 1, timeZone, appUrl: APP, now: at }),
+    'notice-terms': noticeEmail(notice),
+    'notice-privacy': noticeEmail({ ...notice, document: 'privacy' }),
     'finish-sign-up': emails.finishSignUp(to, `${APP}/choose-password?token=a-token`),
     'reset-password': emails.resetPassword(to, `${APP}/new-password?token=a-token`),
     'password-changed': emails.passwordChanged(to, APP),

@@ -119,7 +119,9 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          problem = case when late.last = 'not_sent' then 'network_unreachable' when late.waits then 'limited_too_late' else 'too_late' end,
          not_before = null,
          -- A failed post is never sent again. One on hold keeps its upload: sent again, it asks that upload first.
-         upload_session_url = case when late.last = 'not_sent' then null else posts.upload_session_url end
+         upload_session_url = case when late.last = 'not_sent' then null else posts.upload_session_url end,
+         -- The late posts' email below tells about these, so the one about failed posts (failed-posts-email.ts) does not.
+         failure_emailed_at = case when late.last = 'not_sent' then now() end
        from late
        where posts.id = late.id and posts.status = 'scheduled'
        returning posts.id, posts.account_id, posts.network, posts.status, posts.problem, now() as at`,

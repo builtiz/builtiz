@@ -191,6 +191,7 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
               sendLink: (email, link) => send(emails.finishSignUp(email, link)),
               sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, appUrl)),
               sendTakenOver: (email, takenOver) => send(emails.passwordChanged(email, appUrl, takenOver.assistants, takenOver)),
+              sendWelcome: (email) => send(emails.welcome(email, appUrl)),
               report: (error, route) => reportError(error, { where: 'api', route }),
             }),
           ]
@@ -331,6 +332,9 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
           // and take the drafts written before sign-in existed. On any other setting nobody does.
           after: async (user) => {
             await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person', freePlanEnrolled });
+            // Made by a network that confirmed the email. One made from the emailed link is not confirmed yet here:
+            // its welcome waits until its password is in (sign-up-by-link.ts).
+            if (withMail && user.emailVerified) send(emails.welcome(user.email, appUrl));
           },
         },
       },
