@@ -428,7 +428,6 @@ export const emails = {
       subject: 'Your Builtiz account is ready',
       preview: 'Connect a social account, then schedule your first post.',
       blocks: [
-        say('Your Builtiz account is ready.'),
         say('Start by connecting a social account, so Builtiz has somewhere to post:'),
         button('Connect an account', `${appUrl}/social-accounts`),
         say('Then write a post and pick its time. Nothing is posted until you schedule it.'),

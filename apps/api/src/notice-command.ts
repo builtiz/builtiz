@@ -44,7 +44,7 @@ try {
   const caps = emailCapsFromEnv(process.env);
   const perDay = canWaitPerDay(caps);
   const state = await noticeState(db, name, notice, perDay);
-  console.log(`${NAME} "${name}" starts on ${notice.startsOn}, in ${state.daysAhead} days. Already sent to ${state.sent}. Left: ${state.left}, over ${state.daysToSend} days at ${perDay} a day. Email never confirmed, so not sent: ${state.unconfirmed}.`);
+  console.log(`${NAME} "${name}" starts on ${notice.startsOn}, in ${state.daysAhead} days. Already sent to ${state.sent}. Left: ${state.left}. Days that takes at ${perDay} a day: ${state.daysToSend}. Email never confirmed, so not sent: ${state.unconfirmed}.`);
   if (!state.inTime && state.left > 0) {
     console.error(`${NAME} The last person would hear less than ${NOTICE_DAYS} days before it starts. Nothing was sent. Move the start in notices.ts and on the page.`);
     process.exitCode = 1;
