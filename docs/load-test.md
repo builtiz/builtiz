@@ -74,7 +74,11 @@ Set `PG_RESTART_CMD` only for an isolated server you intend to restart. A restar
 
 Each run writes `loadtest/results/<run>/report.json` (not committed), with every sample.
 
-The exit code checks delivery integrity. Each run needs a positive workload, a successful commit for every requested post and a confirmed stop to network activity before the deadline. The runner reconciles post IDs and account IDs against every stored row for the run and the entire dedicated network ledger after workers stop. Burst and soak require one delivery per post. Fault scenarios also allow a failed post with no delivery.
+The exit code checks delivery integrity and account order separately. Each run needs a positive workload, a successful commit for every requested post and a confirmed stop to network activity before the deadline. The runner reconciles post IDs and account IDs against every stored row for the run and the entire dedicated network ledger after workers stop. Burst and soak require one delivery per post. Fault scenarios also allow a failed post with no delivery.
+
+As of 27 Dec 2026 the ledger sequence must start at one and have no gaps. `outOfOrder` counts receipts stored after any later-due post on the same test account, ignoring equal times. `accountOverlaps` counts overlapping requests on one account. Either count above zero fails the run even if `exactlyOnce` passes. Investigate retry waits and eligibility before interpreting a reversal. The fake network records storage order only.
+
+The default fault run allows 600 seconds to settle. A failed check can still block a follower for the 15-minute late-success window. Treat a deadline miss as a failed run. Review the failed attempt, later jobs and recovery separately before changing any acceptance target.
 
 The soak records samples independently of scheduling, including the final wait for delivery. Check `observations` in the report for actual times (epoch milliseconds), the longest gap between samples, missing readings and unavailable workers. Worker and queue pool counts sum all states for each application name. A missing label can mean an idle pool with no open connection. Inspect the series before judging a trend.
 
@@ -107,7 +111,7 @@ Open: see `docs/architecture.md`, "Known gaps". The plan: repeat `burst`, `drop`
 Read in the installed pg-boss 12.38.2 and its documentation (pgboss.io), 19 Nov 2026.
 
 - A worker loop fetches one job, runs it, then waits for the polling interval. With one loop, the queue posts at most about one post a second. More posts at once need more loops (`localConcurrency`).
-- Jobs are fetched in the order they were created, not the order they are due. In a backlog, a post due earlier but scheduled later waits behind posts scheduled before it.
+- Jobs are fetched in creation order. The publisher checks eligible posts in due order when claiming a job (see “How a post goes out” in `docs/architecture.md`).
 - A job whose worker died is failed after its heartbeat window plus the larger of the supervise and monitor intervals (both 60 s by default): about 150 s with a 90 s heartbeat. Lowering both intervals to 15 s gives about 105 s.
 - `expireInSeconds` is a hard limit: at the limit pg-boss fails the job and aborts `job.signal`.
 - `stop()` waits 30 s by default for running jobs, then fails them.

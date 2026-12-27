@@ -5,7 +5,10 @@ import type { INestApplication } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { markBillingMode, sayBillingMode } from '../src/billing/billing-agree.js';
 import { recordRun, recordWorkerHeartbeat, startHeartbeat, startRun } from '../src/job-runs.js';
+import { createNetworks } from '../src/networks/networks.js';
+import { readConfirmationCounts } from '../src/status.js';
 import { freshDb, seedPost, testApp, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
@@ -270,9 +273,160 @@ describe('GET /api/status/publishing', () => {
       'Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.',
     ]);
     await handle.pool.query("delete from job_runs where name like 'billing-mode:worker:%'");
-    await ran(`billing-mode:worker:${providerEnv}`, 100);
+    await markBillingMode(handle.db, 'worker', providerEnv);
     await status().expect(200);
     await publishing().expect(200);
+  });
+
+  it('keeps hosted signup and publishing closed through rollout, rollback and retries', async () => {
+    const api = await testApp(handle, queue, {
+      signIn: { appUrl: 'https://app.builtiz.com' },
+      networks: createNetworks({ BILLING: 'free', X_POST_CAPS: 'on' }),
+    });
+    const expectReady = async (ready: boolean) => {
+      const options = await api.browser().get('/api/sign-in-options').expect(200);
+      const monitor = await api.browser().get('/api/status/publishing');
+      expect({ signup: options.body.signUps, publishing: monitor.status, status: monitor.body.status })
+        .toEqual(ready ? { signup: 'open', publishing: 200, status: 'ok' } : { signup: 'closed', publishing: 503, status: 'failing' });
+    };
+    // The previous binary deletes other reports and commits before recording its own.
+    const legacyDelete = (mode: 'free' | 'off') => handle.pool.query(
+      "delete from job_runs where name like 'billing-mode:worker:%' and name <> $1", [`billing-mode:worker:${mode}`],
+    );
+    try {
+      await recordWorkerHeartbeat(handle.db, false);
+      const report = (mode: 'free' | 'off') => sayBillingMode(handle.db, 'worker', mode);
+      await report('off');
+      await report('free');
+      await expectReady(false);
+      await report('free');
+      await expectReady(false);
+      await handle.pool.query("update job_runs set last_run_at = now() - interval '10 minutes' where name = 'billing-mode:worker-v2:off'");
+      await expectReady(true);
+
+      await report('off');
+      await expectReady(false);
+      await legacyDelete('free');
+      await recordRun(handle.db, 'billing-mode:worker:free', 3600);
+      await expectReady(false);
+      await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker-v2:off'");
+      await report('free');
+      await expectReady(false); // Even a matching legacy report cannot prove agreement.
+      await legacyDelete('off');
+      await expectReady(false); // Old worker crashes between its two commits.
+      await report('free');
+      await expectReady(false); // A retry must not immediately undo the warning.
+      await recordRun(handle.db, 'billing-mode:worker:off', 3600);
+      await report('free');
+      await expectReady(false);
+      await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker:off'");
+      await expectReady(false);
+      await handle.pool.query("update job_runs set first_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker:unverified'");
+      await expectReady(true);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('requires upgraded evidence after a matching legacy worker reports first', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await markBillingMode(handle.db, 'api', 'free');
+    await recordRun(handle.db, 'billing-mode:worker:free', 3600);
+    await publishing().expect(503);
+    await markBillingMode(handle.db, 'worker', 'free');
+    await status().expect(200);
+    await publishing().expect(503);
+    await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker:free'");
+    await publishing().expect(200);
+  });
+
+  it('warns about missing, stale and conflicting Free mode reports before the next hosted signup', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await ran('billing-mode:api:free', 100);
+    await status().expect(200);
+    const warning = 'Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.';
+    expect((await publishing().expect(503)).body.problems).toContain(warning);
+
+    await markBillingMode(handle.db, 'worker', 'free');
+    await handle.pool.query("update job_runs set last_run_at = now() - interval '610 seconds' where name = 'billing-mode:worker-v2:free'");
+    await status().expect(200);
+    expect((await publishing().expect(503)).body.problems).toContain(warning);
+
+    await markBillingMode(handle.db, 'worker', 'free');
+    await publishing().expect(200);
+
+    // A second worker reporting a different mode during rollout can close signup.
+    await markBillingMode(handle.db, 'worker', 'off');
+    await markBillingMode(handle.db, 'worker', 'free');
+    expect((await publishing().expect(503)).body.problems).toContain(warning);
+    await handle.pool.query("update job_runs set last_run_at = now() - interval '610 seconds' where name = 'billing-mode:worker-v2:off'");
+    await publishing().expect(200);
+  });
+
+  it('checks the API process policy even when its mode report was not saved', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    const api = await testApp(handle, queue, {
+      networks: createNetworks({ BILLING: 'free', X_POST_CAPS: 'on' }),
+    });
+    const strict = () => request(api.app.getHttpServer()).get('/api/status/publishing');
+    try {
+      await request(api.app.getHttpServer()).get('/api/status').expect(200);
+      const warning = 'Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.';
+      expect((await strict().expect(503)).body.problems).toContain(warning);
+      await markBillingMode(handle.db, 'worker', 'off');
+      expect((await strict().expect(503)).body.problems).toContain(warning);
+      await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker-v2:off'");
+      await markBillingMode(handle.db, 'worker', 'free');
+      await handle.pool.query("update job_runs set last_run_at = now() + interval '600 seconds' where name = 'billing-mode:worker-v2:free'");
+      expect((await strict().expect(503)).body.problems).toContain(warning);
+      await markBillingMode(handle.db, 'worker', 'free');
+      await strict().expect(200);
+    } finally {
+      await api.close();
+    }
+  });
+
+  it('keeps overdue sandbox orders visible when a worker mode report is over 10 minutes old', async () => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await ran('billing-mode:api:sandbox', 100);
+    await markBillingMode(handle.db, 'worker', 'sandbox');
+    await handle.pool.query("update job_runs set last_run_at = now() - interval '610 seconds' where name = 'billing-mode:worker-v2:sandbox'");
+    await checkoutForMonitor(310, { bound: false });
+    await checkoutForMonitor(310, { bound: false, providerEnv: 'live' });
+
+    await status().expect(200);
+    const warning = await publishing().expect(503);
+    expect(warning.body.billing).toEqual({ overdueUnboundCheckouts: 1, overduePaymentEvents: 0 });
+    expect(warning.body.problems).toContain('Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.');
+    await markBillingMode(handle.db, 'worker', 'sandbox');
+    await handle.db.delete(sandboxCheckouts);
+    await publishing().expect(200);
+  });
+
+  it.each(['free', 'sandbox'] as const)('keeps overdue live orders visible behind a stale %s worker report', async (mode) => {
+    await recordWorkerHeartbeat(handle.db, false);
+    await ran('billing-mode:api:live', 100);
+    await markBillingMode(handle.db, 'worker', mode);
+    await handle.pool.query("update job_runs set last_run_at = now() - interval '610 seconds' where name = $1", [`billing-mode:worker-v2:${mode}`]);
+    await checkoutForMonitor(310, { bound: false, providerEnv: 'live' });
+    await checkoutForMonitor(9_000, { eventAge: 7_210, providerEnv: 'live' });
+    // Even a wrong-world worker report must not select sandbox fixtures.
+    await checkoutForMonitor(310, { bound: false, providerEnv: 'sandbox' });
+    await checkoutForMonitor(310, { bound: false, providerEnv: 'sandbox' });
+    await checkoutForMonitor(9_000, { eventAge: 7_210, providerEnv: 'sandbox' });
+    await checkoutForMonitor(9_000, { eventAge: 7_210, providerEnv: 'sandbox' });
+
+    const warning = await publishing().expect(503);
+    expect(warning.body.billing).toEqual({ overdueUnboundCheckouts: 1, overduePaymentEvents: 1 });
+    expect(warning.body.problems).toContain('Some checkout orders still need to be matched to their provider transactions. Payment has not been confirmed.');
+    expect(warning.body.problems).toContain('Some confirmed checkout payments are still waiting for plan activation. Check the billing worker.');
+
+    // A failed API-mode report cannot hide that same live backlog. Exercise the explicit
+    // configured-policy argument without starting any real checkout provider.
+    await handle.pool.query("delete from job_runs where name = 'billing-mode:api:live'");
+    expect(await readConfirmationCounts(handle.db, 'live')).toMatchObject({
+      workerBillingModeUnverified: true, overdueUnboundCheckouts: 1, overduePaymentEvents: 1,
+    });
   });
 
   it('preserves an explicit mismatch instead of treating a fresh worker mode as unknown', async () => {

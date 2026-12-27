@@ -52,7 +52,19 @@ async function runMigrationFile(ending: string, skip?: RegExp): Promise<void> {
   for (const part of readFileSync(`${folder}${file}`, 'utf8').split('--> statement-breakpoint')) if (!skip?.test(part)) await handle.pool.query(part);
 }
 /** The migration that ends refresh tokens with no resource. */
-const runOldRefreshMigration = () => runMigrationFile('_old_assistant_refresh.sql');
+async function runOldRefreshMigration() {
+  await runMigrationFile('_old_assistant_refresh.sql');
+  // Check the database immediately. Both fixtures have exactly one legacy row.
+  const { rows } = await handle.pool.query<{ expired: boolean; expiry: Date }>(`
+    select expires_at <= CURRENT_TIMESTAMP(3) as expired, expires_at as expiry
+    from auth_oauth_refresh_tokens where resources is null and revoked_at is null
+  `);
+  expect(rows).toEqual([{ expired: true, expiry: expect.any(Date) }]);
+  // The provider compares dates with strict <. Cross the stored millisecond
+  // before the single renewal attempt, without retrying the request.
+  const expiry = rows[0]!.expiry.getTime();
+  await vi.waitFor(() => expect(Date.now()).toBeGreaterThan(expiry), { interval: 1, timeout: 1000 });
+}
 /** The migration that marks the assistants already connected when `connected_at` arrived, without adding the column again. */
 const runConnectedMigration = () => runMigrationFile('_assistant_connected_at.sql', /ADD COLUMN/);
 
@@ -677,7 +689,8 @@ describe('connected once its app collects its key', () => {
     expect(listed[0]!.signInFinished).toBeUndefined();
     expect(Date.now() - Date.parse(listed[0]!.connectedAt)).toBeLessThan(60_000);
     await waitFor(async () => (connectedMails(ada).length === 1 ? true : undefined), 2000);
-    expect(connectedMails(ada)[0]!.text).toMatch(/^An AI assistant connected to your Builtiz account\.\n\nName: Codex\nConnects through: an app on this computer\n\nIt may write drafts\. It may schedule or post one only after you confirm in the chat\./);
+    expect(connectedMails(ada)[0]!.text).toMatch(/^An AI assistant connected to your Builtiz account\.\n\nName: Codex\nConnects through: an app on this computer\n\nIt can see connected accounts, read posts and edit drafts\. It can schedule, post and unschedule only on accounts you choose\./);
+    expect(connectedMails(ada)[0]!.text).toContain('cannot check what you agreed to in chat');
     // Its key renewed, its first call, and a silent sign-in again (an app that lost its key): nothing more to tell.
     await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'refresh_token', refresh_token: tokens.body.refresh_token, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
     await callMcp(tokens.body.access_token as string).expect(200);
@@ -1398,7 +1411,7 @@ describe('emails', () => {
     const connected = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant connected to Builtiz');
     const more = () => api.mailer.sent.filter((mail) => mail.to === ada.email && mail.subject === 'An AI assistant may do more in Builtiz');
     await waitFor(async () => (connected().length === 1 ? true : undefined), 2000);
-    expect(connected()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt may write drafts only.');
+    expect(connected()[0]!.text).toContain('Name: Claude Code\nConnects through: an app on this computer\n\nIt can see connected accounts, read posts and edit drafts. It cannot schedule or post.');
     expect(connected()[0]!.text).toContain(`${api.config.appUrl}/settings#ai-assistants`);
     expect(connected()[0]!.subject.length).toBeLessThanOrEqual(50);
     // Allowed to post as well: told at Allow, since the row is the setting and the change applies at once.
@@ -1406,7 +1419,7 @@ describe('emails', () => {
     await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     await waitFor(async () => (more().length === 1 ? true : undefined), 2000);
     expect(more()[0]!.text).toMatch(/^An AI assistant on your Builtiz account may now do more\.\n\nName: Claude Code\n/);
-    expect(more()[0]!.text).toContain('It may schedule or post one only after you confirm in the chat.');
+    expect(more()[0]!.text).toContain('cannot check what you agreed to in chat');
     expect(connected()).toHaveLength(1);
   });
 

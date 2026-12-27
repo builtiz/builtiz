@@ -2,13 +2,14 @@
 import Link from 'next/link';
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { ArrowRight, ArrowLeft, PenLine, MessageCircle } from 'lucide-react';
+import { ArrowRight, ArrowLeft, PenLine, MessageCircle, ChevronDown } from 'lucide-react';
 import { AssistantLogo } from './assistant-logo';
 import { NetworkIcon } from './network-icon';
 import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';
-import { DemoDestinations } from './demo-destinations';
-import { demoNetworkFromHash } from '@/lib/site-demo';
+import { DemoHeader, DemoDestinations } from './demo-destinations';
+import { demoNetworkFromHash, SAMPLE_POST } from '@/lib/site-demo';
+import { photoWalk, setupTime, walkTime } from '@/lib/site-demo-schedule';
 
 const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
 const networks = {
@@ -61,40 +62,17 @@ function mark(n: Net) {
 function logo(id: App) {
   return <AssistantLogo id={id} size="home" />;
 }
-const sample: Record<Net, [string, string, string]> = {
-  linkedin: [
-    'Maya Chen',
-    'Organizer at City Walks · Personal profile',
-    'Want to meet other photographers in the city? Join our free photo walk this Saturday morning. Meet at the library steps.\n\nFirst time? Bring your phone. No other gear needed.',
-  ],
-  discord: [
-    'Maya',
-    '#photo-walks · City Walks',
-    'Saturday crew 📷 Meet on the library steps this Saturday morning. Bring a friend! It’s free, and a phone is all you need. Who’s coming?',
-  ],
-  bluesky: [
-    'Maya Chen',
-    '@maya.example',
-    'What can you capture in a single block? 📷 Join our free photo walk this Saturday morning. Meet at the library steps. A phone is plenty.',
-  ],
-  x: [
-    'Maya Chen',
-    '@maya_example',
-    'One block. One phone. A fresh look at the city. 📷\n\nFree photo walk this Saturday morning. Meet at the library steps.',
-  ],
-  mastodon: [
-    'Maya Chen',
-    '@maya@photos.example',
-    'Photographers of all levels are welcome on our free walk this Saturday. Meet at the library steps in the morning. Your phone is all you need.\n\n#Photography #PhotoWalk',
-  ],
-  telegram: [
-    'City Walks',
-    'Channel announcement',
-    '📷 Saturday photo walk\n\nMeet on the library steps in the morning. The walk is free. Bring your phone and a friend!',
-  ],
+const sample: Record<Net, [string, string]> = {
+  linkedin: ['Maya Chen', 'Organizer at City Walks · Personal profile'],
+  discord: ['Maya', '#crew · City Walks'],
+  bluesky: ['Maya Chen', '@maya.example'],
+  x: ['Maya Chen', '@maya_example'],
+  mastodon: ['Maya Chen', '@maya@photos.example'],
+  telegram: ['City Walks', 'Channel announcement'],
 };
 function ExamplePost({ net }: { net: Net }) {
-  const [who, meta, body] = sample[net];
+  const [who, meta] = sample[net];
+  const body = photoWalk[net];
   return (
     <article aria-label={networks[net] + ' sample'} className={css.post} data-network={net}>
       <div className={css.profile}>
@@ -117,31 +95,32 @@ function ExamplePost({ net }: { net: Net }) {
 interface ExampleProps {
   headline: string;
   subline: string;
+  availability: ReactNode;
   children: ReactNode;
   networks: string[];
   assistants: string[];
-  prelaunch: boolean;
   paidAvailable: boolean;
 }
 
 export function HomeExample({
   headline,
   subline,
+  availability,
   children,
   networks: available,
   assistants: shown,
-  prelaunch,
   paidAvailable,
 }: ExampleProps) {
   const previous = useComparison() ?? initial;
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(true);
   const [linkedNetwork, setLinkedNetwork] = useState<ReturnType<typeof demoNetworkFromHash>>(null);
   useEffect(() => {
     const sync = () => {
       const hash = window.location.hash;
       const network = demoNetworkFromHash(hash);
+      // Section links such as #account-types must leave the current comparison intact.
       if (network) setLinkedNetwork(network);
-      if (['#write', '#write-threads', '#write-mastodon'].includes(hash)) setWriting(true);
+      if (network || hash === '#write') setWriting(true);
       if (hash === '#example') setWriting(false);
     };
     sync();
@@ -165,6 +144,8 @@ export function HomeExample({
     return (
       <>
         <h1 id="hero">{headline}</h1>
+        <p>{subline}</p>
+        {availability}
         {children}
       </>
     );
@@ -174,30 +155,76 @@ export function HomeExample({
   const app = assistants[assistant];
   const chat = assistant === 'claude' || assistant === 'chatgpt';
   function switchMode(edit: boolean) {
-    if (writing === edit) return;
+    if (writing === edit) {
+      if (edit) document.getElementById('demo-post')?.focus();
+      return;
+    }
     setWriting(edit);
+    requestAnimationFrame(() => {
+      document.querySelector<HTMLButtonElement>('#example [aria-label="Try Builtiz"] [aria-pressed="true"]')?.focus({ preventScroll: true });
+    });
     const hash = edit ? '#write' : '#example';
     window.history.replaceState(window.history.state, '', hash);
   }
-  return (
-    <div id="example" className={css.example}>
-      <div className={css.intro}>
+  const intro = (
+    <div className={css.intro}>
         <h1 id="hero">{headline}</h1>
         <p>{subline}</p>
+        {availability}
         <noscript>
-          <p>Enable JavaScript to switch examples or type your own post. You can still read the sample and the guides below.</p>
+          <p className="mt-4">Sample draft</p>
+          <p className="mt-2 rounded-panel bg-card p-4">{SAMPLE_POST}</p>
+          <p className="mt-2 text-body">Enable JavaScript to edit this example or compare other networks.</p>
         </noscript>
         <div className={css.modes} role="group" aria-label="Try Builtiz">
-          <button aria-pressed={!writing} onClick={() => switchMode(false)}>
-            <MessageCircle size={17} aria-hidden="true" />
-            Use an AI assistant
-          </button>
           <button aria-pressed={writing} onClick={() => switchMode(true)}>
             <PenLine size={17} aria-hidden="true" />
             Write your own
           </button>
+          <button aria-pressed={!writing} onClick={() => switchMode(false)}>
+            <MessageCircle size={17} aria-hidden="true" />
+            Use an AI assistant
+          </button>
         </div>
       </div>
+  );
+  function selectPlace(slot: 'first' | 'second', value: string) {
+    const selected = places.find((place) => place === value);
+    if (!selected) return;
+    const other = slot === 'first' ? editorSecond : editorFirst;
+    if (selected === other) return;
+    if (editorFirst === 'threads' && slot === 'second') {
+      choose(selectNet(choice, selected));
+      return;
+    }
+    setLinkedNetwork(null);
+    choose(slot === 'first' ? { ...choice, first: selected, second: editorSecond } : { ...choice, second: selected });
+  }
+  const pickers = (
+    <div className={css.pair} role="group" aria-label="Choose two networks">
+      {([editorFirst, editorSecond] as const).map((net, index) => (
+        <label className={css.destination} key={index}>
+          <NetworkIcon network={net} className="size-5 shrink-0" />
+          <select
+            aria-label={index === 0 ? 'First network' : 'Second network'}
+            value={net}
+            onChange={(event) => selectPlace(index === 0 ? 'first' : 'second', event.currentTarget.value)}
+          >
+            {!places.some((place) => place === net) ? <option value={net}>Threads</option> : null}
+            {places.map((id) => (
+              <option key={id} value={id} disabled={id === (index === 0 ? editorSecond : editorFirst)}>
+                {networks[id]}
+              </option>
+            ))}
+          </select>
+          <ChevronDown size={16} aria-hidden="true" />
+        </label>
+      ))}
+    </div>
+  );
+  return (
+    <div id="example" className={css.example}>
+      {!writing ? intro : null}
       <div className={css.anchor} id="write">
         <span id="write-mastodon" />
         <span id="write-threads" />
@@ -217,8 +244,8 @@ export function HomeExample({
             <div className={css.speech}>
               <div className="mb-2 text-sm font-semibold text-ink-secondary">Example request for {app}</div>
               <p>
-                “Use Builtiz to draft a {networks[first]} post and a {networks[second]} post for our free Saturday photo walk.
-                Meet on the library steps in the morning. A phone is all you need. Show me both versions.”
+                “Use Builtiz to draft posts for {networks[first]} and {networks[second]} about our free Saturday photo walk.
+                Meet at the library steps at {walkTime}. Bring a phone.{[first, second].includes('discord') ? ` For Discord only, ask the crew to arrive at ${setupTime} with spare badges.` : ''} Show me both versions.”
               </p>
             </div>
           </section>
@@ -245,6 +272,9 @@ export function HomeExample({
                   </Link>
                 </p>
               ) : null}
+              {[first, second].includes('discord') ? (
+                <p className="mb-3 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
+              ) : null}
               <ExamplePost net={first} />
               <ExamplePost net={second} />
             </div>
@@ -260,6 +290,7 @@ export function HomeExample({
             <p>
               Use {app} {chat ? 'in your browser' : 'in your terminal'}. Choose “Drafts only” to review and post each version
               yourself. With scheduling enabled, {app} can post to the accounts you select.
+              Builtiz can’t check what you agreed to in chat.
             </p>
             <Link className={css.action} href={'/assistants/' + assistant} onClick={() => choose(choice)}>
               See {app} setup
@@ -268,17 +299,31 @@ export function HomeExample({
           </div>
         </div>
         <p className="mt-4 text-center text-sm text-ink-secondary">
-          Example only. Nothing is saved or posted.{prelaunch ? ' New accounts aren’t open yet.' : ''}
+          Sample conversation. Nothing is sent to your assistant, saved or posted.
         </p>
       </div>
-      <div hidden={!writing}>
-        {[editorFirst, editorSecond].includes('x') && (
-          <p className="mb-4 text-body">
-            Posting to X requires a paid plan. {paidAvailable ? null : 'Paid plans aren’t available yet. '}
-            <Link href="/pricing" className="font-semibold text-link underline">See pricing</Link>
-          </p>
-        )}
-        <DemoDestinations.Provider value={[editorFirst, editorSecond]}>{children}</DemoDestinations.Provider>
+      <div className={css.writing} hidden={!writing}>
+        <DemoHeader.Provider value={{
+          writing,
+          intro: writing ? intro : null,
+          pickers,
+          paidAvailable,
+          pickPair: (a, b) => {
+            const first = places.find((net) => net === a);
+            const second = places.find((net) => net === b);
+            // A draft opened from the Threads checker must stay preview-only on restore.
+            if (a === 'threads' && second) {
+              setLinkedNetwork('threads');
+              choose(selectNet(choice, second));
+              return;
+            }
+            if (!first || !second || first === second) return;
+            setLinkedNetwork(null);
+            choose({ first, second, assistant });
+          },
+        }}>
+          <DemoDestinations.Provider value={[editorFirst, editorSecond]}>{children}</DemoDestinations.Provider>
+        </DemoHeader.Provider>
       </div>
     </div>
   );

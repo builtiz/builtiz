@@ -12,9 +12,9 @@ import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { needsReconnectingEmail } from '../src/networks/reconnect-email.js';
-import { publishPost, type PublisherDeps } from '../src/publisher.js';
+import { publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
+import { forgetEveryone, freshDb, seedInFlight, seedPost, testApp, testDatabaseUrl, TEST_PASSWORD, TEST_TOKEN_KEYS, type TestApp } from './helpers.js';
 
 /** The same person, signed in on another copy of the API (the same database). */
 async function signedInOn(app: TestApp, email: string) {
@@ -388,13 +388,18 @@ describe('a Telegram group that became a supergroup', () => {
     const second = await seedPost(handle, { text: 'And the changelog', publishAt: new Date(Date.now() - 1_000), accountId: social.accountId, socialAccountId: social.id, network: 'telegram' });
     // The first to find the move moves it; the other either found it too (not_sent) or read the account once it had
     // moved, and posted to the new id at once. Either way nothing went to the old id, and nothing went twice.
-    const first = await Promise.all([publishPost(deps(), post.id), publishPost(deps(), second.id)]);
+    const attempts = await Promise.all([post.id, second.id].map(id => seedInFlight(handle, id)));
+    const first = await Promise.all(attempts.map(attempt => sendClaimed(deps(), attempt)));
     expect(first).toContain('not_sent');
     for (const result of first) expect(['not_sent', 'posted']).toContain(result);
     expect(await account(social.id)).toMatchObject({ networkAccountId: String(big.id), status: 'connected' });
     await handle.db.update(posts).set({ notBefore: null }).where(eq(posts.accountId, social.accountId));
-    const again = await Promise.all([post.id, second.id].map(async (id) => ((await row(id)).status === 'posted' ? 'posted' : publishPost(deps(), id))));
-    expect(again).toEqual(['posted', 'posted']);
+    // Retries pass through today's ordered claims, including the tie-break for a shared due time.
+    const ordered = [post, second].sort((a, b) => a.publishAt.getTime() - b.publishAt.getTime() || a.id.localeCompare(b.id));
+    for (const { id } of ordered) {
+      if ((await row(id)).status !== 'posted') expect(await publishPost(deps(), id)).toBe('posted');
+      expect((await row(id)).status).toBe('posted');
+    }
     expect(stand.messagesIn(big.id, 'Shipped the new release')).toBe(1);
     expect(stand.messagesIn(big.id, 'And the changelog')).toBe(1);
   });

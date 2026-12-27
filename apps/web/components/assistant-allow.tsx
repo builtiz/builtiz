@@ -19,6 +19,10 @@ import { CardLoading, CardMessage, MainButton, SignInCard } from './sign-in/piec
 type Loaded = { request: AssistantRequest; socialAccounts: SocialAccount[] | null; email: string | null; account: string | null };
 type Screen = Loaded | 'expired' | 'unreachable' | { done: string; allowed: boolean } | undefined;
 
+// Leave room for keyboard outlines and enable actions at full contrast, including after a retry.
+export const CONSENT_CARD = 'min-w-0 [&_h1]:focus:outline-hidden [&_h1]:[overflow-wrap:anywhere] [&_button]:scroll-my-2 [&_button]:transition-colors [&_input]:scroll-my-2';
+export const NO_DESTINATIONS_ID = 'assistant-no-destinations';
+
 const signInAgain = (request: string) => window.location.replace(`/sign-in?next=${encodeURIComponent(`/assistants/allow?${request}`)}`);
 
 /**
@@ -99,7 +103,7 @@ export function AssistantAllowScreen() {
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
-    <div ref={card} className="min-w-0 [&_h1]:focus:outline-hidden [&_h1]:[overflow-wrap:anywhere]">
+    <div ref={card} className={CONSENT_CARD}>
       <SignInCard title={title}>{body}</SignInCard>
     </div>
   );
@@ -201,7 +205,7 @@ export function AssistantAllowScreen() {
             <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button>
           </CardMessage>
         ) : message ? <CardMessage tone="problem">{message}</CardMessage> : null}
-        <MainButton type="button" disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
+        <MainButton type="button" aria-describedby={noAccountChosen ? NO_DESTINATIONS_ID : undefined} disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
           Allow
         </MainButton>
         <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>
@@ -244,17 +248,15 @@ export function AllowLimits({ name, canPost, noAccountChosen }: { name: string; 
             {line}
           </li>
         ))}
-        {noAccountChosen ? (
-          <li className="flex items-start gap-2 text-body text-ink-secondary">
-            <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-            It can't post until you choose a social account for it.
-          </li>
-        ) : null}
         <li className="flex items-start gap-2 text-body text-ink-secondary [overflow-wrap:anywhere]">
           <Check className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           You can change this or disconnect {name} at any time in Settings, under AI assistants.
         </li>
       </ul>
+      {/* Keep the status mounted so clearing the last checkbox updates an existing live region. */}
+      <div id={NO_DESTINATIONS_ID} role="status" aria-live="polite" aria-atomic="true" className="text-body text-ink-secondary empty:sr-only">
+        {noAccountChosen ? "It can't post until you choose a social account for it." : null}
+      </div>
     </div>
   );
 }

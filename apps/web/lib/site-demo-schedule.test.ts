@@ -2,10 +2,12 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Demo } from '@/components/site/demo';
+import { DemoHeader } from '@/components/site/demo-destinations';
+import { CopyDemoPost } from '@/components/site/demo-schedule';
 import { RULES } from '@builtiz/connectors/rules';
 import { liveNetworkNames } from './site-claims';
 import { siteMap } from './site-map';
-import { demoBox, demoNetworks, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
+import { demoBox, demoNetworks, demoBoxLink, demoOverview, demoStates, DEMO_BOX_START, DEMO_MOMENTS, LIMITS_SAMPLE_POST, SAMPLE_POST, NO_VERSIONS, type DemoBox } from './site-demo';
 import { SCHEDULE_NETWORKS, canPreviewSchedule, changeVersion, previewText, schedulePosts, showSchedule } from './site-demo-schedule';
 
 it('shows the live phone summary before the shared box, with one announcement', () => {
@@ -17,16 +19,40 @@ it('shows the live phone summary before the shared box, with one announcement', 
   expect(markup).not.toContain('Review schedule');
 });
 
-it('offers three distinct, short release versions on live networks only', () => {
+it('removes copy controls in assistant mode and keeps them in standalone demos', () => {
+  const copy = createElement(CopyDemoPost, { name: 'LinkedIn', text: SAMPLE_POST });
+  const renderMode = (writing: boolean) => renderToStaticMarkup(createElement(DemoHeader.Provider, {
+    value: { writing, intro: null, pickers: null, paidAvailable: false, pickPair: () => {} },
+  }, copy));
+  expect(renderMode(false)).toBe('');
+  expect(renderMode(true)).toContain('Copy post for LinkedIn');
+  expect(renderToStaticMarkup(copy)).toContain('Copy post for LinkedIn');
+});
+
+it('offers three distinct, short versions for each tailored example on live networks only', () => {
   expect(showSchedule).toBe(true);
   const posts = schedulePosts(SAMPLE_POST, NO_VERSIONS);
   expect(posts.map((post) => post.network)).toEqual(['bluesky', 'linkedin', 'discord']);
   expect(new Set(posts.map((post) => post.text)).size).toBe(3);
   for (const sample of DEMO_MOMENTS) {
+    if (sample.text === LIMITS_SAMPLE_POST) continue;
     const versions = schedulePosts(sample.text, NO_VERSIONS);
     expect(versions.every((post) => !post.problem)).toBe(true);
     expect(new Set(versions.map((post) => post.text)).size).toBe(3);
   }
+});
+
+it('keeps Test limits unchanged through preview and editing, including the over-limit destinations', () => {
+  const pair = ['linkedin', 'discord'] as const;
+  const posts = schedulePosts(LIMITS_SAMPLE_POST, NO_VERSIONS, pair);
+  for (const post of posts) {
+    expect(post.text).toBe(LIMITS_SAMPLE_POST);
+    expect(previewText(post.network, LIMITS_SAMPLE_POST, posts)).toBe(post.text);
+  }
+  const edited = changeVersion(NO_VERSIONS, 'discord', 'Shorter announcement');
+  expect(schedulePosts(LIMITS_SAMPLE_POST, edited, pair).map((post) => post.text)).toEqual([LIMITS_SAMPLE_POST, 'Shorter announcement']);
+  const tooLong = schedulePosts(LIMITS_SAMPLE_POST, NO_VERSIONS, ['bluesky', 'x']);
+  expect(tooLong.map((post) => post.problem)).toEqual(['3 characters over', '10 characters over']);
 });
 
 it('keeps every sample, link and schedule card consistent with what visitors can use', () => {
@@ -167,4 +193,23 @@ it('checks the selected pair for schedule availability', () => {
   expect(canPreviewSchedule(['mastodon', 'linkedin'])).toBe(true);
   expect(canPreviewSchedule(['threads', 'linkedin'])).toBe(false);
   expect(canPreviewSchedule([])).toBe(false);
+});
+
+it('opens the workshop and map with distinct editable versions for their audiences', () => {
+  for (const id of ['workshop', 'map']) {
+    const sample = DEMO_MOMENTS.find((moment) => moment.id === id)!;
+    const posts = schedulePosts(sample.text, NO_VERSIONS, sample.pair);
+    expect(posts.map((post) => post.network)).toEqual(id === 'workshop' ? ['telegram', 'discord'] : ['bluesky', 'linkedin']);
+    expect(posts[0]!.text).not.toEqual(posts[1]!.text);
+    expect(posts.every((post) => !post.problem && post.text !== sample.text)).toBe(true);
+  }
+});
+
+it('restores each visitor draft with its original pair after switching samples', () => {
+  const moment = DEMO_MOMENTS.find((sample) => sample.id === 'workshop')!;
+  const first = demoBox({ ...DEMO_BOX_START, text: 'First draft', pair: ['bluesky', 'linkedin'] }, { type: 'moment', moment });
+  const second = demoBox({ ...first, text: 'Second draft', pair: ['telegram', 'discord'] }, { type: 'putSampleBack' });
+  const back = demoBox(second, { type: 'putWordsBack' });
+  expect(back).toMatchObject({ text: 'Second draft', pair: ['telegram', 'discord'] });
+  expect(demoBox(back, { type: 'putWordsBack' })).toMatchObject({ text: 'First draft', pair: ['bluesky', 'linkedin'] });
 });

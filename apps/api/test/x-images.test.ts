@@ -255,7 +255,9 @@ describe('images on X', () => {
     stand.postByHand(AUTHOR, 'Ship day', new Date(), ['1']);
     expect(await checkPost(deps, id)).not.toBe('posted');
     expect(await read(id)).not.toMatchObject({ status: 'posted' });
-    // Where X lists no media link, one t.co cannot say whose link it is: the person is asked, never told it posted.
+  });
+
+  it('asks the person when X omits the media link and a shortened link is ambiguous', async () => {
     stand.mediaLinkInText = false;
     const other = postId(await scheduled('Launch https://x.dev', await images(1)));
     stand.next('lost_reply');

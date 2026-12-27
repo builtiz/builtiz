@@ -9,7 +9,10 @@ vi.mock('@/public/site/calendar-week-phone.webp', () => ({ default: { src: '/sit
 // Next supplies dimensions when importing a picture. Vitest normally returns only a URL.
 vi.mock('../app/(site)/site/assistants/[assistant]/pictures', () => {
   const pictures = Object.fromEntries(['claude', 'claude-code', 'codex', 'chatgpt'].map((id) => [id, { src: '/' + id + '.webp', width: 800, height: 600 }]));
-  return { ASSISTANT_PICTURES: pictures, APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: pictures, FORM_PICTURES: pictures };
+  const allowPictures = Object.fromEntries(Object.entries(pictures).map(([id, picture]) => [
+    id, { ...picture, src: '/allow-' + id + '.webp' },
+  ]));
+  return { ASSISTANT_PICTURES: pictures, APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: allowPictures, FORM_PICTURES: pictures };
 });
 
 beforeEach(() => {
@@ -132,7 +135,16 @@ describe('assistant guides', () => {
         expect(menu.match(/<li /g)).toHaveLength(3);
         expect(renderedText(menu)).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
       }
-      expect(main).toContain('Existing connections use your saved choice.');
+      const setup = visible.split('id="connect"')[1]!.split('id="check"')[0]!;
+      expect(renderedText(setup)).toContain('New connections start with scheduling enabled. Existing connections use your saved choice.');
+      const permissionFigure = setup.split('<figure')[1]!.split('</figure>')[0]!;
+      expect(permissionFigure).toContain('Enlarge the permissions screenshot');
+      expect(permissionFigure).toContain(`src="/allow-${assistant}.webp"`);
+      expect(permissionFigure).toContain(`alt="Allow ${name} to use Builtiz?`);
+      expect(permissionFigure).toContain('cannot check what you agreed to in chat');
+      expect(permissionFigure).toContain('With “Drafts only”, you schedule or post yourself.');
+      expect(main).toContain('Allow scheduling');
+      expect(main).not.toMatch(/Schedule after you confirm|never posts without your yes/i);
       expect(main).toContain('haven’t connected any yet');
       expect(main).toContain('Builtiz can’t see your chat');
       expect(main).toContain('can’t schedule or post');

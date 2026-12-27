@@ -1,7 +1,7 @@
 import { createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
 import { accounts, authSignInMethods, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
-import { createQueue, type Queue } from '@builtiz/queue';
+import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -13,7 +13,7 @@ import { refreshNetworksConnected, retryable } from '../src/analytics-events.js'
 import { reportAccountCreated } from '../src/sign-in/accounts.js';
 import { checkPost, publishPost, type NetworkAdapter, type PublisherDeps } from '../src/publisher.js';
 import { sweep } from '../src/sweeper.js';
-import { forgetEveryone, freshDb, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * The app's events, end to end on real Postgres with PostHog as the fake transport (the measurement slice, part 2).
@@ -197,13 +197,14 @@ describe('events', () => {
     expect(await publishPost(deps(new FakeNetwork()), posted)).toBe('posted');
     const rejected = await duePost(person, id);
     expect(await publishPost(deps(new FakeNetwork().next('rejected')), rejected)).toBe('failed');
-    const lost = await duePost(person, id);
-    expect(await publishPost(deps(new FakeNetwork().next('lost_reply')), lost)).toBe('unconfirmed');
     const held = await duePost(person, id);
     expect(await publishPost(deps(refusesSignIn), held)).toBe('on_hold');
     // A not-sent try is no outcome: the post is scheduled again.
     const notSent = await duePost(person, id);
     expect(await publishPost(deps(new FakeNetwork().next('not_sent')), notSent)).toBe('not_sent');
+    // Leave the unresolved send last. Its destination must wait until the answer is known.
+    const lost = await duePost(person, id);
+    expect(await publishPost(deps(new FakeNetwork().next('lost_reply')), lost)).toBe('unconfirmed');
     await sent();
 
     const attemptOf = async (postId: string) => (await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, postId)))[0]!.id;
@@ -221,11 +222,12 @@ describe('events', () => {
     const person = await api.person();
     const id = await connectBluesky(person);
     const found = await duePost(person, id);
-    const gone = await duePost(person, id);
     const network = new FakeNetwork();
-    await publishPost(deps(network.next('lost_reply')), found);
-    await publishPost(deps(new FakeNetwork().next('unknown_unsent')), gone);
+    expect(await publishPost(deps(network.next('lost_reply')), found)).toBe('unconfirmed');
+    const gone = await duePost(person, id);
+    expect(await publishPost(deps(network), gone)).toBe('skipped');
     expect(await checkPost(deps(network), found)).toBe('posted');
+    expect(await publishPost(deps(new FakeNetwork().next('unknown_unsent')), gone)).toBe('unconfirmed');
     expect(await checkPost(deps(new FakeNetwork()), gone)).toBe('failed');
     await sent();
     expect(named('post_posted')).toMatchObject([{ properties: { post_id: found }, uuid: eventId('post_posted', `check:${found}`) }]);
@@ -375,8 +377,8 @@ describe('the canary', () => {
     await scheduleWithCanary(person, 'now');
     await publishPost(deps(networkRouter(handle.db, networks, new FakeNetwork())), await duePost(person, id));
     await publishPost(deps(new FakeNetwork().next('rejected')), await duePost(person, id));
-    await publishPost(deps(new FakeNetwork().next('lost_reply')), await duePost(person, id));
-    await publishPost(deps(refusesSignIn), await duePost(person, id));
+    expect(await publishPost(deps(refusesSignIn), await duePost(person, id))).toBe('on_hold');
+    expect(await publishPost(deps(new FakeNetwork().next('lost_reply')), await duePost(person, id))).toBe('unconfirmed');
     await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
     await sent();
 
@@ -416,11 +418,32 @@ describe('engine safety', () => {
       const network = new FakeNetwork();
       const due = await Promise.all(Array.from({ length: 10 }, () => duePost(person, id)));
       const results = await Promise.all(due.flatMap((postId) => [publishPost(deps(network), postId), publishPost(deps(network), postId)]));
+      // Simulate the worker picking up the deferred jobs. A post can proceed only if a real job was written for it.
+      const ordered = await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.accountId, person.accountId)).orderBy(posts.publishAt, posts.id);
+      expect(ordered).toHaveLength(10);
+      expect(results.filter((r) => r === 'posted').length).toBeGreaterThan(0);
+      for (const post of ordered) {
+        if (network.records(post.id)) continue;
+        expect(await queuedJobs(handle, PUBLISH_QUEUE, post.id)).toContainEqual(expect.objectContaining({ lane: id, state: 'created' }));
+        results.push(await publishPost(deps(network), post.id));
+      }
+      expect(network.published.map((p) => p.postId)).toEqual(ordered.map((p) => p.id));
       expect(results.filter((r) => r === 'posted')).toHaveLength(10);
       expect(network.calls).toBe(10);
       const rows = await handle.db.select().from(posts).where(eq(posts.accountId, person.accountId));
       expect(rows.filter((r) => due.includes(r.id)).every((r) => r.status === 'posted')).toBe(true);
       for (const postId of due) expect(await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, postId))).toHaveLength(1);
+      // Across independent destinations all ten must still post in the original concurrent wave without a pickup.
+      const independent = new FakeNetwork();
+      const other = await api.person();
+      const lanes = await handle.db.insert(socialAccounts).values(Array.from({ length: 10 }, (_, i) => ({
+        accountId: other.accountId, network: 'bluesky' as const, networkAccountId: `independent-${i}`, handle: `independent-${i}.test`,
+      }))).returning({ id: socialAccounts.id });
+      const batch = await Promise.all(lanes.map((lane) => duePost(other, lane.id)));
+      const wave = await Promise.all(batch.flatMap((postId) => [publishPost(deps(independent), postId), publishPost(deps(independent), postId)]));
+      expect(wave.filter((r) => r === 'posted')).toHaveLength(10);
+      expect(independent.calls).toBe(10);
+      for (const postId of batch) expect(independent.records(postId)).toBe(1);
       // Failed and held posts settle too.
       expect(await publishPost(deps(new FakeNetwork().next('rejected')), await duePost(person, id))).toBe('failed');
       expect(await publishPost(deps(refusesSignIn), await duePost(person, id))).toBe('on_hold');

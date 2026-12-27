@@ -5,7 +5,7 @@
 
 /**
  * What an assistant can be allowed. `drafts`: read social accounts and posts, write drafts. `posts`: schedule,
- * post now and unschedule ("Schedule after you confirm in the chat"). "Drafts only" is `drafts` without `posts`.
+ * post now and unschedule ("Allow scheduling"). "Drafts only" is `drafts` without `posts`.
  * `openid` and `offline_access` are the sign-in's own: who the person is, and staying connected past 15 minutes.
  */
 export const ASSISTANT_SCOPES = ['openid', 'offline_access', 'drafts', 'posts'] as const;

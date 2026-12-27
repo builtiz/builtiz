@@ -4,7 +4,8 @@ import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
 import { outageOver, reportOutage } from './error-reports.js';
 import { judge, judgePublishing, readConfirmationCounts, readSnapshot, type ConfirmationCounts, type PublishingStatus, type Status } from './status.js';
-import { DB, STATUS_KEPT_MS } from './tokens.js';
+import type { Networks } from './networks/social-accounts.js';
+import { DB, NETWORKS, STATUS_KEPT_MS } from './tokens.js';
 
 /**
  * Keeps an answer for `ms` and reads again after: the status check is open to anyone and never counted (an uptime
@@ -44,9 +45,13 @@ export class HealthController {
   private readonly snapshot: () => Promise<Status>;
   private readonly ready: () => Promise<boolean>;
   private readonly confirmationCounts: () => Promise<ConfirmationCounts>;
-  constructor(@Inject(DB) private readonly db: Database, @Inject(STATUS_KEPT_MS) keptMs: number) {
+  constructor(
+    @Inject(DB) private readonly db: Database,
+    @Inject(STATUS_KEPT_MS) keptMs: number,
+    @Inject(NETWORKS) networks?: Networks,
+  ) {
     this.snapshot = keptFor(keptMs, async () => judge(await readSnapshot(this.db)));
-    this.confirmationCounts = keptFor(keptMs, () => readConfirmationCounts(this.db));
+    this.confirmationCounts = keptFor(keptMs, () => readConfirmationCounts(this.db, networks?.billing?.mode));
     // Kept where the status answer is (the real API; tests read each time), for its own shorter while.
     this.ready = readyReader(this.db, Math.min(keptMs, READY_KEPT_MS));
   }

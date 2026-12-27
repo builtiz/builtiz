@@ -16,7 +16,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { accounts, connectionSettings, createDb, draftTexts, drafts, inTransaction, posts, runMigrations, type DbHandle } from '@builtiz/db';
 import { createQueue, installQueue, STOP_TIMEOUT_MS, type Queue } from '@builtiz/queue';
-import { check, exactlyOnceHolds, summarize, type CheckResult, type PostRow } from './check.ts';
+import { check, exactlyOnceHolds, orderHolds, summarize, type CheckResult, type PostRow } from './check.ts';
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
 import { loadTarget, processSettings, verifyTarget, workerPolicy } from './target.ts';
@@ -136,8 +136,8 @@ class Network {
     return records;
   }
   async stats() {
-    const stats = await this.get<Record<string, unknown> & { inFlight: number; creates: number }>('/stats');
-    if (![stats.inFlight, stats.creates].every((n) => Number.isSafeInteger(n) && n >= 0)) {
+    const stats = await this.get<Record<string, unknown> & { inFlight: number; creates: number; accountOverlaps: number }>('/stats');
+    if (![stats.inFlight, stats.creates, stats.accountOverlaps].every((n) => Number.isSafeInteger(n) && n >= 0)) {
       throw new Error('Invalid fake network counts');
     }
     return stats;
@@ -733,13 +733,14 @@ async function main() {
   }
   await queue.stop();
   await handle.pool.end();
-  console.log('\nDelivery integrity only. Check health and timing targets separately.');
+  console.log('\nDelivery integrity and account order. Check health and timing targets separately.');
   for (const s of summary) {
-    const { lateness, byStatus, sentTwice } = s.result;
+    const { lateness, byStatus, sentTwice, outOfOrder, accountOverlaps } = s.result;
+    console.log(`${s.scenario.padEnd(12)} order check: ${orderHolds(s.result) ? 'yes' : 'NO'}  outOfOrder=${outOfOrder}  accountOverlaps=${accountOverlaps}`);
     const timing = lateness.count ? `${lateness.p50}/${lateness.p99}/${lateness.max}s` : 'unavailable';
     console.log(`${s.scenario.padEnd(12)} delivery integrity: ${s.exactlyOnce ? 'yes' : 'NO '}  ${JSON.stringify(byStatus)}  sentTwice=${sentTwice}  lateness p50/p99/max=${timing}`);
   }
-  process.exit(summary.every((s) => s.exactlyOnce) ? 0 : 1);
+  process.exit(summary.every((s) => s.exactlyOnce && orderHolds(s.result)) ? 0 : 1);
 }
 
 await main();

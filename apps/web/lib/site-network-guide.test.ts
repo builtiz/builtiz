@@ -139,7 +139,12 @@ describe('network guides', () => {
       expect(visible).not.toContain(CLOSED_WORDS);
     } else {
       expect(visible).toContain(CLOSED_WORDS);
-      if (page.slug === 'x') expect(main).not.toContain('A post holds up to');
+      if (page.slug === 'linkedin') {
+        expect(main).not.toContain('A post holds up to');
+        expect(main).toContain('Use text for now. Builtiz hasn’t confirmed image delivery on LinkedIn.');
+        expect(main).toContain('A Builtiz draft can hold up to');
+        expect(main).toContain('LinkedIn allows apps to include');
+      } else if (page.slug === 'x') expect(main).not.toContain('A post holds up to');
       else expect(main).toContain('A post holds up to');
     }
   });

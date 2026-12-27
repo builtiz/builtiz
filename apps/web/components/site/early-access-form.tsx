@@ -7,7 +7,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID, EARLY_ACCESS_WORDS, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_FIELD_ID, EARLY_ACCESS_ID, EARLY_ACCESS_WORDS, earlyAccessAnswerFor, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess, type EarlyAccessState } from '@/lib/early-access';
 import { CONTACT_EMAIL, PRIVACY_HREF } from '@/lib/site-claims';
 
 /** The consent sentence as one sentence, its email address and "privacy policy" links. */
@@ -95,8 +95,9 @@ export function EarlyAccessForm({ className }: { className?: string }) {
     savedEmail.current = answer.kind === 'saved' ? checked.email : null;
     // Counted with no address (lib/site-analytics.ts).
     if (answer.kind === 'saved') siteEvent(SITE_EVENTS.launchJoined);
-    setState(answer);
-    if (answer.kind !== 'saved') field.current?.focus();
+    const displayed = earlyAccessAnswerFor(field.current?.value ?? '', checked.email, answer);
+    setState(displayed);
+    if (displayed.kind !== 'saved' && displayed.kind !== 'ready') field.current?.focus();
   };
 
   const onInput = (value: string) => {
@@ -120,6 +121,7 @@ export function EarlyAccessForm({ className }: { className?: string }) {
           autoComplete="email"
           spellCheck={false}
           required
+          readOnly={sending}
           maxLength={254}
           placeholder="you@example.com"
           aria-invalid={line?.problem ? true : undefined}

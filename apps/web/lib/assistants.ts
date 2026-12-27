@@ -141,8 +141,8 @@ export const denyRequest = (request: string) => send('POST', 'assistants/deny', 
 
 /** The two things an assistant may be allowed, in the order the screen offers them. The first is chosen at first. */
 export const CHOICES = [
-  { canPost: true, label: 'Schedule after you confirm in the chat', hint: 'It may write drafts. It may schedule or post one only after you confirm in the chat.' },
-  { canPost: false, label: 'Drafts only', hint: 'It may write drafts. You schedule them in Builtiz.' },
+  { canPost: true, label: 'Allow scheduling', hint: 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
+  { canPost: false, label: 'Drafts only', hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
 ] as const;
 
 /** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
@@ -162,20 +162,20 @@ export const choicesFor = (assistant: { address: string }) => (assistant.address
 const COMMAND_LINE_ADDRESS = 'builtiz login, in a terminal';
 
 /**
- * The limits shown with "Schedule after you confirm in the chat", one whole sentence each (docs/ui-copy.md rule 15).
+ * The limits shown with "Allow scheduling", one whole sentence each (docs/ui-copy.md rule 15).
  * "Drafts only" shows one line instead (`DRAFTS_ONLY_LIMIT`). The posting tools enforce each one
- * (apps/api/src/assistant-posting.ts). The first is the promise (decided 4 Dec 2026).
+ * (apps/api/src/assistant-posting.ts).
  */
 export const POSTING_LIMITS = [
-  'Builtiz never posts without your yes, and you can undo anything an assistant schedules before it posts.',
+  'You can unschedule a post in Builtiz until posting starts.',
   "It can't post to a social account you didn't choose.",
-  'Your AI assistants together can post at most 10 times a day.',
+  'Your AI assistants together can make up to 10 scheduling or posting requests a day.',
 ] as const;
 export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /**
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
- * (asking again shows the same choices), else "Schedule after you confirm" with every available posting account ticked.
+ * (asking again shows the same choices), else "Allow scheduling" with every available posting account ticked.
  */
 export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[] | null): { canPost: boolean; socialAccountIds: string[] } {
   // The social accounts could not be read: a connected assistant keeps the ones it has, never loses them unseen.
@@ -195,8 +195,8 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
   return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
 }
 
-/** Under the title of Settings > AI assistants, said once for every assistant: the promise decided on 4 Dec 2026. */
-export const ASSISTANTS_PROMISE = 'Builtiz never posts without your yes.';
+/** Under the title of Settings > AI assistants, said once for every assistant: the difference between posting access and approval. */
+export const ASSISTANTS_PROMISE = 'Builtiz cannot check what you agreed to in chat. Choose “Drafts only” to review and schedule posts yourself.';
 
 /** Before the pictures of the social accounts an assistant may post to, in its Settings row. */
 export const MAY_POST_TO = 'May post to';
@@ -293,7 +293,7 @@ export function serverAddress(origin: string, configured: string | undefined = p
 }
 
 /**
- * "Scheduled by Claude": the AI assistant that scheduled a post, after the person's yes in the chat, or nothing when
+ * "Scheduled by Claude": the AI assistant that scheduled a post, or nothing when
  * the person scheduled it. For a post on several accounts, the first that says one.
  */
 export function scheduledByLine(posts: ReadonlyArray<{ scheduledBy: string | null }>): string | null {
@@ -307,13 +307,13 @@ export function scheduledByAlike(posts: ReadonlyArray<{ scheduledBy: string | nu
 }
 
 /**
- * Today's count, shared by every assistant of the account, said once under the list; nothing while none may post.
+ * Today's scheduling and posting request count, shared by every assistant of the account; nothing while none may post.
  * At the limit it says when it resets and that the person's own posts are not limited.
  */
 export function postsTodayLine(assistants: ReadonlyArray<Pick<Assistant, 'canPost' | 'postsToday'>>): string | null {
   if (!assistants.some((assistant) => assistant.canPost)) return null;
   const today = Math.min(assistants[0]?.postsToday ?? 0, ASSISTANT_POSTS_PER_DAY);
-  const line = `Your AI assistants scheduled ${today} of ${ASSISTANT_POSTS_PER_DAY} posts today.`;
+  const line = `Your AI assistants used ${today} scheduling or posting ${today === 1 ? 'request' : 'requests'} today, out of ${ASSISTANT_POSTS_PER_DAY}.`;
   return today >= ASSISTANT_POSTS_PER_DAY ? `${line} The limit resets tomorrow. You can still schedule posts yourself.` : line;
 }
 

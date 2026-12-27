@@ -200,6 +200,75 @@ describe('Schedule sends only what fits', () => {
     expect(calls).toEqual([{ draftId: 'd1', revision: 5, now: true, socialAccountIds: ['sky', 'linked'] }]);
   });
 
+  describe('reviews of posts paused after recovery', () => {
+    const paused = (account: PostSocialAccount, review: string | undefined) =>
+      post(account, { state: 'on_hold', problem: 'posting_paused', restoreReview: review });
+
+    it.each([LATER, 'now'] as const)('sends reviews for the paused posts on shown targets on %s even when the save returns them in another order', async at => {
+      const { deps, calls } = setUp();
+      const first = paused(SKY, 'sky-review');
+      const second = paused(LINKED, 'linked-review');
+      const other = paused(SKY_2, undefined);
+      const open = saver({ saveState: 'unsaved', posts: [first, second, other] }, { saveState: 'saved', revision: 4, posts: [other, second, first] });
+      const result = await scheduleWhatFits(deps, open, at, { chosen: [SKY, LINKED, SKY_2], connected: 3, shown: [SKY, LINKED] });
+      expect(result.ok).toBe(true);
+      expect(calls).toEqual([{
+        draftId: 'd1', revision: 4, ...(at === 'now' ? { now: true } : { publishAt: new Date(at).toISOString() }),
+        socialAccountIds: ['sky', 'linked'], restoreReviews: ['sky-review', 'linked-review'],
+      }]);
+    });
+
+    it('does not adopt a new pause while the composer checks accounts before saving', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [paused(SKY, 'new-review')] });
+      const result = await scheduleWhatFits(deps, open, 'now', { chosen: [SKY], connected: 1, shownPosts: [paused(SKY, 'shown-review')] });
+      expect(result.ok).toBe(false);
+      expect(open.flush).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    it('stops before saving when a chosen pause has no review', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [paused(SKY, undefined)] });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY], connected: 1 })).toEqual({
+        ok: false, message: 'A post paused after recovery needs your review. Nothing was scheduled. Reload the page and check the post on its network before approving again.',
+      });
+      expect(open.flush).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    it.each([
+      ['a newer review', [paused(SKY, 'new-review')]],
+      ['a missing review', [paused(SKY, undefined)]],
+      ['a disappeared pause', []],
+      ['a replaced post', [{ ...paused(SKY, 'old-review'), id: 'replacement' }]],
+      ['a changed destination', [paused(LINKED, 'old-review')]],
+      ['an added pause', [paused(SKY, 'old-review'), paused(LINKED, 'another-review')]],
+      ['a released pause', [post(SKY)]],
+    ] as const)('refuses %s received while saving, even when another account can post', async (_, posts) => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', posts: [paused(SKY, 'old-review')] }, { saveState: 'saved', revision: 4, posts: [...posts] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2 })).toMatchObject({
+        ok: false, message: 'A post paused after recovery needs your review. Nothing was posted. Reload the page and check the post on its network before approving again.',
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses a pause received while saving when no pause was previously shown', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [] }, { posts: [paused(SKY, 'new-review')] });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY], connected: 1 })).toMatchObject({ ok: false });
+      expect(calls).toEqual([]);
+    });
+
+    it('requires a fresh press for a paused destination that only became eligible during the save', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [paused(SKY, 'old-review')], text: 'x'.repeat(320) }, { versions: { bluesky: 'short' } });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED], connected: 2 })).toMatchObject({ ok: false });
+      expect(calls).toEqual([]);
+    });
+  });
+
   it("carries TikTok's consent to the API only when the press gives it", async () => {
     const { deps, calls } = setUp();
     const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };

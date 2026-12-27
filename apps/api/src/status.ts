@@ -1,7 +1,8 @@
 import { isNetwork, RULES } from '@builtiz/connectors/rules';
 import type { Database } from '@builtiz/db';
 import { sql } from 'drizzle-orm';
-import { billingDisagreement, MODE_HOURS, modesFrom } from './billing/billing-agree.js';
+import { billingDisagreement, MODE_HOURS, modesFrom, verifiedWorkerMode, WORKER_GUARD } from './billing/billing-agree.js';
+import type { BillingMode } from './billing/plans.js';
 import { SWEEP_STEPS_JOB } from './sweep-steps.js';
 import { KEY_NOT_IN_USE_JOB, UNREAD_JOB, VIDEO_WORKER_JOB } from './job-runs.js';
 
@@ -194,39 +195,47 @@ export interface PublishingStatus extends Status {
 }
 
 /**
- * Keep this read out of the deployment check. The worker mode separates live orders from sandbox fixtures.
- * Without a fresh worker report, use the API mode to keep its reservations visible and alert when billing is on.
+ * Keep this read out of the deployment check. The provider environment separates live orders from sandbox fixtures.
+ * The stricter monitor uses the signup gate's freshness window. Even Free requires a current worker policy.
+ * Inspect the API's checkout environment even when the worker is stale or disagrees about its policy.
+ * Use the actual enabled API policy even when its own mode report has not been saved. Only fall back to
+ * the worker's last mode report when the API policy is unknown.
  * Checkout reservations with a provider ID can be ordinary open orders. Require a stored, non-simulated
  * transaction.completed event before treating one as payment work. A lost event with no saved provider result
  * cannot be distinguished from an open order here. The worker's provider reconciliation still covers that case.
  * TikTok may report processing for hours. Its check refreshes requeued_at while the provider asks us to wait.
  */
-export async function readConfirmationCounts(db: Database): Promise<ConfirmationCounts> {
+export async function readConfirmationCounts(db: Database, configuredMode?: Exclude<BillingMode, 'off'>): Promise<ConfirmationCounts> {
   const result = await db.execute<{
     worker_billing_mode_unverified: boolean;
     overdue_confirmations: number;
     overdue_unbound_checkouts: number;
     overdue_payment_events: number;
   }>(sql`
-    with billing_mode as (
-      select distinct on (service) split_part(name, ':', 2) as service, split_part(name, ':', 3) as mode
+    with billing_reports as (
+      select name, case when name like 'billing-mode:api:%' then 'api' else 'worker' end as service,
+        split_part(name, ':', 3) as mode, last_run_at
       from job_runs
-      where (name like 'billing-mode:worker:%' or name like 'billing-mode:api:%')
-        and last_run_at > now() - make_interval(hours => ${MODE_HOURS})
-        and last_run_at <= now()
+      where (name like 'billing-mode:worker:%' or name like 'billing-mode:worker-v2:%' or name like 'billing-mode:api:%')
+        and name <> ${WORKER_GUARD} and last_run_at > now() - make_interval(hours => ${MODE_HOURS})
+    ), billing_mode as (
+      select distinct on (service) service, mode
+      from billing_reports
+      where last_run_at <= now()
       order by service, last_run_at desc, name
+    ), api_policy as (
+      select coalesce(${configuredMode ?? null}::text, (select mode from billing_mode where service = 'api')) as mode
     ), pending as not materialized (
       select s.account_id, s.provider_env, s.provider_transaction_id, s.created_at
       from sandbox_checkouts s
       where s.provider_env = coalesce(
-        (select mode from billing_mode where service = 'worker'),
-        (select mode from billing_mode where service = 'api')
+        (select mode from api_policy),
+        (select mode from billing_mode where service = 'worker')
       )
     )
     select
-      (not exists (select 1 from billing_mode where service = 'worker') and
-        exists (select 1 from billing_mode where service = 'api' and mode in ('live', 'sandbox')))
-        as worker_billing_mode_unverified,
+      exists (select 1 from api_policy where mode in ('free', 'live', 'sandbox')
+        and ${verifiedWorkerMode} is distinct from mode) as worker_billing_mode_unverified,
       (select count(*)::int from (
         select 1 from posts p
         where p.status = 'unconfirmed' and p.problem is distinct from 'unclear'
@@ -282,7 +291,10 @@ export function judgePublishing(status: Status, counts: ConfirmationCounts): Pub
       : 'Builtiz cannot confirm whether posting is active. Check the posting service and its version.');
   }
   const { overdueConfirmations, overdueUnboundCheckouts, overduePaymentEvents } = counts;
-  if (counts.workerBillingModeUnverified) problems.push('Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.');
+  // A specific disagreement already fails the monitor and names both settings.
+  if (counts.workerBillingModeUnverified && !problems.some((problem) => problem.startsWith('BILLING is '))) {
+    problems.push('Builtiz cannot verify the billing worker mode. Check that its billing settings match the API.');
+  }
   if (overdueConfirmations > 0) problems.push('Some posts have waited too long for an automatic delivery check. Check the publishing worker and network responses.');
   if (overdueUnboundCheckouts > 0) problems.push('Some checkout orders still need to be matched to their provider transactions. Payment has not been confirmed.');
   if (overduePaymentEvents > 0) problems.push('Some confirmed checkout payments are still waiting for plan activation. Check the billing worker.');

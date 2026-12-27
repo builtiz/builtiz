@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NETWORKS, overLimit, RULES } from '@builtiz/connectors/rules';
+import { DRAFT_IMAGES_MAX, NETWORKS, overLimit, RULES } from '@builtiz/connectors/rules';
 import { describe, expect, it } from 'vitest';
 import captureList from './site-captures.json';
 import { HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, networksSentence, SITE_NETWORK_ORDER } from './site-claims';
@@ -94,6 +94,16 @@ describe('the list of networks', () => {
 
   it('has no address at all while there is no network page, so nothing links to a missing page', () => {
     expect(siteMap(new Date(), { networks: [] }).filter((one) => one.group === 'networks')).toEqual([]);
+  });
+
+  it('distinguishes LinkedIn API limits and draft capacity from confirmed delivery', () => {
+    const page = networkPage('linkedin')!;
+    expect(page.example.details).toContain('use text');
+    const note = page.limits.find((line) => line.includes('images'));
+    expect(note).toMatch(/^Use text for now. Builtiz hasn’t confirmed image delivery on LinkedIn/);
+    expect(note).toContain(`A Builtiz draft can hold up to ${DRAFT_IMAGES_MAX} images`);
+    expect(note).toContain(`LinkedIn allows apps to include 2 to ${RULES.linkedin.images!.max} images in a multi-image post`);
+    expect(pageText('linkedin')).not.toContain('A post holds up to');
   });
 
   it('gives each row what Builtiz counts there, with the registry\'s number', () => {

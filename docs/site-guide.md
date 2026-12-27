@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 17 Dec 2026 (Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 27 Dec 2026 (manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -88,18 +88,13 @@ Each template lists its purpose, its sections in order, its data, its components
 **Purpose:** say what Builtiz does and let a person see it work in the first screen.
 
 **Sections, in order**
-1. A headline and a choice between a sample assistant request and writing a post directly.
-2. Compare two versions of the photo walk invite. The most recent two choices stay visible when visitors follow the related guides and return in the same tab. On phones show the result before the example prompt. Only the selected example identifiers travel between routes.
-3. Under **Write your own**, start with a sample that fits all previews. Keep the long example under **Test limits**. **Try a schedule** lets visitors edit both selected versions locally when both destinations support scheduling. Changing modes keeps the pair and its edits. A preview-only destination still shows its preview and explains why scheduling is unavailable. No account, saved draft or real delivery is involved.
-4. Explain what the selected assistant can do with Drafts only or scheduling access. Link to the matching guides within the example.
-   Keep the editor available even when there are no current assistant guides.
-5. See your whole week (the Calendar capture).
-6. What happened to my post? Show example account statuses and explain when to check the destination before retrying.
-7. The promises.
-8. Questions, with "Who is Builtiz not for?" (new).
-9. Email me at launch (before launch) or Start free (at launch).
-
-The A3 pull request also changes `apps/web/DESIGN.md` ("The demo" and Layout's first screen), the `Demo` row in `docs/design-system.md` and the Home page row of `docs/ui-copy.md`.
+1. Show availability and a link to networks and limits alongside the headline. Open **Write your own** by default. **Use an AI assistant** shows a sample request and two versions of the same update.
+2. Let visitors compare two destinations, edit each version without AI and review a simulated schedule. Show the preview-only restriction beside destinations that cannot be scheduled. The sample meeting place can be changed and restored. Keep edits when switching modes. Only sample identifiers travel between routes. No account, saved draft or real delivery is involved.
+3. List account types and limits, explain how one update counts across several accounts and link to network setup and pricing.
+4. Show the calendar and a delivery example. Distinguish a confirmed result from one that needs checking before retrying.
+5. Explain assistant access and the choice between Drafts only and scheduling. Link to the assistant guides.
+6. Answer questions about availability, networks, assistant access, the demo and pricing.
+7. Show the launch form only while registration is closed and the email list is open. The confirmation belongs to the address submitted.
 
 **Data:** every sentence the page shows is in `HOME_WORDS` (13 Dec audit), beside `liveNetworks()`, `PRODUCT_LINES`, `FEATURES`, `networksAnswer`, `soonAnswer` (`lib/site-claims.ts`), where `pnpm check:copy` reads them and `site-claims.test.ts` pins them (the demo's answer stays true while the demo calls no address); the demo's rules (`lib/site-demo.ts`); the load-test numbers as a constant beside `PRODUCT_LINES`, with the date measured; the assistants' rows from `assistantRows` (`lib/site-assistant-pages.ts`), which counts steps as each page's heading does (`connectCount`).
 
@@ -252,7 +247,7 @@ After checking a server, visitors can copy their Mastodon text into a separate B
 
 **Built 11 Dec 2026** (`app/(site)/site/pricing/page.tsx`), before plans can be paid for: `FEATURES.plansShown` is true and `FEATURES.billing` false, so the page shows the plans and says nothing is charged yet. **Purpose:** the plans, their prices in US dollars, what each number counts, and what happens at a limit. A price in the person's own money comes with checkout, from Paddle's price preview on the server.
 
-**Sections.** Show registration and paid plan availability once. Put plan fit, accounts and limits in the comparison, with one example below. Put Monthly and Yearly above one comparison table. Show the total outside X, accounts per network, the X total and the allowance for X posts with links or images. A post with both counts once toward that allowance and once toward the total. Show the first-week limit separately and link the paid plan requirement to the X guide. Name the supported Free networks and explain AI fees. Summarize the shared assistant request limit in two sentences. When assistant pages are shown, explain counting, resets and unscheduling in a question, with the same details in the terms. Keep refunds visible beside expandable questions. Show the launch form only when registration is closed and the email list is open.
+**Sections.** Show registration and paid plan availability once. Put plan fit, accounts and limits in the comparison, with one example below. Put Monthly and Yearly above one comparison table. Keep plan labels visible as visitors scroll. Let visitors estimate usage by accounts and updates, with X limits shown separately. Show the total outside X, accounts per network, the X total and the allowance for X posts with links or images. A post with both counts once toward that allowance and once toward the total. Show the first-week limit separately and link the paid plan requirement to the X guide. Name the supported Free networks and explain AI fees. Summarize the shared assistant request limit in two sentences. When assistant pages are shown, explain counting, resets and unscheduling in a question, with the same details in the terms. Keep refunds visible beside expandable questions. Show the launch form only when registration is closed and the email list is open.
 
 **Monthly or Yearly works without JavaScript:** two native radios, and every word that depends on the choice is drawn twice and shown by CSS, so the server's HTML holds both prices and nothing moves when the choice changes.
 

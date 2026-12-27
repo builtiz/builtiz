@@ -146,7 +146,7 @@ export async function scheduleMany(
       } else {
         // Said on the Approvals screen, where the next step is on the row itself.
         const reason =
-          result.kind === 'changed_elsewhere'
+          result.kind === 'changed_elsewhere' && !result.restoreReviewRequired
             ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
             : scheduleRefusal(result, 'Nothing was scheduled.');
         results.push({ id: item.id, outcome: 'refused', reason });

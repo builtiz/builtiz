@@ -30,7 +30,7 @@ import { readPaused, refuseTransactionPooler, waitForDatabase } from './startup.
 import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS, type SweepStep } from './sweep-steps.js';
 import { startupErrorLine } from './startup-error.js';
 import { KeysCannotRead } from './networks/secrets.js';
-import { sayBillingMode } from './billing/billing-agree.js';
+import { startWorkerBillingReports } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
 import { backUpFiles, removeOldBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
@@ -131,6 +131,7 @@ async function main(): Promise<void> {
   const deps: PublisherDeps = { db, network, queue, paused: () => paused, stopping: () => stopping, ...(holdFor ? { holdFor } : {}), ...(tellLate ? { tellLate } : {}) };
   const endedByStop = (error: unknown) => isStopAbort(stopping, error);
 
+  const stopBillingReports = await startWorkerBillingReports(db, networks.billing?.mode ?? 'off');
   await queue.startPublishWorker(async ({ postId }, signal) => {
     // Only the stop's own abort goes unreported; any other error, even one thrown while stopping, is reported.
     const result = await reportedJob('publish', () => publishPost(deps, postId, signal), (error) => isStopAbort(stopping, error, signal));
@@ -175,10 +176,6 @@ async function main(): Promise<void> {
   const settlePlans = billing ? planSettleSweep({ db, queue, billing }, (error) => reportError(error, { where: 'worker', route: 'billing' })) : undefined;
   const plansSeen: PlanCheckMemory = { checked: new Map(), unread: new Set(), unsettled: new Set(), failing: new Map(), keyRefused: false };
   let lastPruned = 0;
-  // BILLING as this worker reads it, said through the database at start and with every sweep: the status check fails
-  // while the API says another (billing/billing-agree.ts), since plans are then never applied and nothing else says so.
-  const billingMode = networks.billing?.mode ?? 'off';
-  await sayBillingMode(db, 'worker', billingMode);
   // What runs every 5 minutes after the sweep for stuck posts. Each step is guarded (sweep-steps.ts): one that throws
   // is reported and the rest still run, and the steps are recorded as run only when each finished.
   const steps: SweepStep[] = [
@@ -260,7 +257,6 @@ async function main(): Promise<void> {
         if (old > 0 || ended > 0) console.log(`[worker] old assistant records removed: ${old}, ended undo links: ${ended}`);
       },
     },
-    { name: 'billing setting said', route: 'billing', run: () => sayBillingMode(db, 'worker', billingMode) },
   ];
   if (settlePlans) {
     steps.push({ name: 'plans settled', route: 'billing', run: settlePlans });
@@ -365,7 +361,7 @@ async function main(): Promise<void> {
     console.log(`[worker] ${signal} received, finishing posts in flight`);
     stopping = true;
     // No beat starts from here; one already on its way is awaited below, beside the posts, before the database closes.
-    const heartbeatStopped = stopHeartbeat();
+    const heartbeatStopped = Promise.all([stopHeartbeat(), stopBillingReports()]);
     readyWatch?.stop();
     await queue.stop();
     await heartbeatStopped;

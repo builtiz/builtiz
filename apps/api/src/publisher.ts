@@ -1,10 +1,12 @@
 import { sendEvent } from '@builtiz/analytics';
 import type { Problem } from '@builtiz/connectors';
 import { afterCommit, countedNetwork, reportPosted, retryable } from './analytics-events.js';
-import { publishLane } from './lane.js';
+import { verifiedIfRestored } from './restore-evidence.js';
+import { laneOf, publishLane } from './lane.js';
+import { nothingCanStillPost } from './late-success.js';
 import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, eq, inArray, isNull, lte, or, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lte, ne, not, or, sql } from 'drizzle-orm';
 import { reportError } from './error-reports.js';
 import { SendError } from './http-client.js';
 
@@ -88,21 +90,48 @@ export const TOO_LATE_HOURS = 24;
  * until one time it named, such as LinkedIn's next day, still share that moment, as before.) A post on the test network, which posts
  * nowhere, goes whenever it is due.
  */
-const claimable = (postId: string) =>
+const dueNow = () =>
   and(
-    eq(posts.id, postId),
     eq(posts.status, 'scheduled'),
     lte(posts.publishAt, sql`now()`),
     or(isNull(posts.notBefore), lte(posts.notBefore, sql`now()`)),
     or(
       isNull(posts.socialAccountId),
       and(
+        verifiedIfRestored,
         sql`greatest(${posts.publishAt}, coalesce(${posts.notBefore}, ${posts.publishAt})) > now() - make_interval(mins => ${LATE_MINUTES})`,
         sql`${posts.publishAt} > now() - make_interval(hours => ${TOO_LATE_HOURS})`,
       ),
     ),
   );
+const claimable = (postId: string) => and(eq(posts.id, postId), dueNow());
 const RECORD_DEADLINE_MS = 9 * 60_000;
+
+/**
+ * Queue jobs can arrive in creation order, and a timed-out job can end while its request is still at the network.
+ * Serialize claim decisions only. Read peers in a fresh statement after the lock, without locking a second post.
+ * Never hold the lock for network I/O. Only currently eligible schedules compete, so backoff and late spacing stand.
+ */
+async function laneDelay(db: TxDatabase, due: Post): Promise<Date | undefined> {
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`builtiz.publish:${laneOf(due)}`}, 0))`);
+  const sameLane = due.socialAccountId
+    ? eq(posts.socialAccountId, due.socialAccountId)
+    : and(isNull(posts.socialAccountId), eq(posts.accountId, due.accountId));
+  const earlier = sql`(${posts.publishAt}, ${posts.id}) < (${due.publishAt.toISOString()}::timestamptz, ${due.id}::uuid)`;
+  // Yield briefly to the earlier job. Poll unresolved sends less often, including those waiting for the person.
+  const [blocker] = await db
+    .select({ wake: sql<Date>`clock_timestamp() + case when ${posts.status} = 'scheduled' then interval '1 second' else interval '15 seconds' end` })
+    .from(posts)
+    .where(and(sameLane, ne(posts.id, due.id), or(
+      inArray(posts.status, ['publishing', 'unconfirmed']),
+      // A late network confirmation can still win over either outcome in record.
+      and(or(eq(posts.status, 'failed'), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'))), not(nothingCanStillPost)),
+      and(dueNow(), earlier),
+    )))
+    .orderBy(sql`${posts.status} = 'scheduled'`)
+    .limit(1);
+  return blocker ? new Date(blocker.wake) : undefined;
+}
 
 export function publishOutcomeLine(outcome: AttemptOutcome, step: 'before sending' | 'after sending'): string {
   return `[publish] ${outcome} ${step}; private details omitted`;
@@ -121,27 +150,26 @@ export function publishRecordRetryLine(waitSeconds: number): string {
 export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> {
   if (deps.paused?.()) return 'paused';
   let held: { accountId: string; network: string; at: Date } | undefined;
-  const result = await inTransaction(deps.db, async ({ db }): Promise<Claimed | 'skipped' | 'on_hold'> => {
+  const result = await inTransaction(deps.db, async ({ db, executor }): Promise<Claimed | 'skipped' | 'on_hold'> => {
     held = undefined;
-    if (deps.holdFor) {
-      // The plan is asked about the post as it is claimable, under its row lock: the lock is taken first, then the
-      // plan's, the order every change to a waiting post takes them in (posts.ts, then schedule-checks.ts).
-      const [due] = await db
-        .select()
-        .from(posts)
-        .where(claimable(postId))
-        .for('update');
-      if (!due) return 'skipped';
-      if ((await deps.holdFor(db, due)) === 'needs_plan') {
-        const [onHold] = await db
-          .update(posts)
-          .set({ status: 'on_hold', problem: 'needs_plan', notBefore: null })
-          .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled')))
-          .returning({ accountId: posts.accountId, network: posts.network, at: sql<Date>`now()` });
-        if (!onHold) return 'skipped';
-        held = { ...onHold, at: new Date(onHold.at) };
-        return 'on_hold';
-      }
+    // Keep the post → plan lock order of every change to a waiting post.
+    const [due] = await db.select().from(posts).where(claimable(postId)).for('update');
+    if (!due) return 'skipped';
+    if ((await deps.holdFor?.(db, due)) === 'needs_plan') {
+      const [onHold] = await db
+        .update(posts)
+        .set({ status: 'on_hold', problem: 'needs_plan', notBefore: null })
+        .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled')))
+        .returning({ accountId: posts.accountId, network: posts.network, at: sql<Date>`now()` });
+      if (!onHold) return 'skipped';
+      held = { ...onHold, at: new Date(onHold.at) };
+      return 'on_hold';
+    }
+    const wake = await laneDelay(db, due);
+    if (wake) {
+      // Only replace this job. Do not move the promised time, reset a late limit or retry the uncertain post.
+      if (!(await deps.queue.schedulePublish(postId, laneOf(due), wake, executor))) throw new Error('Could not defer publish job');
+      return 'skipped';
     }
     const [post] = await db
       .update(posts)

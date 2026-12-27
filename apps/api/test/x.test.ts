@@ -10,9 +10,9 @@ import { networkRouter, ownerTold } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { UNREADABLE } from '../src/networks/social-accounts.js';
 import type { Networks } from '../src/networks/social-accounts.js';
-import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
+import { checkPost, publishPost, sendClaimed, type PublisherDeps } from '../src/publisher.js';
 import { describeConnector, type Harness } from './connector-suite.js';
-import { forgetEveryone, freshDb, queuedJobs, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, seedInFlight, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /** X, against a stand-in X: the person allows Builtiz on its page (PKCE), and a lost reply is found by its words. */
 async function xHarness(): Promise<Harness> {
@@ -218,7 +218,7 @@ describe('X through the API', () => {
     expect(stand.refreshes).toBe(2);
   });
 
-  it('two posts due at once renew the sign-in once: the row lock keeps the single-use refresh token from being spent twice', async () => {
+  it('two posts already in flight renew the sign-in once: the row lock keeps the single-use refresh token from being spent twice', async () => {
     const person = await api.person();
     const id = await connectX(person);
     const ids: string[] = [];
@@ -229,8 +229,9 @@ describe('X through the API', () => {
       ids.push(row!.id);
     }
     await handle.db.execute(sql`update ${posts} set publish_at = now() - interval '1 second'`);
+    const attempts = await Promise.all(ids.map(one => seedInFlight(handle, one)));
     stand.expirePasses();
-    expect(await Promise.all(ids.map((one) => publishPost(deps, one)))).toEqual(['posted', 'posted']);
+    expect(await Promise.all(attempts.map(one => sendClaimed(deps, one)))).toEqual(['posted', 'posted']);
     expect(stand.refreshes).toBe(1);
     expect(stand.posts).toHaveLength(2);
   });
@@ -348,9 +349,28 @@ describe('X through the API', () => {
     stand.next('lost_reply');
     expect(await publishPost(deps, lost)).toBe('unconfirmed');
     const next = await due(person, id, 'Sent while the check renews');
+    const attempt = await seedInFlight(handle, next);
     stand.expirePasses();
     const refreshes = stand.refreshes;
-    expect(await Promise.all([checkPost(deps, lost), publishPost(deps, next)])).toEqual(['posted', 'posted']);
+    expect(await Promise.all([checkPost(deps, lost), sendClaimed(deps, attempt)])).toEqual(['posted', 'posted']);
+    expect(stand.refreshes).toBe(refreshes + 1);
+  });
+
+  it('defers the next send until a lost reply is settled and reuses the renewed pass', async () => {
+    const person = await api.person();
+    const id = await connectX(person);
+    const lost = await due(person, id, 'Read this one back');
+    stand.next('lost_reply');
+    expect(await publishPost(deps, lost)).toBe('unconfirmed');
+    const next = await due(person, id, 'Send this one second');
+    stand.expirePasses();
+    const refreshes = stand.refreshes;
+    expect(await publishPost(deps, next)).toBe('skipped');
+    expect(stand.posts).toHaveLength(1);
+    expect(stand.refreshes).toBe(refreshes);
+    expect(await checkPost(deps, lost)).toBe('posted');
+    expect(await publishPost(deps, next)).toBe('posted');
+    expect(stand.posts).toHaveLength(2);
     expect(stand.refreshes).toBe(refreshes + 1);
   });
 
