@@ -59,7 +59,9 @@ test.describe('a post Builtiz paused after it went back to a copy of its data', 
     const title = pane.getByRole('textbox', { name: 'Title', exact: true });
     await expect(title).toHaveValue('Future');
     await expect(title).toHaveJSProperty('readOnly', true);
-    await expect(pane.getByText('A post that was future when the copy came back.', { exact: true })).toBeVisible();
+    // Preview and account versions repeat the words in the aside. Verify the read-only editor itself.
+    const words = pane.getByText('A post that was future when the copy came back.', { exact: true });
+    await expect(words.and(pane.locator('p:not(aside p)'))).toBeVisible();
     await expect(pane.locator('textarea, [contenteditable="true"]')).toHaveCount(0);
     await expect(pane.getByRole('button', { name: /Post as planned/ })).toBeVisible();
     await expect(pane.getByRole('button', { name: /Try again/ })).toHaveCount(0);

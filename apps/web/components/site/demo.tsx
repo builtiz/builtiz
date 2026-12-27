@@ -259,7 +259,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
         <div
           ref={writeCard}
           data-editor-input=""
-          className="mt-3 rounded-panel bg-card px-4 pt-3 pb-1 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
+          className="mt-2 rounded-panel bg-card px-4 pt-3 pb-1 sm:mt-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
@@ -320,7 +320,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
         </p>
       </div>
 
-      <div className="min-w-0 rounded-panel bg-card p-4 shadow-lift ring-1 ring-input-edge/30 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <div className="min-w-0 rounded-panel bg-card p-3 shadow-lift ring-1 ring-input-edge/30 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-step font-bold">Compare previews</h2>
           {header?.pickers}
@@ -365,7 +365,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </ul>
         ) : null}
-        <ul className="mt-3 flex flex-col gap-4">
+        <ul className="mt-2 flex flex-col gap-4 sm:mt-3">
           {cardStates.map((one, index) => {
             const note = one.note;
             const version = previewText(one.network, text, posts);

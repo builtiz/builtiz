@@ -6,6 +6,9 @@ import { LaunchButton } from './launch-button';
 import { SiteMark } from './site-mark';
 import { SiteMenu } from './site-menu';
 
+// The shared menu features the two standalone tools. The network and assistant
+// directories link to the post checkers and examples in context.
+const featuredTools = new Set(['/tools/social-media-bio-generator', '/tools/mastodon-character-limit']);
 const groupsByTitle = new Map([
   ['Networks', '/networks'],
   ['AI assistants', '/assistants'],
@@ -36,7 +39,8 @@ export function SiteBar({ signInHref, launch, startHref }: {
   const groups = footerGroups().flatMap((group) => {
     const path = groupsByTitle.get(group.title);
     if (!path) return [];
-    return group.links.length ? [{ title: group.title, path, links: group.links }] : [];
+    const links = path === '/tools' ? group.links.filter(({ href }) => featuredTools.has(href)) : group.links;
+    return links.length ? [{ title: group.title, path, links }] : [];
   });
 
   return (
