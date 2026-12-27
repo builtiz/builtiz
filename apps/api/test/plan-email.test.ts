@@ -140,10 +140,14 @@ describe('both', () => {
   it('go to every other account when one has a time zone this runtime does not know', async () => {
     const odd = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
     await handle.db.update(accounts).set({ timeZone: 'Mars/Olympus' }).where(eq(accounts.id, odd.accountId));
-    const other = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
-    const mailer = memoryMailer();
-    expect(await run(mailer)).toBe(1);
-    expect(mailer.sent[0]!.to).toBe(other.email);
+    for (let n = 0; n < 2; n++) await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    // Accounts are taken in no order: over ten sweeps the odd one is first, or between the others, in nearly all.
+    for (let sweeps = 0; sweeps < 10; sweeps++) {
+      const mailer = memoryMailer();
+      expect(await run(mailer)).toBe(2);
+      expect(mailer.sent.map((email) => email.to)).not.toContain(odd.email);
+      await handle.db.update(subscriptions).set({ pastDueToldFor: null });
+    }
   });
 
   it('stop for this sweep at the first email not taken', async () => {
