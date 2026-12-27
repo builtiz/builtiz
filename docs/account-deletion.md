@@ -1,6 +1,6 @@
 # Deleting an account on request
 
-As of 19 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once, so one run meets both clocks.
+As of 27 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once and then emails the person that it is done, so one run meets the whole promise.
 
 ## Who runs it, and when
 
@@ -35,10 +35,12 @@ What it prints, and what to do:
 | It says | Meaning | Do |
 |---|---|---|
 | `Would delete account …` with counts | The dry run | Check the counts look like one person, then run with `--confirm` |
-| `Deleted account …` with counts | Done | Reply to the person (below) |
+| `Deleted account …` with counts, then `Emailed the person that it is done.` | Done | Nothing more to send |
+| `The person was NOT emailed (…not all set here)` | The account is deleted, but this shell has no `SMTP_URL`, `MAIL_FROM` and `APP_URL` | Reply to the person by hand (below) |
+| `The person was NOT emailed.` (exit code 1) | The account is deleted, but the mail service did not take the email | Reply to the person by hand (below) |
 | `No account signs in with this address.` | No account. With a launch-list row, `--confirm` removes it | Reply that Builtiz holds nothing else for that address |
 | `A post of this account is being sent, or another change holds its rows. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts, or a schedule or a sign-in refresh held a row past 5 seconds | Run it again in 1 minute |
-| `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | Say in the reply where to remove Builtiz on that network |
+| `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | On the hosted copy the email links to the steps for each network. When the reply is by hand, say where to remove Builtiz on that network |
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… a video upload still open in storage, and storage is not set up here …` (exit code 1) | The person was sending a video, and this shell has no storage settings to stop the parts already sent (a deletion stops them before it commits, so they never wait for storage's own 7 days) | Nothing was deleted. Run it on the API's host, where `STORAGE_*` is set |
 | `Storage is half set up here: <names> … not set.` (exit code 1) | Some `STORAGE_*` settings are here and others are not | Nothing was deleted. Run it on the API's host, or set the settings it names |
@@ -59,13 +61,15 @@ What it prints, and what to do:
 
 It prints counts by table and the account's id, never an address or any content. It is safe to run twice: the second run finds no account. The dry run takes the same locks and rolls back, so the worker may wait on it for a moment.
 
-**What it deletes, in one transaction:** the account and everything on it (drafts, their texts and each network's words, posts and their tries, social accounts and their stored sign-ins, saved lists, sign-in starts), the people in it with their signed-in devices, sign-in methods and waiting reset links, and the address on the launch list. It then writes the account's id and the time to `deleted_accounts`. After the commit it asks each network to end its sign-in, the same as Disconnect (Bluesky ends the session; LinkedIn offers no way, so the reply tells the person where to remove Builtiz there).
+**What it deletes, in one transaction:** the account and everything on it (drafts, their texts and each network's words, posts and their tries, social accounts and their stored sign-ins, saved lists, sign-in starts), the people in it with their signed-in devices, sign-in methods and waiting reset links, and the address on the launch list. It then writes the account's id and the time to `deleted_accounts`. After the commit it asks each network to end its sign-in, the same as Disconnect (Bluesky ends the session; LinkedIn offers no way, so the email links to how to remove Builtiz there).
 
 Then, where analytics is on, it asks PostHog to delete the account's person, events and recordings, and records PostHog's yes in `deleted_accounts.analytics_deleted_at`.
 
 **What it leaves:** posts already on a network, the emails of the request, the daily backups, which age out within 7 days, and copies in PostHog's backups, which expire within 30 days. Jobs already queued for a deleted post stay in the queue holding only the post's id, and find nothing to post when they run.
 
 ## Reply
+
+The command sends the email itself (`apps/api/src/account-deleted-email.ts`) to the address the account signed in with. `--again` emails nobody: they were told the first time. A request that removed only a launch-list address gets no email either. In those cases, and when the command says the person was not emailed, reply by hand:
 
 > Builtiz deleted your account and everything in it on {date}. Posts already on your networks stay there: delete them on each network. To remove Builtiz on LinkedIn too, open LinkedIn's settings, then "Data privacy", then "Permitted services". Backups that held your data are gone within 7 days, and copies in PostHog's backups within 30 days.
 
