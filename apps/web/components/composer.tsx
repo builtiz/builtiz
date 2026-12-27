@@ -575,7 +575,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
    * The check before Schedule and Post now: open while it holds the time asked for. `only`: one TikTok account from
    * "Add to this post" or "Try again", which goes only after its declaration is shown here.
    */
-  const [check, setCheck] = useState<{ at: number | 'now'; only?: TargetAccount } | null>(null);
+  // An autosave can return a different restore pause behind the dialog. Keep the rows the person saw before opening it.
+  const [check, setCheck] = useState<{ at: number | 'now'; only?: TargetAccount; posts: readonly Post[] } | null>(null);
   /** What the check shows going, and what its press then sends (and agrees to): every press sends only these. */
   const checkGoes = check?.only ? whatFits([check.only], words, posts).targets : plan.targets;
   /** What had the keyboard when the check opened, so "Keep editing" returns there. */
@@ -701,7 +702,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
       // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { shownPosts: check?.posts ?? posts, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -725,7 +726,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
-    [afterScheduling, connected, owner, saver, settle, targets.choice, writeAnother, zone.saved, zone.shown],
+    [afterScheduling, check, connected, owner, posts, saver, settle, targets.choice, writeAnother, zone.saved, zone.shown],
   );
 
   /** The orange button (or Post now): Schedule on what fits, at the time the fields show. */
@@ -773,7 +774,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         const fit = whatFits([account], words, posts);
         if (fit.targets.length === 0) return void setActionProblem(fit.left[0] ? `${fit.left[0].reason} ${at === 'now' ? 'Nothing was posted.' : 'Nothing was scheduled.'}` : null);
         checkOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-        setCheck({ at, only: account });
+        setCheck({ at, only: account, posts });
         return;
       }
       setActionProblem(null);
@@ -2200,7 +2201,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             if (plan.testNetwork) return void scheduleAt(at);
             // Where the keyboard was (the words, after Command or Control with Enter): "Keep editing" goes back there.
             checkOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-            setCheck({ at });
+            setCheck({ at, posts });
           }}
           onConnect={onConnect}
           reviewConflict={reviewConflict}

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { EarlyAccessForm } from '../components/site/early-access-form';
 import { renderedText } from './rendered-text.test-helper';
 import { CONTACT_EMAIL, PRIVACY_HREF } from './site-claims';
-import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess } from './early-access';
+import { checkBeforeSending, CONSENT_PRIVACY_WORDS, EARLY_ACCESS_CONSENT, EARLY_ACCESS_WORDS, earlyAccessAnswerFor, earlyAccessLine, leadsToFormHere, placeCursorOnArrival, sendEarlyAccess } from './early-access';
 
 function answering(status: number, body: unknown): typeof fetch {
   return (async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })) as typeof fetch;
@@ -66,6 +66,22 @@ describe('sendEarlyAccess', () => {
     expect(await sendEarlyAccess('a@b.co', answering(400, { message: 'Check this email address. Nothing was saved.' }))).toEqual({ kind: 'not-an-email' });
     expect(await sendEarlyAccess('a@b.co', (async () => Promise.reject(new TypeError('offline'))) as typeof fetch)).toEqual({ kind: 'failed' });
     expect(await sendEarlyAccess('a@b.co', answering(200, { ok: 1 }))).toEqual({ kind: 'failed' });
+  });
+});
+
+describe('earlyAccessAnswerFor', () => {
+  it('shows a saved or refused answer for the submitted address, including equivalent case and surrounding space', () => {
+    const saved = { kind: 'saved' } as const;
+    const refused = { kind: 'refused', sentence: 'Wait.' } as const;
+    expect(earlyAccessAnswerFor(' A@B.CO ', 'a@b.co', saved)).toEqual(saved);
+    expect(earlyAccessAnswerFor('a@b.co', 'a@b.co', refused)).toEqual(refused);
+  });
+
+  it('leaves a changed or emptied field ready for its own submission instead of showing the earlier answer', () => {
+    for (const value of ['new@example.com', '', 'invalid']) {
+      expect(earlyAccessAnswerFor(value, 'a@b.co', { kind: 'saved' })).toEqual({ kind: 'ready' });
+      expect(earlyAccessAnswerFor(value, 'a@b.co', { kind: 'failed' })).toEqual({ kind: 'ready' });
+    }
   });
 });
 

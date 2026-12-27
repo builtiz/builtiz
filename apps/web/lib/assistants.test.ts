@@ -1,6 +1,9 @@
 import type { Assistant } from '@builtiz/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHOICES, choicesFor, scheduledByAlike, scheduledByLine } from './assistants';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AssistantChoices } from '../components/assistant-choices';
+import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine } from './assistants';
 import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
@@ -14,8 +17,27 @@ function answer(status: number, body?: unknown) {
   return fetch;
 }
 
+describe('the shared daily assistant request count', () => {
+  it('only shows the count while an assistant may post', () => {
+    expect(postsTodayLine([])).toBeNull();
+    expect(postsTodayLine([{ canPost: false, postsToday: 2 }])).toBeNull();
+  });
+
+  it('describes zero, one and multiple requests without counting destinations', () => {
+    expect(postsTodayLine([{ canPost: true, postsToday: 0 }])).toBe('Your AI assistants used 0 scheduling or posting requests today, out of 10.');
+    expect(postsTodayLine([{ canPost: true, postsToday: 1 }, { canPost: true, postsToday: 1 }])).toBe('Your AI assistants used 1 scheduling or posting request today, out of 10.');
+    expect(postsTodayLine([{ canPost: false, postsToday: 2 }, { canPost: true, postsToday: 2 }])).toBe('Your AI assistants used 2 scheduling or posting requests today, out of 10.');
+  });
+
+  it('clamps the count and gives the existing reset help when the shared limit is reached', () => {
+    const line = 'Your AI assistants used 10 scheduling or posting requests today, out of 10. The limit resets tomorrow. You can still schedule posts yourself.';
+    expect(postsTodayLine([{ canPost: true, postsToday: 10 }])).toBe(line);
+    expect(postsTodayLine([{ canPost: true, postsToday: 11 }])).toBe(line);
+  });
+});
+
 describe('the permission screen\'s starting choice', () => {
-  it('starts a new assistant on "Schedule after you confirm" with every social account ticked', () => {
+  it('starts a new assistant on "Allow scheduling" with every social account ticked', () => {
     expect(startingChoice(null, ['s1', 's2'])).toEqual({ canPost: true, socialAccountIds: ['s1', 's2'] });
   });
 
@@ -47,8 +69,21 @@ describe('words', () => {
     expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
   });
 
-  it('says the promise once for every assistant, as decided on 4 Dec', () => {
-    expect(ASSISTANTS_PROMISE).toBe('Builtiz never posts without your yes.');
+  it.each(['allow', 'settings'] as const)('explains chat approval and the alternative on %s', place => {
+    const html = renderToStaticMarkup(createElement(AssistantChoices, {
+      name: 'Assistant', value: startingChoice(null, []), onChange: () => {}, socialAccounts: [], place,
+    }));
+    expect(html).toContain('Allow scheduling');
+    expect(html).toContain('schedule, post and unschedule');
+    expect(html.match(/see connected accounts, read posts and edit drafts/g)).toHaveLength(2);
+    expect(html).toContain('ask you first');
+    expect(html).toContain('cannot check what you agreed to in chat');
+    expect(html).toContain('Drafts only');
+    expect(ASSISTANTS_PROMISE).toContain('cannot check what you agreed to in chat');
+    expect(ASSISTANTS_PROMISE).toContain('Drafts only');
+    expect(POSTING_LIMITS.join(' ')).toContain('until posting starts');
+    expect(DRAFTS_ONLY_LIMIT).toBe("It can't schedule or post.");
+    expect([html, ASSISTANTS_PROMISE, ...POSTING_LIMITS].join(' ')).not.toMatch(/never posts without|only after you confirm/i);
   });
 
   it('tells an app on this computer from a web address, by the words the API sends', () => {
@@ -344,7 +379,7 @@ describe("a terminal's code (builtiz login)", () => {
 describe('choicesFor', () => {
   it("gives the command line its own words, with no chat, and every other assistant the chat's", () => {
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].label).toBe('Schedule when you say so');
-    expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Schedule after you confirm in the chat');
+    expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Allow scheduling');
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[1]).toBe(CHOICES[1]);
   });
 });

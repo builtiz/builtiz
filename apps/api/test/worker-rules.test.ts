@@ -1,14 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { jobRuns, type DbHandle } from '@builtiz/db';
+import { createDb, jobRuns, type DbHandle } from '@builtiz/db';
 import { STOP_TIMEOUT_MS } from '@builtiz/queue';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { billingModesSeen, markBillingMode } from '../src/billing/billing-agree.js';
+import { billingModesSeen, hostedSignupsHavePlan, markBillingMode, startWorkerBillingReports } from '../src/billing/billing-agree.js';
 import { readPaused } from '../src/startup.js';
 import { SWEEP_EXPIRE_SECONDS } from '@builtiz/queue';
 import { runSweepSteps, SWEEP_STEPS_JOB, SWEEP_STEPS_SECONDS } from '../src/sweep-steps.js';
-import { freshDb } from './helpers.js';
+import { freshDb, testDatabaseUrl, waitFor } from './helpers.js';
 
 let handle: DbHandle;
 
@@ -113,16 +113,55 @@ describe('BILLING on the API and on the worker', () => {
     expect(await billingModesSeen(handle.db)).toEqual({ api: 'sandbox' });
     await markBillingMode(handle.db, 'worker', 'off');
     expect(await billingModesSeen(handle.db)).toEqual({ api: 'sandbox', worker: 'off' });
-    // The worker is set right and starts again: its earlier word is gone.
+    // General status still sees the latest mode. Both reports survive for the stricter checks.
     await markBillingMode(handle.db, 'worker', 'sandbox');
     expect(await billingModesSeen(handle.db)).toEqual({ api: 'sandbox', worker: 'sandbox' });
-    expect(await names()).toEqual(['billing-mode:api:sandbox', 'billing-mode:worker:sandbox']);
+    expect(await names()).toEqual(['billing-mode:api:sandbox', 'billing-mode:worker-v2:off', 'billing-mode:worker-v2:sandbox', 'billing-mode:worker:unverified']);
+  });
+
+  it('requires the first worker write to succeed and refuses signup when the database cannot answer', async () => {
+    const unavailable = createDb(testDatabaseUrl(), 1);
+    await unavailable.pool.end();
+    await expect(startWorkerBillingReports(unavailable.db, 'free')).rejects.toThrow();
+    expect(await hostedSignupsHavePlan(unavailable.db, 'https://app.builtiz.com', 'free')).toBe(false);
+  });
+
+  it('accepts matching replicas, but rejects an extra field or another fresh plan policy', async () => {
+    const ready = () => hostedSignupsHavePlan(handle.db, 'https://app.builtiz.com', 'live');
+    await Promise.all([markBillingMode(handle.db, 'worker', 'live'), markBillingMode(handle.db, 'worker', 'live')]);
+    expect(await ready()).toBe(true);
+    await handle.pool.query("update job_runs set name = 'billing-mode:worker-v2:live:extra' where name = 'billing-mode:worker-v2:live'");
+    expect(await ready()).toBe(false);
+    await handle.pool.query("update job_runs set name = 'billing-mode:worker-v2:live' where name = 'billing-mode:worker-v2:live:extra'");
+    await markBillingMode(handle.db, 'worker', 'sandbox');
+    await markBillingMode(handle.db, 'worker', 'live');
+    expect(await ready()).toBe(false);
+  });
+
+  it('keeps concurrent worker modes through retries, with only one row per mode', async () => {
+    await Promise.all((['free', 'off', 'free', 'off'] as const).map((mode) => markBillingMode(handle.db, 'worker', mode)));
+    await markBillingMode(handle.db, 'worker', 'free');
+    expect(await names()).toEqual(['billing-mode:worker-v2:free', 'billing-mode:worker-v2:off', 'billing-mode:worker:unverified']);
+    expect(await hostedSignupsHavePlan(handle.db, 'https://app.builtiz.com', 'free')).toBe(false);
+  });
+
+  it('renews a conflicting replica even when only the other worker gets sweeps', async () => {
+    const stop = await startWorkerBillingReports(handle.db, 'off', 25);
+    try {
+      expect(await names()).toEqual(['billing-mode:worker-v2:off', 'billing-mode:worker:unverified']);
+      await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker-v2:off'");
+      await waitFor(async () => (await billingModesSeen(handle.db, 10)).worker === 'off' ? true : undefined, 2_000, 10);
+      await markBillingMode(handle.db, 'worker', 'free');
+      expect(await hostedSignupsHavePlan(handle.db, 'https://app.builtiz.com', 'free')).toBe(false);
+    } finally {
+      await stop();
+    }
   });
 
   it('a word not said again for 2 hours is not counted: that service may be gone or changed', async () => {
     await markBillingMode(handle.db, 'api', 'sandbox');
     await markBillingMode(handle.db, 'worker', 'off');
-    await handle.pool.query(`update job_runs set last_run_at = now() - interval '121 minutes' where name like 'billing-mode:worker:%'`);
+    await handle.pool.query(`update job_runs set last_run_at = now() - interval '121 minutes' where name like 'billing-mode:worker-v2:%'`);
     expect(await billingModesSeen(handle.db)).toEqual({ api: 'sandbox' });
   });
 });

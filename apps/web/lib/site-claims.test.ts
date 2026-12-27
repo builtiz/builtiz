@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import ts from 'typescript';
+import { startingChoice } from './assistants';
 import { pricingNotice } from './site-pricing';
 import { CLOSED_WORDS, closedLine, emailListOpen, FEATURES, HOME_WORDS, PRIVACY_HREF, PRODUCT_LINES, SITE_PAGES, HOSTED_NETWORKS, liveNetworkNames, NETWORK_LINES, SITE_NETWORK_ORDER, networksAnswer, networksSentence, phaseFrom, phaseMismatch, soonAnswer } from './site-claims';
 
@@ -147,6 +148,10 @@ describe('the home page promise', () => {
   });
 
   it('separates manual review from assistant scheduling authority', () => {
+    expect(startingChoice(null, ['a', 'b'])).toEqual({ canPost: true, socialAccountIds: ['a', 'b'] });
+    expect(HOME_WORDS.scheduling).toContain('scheduling enabled and all eligible accounts selected');
+    expect(HOME_WORDS.scheduling).toContain('prevent the assistant from scheduling or posting');
+    expect(HOME_WORDS.chat).toContain('can’t check what you agreed to in chat');
     expect(PRODUCT_LINES.promises[0]).toBe('You choose which accounts your assistant can post to.');
     expect(PRODUCT_LINES.asks).toContain('Drafts only');
     expect(PRODUCT_LINES.asks).toContain('your assistant can post to the accounts you choose');
@@ -183,7 +188,7 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
     const { marketingHeadline: headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
     expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
       headline: 'One update. A different post for each network.',
-      subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
+      subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
       weekTitle: 'See your whole week.',
       deliveryTitle: 'What happened to my post?',
       promisesTitle: 'You choose who can post',

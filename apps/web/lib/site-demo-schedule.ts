@@ -1,6 +1,6 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS } from './site-claims';
-import { demoNote, DEMO_MOMENTS, type DemoMoment, type DemoVersions } from './site-demo';
+import { demoNote, DEMO_MOMENTS, WORKSHOP_TIME, type DemoMoment, type DemoVersion, type DemoVersions } from './site-demo';
 
 export const SCHEDULE_NETWORKS = ['bluesky', 'linkedin', 'discord'] as const;
 export function canPreviewSchedule(destinations: readonly Network[] = SCHEDULE_NETWORKS): boolean {
@@ -11,17 +11,33 @@ export type ScheduleNetwork = (typeof SCHEDULE_NETWORKS)[number];
 export const SAMPLE_TIMES = ['9:00 AM', '12:30 PM', '4:00 PM'] as const;
 
 // Only examples have prewritten versions. Typing a new post never rewrites it.
+export const walkTime = '10 am';
+export const setupTime = '9:30 am';
+// Keep the guide, the assistant example and the editable versions in sync.
+export const photoWalk = {
+  bluesky: `Join our free photo walk Saturday at ${walkTime}. Meet at the library steps. Bring your phone.`,
+  linkedin: `Join our free photo walk this Saturday at ${walkTime}. Meet at the library steps. All you need is your phone.`,
+  discord: `Saturday crew 📷 Meet at the library steps at ${setupTime} to set up. Bring the spare badges.`,
+  x: `One block. One phone. A fresh look at the city. 📷\n\nFree photo walk this Saturday at ${walkTime}. Meet at the library steps.`,
+  mastodon: `Photographers of all levels are welcome on our free walk this Saturday. Meet at the library steps at ${walkTime}. Your phone is all you need.\n\n#Photography #PhotoWalk`,
+  telegram: `📷 Saturday photo walk\n\nMeet on the library steps at ${walkTime}. The walk is free. Bring your phone and a friend!`,
+} as const;
+
 const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
-  event: {
-    bluesky: 'Join our free photo walk Saturday morning. Meet at the library steps. Bring your phone.',
-    linkedin: 'Join our free community photo walk this Saturday morning. We will meet at the library steps. First time taking photos? A phone is all you need.',
-    discord: 'Saturday crew 📷 Meet at the library steps in the morning. Bring your phone and a friend. Who’s in?',
+  event: photoWalk,
+  workshop: {
+    telegram: `Saturday’s printmaking workshop now starts at ${WORKSHOP_TIME}. Please come ten minutes early and bring an apron if you have one.`,
+    discord: `Mentors, the workshop now starts at ${WORKSHOP_TIME}. Please arrive twenty minutes early to lay out the paper and ink.`,
+    linkedin: `We moved Saturday’s printmaking workshop to ${WORKSHOP_TIME}. If you booked a place, check your group for arrival details.`,
+    bluesky: `New start time for Saturday’s printmaking workshop. Join us at ${WORKSHOP_TIME}.`,
   },
-  release: {
-    bluesky: 'Builtiz now posts to Telegram and Discord. Which network should we add next?',
-    linkedin: 'A changelog tells you what changed. Now we can schedule a short announcement for Telegram and a walkthrough for Discord from one Builtiz draft.',
-    discord: 'You can now schedule updates for this channel in Builtiz. Here’s how to connect Discord: https://builtiz.com/networks/discord',
+  map: {
+    bluesky: 'Taking the last bus home? Our new map shows late stops and step-free routes. Tell us what we missed.',
+    linkedin: 'We worked with local riders to map late buses, accessible stops and walking routes. If you plan transit routes, what would you add to the next edition?',
+    discord: 'The new transit map is out. Route volunteers, please check your stops and share any corrections here.',
   },
+  // “Test limits” deliberately exceeds some networks' limits until the visitor edits it.
+  release: {},
   fix: {
     bluesky: 'Ever clicked Allow twice to connect an assistant to Builtiz? Once is enough now.',
     linkedin: 'We found a confusing step in Builtiz. People could approve an assistant and immediately get asked again. We removed the second prompt and fixed how we show unfinished connections.',
@@ -39,9 +55,9 @@ const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
   },
 };
 
-export function changeVersion(versions: DemoVersions, network: Network, text: string | null, currentText = ''): DemoVersions {
+export function changeVersion(versions: DemoVersions, network: Network, text: DemoVersion | null, currentText = ''): DemoVersions {
   const edit = versions[network];
-  const previous = typeof edit === 'string' ? edit : edit?.previous ?? currentText;
+  const previous = typeof edit === 'object' && 'previous' in edit ? edit.previous : edit ?? currentText;
   return { ...versions, [network]: text ?? { previous } };
 }
 
@@ -50,12 +66,13 @@ export function schedulePosts(shared: string, versions: DemoVersions, destinatio
   return destinations.map((network) => {
     const edit = versions[network];
     const example = moment ? EXAMPLES[moment.id][network] : undefined;
-    const version = typeof edit === 'string' ? edit : edit === undefined ? example : undefined;
+    const previous = typeof edit === 'object' && 'previous' in edit ? edit.previous : undefined;
+    const venue = typeof edit === 'object' && 'venue' in edit ? edit.venue : undefined;
+    const version = typeof edit === 'string' ? edit : edit === undefined ? example : venue?.after;
     const text = version ?? shared;
-    const previous = typeof edit === 'object' ? edit.previous : undefined;
     const note = demoNote(network, text);
     const problem = !text.trim() ? 'Add some text.' : note.tone === 'over' ? note.detail : null;
-    return { network, name: RULES[network].name, text, previous, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
+    return { network, name: RULES[network].name, text, previous, venue, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
   });
 }
 

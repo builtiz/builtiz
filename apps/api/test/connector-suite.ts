@@ -39,8 +39,8 @@ import { guardedHttp } from '../src/networks/guarded-http.js';
 import { networkRouter } from '../src/networks/network-router.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
 import { disconnect, endLapsedSignIns, markNeedsReconnecting, renewQuietSignIns, saveConnection, type Networks } from '../src/networks/social-accounts.js';
-import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
-import { freshDb, queuedJobs, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
+import { checkPost, publishPost, sendClaimed, type PublishResult, type PublisherDeps } from '../src/publisher.js';
+import { freshDb, queuedJobs, seedInFlight, seedPost, TEST_TOKEN_KEYS, testDatabaseUrl } from './helpers.js';
 
 /** What a test asks the network to do with the next create call. */
 export type Step = 'lost_reply' | 'unknown_unsent' | 'limited' | 'refused' | 'takedown';
@@ -335,12 +335,12 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
      * Sends the post now, to the end. A network that finishes a post afterwards takes it (the post is Checking), then
      * says it is up, and the check settles it: the answer is the check's.
      */
-    const send = async (id: string) => {
-      const result = await publishPost(deps, id);
+    const finishSend = async (id: string, result: PublishResult) => {
       if (result !== 'unconfirmed' || !harness.finishLater) return result;
       await harness.finishLater(await row(id));
       return checkPost(deps, id);
     };
+    const send = async (id: string) => finishSend(id, await publishPost(deps, id));
     /** The network can say whether a post is there: exactly by its key, or by its words. */
     const exact = () => harness.connector.rules.check !== 'none';
     const renewsQuietly = () => harness.connector.rules.renewal === 'builtiz';
@@ -408,8 +408,8 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     });
 
     kase('renewal', 'renews a pass that ended and posts once, saving the new pass before it is used', async () => {
-      if (!renewsQuietly()) return;
       const account = await start();
+      if (!renewsQuietly()) return;
       const [before] = await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, account.id));
       const id = await newPost(account);
       harness.expirePass();
@@ -426,12 +426,12 @@ export function describeConnector(name: string, makeHarness: () => Promise<Harne
     });
 
     kase('renewalRace', 'renews once when several posts find the pass ended at the same moment', async () => {
-      if (!renewsQuietly()) return;
       const account = await start();
-      // Posts of one account are sent one at a time by the queue; this takes that guard away on purpose.
+      if (!renewsQuietly()) return;
       const ids = await Promise.all(Array.from({ length: 5 }, () => newPost(account)));
+      const attempts = await Promise.all(ids.map(id => seedInFlight(handle, id)));
       harness.expirePass();
-      const results = await Promise.all(ids.map((id) => send(id)));
+      const results = await Promise.all(attempts.map(async attempt => finishSend(attempt.post.id, await sendClaimed(deps, attempt))));
       expect(results).toEqual(Array(5).fill('posted'));
       // One renewal, taken in turn under the row lock: a second one would use a pass the network already replaced.
       expect(harness.refreshes()).toBe(1);

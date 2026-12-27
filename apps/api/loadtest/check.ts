@@ -19,7 +19,7 @@ interface DeliveryEvidence {
   scheduleFailed: number;
   settled: boolean;
   allowFailures: boolean;
-  network: { creates: number; inFlight: number };
+  network: { creates: number; inFlight: number; accountOverlaps: number };
 }
 
 export interface CheckResult {
@@ -31,6 +31,9 @@ export interface CheckResult {
   invalidRows: number;
   invalidReceipts: number;
   ledgerComplete: boolean;
+  /** Receipts stored after a later-due post on the same test account. Equal times are not reversals. */
+  outOfOrder: number;
+  accountOverlaps: number;
   posts: number;
   byStatus: Record<string, number>;
   /** Posts the network received more than once. Must be 0. */
@@ -81,7 +84,18 @@ export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, evide
   const byPost = new Map<string, LedgerRecord[]>();
   const { requested, committed, scheduleFailed, settled, allowFailures, network } = evidence;
   let invalidReceipts = 0;
+  let outOfOrder = 0;
+  let expectedSequence = 1;
+  const due = new Map(posts.map((p) => [p.id, p.publishAt.getTime()]));
+  const latest = new Map<string, number>();
   for (const r of ledger) {
+    if (r.seq !== expectedSequence++) invalidReceipts++;
+    const time = due.get(r.postId);
+    if (time !== undefined && r.accountId !== null) {
+      const last = latest.get(r.accountId);
+      if (last !== undefined && time < last) outOfOrder++;
+      else latest.set(r.accountId, time);
+    }
     if (!committed.has(r.postId) || committed.get(r.postId) !== r.accountId) invalidReceipts++;
     const list = byPost.get(r.postId) ?? [];
     list.push(r);
@@ -95,6 +109,8 @@ export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, evide
     allowFailures,
     invalidRows: 0,
     invalidReceipts,
+    outOfOrder,
+    accountOverlaps: network.accountOverlaps,
     ledgerComplete: network.inFlight === 0 && network.creates === ledger.length,
     posts: posts.length,
     byStatus: {},
@@ -143,6 +159,11 @@ export function check(posts: PostRow[], ledger: LedgerRecord[], now: Date, evide
   }
   result.lateness = summarize(lateness);
   return result;
+}
+
+/** Flag every reversal for review, even if a provider backoff might explain it. */
+export function orderHolds(r: CheckResult): boolean {
+  return r.accountOverlaps === 0 && r.outOfOrder === 0;
 }
 
 /** Verify the complete workload. Only fault runs may finish with unsent failures. */

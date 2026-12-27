@@ -28,7 +28,7 @@ export function PlanTable({ caption, columns, rows, actions }: {
         <caption className="sr-only">{caption}</caption>
         <thead
           role="rowgroup"
-          className="sticky top-16 z-10 block rounded-t-3xl bg-foreground text-card selection:bg-card selection:text-foreground shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:static md:table-header-group md:bg-transparent md:shadow-none [@media(max-height:480px)]:static"
+          className="sticky top-16 z-10 block rounded-t-3xl bg-foreground text-card selection:bg-card selection:text-foreground shadow-[0_1px_0_rgb(139_144_160/0.6),0_8px_12px_-10px_rgb(27_29_34/0.25)] sm:top-[4.5rem] md:table-header-group md:bg-transparent md:shadow-none [@media(max-height:480px)]:static"
         >
           <tr role="row" className="grid grid-cols-3 md:table-row">
             {/* Narrower than 768 px it stays in the row for a screen reader, empty, so each plan's name still heads its own column. */}

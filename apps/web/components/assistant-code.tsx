@@ -1,8 +1,8 @@
 'use client';
 
 import { assistantPostEmailsOf, type AssistantRequest, type Me, type SocialAccount } from '@builtiz/contracts';
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { AllowLimits, ConsentAccountListRetry, EmailBeforePostsBox } from '@/components/assistant-allow';
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { AllowLimits, CONSENT_CARD, ConsentAccountListRetry, EmailBeforePostsBox, NO_DESTINATIONS_ID } from '@/components/assistant-allow';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,6 +29,7 @@ export function AssistantCodeScreen() {
   const [screen, setScreen] = useState<Screen>('loading');
   const [me, setMe] = useState<Me | null>(null);
   const [typed, setTyped] = useState('');
+  const codeErrorId = useId();
   const [message, setMessage] = useState<string | null>(null);
   const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
@@ -63,7 +64,7 @@ export function AssistantCodeScreen() {
   }, [screen]);
 
   const frame = (title: string, body: ReactNode) => (
-    <div ref={card} className="min-w-0 [&_h1]:focus:outline-hidden [&_h1]:[overflow-wrap:anywhere]">
+    <div ref={card} className={CONSENT_CARD}>
       <SignInCard title={title}>{body}</SignInCard>
     </div>
   );
@@ -130,7 +131,10 @@ export function AssistantCodeScreen() {
               {...field}
               name="code"
               value={typed}
-              onChange={(event) => setTyped(event.target.value)}
+              onChange={(event) => {
+                setTyped(event.target.value);
+                setMessage(null);
+              }}
               autoComplete="one-time-code"
               autoCapitalize="characters"
               spellCheck={false}
@@ -138,10 +142,11 @@ export function AssistantCodeScreen() {
               placeholder="ABCD-EFGH"
               className="font-mono uppercase tracking-widest"
               aria-invalid={message ? true : undefined}
+              aria-describedby={message ? codeErrorId : undefined}
             />
           )}
         </Field>
-        {message ? <CardMessage tone="problem">{message}</CardMessage> : null}
+        {message ? <div id={codeErrorId}><CardMessage tone="problem">{message}</CardMessage></div> : null}
         <MainButton type="submit" waiting={waiting === 'continue'} waitingWords="Checking…">
           Continue
         </MainButton>
@@ -213,7 +218,7 @@ export function AssistantCodeScreen() {
             <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button>
           </CardMessage>
         ) : message ? <CardMessage tone="problem">{message}</CardMessage> : null}
-        <MainButton type="button" disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
+        <MainButton type="button" aria-describedby={noAccountChosen ? NO_DESTINATIONS_ID : undefined} disabled={!review || !submittedChoice} waiting={waiting === 'allow'} waitingWords="Allowing…" onClick={() => void answer(true)}>
           Allow
         </MainButton>
         <Button type="button" variant="secondary" size="lg" className="h-10 w-full" aria-disabled={waiting !== null || undefined} onClick={() => void answer(false)}>

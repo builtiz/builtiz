@@ -492,7 +492,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
     {
       title: 'Unschedule a post',
       description:
-        'Moves one scheduled post back to drafts, so it does not post. Only a post on a social account the person allowed for you. A post that is already posting or posted stays.',
+        'Moves one scheduled post back to drafts, so it does not post. Show the person the post, destination and scheduled time. Unschedule it only after they say yes in the chat. Only a post on a social account the person allowed for you. A post that is already posting or posted stays.',
       inputSchema: z.object({ id: z.string().uuid().describe('The post, from list_posts or get_draft.') }),
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Unschedule a post' },
     },

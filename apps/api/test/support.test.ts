@@ -90,7 +90,7 @@ describe('sending support from a signed-in account', () => {
       text: `Support reference: ${reference}\nReply email: ${person.email}\nReference: Invoice 24\n\nI cannot find my invoice.`,
     }]);
     const keys = (await handle.db.select({ key: callLimits.key }).from(callLimits)).map(({ key }) => key);
-    expect(keys.filter((key) => key.startsWith('support-'))).toHaveLength(3);
+    expect(keys.filter((key) => key.startsWith('support-'))).toHaveLength(4);
     expect(keys.some((key) => key.includes(person.accountId) || key.includes(person.email) || key.includes('Invoice'))).toBe(false);
   });
 
@@ -140,6 +140,59 @@ describe('sending support from a signed-in account', () => {
     expect(fake).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['support-message:', 'support-handoff:'])('suppresses retries if either marker is lost during handoff (%s)', async (prefix) => {
+    const person = await api.person();
+    const send = api.mailer.send.bind(api.mailer);
+    let entered!: () => void;
+    let finish!: () => void;
+    const enteredMail = new Promise<void>((resolve) => { entered = resolve; });
+    const sending = new Promise<void>((resolve) => { finish = resolve; });
+    const mail = vi.spyOn(api.mailer, 'send').mockImplementationOnce(async (message) => {
+      await send(message);
+      entered();
+      await sending;
+    });
+    const first = person.agent.post(PATH).send(MESSAGE).then((response) => response);
+    let uncertain;
+    try {
+      await enteredMail;
+      const removed = await handle.pool.query('delete from call_limits where key like $1 returning 1', [`${prefix}%`]);
+      expect(removed.rowCount).toBe(1);
+      if (prefix === 'support-message:') {
+        // The original handoff marker also blocks a retry while mail delivery is still in progress.
+        const pending = await person.agent.post(PATH).send(MESSAGE).expect(409);
+        expect(pending.body.reference).toMatch(SUPPORT_REFERENCE);
+      }
+    } finally {
+      finish();
+      uncertain = await first;
+    }
+    expect(uncertain.status).toBe(409);
+    expect(uncertain.body).toMatchObject({ code: 'support_unconfirmed', reference: expect.stringMatching(SUPPORT_REFERENCE) });
+    const retry = await person.agent.post(PATH).send(MESSAGE).expect(409);
+    expect(retry.body.reference).toBe(uncertain.body.reference);
+    expect(mail).toHaveBeenCalledTimes(1);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
+
+    await api.close();
+    api = await testApp(handle, queue, { supportEnabled: true, keepCounts: true });
+    const browser = api.browser();
+    await browser.post('/api/auth/sign-in/email').send({ email: person.email, password: TEST_PASSWORD }).expect(200);
+    const afterRestart = await browser.post(PATH).send(MESSAGE).expect(409);
+    expect(afterRestart.body.reference).toBe(uncertain.body.reference);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toEqual([]);
+  });
+
+  it('preserves an existing completed handoff from an older API without both markers', async () => {
+    const person = await api.person();
+    const first = await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    const removed = await handle.pool.query(`delete from call_limits where key like 'support-handoff:%' returning 1`);
+    expect(removed.rowCount).toBe(1);
+    const retry = await person.agent.post(PATH).send(MESSAGE).expect(202, accepted);
+    expect(retry.headers['x-builtiz-reference']).toBe(first.headers['x-builtiz-reference']);
+    expect(api.mailer.sent.filter(({ to }) => to === TO)).toHaveLength(1);
+  });
+
   it('correlates uncertain sends without trusting submitted references or logging private fields', async () => {
     const person = await api.person();
     const spoofed = randomUUID();
@@ -163,12 +216,12 @@ describe('sending support from a signed-in account', () => {
     expect(fake.mock.calls[0]?.[0].text).toContain(`Support reference: ${first.body.reference}\n`);
   });
 
-  it('keeps a handoff reserved when recording the result fails', async () => {
+  it.each(['raise', 'skip'])('keeps a handoff reserved when recording the result fails (%s)', async (mode) => {
     const person = await api.person();
     await handle.pool.query(`
       create function refuse_support_recording() returns trigger language plpgsql as $$
       begin
-        raise exception 'private database detail';
+        ${mode === 'raise' ? "raise exception 'private database detail';" : 'return null;'}
       end $$;
       create trigger refuse_support_recording before update on call_limits for each row
       when (new.key like 'support-message:%' and new.calls = 2)

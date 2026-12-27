@@ -21,7 +21,7 @@ import { posthogTransport, type Transport } from './transport.js';
  *   name, never with its values.
  * - **The same row, the same event.** The event's id is made from its seed (`seed.ts`), its time from the row.
  * - **Counted when lost.** Every event not sent (a gate that failed, too many waiting, PostHog down) is counted in
- *   one tally, logged at most once a minute and in full at shutdown.
+ *   process totals by cause, logged at most once a minute and in full at shutdown.
  * - **All three keys or nothing.** `POSTHOG_KEY` without the keys that delete at PostHog counts nothing.
  */
 
@@ -54,8 +54,9 @@ export interface AnalyticsOptions {
   /** Where events go; none means analytics is off. */
   transport: Transport | null;
   /**
-   * Read at each gate: false drops the event (counted). The worker passes whether the API has said recently that it
-   * can delete at PostHog, so a worker with the keys never counts while the API, which shows the switch, cannot.
+   * Read before each account gate and again immediately before transport enqueue: false drops the event (counted).
+   * The worker passes whether the API has said recently that it can delete at PostHog, so a worker with the keys
+   * never counts while the API, which shows the switch, cannot.
    */
   allowed?: () => boolean;
   /** Where a dropped or refused event is reported. Default: `console.warn`. */
@@ -98,33 +99,51 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
   let lastKind = '';
   let summarizedAt = 0;
 
-  const countNotSent = (kind: string, count = 1): void => {
+  // Local process totals only. Never include a caller's event name, SDK error or account id.
+  const losses = { invalid: 0, deletion_unavailable: 0, gate: 0, overflow: 0, transport: 0, shutdown: 0 };
+  const summary = () => Object.entries(losses).map(([cause, n]) => `${cause}=${n}`).join(' ');
+  const countNotSent = (cause: keyof typeof losses, kind: string, count = 1): void => {
+    losses[cause] += count;
     notSent += count;
     lastKind = kind;
     const now = Date.now();
     if (now - summarizedAt >= SUMMARY_EVERY_MS) {
       summarizedAt = now;
-      log(`[analytics] ${notSent} events not sent so far (last: ${lastKind}).`);
+      log(`[analytics] ${notSent} events not sent so far (last: ${lastKind}). ${summary()}`);
     }
   };
-  transport.onNotSent = (kind, count) => countNotSent(`PostHog: ${kind}`, count);
+  transport.onNotSent = (_kind, count) => countNotSent('transport', 'transport reported loss', count);
+
+  const deletionReady = (what: string): boolean => {
+    if (!options.allowed || options.allowed()) return true;
+    countNotSent('deletion_unavailable', `${what}: deletion at PostHog not available`);
+    return false;
+  };
+
+  // A synchronous SDK refusal happens after the database check succeeded.
+  const enqueue = (what: string, write: () => void): void => {
+    // Deletion readiness may change while the account gate or a person property read waits for the database.
+    if (!deletionReady(what)) return;
+    try {
+      write();
+    } catch {
+      countNotSent('transport', 'transport refused enqueue');
+    }
+  };
 
   const readGate = async (gate: Gate): Promise<void> => {
     try {
       if (closed) return;
-      if (options.allowed && !options.allowed()) {
-        if (!gate.abandoned) countNotSent(`${gate.what}: deletion at PostHog not available`);
-        return;
-      }
+      if (!deletionReady(gate.what)) return;
       const [row] = await gate.db.select({ offAt: accounts.analyticsOffAt }).from(accounts).where(eq(accounts.id, gate.accountId)).limit(1);
       if (!row || row.offAt !== null) return;
       if (closed) {
-        if (!gate.abandoned) countNotSent(`${gate.what}: after shutdown`);
+        if (!gate.abandoned) countNotSent('shutdown', `${gate.what}: after shutdown`);
         return;
       }
       await gate.work();
-    } catch (error) {
-      if (!gate.abandoned) countNotSent(`${gate.what}: ${error instanceof Error ? error.name : 'unknown'}`);
+    } catch {
+      if (!gate.abandoned) countNotSent('gate', `${gate.what}: background work failed`);
     }
   };
 
@@ -143,8 +162,8 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
 
   /** Runs `work` after the gate, in the background. Nothing it does reaches the caller. */
   const afterGate = (db: Database, accountId: string, what: string, work: () => void | Promise<void>): void => {
-    if (closed) return countNotSent(`${what}: after shutdown`);
-    if (waiting.length >= MAX_WAITING) return countNotSent(`${what}: too many waiting`);
+    if (closed) return countNotSent('shutdown', `${what}: after shutdown`);
+    if (waiting.length >= MAX_WAITING) return countNotSent('overflow', `${what}: too many waiting`);
     let finish!: () => void;
     const done = new Promise<void>((resolve) => (finish = resolve));
     unfinished.add(done);
@@ -158,19 +177,20 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
 
     sendEvent(db, accountId, event, properties, source) {
       try {
-        const checked = EVENTS[event]?.safeParse(properties);
+        const known = typeof event === 'string' && Object.hasOwn(EVENTS, event);
+        const checked = known ? EVENTS[event].safeParse(properties) : undefined;
         const at = source.at instanceof Date ? source.at.getTime() : Number.NaN;
         if (!checked?.success || Number.isNaN(at) || typeof source.seed !== 'string' || source.seed === '') {
-          log(`[analytics] refused ${String(event)}: it does not match the catalogue.`);
+          countNotSent('invalid', `refused ${known ? event : 'unknown event'}: it does not match the catalogue`);
           return;
         }
         const fields = checked.data as Record<string, string | number | boolean>;
         if (fields.network === TEST_NETWORK) return;
         const uuid = eventId(event, source.seed);
         const timestamp = new Date(at);
-        afterGate(db, accountId, event, () => transport.capture({ distinctId: accountId, event, properties: fields, uuid, timestamp }));
-      } catch (error) {
-        countNotSent(`${String(event)}: ${error instanceof Error ? error.name : 'unknown'}`);
+        afterGate(db, accountId, event, () => enqueue(event, () => transport.capture({ distinctId: accountId, event, properties: fields, uuid, timestamp })));
+      } catch {
+        countNotSent('invalid', 'event preparation failed');
       }
     },
 
@@ -178,14 +198,14 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
       try {
         const checked = PERSON.safeParse(properties);
         if (!checked.success) {
-          log('[analytics] refused person properties: they do not match the catalogue.');
+          countNotSent('invalid', 'refused person properties');
           return;
         }
         const fields = checked.data as Record<string, string | number>;
         if (Object.keys(fields).length === 0) return;
-        afterGate(db, accountId, 'person', () => transport.setPerson(accountId, fields));
-      } catch (error) {
-        countNotSent(`person: ${error instanceof Error ? error.name : 'unknown'}`);
+        afterGate(db, accountId, 'person', () => enqueue('person', () => transport.setPerson(accountId, fields)));
+      } catch {
+        countNotSent('invalid', 'person preparation failed');
       }
     },
 
@@ -195,11 +215,11 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
         // Read and sent with no wait between them, so the value that leaves is the one just read.
         const checked = PERSON.safeParse(properties);
         if (!checked.success) {
-          log('[analytics] refused person properties: they do not match the catalogue.');
+          countNotSent('invalid', 'refused person properties');
           return;
         }
         const fields = checked.data as Record<string, string | number>;
-        if (Object.keys(fields).length > 0 && !closed) transport.setPerson(accountId, fields);
+        if (Object.keys(fields).length > 0 && !closed) enqueue('person', () => transport.setPerson(accountId, fields));
       });
     },
 
@@ -212,13 +232,13 @@ export function createAnalytics(options: AnalyticsOptions): Analytics {
       const leftOver = [...reading, ...waiting.splice(0)];
       for (const gate of leftOver) gate.abandoned = true;
       for (const gate of leftOver) if (!reading.has(gate)) gate.finish();
-      if (leftOver.length > 0) countNotSent('gate: still waiting at shutdown', leftOver.length);
+      if (leftOver.length > 0) countNotSent('shutdown', 'gate: still waiting at shutdown', leftOver.length);
       try {
         await Promise.race([transport.shutdown(left()), sleep(left())]);
-      } catch (error) {
-        countNotSent(`shutdown: ${error instanceof Error ? error.name : 'unknown'}`);
+      } catch {
+        countNotSent('shutdown', 'shutdown failed');
       }
-      if (notSent > 0) log(`[analytics] ${notSent} events not sent in all (last: ${lastKind}).`);
+      if (notSent > 0) log(`[analytics] ${notSent} events not sent in all (last: ${lastKind}). ${summary()}`);
     },
   };
 }

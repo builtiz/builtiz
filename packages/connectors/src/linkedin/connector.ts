@@ -33,7 +33,7 @@ export interface LinkedInConfig {
   authUrl: string;
   /** Where LinkedIn's API lives. */
   apiUrl: string;
-  /** The `LinkedIn-Version` sent with every call: a month, `YYYYMM`. Each is served for at least a year. */
+  /** The `LinkedIn-Version` sent with Marketing REST calls (YYYYMM). OAuth, userinfo and byte uploads are separate. */
   version: string;
   /** The wait when LinkedIn will not let the sign-in read an image's state (`UNREAD_WAIT_MS`). Tests: less. */
   unreadWaitMs?: number;
@@ -42,7 +42,7 @@ export interface LinkedInConfig {
 export const LINKEDIN_DEFAULTS: Omit<LinkedInConfig, 'clientId' | 'clientSecret'> = {
   authUrl: 'https://www.linkedin.com',
   apiUrl: 'https://api.linkedin.com',
-  // Live from Nov 2026 until at least Nov 2027 (LinkedIn's versioning page, read 23 Nov 2026).
+  // 202611 sunsets 16 Nov 2027 per https://learn.microsoft.com/en-us/linkedin/marketing/integrations/migrations
   version: '202611',
 };
 

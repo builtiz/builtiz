@@ -9,8 +9,10 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { buttonVariants } from '@/components/ui/button';
 import { PlanTable } from '@/components/site/plan-table';
+import { PlanFit } from '@/components/site/plan-fit';
+import { PLANS } from '@/lib/site-prices';
 import { H2, H2_REFERENCE } from '@/components/site/site-pieces';
-import { emailListOpen, phaseFrom } from '@/lib/site-claims';
+import { emailListOpen, liveNetworks, phaseFrom } from '@/lib/site-claims';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { type BillingPeriod, dailyAssistantExample, monthlyPostingExample, periodAnnouncement, planColumns, planRows, pricingNotice, pricingQuestions, pricingStatus, PRICING_WORDS, yearlyLabel } from '@/lib/site-pricing';
@@ -94,7 +96,12 @@ export default function PricingPage() {
           <h2 id="counting-example" className="text-step">How posting limits work</h2>
           <dl className="mt-3 grid gap-x-6 gap-y-1 sm:gap-y-2 text-lead text-ink-secondary sm:grid-cols-[auto_1fr]">
             <dt className="font-semibold text-foreground">Monthly posts</dt>
-            <dd>{monthlyPostingExample()}</dd>
+            <dd>
+              {monthlyPostingExample()} Free includes {PLANS.free.postsPerMonth} posts a month across eligible networks.
+              That is {Math.floor((PLANS.free.postsPerMonth ?? 0) / 3)} complete updates to three accounts.
+            </dd>
+            <dt className="mt-2 font-semibold text-foreground sm:mt-0">Accounts</dt>
+            <dd>Account types and permissions vary by network. Connect your personal profile on LinkedIn.</dd>
             {hasAssistants ? (
               <>
                 <dt className="mt-2 font-semibold text-foreground sm:mt-0">AI assistants</dt>
@@ -103,7 +110,7 @@ export default function PricingPage() {
             ) : null}
             <dt className="mt-2 font-semibold text-foreground sm:mt-0">X</dt>
             <dd>
-              <TextLink href="/networks/x">Posting on X</TextLink> requires a paid plan. {PRICING_WORDS.xFirstWeek}
+              <TextLink href="/networks/x">Posting on X</TextLink> requires a paid plan. {PRICING_WORDS.xFirstWeek} Use a separate draft with different wording for each X account.
             </dd>
           </dl>
           {hasAssistants ? (
@@ -112,6 +119,14 @@ export default function PricingPage() {
             </p>
           ) : null}
         </section>
+
+        <PlanFit
+          networks={liveNetworks().map(({ network, name }) => ({ network, name }))}
+          plans={columns.map((column) => ({ ...column, limits: PLANS[column.name] }))}
+          prelaunch={prelaunch}
+          paidAvailable={checkoutOpen}
+          xFirstWeek={words.xFirstWeek}
+        />
 
         <section aria-labelledby="questions" className="mt-10 grid gap-4 border-t border-input-edge/50 pt-7 lg:grid-cols-[1fr_2fr] lg:gap-10">
           <div>

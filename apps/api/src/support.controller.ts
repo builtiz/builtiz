@@ -3,7 +3,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, HttpCode, HttpException,
   HttpStatus, Inject, Post, Req, Res, ServiceUnavailableException,
 } from '@nestjs/common';
-import { authUsers, memberships, type Database } from '@builtiz/db';
+import { authUsers, inTransaction, memberships, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -69,26 +69,42 @@ export class SupportController {
 
     const hash = (input: unknown) => createHmac('sha256', this.config.secret).update(JSON.stringify(input)).digest('hex');
     const key = `support-message:${hash([accountId, userId, user.email, topic, message, reference])}`;
+    const handoffKey = `support-handoff:${hash(['support-handoff', key])}`;
+    const markers = [handoffKey, key];
     // An opaque receipt for this attempt. The HMAC uses a separate domain from the dedupe key.
     // Use the database epoch so the receipt survives restarts and time zone changes.
     const receiptOf = (epoch: string) => `sup_${hash(['support-receipt', key, epoch]).slice(0, 32)}`;
     const uncertain = (receipt?: string) => new ConflictException({
       code: 'support_unconfirmed', message: WAIT, ...(receipt ? { reference: receipt } : {}),
     });
-    // Use the existing short-lived counter table. Here 0 is a known-unsent claim whose delete failed,
-    // 1 means reserved or uncertain, and 2 means the mailer returned successfully. The database claim
-    // survives a server restart and concurrent clicks.
-    const claim = await this.db.execute<{ mark: string; epoch: string }>(sql`
-      insert into call_limits (key, window_started_at, calls) values (${key}, now(), 1)
+    // Reserve two opaque markers in one transaction. Either can suppress duplicate handoffs if
+    // the other disappears while the mailer is running. Always acquire them in the same order.
+    // Both use 0 for known unsent, 1 for reserved or uncertain, and 2 for a recorded handoff.
+    const reserve = async (db: TxDatabase, marker: string) => db.execute<{ mark: string; epoch: string }>(sql`
+      insert into call_limits (key, window_started_at, calls) values (${marker}, now(), 1)
       on conflict (key) do update set window_started_at = now(), calls = 1
       where call_limits.calls = 0
          or call_limits.window_started_at <= now() - make_interval(secs => ${HOUR})
       returning window_started_at::text as mark, extract(epoch from window_started_at)::text as epoch`);
-    const reservation = claim.rows[0];
-    if (!reservation) {
-      const prior = await this.db.execute<{ calls: number; epoch: string }>(sql`
-        select calls, extract(epoch from window_started_at)::text as epoch from call_limits where key = ${key}`);
-      const previous = prior.rows[0];
+    const readMarker = async (db: TxDatabase, marker: string) => (await db.execute<{ calls: number; epoch: string; mark: string }>(sql`
+      select calls, extract(epoch from window_started_at)::text as epoch, window_started_at::text as mark
+      from call_limits where key = ${marker}`)).rows[0];
+    const claim = await inTransaction(this.db, async ({ db }) => {
+      const handoff = (await reserve(db, handoffKey)).rows[0];
+      if (!handoff) return { previous: await readMarker(db, handoffKey) };
+      const reservation = (await reserve(db, key)).rows[0];
+      if (reservation) return { reservation };
+      // An older API version may have left a reservation without the second marker.
+      // Preserve its state and reference instead of treating it as a new handoff.
+      const previous = await readMarker(db, key);
+      if (!previous) throw uncertain();
+      await db.execute(sql`
+        update call_limits set window_started_at = ${previous.mark}::timestamptz, calls = ${previous.calls}
+        where key = ${handoffKey}`);
+      return { previous };
+    });
+    if (!claim.reservation) {
+      const previous = claim.previous;
       if (!previous) throw uncertain();
       const receipt = receiptOf(previous.epoch);
       response.setHeader('X-Builtiz-Reference', receipt);
@@ -96,7 +112,7 @@ export class SupportController {
       throw uncertain(receipt);
     }
 
-    const { mark, epoch } = reservation;
+    const { mark, epoch } = claim.reservation;
     const receipt = receiptOf(epoch);
     const recordUncertainty = (stage: 'transport' | 'recording' | 'release_recording') => {
       console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'uncertain', stage }));
@@ -105,14 +121,22 @@ export class SupportController {
     };
     const release = async () => {
       try {
-        await this.db.execute(sql`delete from call_limits where key = ${key} and window_started_at = ${mark}::timestamptz`);
+        await inTransaction(this.db, async ({ db }) => {
+          for (const marker of markers) {
+            await db.execute(sql`delete from call_limits where key = ${marker} and window_started_at = ${mark}::timestamptz`);
+          }
+        });
       } catch {
         // Keep a truthful, immediately reclaimable state if deleting the known-unsent claim fails.
         // Do not include database errors: they can contain private connection or query details.
         try {
-          await this.db.execute(sql`
-            update call_limits set calls = 0
-            where key = ${key} and window_started_at = ${mark}::timestamptz and calls = 1`);
+          await inTransaction(this.db, async ({ db }) => {
+            for (const marker of markers) {
+              await db.execute(sql`
+                update call_limits set calls = 0
+                where key = ${marker} and window_started_at = ${mark}::timestamptz and calls = 1`);
+            }
+          });
           console.warn(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'release_recovered' }));
         } catch {
           // If both writes fail, preserve the reservation so another request cannot race this one.
@@ -168,7 +192,16 @@ export class SupportController {
     // The transport accepted the message. Delivery to the recipient's inbox can still fail.
     console.info(JSON.stringify({ event: 'support_send', reference: receipt, outcome: 'handed_off' }));
     try {
-      await this.db.execute(sql`update call_limits set calls = 2 where key = ${key} and window_started_at = ${mark}::timestamptz`);
+      await inTransaction(this.db, async ({ db }) => {
+        for (const marker of markers) {
+          const saved = await db.execute(sql`
+            update call_limits set calls = 2
+            where key = ${marker} and window_started_at = ${mark}::timestamptz and calls = 1
+            returning 1`);
+          // A skipped write or lost marker leaves the surviving reservation uncertain.
+          if (saved.rows.length !== 1) throw new Error('Support handoff was not recorded');
+        }
+      });
     } catch {
       // A successful handoff followed by a database failure must still suppress resends.
       throw recordUncertainty('recording');

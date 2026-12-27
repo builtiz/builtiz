@@ -1,5 +1,5 @@
 import type { Database } from '@builtiz/db';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { gunzipSync } from 'node:zlib';
 import { analyticsFromEnv, createAnalytics, delayOf, eventId, EVENTS, fakeTransport, leadTimeOf, PERSON, posthogTransport, uuidV5 } from '../src/index.js';
 
@@ -11,6 +11,12 @@ const ACCOUNT = '0b9a8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d';
 
 /** A database handle that fails the test if anything reads it. */
 const untouchable = new Proxy({}, { get: () => { throw new Error('the database was read'); } }) as Database;
+
+function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>((finish) => (resolve = finish));
+  return { promise, resolve };
+}
 
 describe('event ids', () => {
   it('make a UUID version 5 as RFC 9562 does', () => {
@@ -143,6 +149,49 @@ describe('POSTHOG_KEY without the keys that delete at PostHog', () => {
     expect(lines.join(' ')).toContain('deletion at PostHog not available');
   });
 
+  it.each(['event', 'person'] as const)('drops a %s if deletion becomes unavailable while the account is read', async (kind) => {
+    const { promise, resolve } = deferred<Array<{ offAt: null }>>();
+    const limit = vi.fn(() => promise);
+    const db = { select: () => ({ from: () => ({ where: () => ({ limit }) }) }) } as unknown as Database;
+    const transport = fakeTransport();
+    const lines: string[] = [];
+    let allowed = true;
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line), allowed: () => allowed });
+
+    if (kind === 'event') {
+      analytics.sendEvent(db, ACCOUNT, 'social_account_disconnected', { network: 'x' }, { seed: ACCOUNT, at: new Date() });
+    } else {
+      analytics.setPerson(db, ACCOUNT, { networks_connected: 1 });
+    }
+    expect(limit).toHaveBeenCalledOnce();
+    allowed = false;
+    resolve([{ offAt: null }]);
+    await analytics.shutdown();
+    expect(transport.events).toEqual([]);
+    expect(transport.persons).toEqual([]);
+    expect(lines.at(-1)).toContain('deletion_unavailable=1');
+  });
+
+  it('drops a person update if deletion becomes unavailable during its property read', async () => {
+    const db = { select: () => ({ from: () => ({ where: () => ({ limit: async () => [{ offAt: null }] }) }) }) } as unknown as Database;
+    const started = deferred<void>();
+    const properties = deferred<{ networks_connected: number }>();
+    const transport = fakeTransport();
+    const lines: string[] = [];
+    let allowed = true;
+    const analytics = createAnalytics({ transport, log: (line) => lines.push(line), allowed: () => allowed });
+    analytics.setPersonFrom(db, ACCOUNT, () => {
+      started.resolve();
+      return properties.promise;
+    });
+    await started.promise;
+    allowed = false;
+    properties.resolve({ networks_connected: 1 });
+    await analytics.shutdown();
+    expect(transport.persons).toEqual([]);
+    expect(lines.at(-1)).toContain('deletion_unavailable=1');
+  });
+
   it('is on with all three set', async () => {
     const analytics = analyticsFromEnv({ POSTHOG_KEY: 'phc_test', POSTHOG_PERSONAL_API_KEY: 'phx_test', POSTHOG_PROJECT_ID: '12' }, () => undefined);
     expect(analytics.on).toBe(true);
@@ -151,6 +200,21 @@ describe('POSTHOG_KEY without the keys that delete at PostHog', () => {
 });
 
 describe('a refused event', () => {
+  it('summarizes losses by bounded cause, never by arbitrary event or transport error text', async () => {
+    const transport = fakeTransport();
+    const lines: string[] = [];
+    const analytics = createAnalytics({ transport, allowed: () => false, log: (line) => lines.push(line) });
+    analytics.sendEvent(untouchable, ACCOUNT, CANARY as 'account_created', { sign_in_method: 'email' }, { seed: ACCOUNT, at: new Date() });
+    analytics.sendEvent(untouchable, ACCOUNT, 'account_created', { sign_in_method: 'email' }, { seed: ACCOUNT, at: new Date() });
+    transport.onNotSent?.(CANARY, 3);
+    await analytics.shutdown();
+    expect(lines.join('\n')).not.toContain(CANARY);
+    expect(lines.join('\n')).not.toContain(ACCOUNT);
+    expect(lines.at(-1)).toContain('deletion_unavailable=1');
+    expect(lines.at(-1)).toContain('transport=3');
+    expect(lines.at(-1)).toContain('invalid=1');
+  });
+
   it('never reaches the database or PostHog, never throws, and is logged by name without its values', () => {
     const transport = fakeTransport();
     const lines: string[] = [];
@@ -159,7 +223,8 @@ describe('a refused event', () => {
     expect(() => analytics.sendEvent(untouchable, ACCOUNT, 'social_account_disconnected', sneaky, { seed: ACCOUNT, at: new Date() })).not.toThrow();
     expect(() => analytics.sendEvent(untouchable, ACCOUNT, 'no_such_event' as 'social_account_disconnected', { network: 'x' }, { seed: ACCOUNT, at: new Date() })).not.toThrow();
     expect(transport.events).toEqual([]);
-    expect(lines).toHaveLength(2);
+    // Invalid events share the same bounded summary as transport losses.
+    expect(lines).toHaveLength(1);
     expect(lines.join('\n')).toContain('social_account_disconnected');
     expect(lines.join('\n')).not.toContain(CANARY);
   });

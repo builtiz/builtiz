@@ -201,7 +201,10 @@ export const cancelPost = async (id: string, account?: string | null) => noted(a
 
 /** The person's answer when Builtiz could not tell whether a post reached its network: it is there, or it is not. */
 /** "Post as planned": the person's yes for a post Builtiz paused; it goes at its own time. */
-export const postAsPlanned = async (id: string, account?: string | null) => noted(await readAs(await send(`posts/${id}/post-as-planned`, { method: 'POST', body: {} }, account), isPost), account);
+export async function postAsPlanned(id: string, restoreReview: string, account?: string | null): Promise<Post> {
+  if (!restoreReview?.trim()) throw new ApiRefusal(409, 'Reload the page and check the post before approving again.');
+  return noted(await readAs(await send(`posts/${id}/post-as-planned`, { method: 'POST', body: { restoreReview } }, account), isPost), account);
+}
 export const settlePost = async (id: string, posted: boolean, account?: string | null) => readAs(await send(`posts/${id}/settle`, { method: 'POST', body: { posted } }, account), isPost);
 
 /** Undo of Move to drafts. */

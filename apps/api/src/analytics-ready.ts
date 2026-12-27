@@ -30,7 +30,7 @@ export async function markDeletionReady(db: Database, setup: DeleterSetup, analy
 export async function readDeletionReady(db: Database): Promise<boolean> {
   try {
     const [row] = await db
-      .select({ fresh: sql<boolean>`${jobRuns.lastRunAt} > now() - make_interval(hours => ${READY_HOURS})` })
+      .select({ fresh: sql<boolean>`${jobRuns.lastRunAt} > now() - make_interval(hours => ${READY_HOURS}) and ${jobRuns.lastRunAt} <= now()` })
       .from(jobRuns)
       .where(eq(jobRuns.name, READY_JOB));
     return row?.fresh === true;

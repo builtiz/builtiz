@@ -3,6 +3,7 @@ import { createQueue } from '@builtiz/queue';
 import { requireEnv } from './config.js';
 import { codeOf } from './delete-account.js';
 import { emailRestored, restoredAccounts, settleRestore, WorkerRunning } from './restore-settle.js';
+import { UnverifiedSettlement } from './restore-evidence.js';
 import { smtpMailer } from './sign-in/mailer.js';
 
 /**
@@ -86,8 +87,7 @@ try {
       console.log(`${NAME} If the database was restored again after that time, --backup-at is too early and NOTHING IS SETTLED: give the time of the backup it was restored from, never an earlier one. If the first run's emails did not all go, run it with --email in place of --confirm.`);
     } else {
       console.log(`${NAME} ${confirm ? 'Sent' : 'To send'} to be checked on their network (due before now, being sent, or checking): ${byNetwork(result.checking)}.`);
-      console.log(`${NAME} ${confirm ? 'Put' : 'To put'} on hold for "Post as planned" (due in the next 24 hours): ${byNetwork(result.held)}.`);
-      console.log(`${NAME} ${confirm ? 'Left' : 'To leave'} at their times (due later): ${byNetwork(result.later)}.`);
+      console.log(`${NAME} ${confirm ? 'Put' : 'To put'} on hold for "Post as planned" (all future social posts): ${byNetwork(result.held)}.`);
       console.log(`${NAME} Accounts ${confirm ? 'affected' : 'that would be emailed'}: ${result.accounts.length}.`);
       if (result.workerRanAt) console.log(`${NAME} Look: a worker last reported at ${utc(result.workerRanAt)}, after the backup's time. If --backup-at is right, a worker ran on this copy before it was settled, and a post it was sending at the backup may read Failed though it was posted: look at the posts failed since then.`);
       if (!confirm) {
@@ -99,7 +99,9 @@ try {
     }
   }
 } catch (error) {
-  if (error instanceof WorkerRunning) {
+  if (error instanceof UnverifiedSettlement) {
+    console.error(`${NAME} Cannot verify the previous settlement for this backup. Keep the copy isolated and workers stopped. Check the exact backup time and reconcile the records or use a fresh restore. Do not clear existing marks. Nothing was changed or emailed.`);
+  } else if (error instanceof WorkerRunning) {
     console.error(`${NAME} The worker reported in the last 2 minutes, so it is running. Nothing was changed. Stop the worker (pausing posting is not enough), wait 2 minutes, and run this again.`);
   } else {
     const kind = error instanceof Error ? error.name : typeof error;

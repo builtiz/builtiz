@@ -41,6 +41,14 @@ describe('deletion available, from the API to the worker', () => {
     expect(await readDeletionReady(handle.db)).toBe(false);
   });
 
+  it('refuses a future deletion mark and recovers after a fresh report', async () => {
+    await markDeletionReady(handle.db, on, true);
+    await handle.db.execute(sql`update job_runs set last_run_at = now() + interval '1 hour' where name = ${READY_JOB}`);
+    expect(await readDeletionReady(handle.db)).toBe(false);
+    await markDeletionReady(handle.db, on, true);
+    expect(await readDeletionReady(handle.db)).toBe(true);
+  });
+
   it("the worker's watch answers no until its first reading, then says why in the log", async () => {
     await markDeletionReady(handle.db, on, true);
     const lines: string[] = [];

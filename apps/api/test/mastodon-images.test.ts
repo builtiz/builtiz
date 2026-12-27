@@ -285,12 +285,16 @@ describe('a post with images on Mastodon', () => {
     // Ours with an image removed on Mastodon since, or the person's own: never "not there", which could post twice.
     expect(await checkPost(deps, postId(answer))).toBe('skipped');
     expect(await read(postId(answer))).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
-    // With ours back on the server, the read finds it by its two images.
+    // With ours back on the server, the person can confirm it before releasing the next send.
     stand.posts.push(...ours);
     const again = await scheduled('Same words', [
       { id: await stored(await flat(42, 40), 42, 40), description: 'One' },
       { id: await stored(await flat(43, 40), 43, 40), description: 'Two' },
     ]);
+    expect(await send(postId(again))).toBe('skipped');
+    expect(await read(postId(again))).toMatchObject({ status: 'scheduled', attempts: 0 });
+    await me.agent.post(`/api/posts/${postId(answer)}/settle`).send({ posted: true }).expect(200);
+    expect(await read(postId(answer))).toMatchObject({ status: 'posted' });
     stand.next('lost_reply');
     expect(await send(postId(again))).toBe('unconfirmed');
     expect(await checkPost(deps, postId(again))).toBe('posted');
