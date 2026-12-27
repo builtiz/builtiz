@@ -3,7 +3,7 @@ import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emailPlans } from '../src/billing/plan-email.js';
 import { memoryMailer, type Mailer } from '../src/sign-in/mailer.js';
-import { forgetEveryone, freshDb, seedPost } from './helpers.js';
+import { collide, forgetEveryone, freshDb, seedPost } from './helpers.js';
 
 const APP = 'https://app.builtiz.test';
 const DAY = 86_400_000;
@@ -123,10 +123,15 @@ describe('both', () => {
     expect(await emailPlans(handle.db, mailer, APP, { mode: 'free', accounts: null }, NOW)).toBe(0);
   });
 
-  it('give the claim back when the email reached nobody, and two sweeps at once write once', async () => {
-    await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+  it.each([
+    ['payment', { status: 'past_due', pastDueSince: inDays(-1) }],
+    ['end', { endsAt: inDays(3) }],
+  ] as const)('give the claim back when the email reached nobody, and two sweeps at once write once (%s)', async (_kind, values) => {
+    const who = await subscriber(values);
+    await who.post(inDays(4));
     expect(await run({ send: async () => Promise.reject(new Error('down')) })).toBe(0);
     const mailer = memoryMailer();
-    expect((await Promise.all([run(mailer), run(mailer)])).sort()).toEqual([0, 1]);
+    expect((await collide(handle, 'select 1 from subscriptions for update', () => run(mailer))).sort()).toEqual([0, 1]);
+    expect(mailer.sent).toHaveLength(1);
   });
 });

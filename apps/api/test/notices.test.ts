@@ -55,12 +55,18 @@ describe('a notice to everyone with an account', () => {
   });
 
   it('two runs at once never write to one person twice', async () => {
-    const all = await people(8);
+    const all = await people(5);
     const mailer = memoryMailer();
-    const slow = { send: async (email: Email) => { await new Promise((resolve) => setTimeout(resolve, 10)); await mailer.send(email); } };
-    await Promise.all([sendNotice(handle.db, slow, NAME, notice()), sendNotice(handle.db, slow, NAME, notice())]);
-    // A person one run was writing to is skipped by the other, never written to by both; a last run finds nobody left out.
-    await sendNotice(handle.db, slow, NAME, notice());
+    let second: Awaited<ReturnType<typeof sendNotice>> | undefined;
+    // The second run starts and ends while the first is writing to its first person, with everyone still on its list.
+    const first = {
+      send: async (email: Email) => {
+        second ??= await sendNotice(handle.db, mailer, NAME, notice());
+        await mailer.send(email);
+      },
+    };
+    expect(await sendNotice(handle.db, first, NAME, notice())).toEqual({ sent: 1, failed: 0, stopped: 'done' });
+    expect(second).toEqual({ sent: 4, failed: 0, stopped: 'done' });
     expect(mailer.sent.map((email) => email.to).sort()).toEqual(all.sort());
   });
 

@@ -8,7 +8,7 @@ import { SendError } from '../src/http-client.js';
 import { publishPost } from '../src/publisher.js';
 import { memoryMailer, type Mailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
-import { forgetEveryone, freshDb, seedPost, testDatabaseUrl } from './helpers.js';
+import { collide, forgetEveryone, freshDb, seedPost, testDatabaseUrl } from './helpers.js';
 
 const APP = 'https://app.builtiz.test';
 let handle: DbHandle;
@@ -109,6 +109,14 @@ describe('the email about posts that failed', () => {
     expect(mailer.sent).toEqual([]);
   });
 
+  it('knows a post Builtiz could not find from one the network refused', async () => {
+    await failed(await owner('mastodon'), 0, { problem: 'not_found_after_check' });
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(1);
+    expect(mailer.sent[0]!.subject).toBe('Check 1 of your posts');
+    expect(mailer.sent[0]!.text).not.toContain('Nothing was posted');
+  });
+
   it('gives the claim back when the email reached nobody, and one account that fails never stops another', async () => {
     const one = await owner('bluesky');
     const two = await owner('bluesky');
@@ -125,7 +133,7 @@ describe('the email about posts that failed', () => {
   it('two sweeps at once write once', async () => {
     await failed(await owner('bluesky'));
     const mailer = memoryMailer();
-    const both = await Promise.all([run(mailer), run(mailer)]);
+    const both = await collide(handle, 'select 1 from posts for update', () => run(mailer));
     expect(both.sort()).toEqual([0, 1]);
     expect(mailer.sent).toHaveLength(1);
   });
