@@ -8,13 +8,16 @@
 import { linksOver, overLimit, RULES, countText, type Network } from '@builtiz/connectors/rules';
 import { countNoteOf, LINKEDIN_FOLD, previewOf } from './network-words';
 import { markedParts } from './posted-text';
+import type { DemoVenueChange } from './site-demo-venue';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
+
+export const WORKSHOP_TIME = '2:30 pm';
 
 /** The first sample fits on every network in the editor. */
 export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
 
 /** The longer example lets visitors see character limits and the LinkedIn fold. */
-export const LIMITS_SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. On both, an emoji counts as 2, so what fits in Builtiz fits there.
+export const LIMITS_SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. Compare both versions before you schedule them for your community.
 
 Which network should Builtiz post to next? Reply here.
 
@@ -229,7 +232,7 @@ export function demoOverview(states: DemoState[]): DemoOverview {
     .sort((a, b) => TONE_ORDER[a.one.note.tone] - TONE_ORDER[b.one.note.tone] || Number(a.one.soon) - Number(b.one.soon) || a.index - b.index)
     .map(({ one }) => one);
   const line =
-    over.length === 0 ? (total === 1 ? 'Fits on the 1 network.' : `Fits on all ${total} networks.`) : `${over.some((one) => one.note.linksOver) ? 'Over a limit on' : 'Too long for'} ${over.length} of ${networksCount(total)}.`;
+    over.length === 0 ? (total === 1 ? 'Fits the preview.' : `Fits all ${total} previews.`) : `${over.some((one) => one.note.linksOver) ? 'Over a limit on' : 'Too long for'} ${over.length} of ${networksCount(total)}.`;
   return {
     line,
     over,
@@ -256,16 +259,17 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
   return states.filter((one) => one.name.toLowerCase().split(/\s+/).some((word) => word.startsWith(wanted)) || one.name.toLowerCase().startsWith(wanted));
 }
 
-/** A moment a visitor might post about, as a chip over the demo's box that fills it with a sample. */
+/** An example a visitor can choose in the demo editor. */
 export interface DemoMoment {
-  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone';
+  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone' | 'workshop' | 'map';
+  pair?: readonly [Network, Network];
   label: string;
   text: string;
 }
 
 /** The editor opens with an event post. Other samples show product announcements and what happens at a network’s limit. */
 export const DEMO_MOMENTS: readonly DemoMoment[] = [
-  { id: 'event', label: 'Photo walk', text: SAMPLE_POST },
+  { id: 'event', label: 'Photo walk', text: SAMPLE_POST, pair: ['linkedin', 'discord'] },
   { id: 'release', label: 'Test limits', text: LIMITS_SAMPLE_POST },
   {
     id: 'fix',
@@ -290,6 +294,18 @@ You don't need a Builtiz account. It is Builtiz's first free tool for builders w
 
 Write a post once, and see how it looks on each of them.`,
   },
+  {
+    id: 'workshop',
+    label: 'Workshop change',
+    pair: ['telegram', 'discord'],
+    text: `Our Saturday printmaking workshop now starts at ${WORKSHOP_TIME}. Please arrive ten minutes early.`,
+  },
+  {
+    id: 'map',
+    label: 'Map release',
+    pair: ['bluesky', 'linkedin'],
+    text: 'We released a new transit map with late buses, accessible stops and walking routes. Send us corrections.',
+  },
 ];
 
 /** True when the box holds one of the samples, not the visitor's own words. */
@@ -297,11 +313,14 @@ export function isSampleText(text: string): boolean {
   return DEMO_MOMENTS.some((moment) => moment.text === text);
 }
 
+// A venue correction travels with the sample. Typing replaces it with plain text, even if the words match.
+export type DemoVersion = string | { venue: DemoVenueChange };
 /** A reset follows the shared words while keeping the previous version available to undo. */
-export type DemoVersions = Partial<Record<Network, string | { previous: string }>>;
+export type DemoVersions = Partial<Record<Network, DemoVersion | { previous: DemoVersion }>>;
 export const NO_VERSIONS: DemoVersions = {};
 
 interface DemoDraft {
+  pair?: readonly [Network, Network];
   text: string;
   versions: DemoVersions;
 }
@@ -340,7 +359,7 @@ function sameWords(first: DemoDraft, second: DemoDraft): boolean {
 
 function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
   if (!isOwnDraft(box) || kept.some((draft) => sameWords(box, draft))) return kept;
-  const draft = { text: box.text, versions: box.versions };
+  const draft = { text: box.text, versions: box.versions, ...(box.pair && { pair: box.pair }) };
   return newest ? [...kept, draft] : [draft, ...kept];
 }
 

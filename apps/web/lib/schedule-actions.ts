@@ -31,6 +31,8 @@ export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
 export type ScheduleInput = ({ revision: number; publishAt: string } | { revision: number; now: true }) & ({ socialAccountId: string | null } | { socialAccountIds: string[] }) & {
   /** The networks whose declaration the check before Schedule showed (TikTok's): the API schedules TikTok only with it. */
   consent?: SocialNetwork[];
+  /** Reviews of the restore pauses on the posts being replaced. */
+  restoreReviews?: string[];
 };
 
 /** The answer to Schedule: every live post of the draft after the press. `existed`: every account sent already had one. */
@@ -535,6 +537,19 @@ function asShown(targets: readonly TargetAccount[], shown: readonly Pick<TargetA
   return targets.filter((target) => shown.some((account) => account.id === target.id));
 }
 
+/** Capture the restore reviews for the targets in this press. A pause from an older API has no review. */
+function restoreReviewsFor(posts: readonly Post[], targets: readonly Pick<TargetAccount, 'id'>[]): Map<string, string> | null {
+  const reviews = new Map<string, string>();
+  for (const post of posts) {
+    if (post.state !== 'on_hold' || post.problem !== 'posting_paused' || !targets.some((target) => target.id === post.socialAccount?.id)) continue;
+    if (!post.restoreReview || !post.restoreReview.trim()) return null;
+    const key = JSON.stringify([post.id, post.socialAccount?.id]);
+    if (reviews.has(key)) return null;
+    reviews.set(key, post.restoreReview);
+  }
+  return reviews;
+}
+
 /**
  * Schedule (at `at`) or Post now (`'now'`) on the chosen accounts whose network's words fit. Asked before the save
  * and again from the words then saved; only those accounts are sent, so the API never refuses the press for one
@@ -551,6 +566,8 @@ export async function scheduleWhatFits(
     zone?: string;
     /** The networks whose declaration the press was made under (TikTok's, said in the check before Schedule). */
     consent?: SocialNetwork[];
+    /** Rendered rows at the press, before the composer waits for account and time zone checks. */
+    shownPosts?: readonly Post[];
     /** Only accounts listed under Goes to at confirmation may be sent to the API for Schedule or Post now. */
     shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
     /** How many files are still uploading or being checked, asked at the press and again once the draft is saved. */
@@ -585,6 +602,18 @@ export async function scheduleWhatFits(
   const before = saver.snapshot();
   const early = refusal(before, before.posts);
   if (early) return { ok: false, message: early };
+  const reviewAgain = (): MutationFailure => ({
+    ok: false, message: `A post paused after recovery needs your review. ${nothing} Reload the page and check the post on its network before approving again.`,
+  });
+  // Store the reviews before the save. A refresh while it saves must never approve a different pause.
+  const beforeTargets = input.shown ?? whatFits(input.chosen, before, before.posts).targets;
+  const reviewed = restoreReviewsFor(input.shownPosts ?? before.posts, beforeTargets);
+  if (!reviewed) return reviewAgain();
+  const sameReviews = (rows: readonly Post[], targets: readonly Pick<TargetAccount, 'id'>[]) => {
+    const current = restoreReviewsFor(rows, targets);
+    return current && current.size === reviewed.size && [...reviewed].every(([key, review]) => current.get(key) === review);
+  };
+  if (input.shownPosts && !sameReviews(before.posts, beforeTargets)) return reviewAgain();
   if (!now) {
     const time = refuseTime(at, deps.now());
     if (time) return { ok: false, message: time };
@@ -606,13 +635,18 @@ export async function scheduleWhatFits(
   const fits = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
   const targets = input.shown ? asShown(fits.targets, input.shown) : fits.targets;
   if (!targets) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  if (!sameReviews(saved.posts, targets)) return reviewAgain();
   const plan = { ...fits, targets };
   // A declaration is agreed to only for a network the press sends to.
   const consent = input.consent?.filter((network) => plan.targets.some((account) => account.network === network));
   const when = now ? { now: true as const } : { publishAt: new Date(at).toISOString() };
   const where = onTest ? { socialAccountId: null } : { socialAccountIds: plan.targets.map((account) => account.id) };
   try {
-    const answer = await deps.api.schedule(saved.id, { revision: saved.revision, ...when, ...where, ...(consent && consent.length > 0 ? { consent } : {}) });
+    const answer = await deps.api.schedule(saved.id, {
+      revision: saved.revision, ...when, ...where,
+      ...(consent && consent.length > 0 ? { consent } : {}),
+      ...(reviewed.size > 0 ? { restoreReviews: [...reviewed.values()] } : {}),
+    });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };
   } catch (problem) {

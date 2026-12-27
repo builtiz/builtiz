@@ -93,7 +93,7 @@ it('shows the account-wide assistant limit and stops offering confirmation', asy
   })));
 
   const capped = await person.agent.post('/api/assistants/review').send(input).expect(200);
-  expect(capped.body).toMatchObject({ ready: false, blockers: [expect.stringContaining('daily limit')] });
+  expect(capped.body).toMatchObject({ ready: false, blockers: [`Your AI assistants reached the daily limit of ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests. Schedule in Write or try again tomorrow.`] });
   expect(capped.body.confirmation).toBeUndefined();
   await person.agent.post('/api/assistants/confirm-review').send({ ...input, snapshot: initial.body.confirmation }).expect(409);
   expect(await handle.db.select().from(posts)).toHaveLength(0);

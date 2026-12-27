@@ -447,7 +447,7 @@ export const ASSISTANT_PAGES: Record<string, AssistantPage> = {
         { happens: 'Codex says the post is awaiting approval and saves the time on the draft.', todo: 'With "Drafts only", review the post in Builtiz under Approvals. To let Codex schedule, change its access in Settings. Then run `codex mcp login builtiz`, check the accounts and press Allow.' },
         // "Drafts only" at Allow, then scheduling allowed in Settings: Codex 0.175.0 does not ask for more access and
         // shows its own transport error. A new sign-in with scheduling chosen let the same draft schedule.
-        { happens: 'Codex says "Insufficient scope" when it schedules.', todo: 'If you changed from "Drafts only" to scheduling, sign in again. Run `codex mcp login builtiz`, choose "Schedule after you confirm in the chat" and press Allow.' },
+        { happens: 'Codex says "Insufficient scope" when it schedules.', todo: 'If you changed from "Drafts only" to scheduling, sign in again. Run `codex mcp login builtiz`, choose "Allow scheduling" and press Allow.' },
         // approval_policy = "never" (the founder's own setting): Codex stopped schedule_post before it reached Builtiz.
         // The fix line is Register 12 Dec, 4; `-a on-request` is in codex --help (0.175.0) but was not walked.
         { happens: 'Codex says "MCP tool call requires approval, but approval policy is never".', todo: 'Your Codex settings prevent it from asking for approval. You can review and schedule the draft yourself in Builtiz.' },

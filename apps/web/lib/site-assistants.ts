@@ -185,7 +185,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // "Authentication" already chosen, then a "Continue to Builtiz" card before Builtiz opens. ChatGPT then shows its
     // own "Allow ChatGPT to use Builtiz?" box before it schedules (not before it unschedules).
     // Re-checked 10 Dec 2026, Plus, after the API's sign-in changes (#124): a first add still shows the card, and
-    // Builtiz's Allow with "Schedule after you confirm in the chat" let it draft, schedule and unschedule at once. A
+    // Builtiz's Allow with "Allow scheduling" let it draft, schedule and unschedule at once. A
     // Builtiz plugin removed earlier keeps its name ("An app with this name already exists"; "Install plugin" on the old
     // one skips the card); a Disconnect in Builtiz, or posting turned on for a Drafts-only connection, gives "Your
     // Builtiz connection has expired" and Reconnect, then Allow again. Also 10 Dec: ChatGPT takes an app's icon only

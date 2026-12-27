@@ -247,7 +247,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
       `A LinkedIn post holds ${number(linkedin.text.max)} characters. Builtiz shows the character count as you type.`,
       `LinkedIn shows about the first ${number(linkedinFold())} characters in the feed, then "…see more". Builtiz shows where your post folds before you schedule it.`,
       'LinkedIn makes no link preview for a post sent by an app. So Builtiz makes it, from the page the link opens.',
-      imagesLimit(linkedin),
+      `Use text for now. Builtiz hasn’t confirmed image delivery on LinkedIn. A Builtiz draft can hold up to ${DRAFT_IMAGES_MAX} images. LinkedIn allows apps to include 2 to ${linkedin.images!.max} images in a multi-image post.`,
     ],
     access: [
       linkedin.beforeLeaving ?? '',

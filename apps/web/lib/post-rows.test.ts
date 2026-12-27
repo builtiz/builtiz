@@ -374,6 +374,17 @@ describe('the pane of the whole post', () => {
     expect(wholePane(draft([]))).toMatchObject({ mode: 'schedule', editable: true });
     expect(wholePane(draft([post(SKY, { state: 'failed' })]))).toMatchObject({ mode: 'schedule', editable: true });
   });
+  it('keeps a single restore pause read-only until its time passes', () => {
+    const held = post(SKY, { state: 'on_hold', problem: 'posting_paused' });
+    const now = vi.spyOn(Date, 'now').mockReturnValue(NOW);
+    try {
+      expect(wholePane(draft([held], 'New words'))).toMatchObject({ editable: false, text: held.text });
+      now.mockReturnValue(LATER);
+      expect(wholePane(draft([held], 'New words'))).toMatchObject({ editable: true, text: 'New words' });
+    } finally {
+      now.mockRestore();
+    }
+  });
   it('updates while a post waits, and sees a change per network as it is typed', () => {
     const pane = wholePane(draft([post(SKY), post(LINKED)], 'Hello', { bluesky: 'Hi' }));
     expect(pane).toMatchObject({ mode: 'update', editable: true, changed: true, publishAt: new Date(LATER).toISOString() });

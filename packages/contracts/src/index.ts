@@ -380,6 +380,8 @@ export type PostState = (typeof POST_STATES)[number];
 /** A post as the API answers it: what was approved from a draft, and when it posts. */
 export interface Post {
   id: string;
+  /** Version of the paused post shown for review. Echo only from that review, never from a retry read. */
+  restoreReview?: string;
   draftId: string;
   /** The draft's title, which only the person sees. */
   title: string;
@@ -700,6 +702,8 @@ export function isScheduleCheckAnswer(value: unknown): value is ScheduleCheckAns
 /** A post as a row in a list. */
 export interface PostSummary {
   id: string;
+  /** Version of the paused post shown for review. Echo only from that review, never from a retry read. */
+  restoreReview?: string;
   draftId: string;
   title: string;
   /** The start of the text, on one line. */
@@ -880,6 +884,7 @@ const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
+    (value.restoreReview === undefined || (isText(value.restoreReview) && /^[a-f0-9]{64}$/.test(value.restoreReview))) &&
     isText(value.id) &&
     isText(value.draftId) &&
     isText(value.title) &&
@@ -899,6 +904,7 @@ export function isPost(value: unknown): value is Post {
 export function isPostSummary(value: unknown): value is PostSummary {
   return (
     isRecord(value) &&
+    (value.restoreReview === undefined || (isText(value.restoreReview) && /^[a-f0-9]{64}$/.test(value.restoreReview))) &&
     isText(value.id) &&
     isText(value.draftId) &&
     isText(value.title) &&

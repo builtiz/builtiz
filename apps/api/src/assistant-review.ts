@@ -101,7 +101,7 @@ export async function reviewAssistantDraftIn(
     }
   }
   if (assistant.canPost && hasPostingScope && await assistantPostsToday(db, accountId) >= ASSISTANT_POSTS_PER_DAY) {
-    blockers.push(`Your AI assistants reached the daily limit of ${ASSISTANT_POSTS_PER_DAY} posts. Schedule in Write or try again tomorrow.`);
+    blockers.push(`Your AI assistants reached the daily limit of ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests. Schedule in Write or try again tomorrow.`);
   }
   const duplicateNetwork = refuseTwoOnOne([
     ...places.map(({ place }) => place),

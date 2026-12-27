@@ -193,7 +193,6 @@ describe('error reports', () => {
 
   it("reports a connector's own bug (a TypeError), which the publisher records as a lost answer; never a SendError", async () => {
     sentry.envelopes.length = 0;
-    const person = await reporting.person();
     const broken = (where: 'prepare' | 'publish', error: unknown): NetworkAdapter => {
       const fake = new FakeNetwork();
       return Object.assign(Object.create(fake) as NetworkAdapter, {
@@ -202,17 +201,18 @@ describe('error reports', () => {
         publish: where === 'publish' ? async () => Promise.reject(error) : fake.publish.bind(fake),
       });
     };
-    const due = async () => (await seedPost(handle, { accountId: person.accountId, text: `Due ${CANARY}`, publishAt: new Date(Date.now() - 60_000) })).id;
+    // Independent failures need separate destinations. An uncertain send blocks its own account.
+    const due = async () => (await seedPost(handle, { text: `Due ${CANARY}`, publishAt: new Date(Date.now() - 60_000) })).id;
     // A bug after arming: recorded as unclear (it may have been sent), and reported with its type only.
     expect(await publishPost({ db: handle.db, network: broken('publish', new TypeError(`cannot read ${CANARY}`)), queue }, await due())).toBe('unconfirmed');
     // A bug while preparing: nothing was sent, and it is reported too.
-    await publishPost({ db: handle.db, network: broken('prepare', new TypeError(`cannot read ${CANARY}`)), queue }, await due());
+    expect(await publishPost({ db: handle.db, network: broken('prepare', new TypeError(`cannot read ${CANARY}`)), queue }, await due())).toBe('not_sent');
     // What the network said is not a bug: not reported.
-    await publishPost({ db: handle.db, network: broken('publish', new SendError('not_sent', `no ${CANARY}`)), queue }, await due());
+    expect(await publishPost({ db: handle.db, network: broken('publish', new SendError('not_sent', `no ${CANARY}`)), queue }, await due())).toBe('not_sent');
     // Ended by the job's signal while the worker stops: not reported.
     const stopped = new AbortController();
     stopped.abort();
-    await publishPost({ db: handle.db, network: broken('publish', new TypeError(CANARY)), queue, stopping: () => true }, await due(), stopped.signal).catch(() => undefined);
+    expect(await publishPost({ db: handle.db, network: broken('publish', new TypeError(CANARY)), queue, stopping: () => true }, await due(), stopped.signal)).toBe('unconfirmed');
     const events = expectClean(await sentry.waitFor(2));
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(sentry.envelopes).toHaveLength(2);

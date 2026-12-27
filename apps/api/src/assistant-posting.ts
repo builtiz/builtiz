@@ -18,16 +18,15 @@ import { cancel, readPost, readPostsOfDraft, refuseTime, schedule, scheduleRefus
 import type { Email, Mailer } from './sign-in/mailer.js';
 
 /**
- * An AI assistant schedules, posts or unschedules, after the person's yes in the chat (decided 4 Dec 2026: the yes
- * typed in the chat counts). Builtiz cannot see the chat, so the rules that protect the person live here, never in
- * the host or the model (docs/architecture.md, "AI assistants"):
+ * The tool instructions require explicit confirmation in chat. Builtiz cannot verify that conversation.
+ * These are the checks enforced by the server (docs/architecture.md, "AI assistants"):
  *
- * - Only a connected assistant that may post ("Schedule after you confirm in the chat"), and only to the social
+ * - Only a connected assistant that may post ("Allow scheduling"), and only to the social
  *   accounts the person allowed for it. Read again inside the transaction, under a share lock on the assistant's row,
  *   so a Disconnect or a change in Settings at the same moment wins.
  * - At most `ASSISTANT_POSTS_PER_DAY` a day per account, all assistants together, on the account's calendar day by
  *   the database clock. Counted and recorded under a lock on the account's row, so two calls at the same moment
- *   cannot both take the last one. One post to 3 social accounts counts as 1.
+ *   cannot both take the last one. One scheduling or posting request can cover several social accounts.
  * - Post now waits `ASSISTANT_POST_NOW_MINUTES`. A time sooner than that is refused (use Post now). Any post due within
  *   `ASSISTANT_EMAIL_WITHIN_MINUTES`, Post now included, is emailed to the person at once with an Undo that works
  *   without sign-in, so a post the person may not see coming can be stopped first. An account that turned these
@@ -458,7 +457,7 @@ export async function scheduleForAssistant(
       // The wait, "Scheduled by" and the app's own Unschedule stay.
       if (settings && !settings.assistantPostEmails) emails = false;
       if ((await assistantPostsToday(tx, assistant.accountId)) >= ASSISTANT_POSTS_PER_DAY) {
-        return { reason: `The person's AI assistants have scheduled ${ASSISTANT_POSTS_PER_DAY} posts today, the most Builtiz allows in one day.`, more: `The limit resets tomorrow. The person can schedule it in Builtiz: ${draftLink}` };
+        return { reason: `The person's AI assistants have used all ${ASSISTANT_POSTS_PER_DAY} scheduling or posting requests today.`, more: `The limit resets tomorrow. The person can schedule it in Builtiz: ${draftLink}` };
       }
       // Schedule already holds the draft and destination rows. This also runs while the assistant and account are locked.
       if (verifyReview) return verifyReview(tx, { ...assistant, canPost: live.canPost });

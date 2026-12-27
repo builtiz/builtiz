@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
+import { ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
+import { CHOICES } from './assistants';
 import captureList from './site-captures.json';
 
 /**
@@ -128,6 +130,28 @@ function drawnBy(sources: readonly string[], shared: readonly string[]): string[
 }
 
 const captures = captureList.captures as { id: string; sources: string[] }[];
+
+describe('Allow screenshot descriptions', () => {
+  // Pin each sample redirect independently of the description so a swapped pair cannot pass.
+  it.each([
+    ['chatgpt', 'ChatGPT', 'https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt.com'],
+    ['claude', 'Claude', 'https://claude.ai/api/mcp/auth_callback', 'claude.ai'],
+    ['claude-code', 'Claude Code', 'http://localhost:65453/callback', ON_THIS_COMPUTER],
+    ['codex', 'Codex', 'http://127.0.0.1/callback', ON_THIS_COMPUTER],
+  ] as const)('matches the %s connection and both permission choices', (id, name, returnTo, address) => {
+    const capture = captureList.captures.find(one => one.id === `allow-${id}`);
+    expect(capture).toMatchObject({ allow: name, returnTo });
+    // Check the whole description. An extra promise of chat approval would contradict the screen.
+    expect(capture?.alt).toBe([
+      `Allow ${name} to use Builtiz? Sample request through ${address}.`,
+      'Allow it only if you asked to connect.',
+      `Both options let ${name} see connected accounts, read posts and edit drafts.`,
+      `“${CHOICES[0].label}” is selected. ${name} can schedule, post and unschedule only on accounts you choose.`,
+      'Builtiz tells it to ask you first but cannot check what you agreed to in chat.',
+      `With “${CHOICES[1].label}”, you schedule or post yourself.`,
+    ].join(' '));
+  });
+});
 
 describe('site-captures.json: the files that draw each picture', () => {
   it('lists every file that draws a picture, so a change to it fails check:captures', () => {

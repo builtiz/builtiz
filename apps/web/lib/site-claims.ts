@@ -208,9 +208,20 @@ export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; email
 export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
   marketingHeadline: 'One update. A different post for each network.',
-  subline: 'Write in Builtiz or use your AI assistant. Preview each version, schedule it, and see what posted on each account.',
+  subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
   freeTool: 'Free tool:',
+  closed: 'New accounts aren’t open yet.',
+  destinations: 'Where can I post?',
+  free: (closed: boolean, posts: number | null, accounts: number) =>
+    `${closed ? 'When registration opens, Free includes' : 'Free includes'} ${posts} posts a month across these networks. Connect ${accounts === 1 ? 'one account' : `up to ${accounts} accounts`} on each.`,
+  xPaid: 'requires a paid plan.',
+  paidClosed: 'Paid plans aren’t available yet.',
+  restricted: (names: string) => `Only Builtiz test accounts can connect to ${names}.`,
+  access: 'You can write and edit every version without AI. A connected assistant can read your drafts, posts and connected accounts.',
+  chat: 'With scheduling enabled, your assistant can post to the accounts you select. Builtiz can’t check what you agreed to in chat.',
+  scheduling: 'New connections start with scheduling enabled and all eligible accounts selected. Choose “Drafts only” to prevent the assistant from scheduling or posting.',
+  disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
   deliveryTitle: 'What happened to my post?',
@@ -225,19 +236,6 @@ export const HOME_WORDS = {
   cost: { q: 'What does Builtiz cost?', link: 'See the plans' },
   launchTitle: 'Get an email when Builtiz opens.',
   launchLine: CLOSED_WORDS,
-  /** The sample posts beside "What happened to my post?", shown with the app's own state badges. */
-  sample: {
-    rows: [
-      { when: 'Tomorrow, 9:05 AM', words: 'Builtiz now posts to Telegram channels and Discord channels', state: 'scheduled' },
-      { when: 'Today, 4:30 PM', words: 'Preview your update for Telegram and Discord', state: 'checking' },
-      { when: 'Today, 9:00 AM', words: 'With Drafts only, you schedule the posts yourself', state: 'posted' },
-    ],
-    failedAt: 'Yesterday, 6:15 PM',
-    refused: (network: string) => `${network} refused this post. Nothing was posted.`,
-    tryAgain: (network: string) => `Try again on ${network}`,
-    caption: 'Sample posts.',
-    captionForReaders: 'Sample posts in Builtiz. One is scheduled, one is being checked, one is posted, and one failed.',
-  },
 } as const;
 
 /**

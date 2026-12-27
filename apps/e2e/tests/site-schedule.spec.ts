@@ -126,7 +126,7 @@ for (const width of [320, 375, 390, 1280]) {
     await field.press('Escape');
     await expect(edit).toBeFocused();
     await expect(pane.getByText('Edited for this network', { exact: true })).toHaveCount(1);
-    await page.getByRole('button', { name: 'A fix', exact: true }).press('Enter');
+    await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'A fix' });
     await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
     // Typing through a held draft's exact words must not move its Discord version to this new draft.
     await shared.fill(first);
@@ -194,21 +194,21 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
 
   const shared = page.getByLabel('Type your own post');
   await expect(shared).toHaveValue(/free photo walk this Saturday morning/);
-  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+  await expect(page.getByText('Fits 7 of 7 previews', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const pane = page.locator('#demo-schedule');
   await expect(pane.getByText('Written for this sample', { exact: true })).toHaveCount(2);
-  await expect(pane.getByText(/Saturday crew/)).toBeVisible();
+  await expect(pane.getByRole('paragraph').filter({ hasText: /Saturday crew/ })).toBeVisible();
   await expect(pane.getByRole('button', { name: 'Review schedule' })).toBeEnabled();
 
   // Turn off the schedule variants to inspect the shared caption's limits.
   await pane.getByRole('button', { name: 'Close preview' }).click();
-  await page.getByRole('button', { name: 'Test limits', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'Test limits' });
   await expect(page.getByText('Too long for 2 of 7 networks.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Bluesky · 3 characters over' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'X · 10 characters over' })).toBeVisible();
-  await page.getByRole('button', { name: 'Photo walk', exact: true }).click();
-  await expect(page.getByText('Fits on all 7 networks.', { exact: true })).toBeVisible();
+  await page.getByRole('combobox', { name: 'Example post', exact: true }).selectOption({ label: 'Photo walk' });
+  await expect(page.getByText('Fits 7 of 7 previews', { exact: true })).toBeVisible();
 });
 
 test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {
@@ -254,4 +254,33 @@ test('Home keeps full LinkedIn posts with emoji and explains the demo limit in b
   await expect(linkedIn).toHaveValue(capped);
   await expect(pane.getByRole('status')).toHaveText(capNotice);
   await expect(shared).toHaveValue('Short shared post');
+});
+
+test('Test limits keeps the same words when copying, editing and reviewing', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  await page.goto(E2E.siteUrl);
+  const copied = await page.evaluateHandle(() => {
+    const messages: string[] = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      value: { async writeText(text: string) { messages.push(text); } },
+    });
+    return messages;
+  });
+  await page.getByRole('combobox', { name: 'Example post' }).selectOption({ label: 'Test limits' });
+  const original = await page.getByLabel('Type your own post').inputValue();
+  const schedule = page.locator('#demo-schedule');
+  for (const network of ['LinkedIn', 'Discord']) {
+    await page.getByRole('button', { name: 'Copy post for ' + network }).press('Enter');
+    await expect(page.getByText(network + ' post copied.')).toBeVisible();
+  }
+  expect(await copied.jsonValue()).toEqual([original, original]);
+  await page.getByRole('button', { name: 'Edit LinkedIn version' }).press('Enter');
+  const editor = schedule.getByRole('textbox', { name: 'LinkedIn post' });
+  await expect(editor).toBeFocused();
+  await expect(editor).toHaveValue(original);
+  await editor.fill('Shorter invitation');
+  await editor.press('Escape');
+  await schedule.getByRole('button', { name: 'Review schedule' }).press('Enter');
+  await expect(schedule.getByText('Shorter invitation', { exact: true })).toBeVisible();
+  await expect(schedule.getByText(original, { exact: true })).toBeVisible();
 });

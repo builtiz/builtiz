@@ -5,7 +5,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { emailLatePosts, latePostsEmail } from '../src/late-posts-email.js';
-import { checkPost, claimPost, publishPost, type LateTold, type PublisherDeps } from '../src/publisher.js';
+import { settle } from '../src/posts.js';
+import { checkPost, claimPost, publishPost, sendClaimed, type LateTold, type PublisherDeps } from '../src/publisher.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
 import { forgetEveryone, freshDb, queuedJobs, seedPost, testApp, testDatabaseUrl, type TestApp } from './helpers.js';
@@ -61,6 +62,66 @@ async function slotMinutes(id: string): Promise<number | null> {
 }
 
 describe('the claim', () => {
+  // Finish each successful claim so a later refusal tests the time limit on an otherwise free lane.
+  async function claimAndFinish(id: string) {
+    const worker = deps();
+    const claimed = await claimPost(worker, id);
+    expect(typeof claimed).toBe('object');
+    if (typeof claimed !== 'string') expect(await sendClaimed(worker, claimed)).toBe('posted');
+  }
+
+  it('waits for a manual answer on just this destination and honors cancellation during the wait', async () => {
+    const place = await socialAccount();
+    const [other] = await handle.db.insert(socialAccounts).values({ accountId: place.accountId, network: 'mastodon', networkAccountId: 'other', handle: 'other' }).returning();
+    const first = await latePost(place, 3);
+    const second = await latePost(place, 2);
+    const third = await latePost(place, 1);
+    const network = new FakeNetwork().next('lost_reply');
+    const worker = deps({ network });
+    expect(await publishPost(worker, third)).toBe('skipped');
+    expect(await publishPost(worker, first)).toBe('unconfirmed');
+    expect(await checkPost({ ...worker, network: { name: 'unreadable', publish: network.publish.bind(network), findPost: async () => 'cannot_check' } }, first)).toBe('skipped');
+    expect(await read(first)).toMatchObject({ status: 'unconfirmed', problem: 'unclear' });
+    expect(await publishPost(worker, second)).toBe('skipped');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, second)).toMatchObject([{ lane: place.id }]);
+    expect(await publishPost(worker, await latePost(other!, 1))).toBe('posted');
+    await handle.db.update(posts).set({ status: 'canceled' }).where(eq(posts.id, second));
+    expect(await publishPost(worker, third)).toBe('skipped');
+    expect((await settle(handle.db, place.accountId, first, true)).kind).toBe('done');
+    expect(await publishPost(worker, second)).toBe('skipped');
+    expect(await publishPost(worker, third)).toBe('posted');
+    expect(network.records(first)).toBe(1);
+    expect(network.records(second)).toBe(0);
+    expect(network.records(third)).toBe(1);
+  });
+
+  it('keeps the late-send window through a sweep and resumes overdue followers one at a time', async () => {
+    const place = await socialAccount();
+    const first = await latePost(place, 3);
+    const second = await latePost(place, 2);
+    const third = await latePost(place, 1);
+    const network = new FakeNetwork().next('unknown_unsent');
+    const worker = deps({ network });
+    expect(await publishPost(worker, first)).toBe('unconfirmed');
+    expect(await checkPost(worker, first)).toBe('failed');
+    expect(await publishPost(worker, second)).toBe('skipped');
+    // Advance the fixture past the normal claim window, still inside the late-success window.
+    await handle.pool.query("update posts set publish_at = publish_at - interval '11 minutes' where social_account_id = $1", [place.id]);
+    await handle.pool.query("update publish_attempts set armed_at = now() - interval '11 minutes' where post_id = $1", [first]);
+    expect(await publishPost(worker, second)).toBe('skipped');
+    expect((await sweep(worker)).spaced).toBe(2);
+    expect(await slotMinutes(second)).toBe(0);
+    expect(await slotMinutes(third)).toBe(30);
+    expect(await publishPost(worker, second)).toBe('skipped');
+    expect(await read(second)).toMatchObject({ status: 'scheduled', attempts: 0 });
+    expect(network.calls).toBe(1);
+    await handle.pool.query("update publish_attempts set armed_at = now() - interval '16 minutes' where post_id = $1", [first]);
+    expect(await publishPost(worker, second)).toBe('posted');
+    expect(await publishPost(worker, third)).toBe('skipped');
+    expect(network.published.map((p) => p.postId)).toEqual([second]);
+    expect((await read(first)).status).toBe('failed');
+  });
+
   it('ten late posts on one social account, each with its own job: none goes around the spacing, and one goes after a sweep', async () => {
     const place = await socialAccount();
     const ids: string[] = [];
@@ -76,16 +137,16 @@ describe('the claim', () => {
 
   it('takes a post up to 10 minutes after its time, and one whose wait ended up to 10 minutes ago', async () => {
     const place = await socialAccount();
-    expect(typeof (await claimPost(deps(), await latePost(place, 9)))).toBe('object');
+    await claimAndFinish(await latePost(place, 9));
     expect(await claimPost(deps(), await latePost(place, 11))).toBe('skipped');
     // A wait a network asked for, or a back-off, ended 9 minutes ago: still its moment. 11 minutes ago: a new one is given.
-    expect(typeof (await claimPost(deps(), await latePost(place, 300, { notBeforeMinutesAgo: 9 })))).toBe('object');
+    await claimAndFinish(await latePost(place, 300, { notBeforeMinutesAgo: 9 }));
     expect(await claimPost(deps(), await latePost(place, 300, { notBeforeMinutesAgo: 11 }))).toBe('skipped');
   });
 
   it('never takes a post more than 24 hours late, whatever moment it was given', async () => {
     const place = await socialAccount();
-    expect(typeof (await claimPost(deps(), await latePost(place, 24 * 60 - 1, { notBeforeMinutesAgo: 0 })))).toBe('object');
+    await claimAndFinish(await latePost(place, 24 * 60 - 1, { notBeforeMinutesAgo: 0 }));
     const over = await latePost(place, 24 * 60 + 1, { notBeforeMinutesAgo: 0 });
     expect(await claimPost(deps(), over)).toBe('skipped');
     expect((await read(over)).status).toBe('scheduled');

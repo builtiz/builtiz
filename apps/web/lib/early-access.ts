@@ -91,6 +91,11 @@ export async function sendEarlyAccess(email: string, send: typeof fetch = fetch)
   return { kind: 'failed' };
 }
 
+/** Show the answer only for the address sent. A changed or autofilled field needs its own submission. */
+export function earlyAccessAnswerFor(current: string, submitted: string, answer: EarlyAccessState): EarlyAccessState {
+  return earlyAccessEmail(current) === submitted ? answer : { kind: 'ready' };
+}
+
 /** The line under the field in each state, and whether it is a problem (said in the over colour, and read at once). */
 export function earlyAccessLine(state: EarlyAccessState): { words: string; problem: boolean } | null {
   switch (state.kind) {

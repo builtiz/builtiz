@@ -707,7 +707,7 @@ describe('Codex\'s steps you copy and see, as the 11 Dec 2026 walk showed them (
   it('answers what went differently in the walks, each with what to do (Register 12 Dec, 4)', () => {
     // Drafts only at Allow, then scheduling allowed in Settings: Codex's own words, and a new sign-in.
     expect(fix('"Insufficient scope"').todo).toContain('Run `codex mcp login builtiz`');
-    expect(fix('"Insufficient scope"').todo).toContain('"Schedule after you confirm in the chat"');
+    expect(fix('"Insufficient scope"').todo).toContain('"Allow scheduling"');
     expect(fix('awaiting approval').todo).toContain('"Drafts only"');
     // Approvals set to never: the fix keeps a yes before any post, and was not walked.
     expect(fix('"MCP tool call requires approval, but approval policy is never"').todo).not.toContain('`codex -a on-request`');

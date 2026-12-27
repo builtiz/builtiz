@@ -336,7 +336,9 @@ export function memoryMailer(): Mailer & { sent: Email[] } {
 /** The lines both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
 function assistantLines(input: { name: string; address: string; canPost: boolean; settingsLink: string }): string {
   return `Name: ${input.name}\nConnects through: ${input.address}\n\n${
-    input.canPost ? 'It may write drafts. It may schedule or post one only after you confirm in the chat.' : 'It may write drafts only.'
+    input.canPost
+      ? 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells chat assistants to ask you first but cannot check what you agreed to in chat.'
+      : 'It can see connected accounts, read posts and edit drafts. It cannot schedule or post.'
   }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
 }
 

@@ -3,7 +3,7 @@ import { listPosts, readEngagement } from './posts-api';
 import { refusedForNotSignedIn } from './refused';
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { changePostTime, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
+import { changePostTime, postAsPlanned, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 
 vi.mock('./refused', () => ({ refusedForNotSignedIn: vi.fn() }));
 
@@ -25,6 +25,21 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.mocked(refusedForNotSignedIn).mockClear();
   readAccountWith(() => null);
+});
+
+it('sends the restore review with Post as planned on the selected account', async () => {
+  const request = reply(200, replacement);
+  await expect(postAsPlanned('new', 'shown-review', 'owner')).resolves.toEqual(replacement);
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/posts/new/post-as-planned', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify({ restoreReview: 'shown-review' }),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
+it('refuses a missing review without requesting a release', async () => {
+  const request = reply(200, replacement);
+  await expect(postAsPlanned('new', '', 'owner')).rejects.toMatchObject({ status: 409 });
+  expect(request).not.toHaveBeenCalled();
 });
 
 it.each([

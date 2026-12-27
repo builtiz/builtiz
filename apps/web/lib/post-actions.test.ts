@@ -453,14 +453,33 @@ describe('the answer to "Did it reach its network?"', () => {
 });
 
 describe('"Post as planned" on a post Builtiz paused', () => {
-  const paused = () => postOf({ state: 'on_hold' as Post['state'], problem: 'posting_paused' as Post['problem'] });
+  const paused = () => postOf({ state: 'on_hold' as Post['state'], problem: 'posting_paused' as Post['problem'], restoreReview: 'shown-review' });
+
+  it('requires a review before releasing a paused post', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    expect(await postAsPlannedShown({ ...paused(), restoreReview: undefined }, 'owner')).toBe(false);
+    expect(postAsPlanned).not.toHaveBeenCalled();
+    expect(readPost).not.toHaveBeenCalled();
+    expect(failureToast).toHaveBeenLastCalledWith('Reload the page and check the post on its network before approving again.');
+  });
+
+  it('a stale review may refresh the screen but never retries the release with a new review', async () => {
+    const { postAsPlannedShown } = await import('./post-actions');
+    const post = paused();
+    postAsPlanned.mockRejectedValueOnce(new ApiRefusal(409, 'Review the restored post again.'));
+    readPost.mockResolvedValue({ ...post, restoreReview: 'new-review' });
+    expect(await postAsPlannedShown(post, 'owner')).toBe(false);
+    expect(postAsPlanned).toHaveBeenCalledExactlyOnceWith(post.id, 'shown-review', 'owner');
+    expect(readPost).toHaveBeenCalledExactlyOnceWith(post.id, 'owner');
+    expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ restoreReview: 'new-review' }));
+  });
 
   it('scheduled again, it says so and shows the post as it is now', async () => {
     const { postAsPlannedShown } = await import('./post-actions');
     const post = paused();
     postAsPlanned.mockResolvedValue({ ...post, state: 'scheduled', problem: null });
     expect(await postAsPlannedShown(post, 'owner')).toBe(true);
-    expect(postAsPlanned).toHaveBeenCalledWith(post.id, 'owner');
+    expect(postAsPlanned).toHaveBeenCalledWith(post.id, 'shown-review', 'owner');
     expect(setOpenDraftPost).toHaveBeenCalledWith(post.draftId, expect.objectContaining({ state: 'scheduled' }));
     expect(say).toHaveBeenCalledWith('Scheduled as planned.', { tone: 'worked' });
   });

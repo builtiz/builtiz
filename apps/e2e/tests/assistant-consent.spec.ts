@@ -29,7 +29,7 @@ const flows = [
     deny: '/api/assistants/deny', input: { request: browserQuery },
     client: { name: 'Fixture assistant', address: 'consent-old.example.test' },
     refreshedClient: { name: 'Updated fixture assistant', address: 'consent-new.example.test' },
-    posting: /Schedule after you confirm in the chat/,
+    posting: /Allow scheduling/,
   },
   {
     label: 'terminal', view: '/assistants/code', endpoint: '/api/assistants/code',
@@ -104,6 +104,59 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
 }
 
 for (const flow of flows) {
+  test(`${flow.label} exposes an empty posting selection and keeps keyboard focus in view`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fixture = await consentFixture(page, flow, 'stale');
+    const heading = page.getByRole('heading', { name: `Allow ${flow.client.name} to use Builtiz?` });
+    const posting = page.getByRole('radio', { name: flow.posting });
+    const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
+    const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
+    const emails = page.getByRole('checkbox', { name: /Email me before an AI assistant posts/ });
+    const allow = page.getByRole('button', { name: 'Allow', exact: true });
+    const decline = page.getByRole('button', { name: 'Not now', exact: true });
+    const warning = page.locator('#assistant-no-destinations');
+    const words = "It can't post until you choose a social account for it.";
+
+    await expect(warning).toHaveAttribute('role', 'status');
+    await expect(warning).toHaveAttribute('aria-live', 'polite');
+    await expect(warning).toHaveAttribute('aria-atomic', 'true');
+    await expect(warning).toBeEmpty();
+    const initialRegion = await warning.elementHandle();
+    await expect(heading).toBeFocused();
+    await expect(first).toBeChecked();
+    await page.keyboard.press('Tab');
+    await expect(posting).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(first).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(first).not.toBeChecked();
+    await expect(warning).toHaveText(words);
+    await expect(allow).toHaveAccessibleDescription(words);
+    expect(await warning.evaluate((region, initial) => region === initial, initialRegion)).toBe(true);
+
+    await page.keyboard.press('Space');
+    await expect(first).toBeChecked();
+    await expect(warning).toBeEmpty();
+    await expect(allow).toHaveAccessibleDescription('');
+    expect(await warning.evaluate((region, initial) => region === initial, initialRegion)).toBe(true);
+    await page.keyboard.press('Tab');
+    await expect(second).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(emails).toBeFocused();
+    for (const button of [allow, decline]) {
+      await page.keyboard.press('Tab');
+      await expect(button).toBeFocused();
+      const room = await button.evaluate(element => {
+        const rect = element.getBoundingClientRect();
+        return Math.min(rect.top, rect.left, innerHeight - rect.bottom, innerWidth - rect.right);
+      });
+      expect(room).toBeGreaterThanOrEqual(4); // 2px outline with a 2px offset
+    }
+    expect(fixture.legacyWrites).toEqual([]);
+    expect(fixture.reviewedWrites).toEqual([]);
+    expect(fixture.denials).toEqual([]);
+  });
+
   test(`${flow.label} consent drops stale choices and waits for a fresh Allow`, async ({ page, traffic }) => {
     await page.setViewportSize({ width: 390, height: 840 });
     const fixture = await consentFixture(page, flow, 'stale');
@@ -172,6 +225,10 @@ for (const flow of flows) {
         await page.getByRole('button', { name: 'Try again', exact: true }).click();
         const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
         await expect(first).toBeVisible();
+        await expect(allow).toBeEnabled();
+        const transitioning = await allow.evaluate(element => getComputedStyle(element).transitionProperty.split(',').map(property => property.trim()));
+        expect(transitioning).not.toContain('opacity');
+        expect(transitioning).not.toContain('all');
         await first.check();
       } else {
         await page.getByRole('radio', { name: /Drafts only/ }).check();
@@ -208,3 +265,23 @@ for (const flow of flows) {
     });
   }
 }
+
+test('terminal code error is associated with the field and clears on correction', async ({ page }) => {
+  await page.route('**/api/me', route => route.fulfill({ json: me }));
+  await page.goto('/assistants/code');
+  const code = page.getByRole('textbox', { name: 'Code' });
+  const words = 'Type the 8 letters and numbers your terminal shows, like ABCD-EFGH.';
+
+  await expect(code).toBeFocused();
+  await code.fill('XYZ');
+  await code.press('Enter');
+  await expect(page.getByText(words, { exact: true })).toBeVisible();
+  await expect(code).toBeFocused();
+  await expect(code).toHaveAttribute('aria-invalid', 'true');
+  await expect(code).toHaveAccessibleDescription(words);
+
+  await code.fill('ABCD-2345');
+  await expect(page.getByText(words, { exact: true })).toHaveCount(0);
+  await expect(code).not.toHaveAttribute('aria-invalid', 'true');
+  await expect(code).toHaveAccessibleDescription('');
+});

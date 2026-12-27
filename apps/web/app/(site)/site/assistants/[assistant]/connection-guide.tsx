@@ -44,6 +44,7 @@ function Permissions({ name }: { name: string }) {
           <dd className="text-ink-secondary">{name} can read posts and edit drafts. You schedule or post them yourself.</dd>
         </div>
       </dl>
+      <p className="mb-2 text-lead">New connections start with scheduling enabled. Existing connections use your saved choice.</p>
       <p className="text-lead">Check your choices and press <strong>Allow</strong>.</p>
     </>
   );
@@ -100,7 +101,7 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
           {permissionScreen ? (
             <figure className={`${styles.paper} flex flex-col items-center justify-center gap-4 p-5 sm:p-8`}>
               <GuideImage image={permissionScreen} capture={`allow-${id}`} label="Enlarge the permissions screenshot" />
-              <figcaption className="text-center text-body leading-5 text-ink-secondary">New connections start with scheduling enabled. Choose “Drafts only” to approve every post yourself.<br />Existing connections use your saved choice.</figcaption>
+              <figcaption className="text-center text-body leading-5 text-ink-secondary">Sample permission request</figcaption>
             </figure>
           ) : null}
         </div>
