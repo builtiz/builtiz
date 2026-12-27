@@ -6,7 +6,7 @@ import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, 
 import { loadBillingProvider } from './billing/paddle.js';
 import { isHosted } from './hosted.js';
 import { loadNetworks } from './networks/networks.js';
-import { smtpMailer } from './sign-in/mailer.js';
+import { privateMailResult, smtpMailer } from './sign-in/mailer.js';
 
 /**
  * Deletes one person's account on their request, by hand, until in-app delete exists (docs/account-deletion.md).
@@ -152,8 +152,14 @@ try {
       show(report.removed);
       const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
       const mailReady = smtpUrl && mailFrom && appUrl && /^https?:\/\/[^/]+$/.test(appUrl);
-      const hosted = Boolean(mailReady) && isHosted(appUrl!);
-      const told = mailReady && (await emailAccountDeleted(smtpMailer(smtpUrl, mailFrom, appUrl), { to: storedEmail(email!), hosted, networks: (report.removed.social_accounts ?? 0) > 0 }));
+      let hosted = false;
+      // The account is gone by now: whatever goes wrong with the email, PostHog is still asked below.
+      const told =
+        mailReady &&
+        (await privateMailResult('accountDeleted', () => false, async () => {
+          hosted = isHosted(appUrl);
+          return emailAccountDeleted(smtpMailer(smtpUrl, mailFrom, appUrl), { to: storedEmail(email!), hosted, networks: (report.removed.social_accounts ?? 0) > 0 });
+        }));
       console.log(
         told
           ? '[delete-account] Emailed the person that it is done.'

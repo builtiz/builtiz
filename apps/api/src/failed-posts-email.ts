@@ -1,9 +1,11 @@
 import { RULES, type PostNetwork } from '@builtiz/connectors';
-import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SocialNetwork } from '@builtiz/db';
+import { accounts, posts, socialAccounts, type SocialNetwork } from '@builtiz/db';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import { cityName, dayTime } from './city-time.js';
 import { box, button, say, writeEmail } from './email-template.js';
-import { accountForEmail, privateMailResult, type Email, type Mailer } from './sign-in/mailer.js';
+import { nothingCanStillPost } from './late-success.js';
+import { accountForEmail, privateMailResult, type Email } from './sign-in/mailer.js';
+import { tellOwners, type TellDeps } from './tell-owners.js';
 
 /** One post that failed on one social account. */
 export interface FailedPost {
@@ -64,30 +66,27 @@ const NEWS_DAYS = 3;
  * Emails the owners of each account whose posts failed since the last sweep. Answers how many emails went out. A
  * failure is logged and never thrown.
  *
- * An account hears at most once an hour, and not while one of its posts is being sent: one draft refused by three
- * networks is one email. Each post is claimed by a conditional update before the email goes, so two sweeps never both
- * write; sent to nobody, the claim is given back and the next sweep tries again. Left out: Builtiz's test network, and
- * a post the person themselves said is not there.
+ * An account hears at most once an hour (`tellOwners`), and not while one of its posts is being sent: one draft refused
+ * by three networks is one email. Left out: a post whose late "posted" may still arrive (`nothingCanStillPost`), until
+ * it no longer can; Builtiz's test network; and a post the person themselves said is not there.
  */
-export async function emailFailedPosts(db: Database, mailer: Mailer, appUrl: string): Promise<number> {
+export async function emailFailedPosts(deps: TellDeps, appUrl: string): Promise<number> {
+  const { db } = deps;
   let sent = 0;
   await privateMailResult('failedPosts', () => undefined, async () => {
-    const untold = sql`p.status = 'failed' and p.failure_emailed_at is null and p.social_account_id is not null
-      and p.problem is distinct from 'not_on_network' and p.publish_at > now() - make_interval(days => ${NEWS_DAYS})`;
+    const untold = sql`posts.status = 'failed' and posts.failure_told_at is null and posts.social_account_id is not null
+      and posts.problem is distinct from 'not_on_network' and posts.publish_at > now() - make_interval(days => ${NEWS_DAYS})
+      and ${nothingCanStillPost}`;
     const due = await db.execute<{ account_id: string }>(sql`
-      select distinct p.account_id from posts p
-      where ${untold}
-        and not exists (select 1 from posts q where q.account_id = p.account_id and q.status = 'publishing')
-        and not exists (select 1 from posts q where q.account_id = p.account_id and q.status in ('failed', 'canceled') and q.failure_emailed_at > now() - interval '1 hour')
+      select distinct posts.account_id from posts
+      where ${untold} and not exists (select 1 from posts q where q.account_id = posts.account_id and q.status = 'publishing')
       limit 200`);
-    // One account at a time, each on its own: one that fails never stops the others.
     for (const { account_id: accountId } of due.rows) {
-      await privateMailResult('failedPosts', () => undefined, async () => {
-        const claimed = await db.execute<{ id: string }>(sql`update posts p set failure_emailed_at = now() where p.account_id = ${accountId} and ${untold} returning p.id`);
-        const ids = claimed.rows.map((row) => row.id);
-        if (ids.length === 0) return;
-        let told = 0;
-        try {
+      const { told, stop } = await tellOwners(deps, 'failedPosts', accountId, {
+        claim: async () => {
+          const claimed = await db.execute<{ id: string }>(sql`update posts set failure_told_at = now() where posts.account_id = ${accountId} and ${untold} returning posts.id`);
+          if (claimed.rows.length === 0) return undefined;
+          const ids = claimed.rows.map((row) => row.id);
           const failed = await db
             .select({ draftId: posts.draftId, network: posts.network, handle: socialAccounts.handle, name: socialAccounts.name, publishAt: posts.publishAt, problem: posts.problem, timeZone: accounts.timeZone })
             .from(posts)
@@ -95,22 +94,13 @@ export async function emailFailedPosts(db: Database, mailer: Mailer, appUrl: str
             .innerJoin(accounts, eq(accounts.id, posts.accountId))
             .where(and(eq(posts.accountId, accountId), inArray(posts.id, ids)))
             .orderBy(posts.publishAt, posts.network, posts.id);
-          const owners = await db
-            .select({ email: authUsers.email })
-            .from(memberships)
-            .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
-            .where(and(eq(memberships.accountId, accountId), eq(memberships.role, 'owner')));
-          for (const owner of owners) {
-            told += await privateMailResult('failedPosts', () => 0, async () => {
-              await mailer.send(failedPostsEmail({ to: owner.email, posts: failed.map((post) => ({ ...post, notFound: post.problem === 'not_found_after_check' })), timeZone: failed[0]?.timeZone ?? null, appUrl }));
-              return 1;
-            });
-          }
-        } finally {
-          if (told === 0) await db.update(posts).set({ failureEmailedAt: null }).where(and(eq(posts.accountId, accountId), inArray(posts.id, ids)));
-        }
-        sent += told;
+          return { ids, failed };
+        },
+        giveBack: ({ ids }) => db.update(posts).set({ failureToldAt: null }).where(and(eq(posts.accountId, accountId), inArray(posts.id, ids))),
+        email: (to, { failed }) => failedPostsEmail({ to, posts: failed.map((post) => ({ ...post, notFound: post.problem === 'not_found_after_check' })), timeZone: failed[0]?.timeZone ?? null, appUrl }),
       });
+      sent += told;
+      if (stop) break;
     }
   });
   return sent;

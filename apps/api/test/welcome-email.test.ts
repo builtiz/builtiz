@@ -63,7 +63,7 @@ describe('the welcome email', () => {
     expect(welcomes()).toEqual([]);
     await finishFromTheLink();
     const email = await waitFor(async () => welcomes()[0], 2000);
-    expect(email).toMatchObject({ to: ADA, canWait: true });
+    expect(email).toMatchObject({ to: ADA, toMany: 'welcome' });
     expect(email.text).toContain(`${api.config.appUrl}/social-accounts`);
     await api.browser().post('/api/auth/sign-in/email').send({ email: ADA, password: TEST_PASSWORD }).expect(200);
     await settled();

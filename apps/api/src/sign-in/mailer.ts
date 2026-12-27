@@ -32,10 +32,11 @@ export interface Email {
    */
   security?: 'password' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
   /**
-   * An email that can wait, sent to many people in a short time (the welcome on a day of many sign-ups, a notice to
-   * everyone): it uses at most half of the general budget, so it never uses up the emails about people's posts.
+   * An email sent to many people in a short time: the welcome on a day of many sign-ups, a change of the terms to
+   * everyone. Each of the two uses at most a quarter of the general budget, counted apart, so neither uses up the
+   * other or the emails about people's posts.
    */
-  canWait?: true;
+  toMany?: 'welcome' | 'terms-change';
 }
 
 export interface Mailer {
@@ -49,8 +50,12 @@ const MAIL_FAILURE_LINES = {
   signInReminder: '[social-accounts] a reminder before a sign-in ends was not sent; private details omitted',
   accountDeleted: '[delete-account] the email that the account was deleted was not sent; private details omitted',
   failedPosts: '[failed-posts] the email about posts that failed was not sent; private details omitted',
-  plan: '[billing] an email about a plan was not sent; private details omitted',
+  plan: '[billing] the emails about plans stopped part way; private details omitted',
+  payment: '[billing] the email about a failed payment was not sent; private details omitted',
+  planEnds: '[billing] the email before a plan ends was not sent; private details omitted',
 } as const;
+
+export type MailFailure = keyof typeof MAIL_FAILURE_LINES;
 
 /** A mail transport error can carry an address, SMTP reply or credential. Log only the failed safe step. */
 export function mailFailureLine(kind: keyof typeof MAIL_FAILURE_LINES): string {
@@ -91,11 +96,18 @@ function smtpRefusal(error: unknown): SupportMailRefused | undefined {
 }
 
 /**
+ * How long one email waits for the mail service, in milliseconds. The library's own (2 minutes to connect, 10 of
+ * silence) would hold the worker's sweep, and every post it looks after, behind a service that hangs. A value in
+ * SMTP_URL wins (`?socketTimeout=60000`).
+ */
+const MAIL_WAITS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 } as const;
+
+/**
  * Sends through any mail service that speaks SMTP: Resend on the hosted copy,
  * the self-hoster's own elsewhere. One path for both. `appUrl` is the web app's address with no path, for the HTML.
  */
 export function smtpMailer(smtpUrl: string, from: string, appUrl: string): Mailer {
-  const transport = createTransport(smtpUrl);
+  const transport = createTransport({ url: smtpUrl, ...MAIL_WAITS });
   return {
     async send(email) {
       const html = emailHtml(email, appUrl);
@@ -126,8 +138,8 @@ export interface EmailCaps {
 }
 /** Sized so both budgets together sit under the smallest allowance in use, 100 emails a day (the mail service's free plan): the cap reports before the service refuses. */
 export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 30, perDay: 50, signInPerHour: 20, signInPerDay: 40 };
-/** How many emails that can wait (`Email.canWait`) go out in a day: half of the general budget. */
-export const canWaitPerDay = (caps: EmailCaps): number => Math.ceil(caps.perDay / 2);
+/** How many emails of one `Email.toMany` kind go out in an hour and a day: a quarter of the general budget, and at least 1. */
+export const toManyCaps = (caps: EmailCaps) => ({ perHour: Math.max(1, Math.floor(caps.perHour / 4)), perDay: Math.max(1, Math.floor(caps.perDay / 4)) });
 /** Emails anyone can ask for (`Email.anyoneCanAsk`) that one address gets in an hour, whoever asks. */
 export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
 const HOUR_SECONDS = 3600;
@@ -172,11 +184,11 @@ export function emailCapsFromEnv(env: Record<string, string | undefined>): Email
 /** Thrown for an email that was not sent because a cap was reached. Every caller already handles a failed send. */
 export class EmailCapReached extends Error {
   /** What the error report carries: it sends an error's type and code, never its message (error-reports.ts). */
-  readonly code: `EMAIL_CAP_${'' | 'SIGN_IN_' | 'SUPPORT_' | 'CAN_WAIT_'}${'HOUR' | 'DAY'}`;
-  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' | 'support' | 'can-wait' = 'all') {
+  readonly code: `EMAIL_CAP_${'' | 'SIGN_IN_' | 'SUPPORT_' | 'WELCOME_' | 'TERMS_CHANGE_'}${'HOUR' | 'DAY'}`;
+  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' | 'support' | NonNullable<Email['toMany']> = 'all') {
     super(`EMAIL_CAP_REACHED: the cap of ${cap} ${budget === 'all' ? '' : budget + ' '}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
     this.name = 'EmailCapReached';
-    this.code = `EMAIL_CAP_${({ all: '', 'sign-in': 'SIGN_IN_', support: 'SUPPORT_', 'can-wait': 'CAN_WAIT_' } as const)[budget]}${window === 'hour' ? 'HOUR' : 'DAY'}`;
+    this.code = `EMAIL_CAP_${({ all: '', 'sign-in': 'SIGN_IN_', support: 'SUPPORT_', welcome: 'WELCOME_', 'terms-change': 'TERMS_CHANGE_' } as const)[budget]}${window === 'hour' ? 'HOUR' : 'DAY'}`;
   }
 }
 
@@ -212,8 +224,8 @@ export class EmailRecipientCapReached extends Error {
  * - Direct support submissions first have to fit a fifth of each general limit (6/hour and 10/day by
  *   default). No extra capacity is added. With fewer than five slots, all are reserved for ordinary mail.
  *   Support is optional, so unlike account recovery it must never send uncounted.
- * - An email that can wait (`Email.canWait`) first has to fit half of each general limit (15/hour and 25/day by
- *   default), so a day of many sign-ups, or a notice to everyone, leaves the other half for people's posts.
+ * - The welcome and a change of the terms (`Email.toMany`) first have to fit a quarter of each general limit (7/hour
+ *   and 12/day by default), each counted apart, so a day of many sign-ups leaves the rest for people's posts.
  * - Every other email, including admitted support submissions, counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
  * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
  *   the first of each kind in a day always goes, then `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and
@@ -243,9 +255,13 @@ export function cappedMailer(
       { window: 'hour', key: 'email-support-hour', cap: Math.floor(caps.perHour / 5), seconds: HOUR_SECONDS },
       { window: 'day', key: 'email-support-day', cap: Math.floor(caps.perDay / 5), seconds: 86_400 },
     ],
-    'can-wait': [
-      { window: 'hour', key: 'email-can-wait-hour', cap: Math.ceil(caps.perHour / 2), seconds: HOUR_SECONDS },
-      { window: 'day', key: 'email-can-wait-day', cap: canWaitPerDay(caps), seconds: 86_400 },
+    welcome: [
+      { window: 'hour', key: 'email-welcome-hour', cap: toManyCaps(caps).perHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-welcome-day', cap: toManyCaps(caps).perDay, seconds: 86_400 },
+    ],
+    'terms-change': [
+      { window: 'hour', key: 'email-terms-change-hour', cap: toManyCaps(caps).perHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-terms-change-day', cap: toManyCaps(caps).perDay, seconds: 86_400 },
     ],
     'sign-in': [
       { window: 'hour', key: 'email-sign-in-hour', cap: caps.signInPerHour, seconds: HOUR_SECONDS },
@@ -294,7 +310,7 @@ export function cappedMailer(
       }
       // Check the smaller share first so a refused email cannot spend an ordinary mail slot. Use separate
       // keys because the shared counter caches a refusal for the whole window, across mail types.
-      const share = support ? 'support' : email.canWait ? 'can-wait' : undefined;
+      const share = support ? 'support' : email.toMany;
       if (share) {
         for (const { window, key, cap, seconds } of budgets[share]) {
           const told = limits.refused(key) !== undefined;
@@ -306,7 +322,7 @@ export function cappedMailer(
           if (count.allowed) continue;
           const reached = new EmailCapReached(window, cap, share);
           if (!told) alarm(reached);
-          log(`[mail] NOT SENT, ${support ? 'support' : 'email that can wait'} reached its cap of ${cap} per ${window}`);
+          log(`[mail] NOT SENT, ${share} reached its cap of ${cap} per ${window}`);
           throw reached;
         }
       }
@@ -424,7 +440,7 @@ export const emails = {
   welcome: (to: string, appUrl: string): Email =>
     writeEmail({
       to,
-      canWait: true,
+      toMany: 'welcome',
       subject: 'Your Builtiz account is ready',
       preview: 'Connect a social account, then schedule your first post.',
       blocks: [

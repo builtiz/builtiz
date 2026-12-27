@@ -69,7 +69,7 @@ Then, where analytics is on, it asks PostHog to delete the account's person, eve
 
 ## Reply
 
-The command sends the email itself (`apps/api/src/account-deleted-email.ts`) to the address the account signed in with. `--again` emails nobody: they were told the first time. A request that removed only a launch-list address gets no email either. In those cases, and when the command says the person was not emailed, reply by hand:
+The command sends the email itself (`apps/api/src/account-deleted-email.ts`) to the address given with `--email`, in small letters. `--again` emails nobody: they were told the first time. A request that removed only a launch-list address gets no email either. In those cases, and when the command says the person was not emailed, reply by hand:
 
 > Builtiz deleted your account and everything in it on {date}. Posts already on your networks stay there: delete them on each network. To remove Builtiz on LinkedIn too, open LinkedIn's settings, then "Data privacy", then "Permitted services". Backups that held your data are gone within 7 days, and copies in PostHog's backups within 30 days.
 

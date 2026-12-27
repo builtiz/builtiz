@@ -1,5 +1,5 @@
 {
-  "id": "9d78586f-1be0-40ab-8a05-b9b0a9bf7ce8",
+  "id": "0a698765-4003-4f0a-9bd9-01c45608cf4c",
   "prevId": "625d7c6c-b82a-45db-b113-5de221f98e4c",
   "version": "7",
   "dialect": "postgresql",
@@ -4203,110 +4203,6 @@
       },
       "isRLSEnabled": true
     },
-    "public.notice_emails": {
-      "name": "notice_emails",
-      "schema": "",
-      "columns": {
-        "notice": {
-          "name": "notice",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp (3) with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "notice_emails_account_idx": {
-          "name": "notice_emails_account_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "notice_emails_user_idx": {
-          "name": "notice_emails_user_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "notice_emails_account_id_accounts_id_fk": {
-          "name": "notice_emails_account_id_accounts_id_fk",
-          "tableFrom": "notice_emails",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "notice_emails_user_id_auth_users_id_fk": {
-          "name": "notice_emails_user_id_auth_users_id_fk",
-          "tableFrom": "notice_emails",
-          "tableTo": "auth_users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "notice_emails_notice_user_id_pk": {
-          "name": "notice_emails_notice_user_id_pk",
-          "columns": [
-            "notice",
-            "user_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": true
-    },
     "public.post_engagement_observations": {
       "name": "post_engagement_observations",
       "schema": "",
@@ -4686,8 +4582,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "failure_emailed_at": {
-          "name": "failure_emailed_at",
+        "failure_told_at": {
+          "name": "failure_told_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4851,8 +4747,8 @@
           "method": "btree",
           "with": {}
         },
-        "posts_failure_not_emailed_idx": {
-          "name": "posts_failure_not_emailed_idx",
+        "posts_failure_not_told_idx": {
+          "name": "posts_failure_not_told_idx",
           "columns": [
             {
               "expression": "publish_at",
@@ -4862,7 +4758,7 @@
             }
           ],
           "isUnique": false,
-          "where": "\"posts\".\"status\" = 'failed' and \"posts\".\"failure_emailed_at\" is null",
+          "where": "\"posts\".\"status\" = 'failed' and \"posts\".\"failure_told_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -5787,14 +5683,14 @@
           "primaryKey": false,
           "notNull": false
         },
-        "past_due_emailed_at": {
-          "name": "past_due_emailed_at",
+        "past_due_told_for": {
+          "name": "past_due_told_for",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
         },
-        "end_emailed_for": {
-          "name": "end_emailed_for",
+        "end_told_for": {
+          "name": "end_told_for",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false
@@ -5939,6 +5835,110 @@
           "value": "\"subscriptions\".\"status\" in ('active', 'past_due', 'paused', 'canceled')"
         }
       },
+      "isRLSEnabled": true
+    },
+    "public.terms_change_emails": {
+      "name": "terms_change_emails",
+      "schema": "",
+      "columns": {
+        "change": {
+          "name": "change",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sent_at": {
+          "name": "sent_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "terms_change_emails_account_idx": {
+          "name": "terms_change_emails_account_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "terms_change_emails_user_idx": {
+          "name": "terms_change_emails_user_idx",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "terms_change_emails_account_id_accounts_id_fk": {
+          "name": "terms_change_emails_account_id_accounts_id_fk",
+          "tableFrom": "terms_change_emails",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "terms_change_emails_user_id_auth_users_id_fk": {
+          "name": "terms_change_emails_user_id_auth_users_id_fk",
+          "tableFrom": "terms_change_emails",
+          "tableTo": "auth_users",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "terms_change_emails_change_user_id_pk": {
+          "name": "terms_change_emails_change_user_id_pk",
+          "columns": [
+            "change",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": true
     },
     "public.undo_links": {

@@ -2,6 +2,7 @@ import { accounts, authUsers, memberships, posts, socialAccounts, subscriptions,
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emailPlans } from '../src/billing/plan-email.js';
+import { callLimits, type CallLimits } from '../src/call-limit.js';
 import { memoryMailer, type Mailer } from '../src/sign-in/mailer.js';
 import { collide, forgetEveryone, freshDb, seedPost } from './helpers.js';
 
@@ -17,7 +18,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   await forgetEveryone(handle);
-  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${subscriptions} cascade`);
+  await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, ${subscriptions}, call_limits cascade`);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterAll(async () => {
@@ -35,7 +36,9 @@ async function subscriber(values: Partial<typeof subscriptions.$inferInsert> = {
   const post = (publishAt: Date, network = 'x') => seedPost(handle, { text: 'words', publishAt, accountId: account!.id, socialAccountId: x!.id, network });
   return { email, id: row!.id, accountId: account!.id, post };
 }
-const run = (mailer: Mailer, at = NOW, accountsListed: string[] | null = null) => emailPlans(handle.db, mailer, APP, { mode: 'live', accounts: accountsListed }, at);
+/** Lets every try in: the hour between two tries for one account is tested with the failed posts. */
+const open: CallLimits = { take: async () => ({ allowed: true }), refused: () => undefined, remember: () => undefined };
+const run = (mailer: Mailer, at = NOW) => emailPlans({ db: handle.db, limits: open, mailer }, APP, { mode: 'live', accounts: null }, at);
 
 describe('a payment that failed', () => {
   it('is told once, with the date X pauses and that the other networks go on', async () => {
@@ -50,16 +53,26 @@ describe('a payment that failed', () => {
     expect(mailer.sent[0]!.text).toContain('1 X post is scheduled after that. It goes on hold then.\n\nA post whose time passes on hold needs a new time.');
   });
 
-  it('is told again when a later payment fails, and not when the date of this one is put right', async () => {
-    const who = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+  it('is told again when a later payment fails, also when Builtiz never saw the plan paid in between', async () => {
+    const who = await subscriber({ status: 'past_due', pastDueSince: inDays(-3) });
     const mailer = memoryMailer();
-    await run(mailer);
-    await handle.db.update(subscriptions).set({ pastDueSince: inDays(-2) }).where(eq(subscriptions.id, who.id));
-    expect(await run(mailer)).toBe(0);
+    expect(await run(mailer)).toBe(1);
+    await handle.db.update(subscriptions).set({ pastDueSince: inDays(-1) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(1);
     await handle.db.update(subscriptions).set({ status: 'active', pastDueSince: null }).where(eq(subscriptions.id, who.id));
     expect(await run(mailer)).toBe(0);
-    await handle.db.update(subscriptions).set({ status: 'past_due', pastDueSince: inDays(0) }).where(eq(subscriptions.id, who.id));
+  });
+
+  it('is told the new day when the first failure turns out to be earlier, and not for a change of seconds', async () => {
+    const since = inDays(-1);
+    const who = await subscriber({ status: 'past_due', pastDueSince: new Date(since.getTime() + 40_000) });
+    const mailer = memoryMailer();
     expect(await run(mailer)).toBe(1);
+    await handle.db.update(subscriptions).set({ pastDueSince: since }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(0);
+    await handle.db.update(subscriptions).set({ pastDueSince: new Date(since.getTime() - 5 * 3_600_000) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(1);
+    expect(mailer.sent[1]!.text).toContain('Posting on X pauses on Mon, Dec 14, 7:00 AM (Los Angeles time)');
   });
 
   it('says X is on hold once the 7 days are over', async () => {
@@ -94,6 +107,17 @@ describe('a plan that ends', () => {
     expect(await run(mailer)).toBe(1);
   });
 
+  it('is told again when the cancel was taken back and then chosen again for the same date', async () => {
+    const who = await subscriber({ endsAt: inDays(3) });
+    await who.post(inDays(4));
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(1);
+    await handle.db.update(subscriptions).set({ endsAt: null }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(0);
+    await handle.db.update(subscriptions).set({ endsAt: inDays(3) }).where(eq(subscriptions.id, who.id));
+    expect(await run(mailer)).toBe(1);
+  });
+
   it('says nothing when the cancel was taken back, or the plan already ended', async () => {
     const kept = await subscriber({ endsAt: null });
     const gone = await subscriber({ endsAt: inDays(-1), status: 'canceled' });
@@ -112,15 +136,31 @@ describe('both', () => {
     expect(await run(mailer, new Date('2026-12-08T17:00:00Z'))).toBe(1); // 9:00
   });
 
+  it('go to every other account when one has a time zone this runtime does not know', async () => {
+    const odd = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    await handle.db.update(accounts).set({ timeZone: 'Mars/Olympus' }).where(eq(accounts.id, odd.accountId));
+    const other = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(1);
+    expect(mailer.sent[0]!.to).toBe(other.email);
+  });
+
+  it('stop for this sweep at the first email not taken', async () => {
+    for (let n = 0; n < 3; n++) await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    const send = vi.fn(async () => Promise.reject(new Error('down')));
+    expect(await run({ send })).toBe(0);
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   it('read only the world BILLING names, and on the sandbox only its accounts', async () => {
     const other = await subscriber({ providerEnv: 'sandbox', status: 'past_due', pastDueSince: inDays(-1) });
     const mailer = memoryMailer();
     expect(await run(mailer)).toBe(0);
-    const sandbox = (listed: string[]) => emailPlans(handle.db, mailer, APP, { mode: 'sandbox', accounts: listed }, NOW);
+    const sandbox = (listed: string[]) => emailPlans({ db: handle.db, limits: open, mailer }, APP, { mode: 'sandbox', accounts: listed }, NOW);
     expect(await sandbox([])).toBe(0);
     expect(await sandbox(['00000000-0000-0000-0000-000000000000'])).toBe(0);
     expect(await sandbox([other.accountId])).toBe(1);
-    expect(await emailPlans(handle.db, mailer, APP, { mode: 'free', accounts: null }, NOW)).toBe(0);
+    expect(await emailPlans({ db: handle.db, limits: open, mailer }, APP, { mode: 'free', accounts: null }, NOW)).toBe(0);
   });
 
   it.each([

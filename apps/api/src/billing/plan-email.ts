@@ -1,9 +1,10 @@
 import { PLANS, type PlanName } from '@builtiz/contracts';
-import { accounts, authUsers, memberships, subscriptions, type Database } from '@builtiz/db';
-import { and, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
+import { accounts, subscriptions } from '@builtiz/db';
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
 import { cityTime } from '../city-time.js';
 import { button, say, writeEmail } from '../email-template.js';
-import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
+import { privateMailResult, type Email } from '../sign-in/mailer.js';
+import { tellOwners, type TellDeps } from '../tell-owners.js';
 import { PAST_DUE_GRACE_DAYS, type Billing } from './plans.js';
 
 /**
@@ -65,25 +66,28 @@ const PLAN_ENDS_DAYS = 7;
 /**
  * Sends the plan emails that are due. Answers how many went out. A failure is logged and never thrown.
  *
- * A failed payment is told once, until the plan is no longer past due. A plan's end is told once per end date, in its
- * last 7 days, and only while posts are scheduled after it: with none, nothing stops. Both between 9:00 and 21:00 in
- * the account's time zone, on the database's clock; a test may name the time. Each is claimed by a conditional update
- * before it is sent, and given back when it reached nobody.
+ * A failed payment is told once, and again when the date it named is no longer right: a later payment failed, or the
+ * provider's notice put the first failure at an earlier time. A plan's end is told once per end date, in its last 7
+ * days, and only while posts are scheduled after it: with none, nothing stops. Both between 9:00 and 21:00 in the
+ * account's time zone, on the database's clock; a test may name the time. How each is claimed: `tellOwners`.
  */
-export async function emailPlans(db: Database, mailer: Mailer, appUrl: string, billing: Pick<Billing, 'mode' | 'accounts'>, at?: Date): Promise<number> {
+export async function emailPlans(deps: TellDeps, appUrl: string, billing: Pick<Billing, 'mode' | 'accounts'>, at?: Date): Promise<number> {
+  const { db } = deps;
   const world = billing.mode;
   if (world === 'free' || billing.accounts?.length === 0) return 0;
   let sent = 0;
   await privateMailResult('plan', () => undefined, async () => {
     const now = at ?? new Date((await db.execute<{ now: string }>(sql`select now() as now`)).rows[0]!.now);
     const moment = sql`${now.toISOString()}::timestamptz`;
-    await db.update(subscriptions).set({ pastDueEmailedAt: null }).where(and(isNotNull(subscriptions.pastDueEmailedAt), ne(subscriptions.status, 'past_due')));
+    // A cancel taken back: the same end date, chosen again, is told again.
+    await db.update(subscriptions).set({ endToldFor: null }).where(and(isNotNull(subscriptions.endToldFor), isNull(subscriptions.endsAt)));
     const xEndsAt = sql`(${subscriptions.pastDueSince} + make_interval(days => ${PAST_DUE_GRACE_DAYS}))`;
-    const paymentDue = and(eq(subscriptions.status, 'past_due'), isNotNull(subscriptions.pastDueSince), isNull(subscriptions.pastDueEmailedAt));
+    // To the minute, as the email says it: a date put right by seconds is no news.
+    const paymentDue = and(eq(subscriptions.status, 'past_due'), isNotNull(subscriptions.pastDueSince), sql`date_trunc('minute', ${subscriptions.pastDueToldFor}) is distinct from date_trunc('minute', ${subscriptions.pastDueSince})`);
     const endDue = and(
       inArray(subscriptions.status, ['active', 'past_due']),
       sql`${subscriptions.endsAt} > ${moment} and ${subscriptions.endsAt} <= ${moment} + make_interval(days => ${PLAN_ENDS_DAYS})`,
-      sql`${subscriptions.endEmailedFor} is distinct from ${subscriptions.endsAt}`,
+      sql`${subscriptions.endToldFor} is distinct from ${subscriptions.endsAt}`,
     );
     // Posts still to go after a time, as the person counts them: one per draft.
     const after = (time: ReturnType<typeof sql>, onX: boolean) =>
@@ -93,7 +97,10 @@ export async function emailPlans(db: Database, mailer: Mailer, appUrl: string, b
         id: subscriptions.id,
         accountId: subscriptions.accountId,
         plan: subscriptions.plan,
+        pastDueSince: subscriptions.pastDueSince,
+        pastDueToldFor: subscriptions.pastDueToldFor,
         endsAt: subscriptions.endsAt,
+        endToldFor: subscriptions.endToldFor,
         timeZone: accounts.timeZone,
         paymentDue: sql<boolean>`coalesce(${paymentDue}, false)`,
         endDue: sql<boolean>`coalesce(${endDue}, false)`,
@@ -106,51 +113,35 @@ export async function emailPlans(db: Database, mailer: Mailer, appUrl: string, b
       .where(and(eq(subscriptions.providerEnv, world), billing.accounts ? inArray(subscriptions.accountId, [...billing.accounts]) : undefined, or(paymentDue, endDue)))
       .limit(200);
     for (const row of rows) {
-      const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: row.timeZone ?? 'UTC' }).format(now));
-      if (hour < 9 || hour >= 21) continue;
-      const common = { plan: row.plan, timeZone: row.timeZone, appUrl, now };
-      if (row.paymentDue && row.xEndsAt !== null) {
-        const ends = new Date(row.xEndsAt);
-        sent += await tellOwners(db, mailer, row, {
-          claim: () => db.update(subscriptions).set({ pastDueEmailedAt: now }).where(and(eq(subscriptions.id, row.id), paymentDue)).returning({ id: subscriptions.id }),
-          giveBack: () => db.update(subscriptions).set({ pastDueEmailedAt: null }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueEmailedAt, now))),
-          email: (to) => paymentFailedEmail({ ...common, to, xEndsAt: ends, over: ends <= now, waiting: row.xWaiting }),
-        });
-      }
-      if (row.endDue && row.endsAt && row.endWaiting > 0) {
-        const endsAt = row.endsAt;
-        sent += await tellOwners(db, mailer, row, {
-          claim: () => db.update(subscriptions).set({ endEmailedFor: endsAt }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endsAt, endsAt), endDue)).returning({ id: subscriptions.id }),
-          giveBack: () => db.update(subscriptions).set({ endEmailedFor: null }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endEmailedFor, endsAt))),
-          email: (to) => planEndsEmail({ ...common, to, endsAt, waiting: row.endWaiting }),
-        });
-      }
+      // Each row on its own: one that cannot be read (a time zone this runtime does not know) never stops the others.
+      const stop = await privateMailResult('plan', () => false, async () => {
+        const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: row.timeZone ?? 'UTC' }).format(now));
+        if (hour < 9 || hour >= 21) return false;
+        const common = { plan: row.plan, timeZone: row.timeZone, appUrl, now };
+        const { pastDueSince, endsAt } = row;
+        if (row.paymentDue && pastDueSince && row.xEndsAt !== null) {
+          const ends = new Date(row.xEndsAt);
+          const payment = await tellOwners(deps, 'payment', row.accountId, {
+            claim: async () => (await db.update(subscriptions).set({ pastDueToldFor: pastDueSince }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueSince, pastDueSince), paymentDue)).returning({ id: subscriptions.id }))[0],
+            giveBack: () => db.update(subscriptions).set({ pastDueToldFor: row.pastDueToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueToldFor, pastDueSince))),
+            email: (to) => paymentFailedEmail({ ...common, to, xEndsAt: ends, over: ends <= now, waiting: row.xWaiting }),
+          });
+          sent += payment.told;
+          if (payment.stop) return true;
+        }
+        if (row.endDue && endsAt && row.endWaiting > 0) {
+          const end = await tellOwners(deps, 'planEnds', row.accountId, {
+            claim: async () => (await db.update(subscriptions).set({ endToldFor: endsAt }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endsAt, endsAt), endDue)).returning({ id: subscriptions.id }))[0],
+            giveBack: () => db.update(subscriptions).set({ endToldFor: row.endToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endToldFor, endsAt))),
+            email: (to) => planEndsEmail({ ...common, to, endsAt, waiting: row.endWaiting }),
+          });
+          sent += end.told;
+          if (end.stop) return true;
+        }
+        return false;
+      });
+      if (stop) break;
     }
   });
   return sent;
-}
-
-/** One email to each owner of the account, claimed first and given back when it reached none. Answers how many went out. */
-async function tellOwners(
-  db: Database,
-  mailer: Mailer,
-  { accountId }: { accountId: string },
-  step: { claim: () => Promise<unknown[]>; giveBack: () => Promise<unknown>; email: (to: string) => Email },
-): Promise<number> {
-  return privateMailResult('plan', () => 0, async () => {
-    if ((await step.claim()).length === 0) return 0;
-    let told = 0;
-    try {
-      const owners = await db
-        .select({ email: authUsers.email })
-        .from(memberships)
-        .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
-        .where(and(eq(memberships.accountId, accountId), eq(memberships.role, 'owner')));
-      // Each owner on their own: one address that fails never stops the others.
-      for (const owner of owners) told += await privateMailResult('plan', () => 0, async () => (await mailer.send(step.email(owner.email)), 1));
-    } finally {
-      if (told === 0) await step.giveBack();
-    }
-    return told;
-  });
 }

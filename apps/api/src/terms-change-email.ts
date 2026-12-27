@@ -3,7 +3,7 @@ import { SITE } from './hosted.js';
 import type { Email } from './sign-in/mailer.js';
 
 /** A change to a public promise that everyone with an account hears about at least 30 days before it starts. */
-export interface Notice {
+export interface TermsChange {
   document: 'terms' | 'privacy';
   /** The day it starts, `YYYY-MM-DD`, counted from its first minute in universal time. */
   startsOn: string;
@@ -16,13 +16,13 @@ const DOCUMENTS = {
   privacy: { name: 'privacy policy', label: 'Read the privacy policy', path: '/privacy' },
 } as const;
 
-export function noticeEmail({ to, document, startsOn, changes }: Notice & { to: string; now?: Date }): Email {
+export function termsChangeEmail({ to, document, startsOn, changes }: TermsChange & { to: string; now?: Date }): Email {
   const { name, label, path } = DOCUMENTS[document];
   // Always with the year: the email may be read long after, as the record of what was promised.
   const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(new Date(`${startsOn}T00:00:00Z`));
   return writeEmail({
     to,
-    canWait: true,
+    toMany: 'terms-change',
     subject: `Builtiz is changing its ${name}`,
     preview: `The change starts on ${day}.`,
     blocks: [

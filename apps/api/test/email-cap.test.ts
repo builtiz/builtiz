@@ -3,6 +3,7 @@ import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { callLimits } from '../src/call-limit.js';
 import { cappedMailer, DEFAULT_EMAIL_CAPS, emailCapsFromEnv, EmailCapReached, emails, EmailRecipientCapReached, EMAILS_TO_ONE_ADDRESS_PER_HOUR, memoryMailer, recipientKey, SupportMailCounterUnavailable, type Email } from '../src/sign-in/mailer.js';
+import { termsChangeEmail } from '../src/terms-change-email.js';
 import { freshDb } from './helpers.js';
 
 let handle: DbHandle;
@@ -31,19 +32,21 @@ function process_(some: { perHour: number; perDay: number; signInPerHour?: numbe
   return { inner, alarms, lines, mailer };
 }
 
-describe('an email that can wait uses at most half of the general budget', () => {
+describe('the welcome and a change of the terms each use at most a quarter of the general budget', () => {
   const welcome = (n: number) => emails.welcome(`person-${n}@builtiz.test`, 'https://app.builtiz.test');
+  const termsChange = (n: number) => termsChangeEmail({ to: `person-${n}@builtiz.test`, document: 'terms', startsOn: '2027-02-01', changes: ['Builtiz may now change a price once a year.'] });
 
-  it('leaves the other half for the emails about posts, however many people sign up', async () => {
-    const api = process_({ perHour: 6, perDay: 100 });
+  it('leaves the rest for the emails about posts, and neither uses up the other', async () => {
+    const api = process_({ perHour: 12, perDay: 100 });
+    for (let n = 0; n < 3; n++) await api.mailer.send(termsChange(n));
+    for (let n = 3; n < 10; n++) await expect(api.mailer.send(termsChange(n))).rejects.toMatchObject({ code: 'EMAIL_CAP_TERMS_CHANGE_HOUR', cap: 3 });
     for (let n = 0; n < 3; n++) await api.mailer.send(welcome(n));
-    for (let n = 3; n < 10; n++) await expect(api.mailer.send(welcome(n))).rejects.toBeInstanceOf(EmailCapReached);
-    await expect(api.mailer.send(welcome(11))).rejects.toMatchObject({ code: 'EMAIL_CAP_CAN_WAIT_HOUR', cap: 3 });
+    for (let n = 3; n < 10; n++) await expect(api.mailer.send(welcome(n))).rejects.toMatchObject({ code: 'EMAIL_CAP_WELCOME_HOUR', cap: 3 });
     // The refused ones took nothing from the budget the others share.
-    expect(await counts()).toMatchObject({ 'email-hour': 3 });
-    for (let n = 0; n < 3; n++) await api.mailer.send(email(n));
-    await expect(api.mailer.send(email(4))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
-    expect(api.alarms.map((reached) => reached.budget)).toEqual(['can-wait', 'all']);
+    expect(await counts()).toMatchObject({ 'email-hour': 6 });
+    for (let n = 0; n < 6; n++) await api.mailer.send(email(n));
+    await expect(api.mailer.send(email(7))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    expect(api.alarms.map((reached) => reached.budget)).toEqual(['terms-change', 'welcome', 'all']);
   });
 
   it('is sent uncounted when the count cannot be made, as any email but support', async () => {

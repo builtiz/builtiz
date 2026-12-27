@@ -100,7 +100,7 @@ export const posts = pgTable(
      * When the account's owners were emailed that this post failed (`failed-posts-email.ts`, or the late posts' email).
      * A failed post never goes back to scheduled (Schedule again makes a new row), so once is enough. Empty: not yet.
      */
-    failureEmailedAt: timestamp('failure_emailed_at', { withTimezone: true, precision: 3 }),
+    failureToldAt: timestamp('failure_told_at', { withTimezone: true, precision: 3 }),
   },
   (t) => [
     check('posts_status_check', sql`${t.status} in (${oneOf(POST_STATUSES)})`),
@@ -121,8 +121,9 @@ export const posts = pgTable(
     // its posts a day). Walks one account's posts by time and reads no other.
     index('posts_social_account_publish_at_idx').on(t.socialAccountId, t.publishAt).where(sql`${t.socialAccountId} is not null and ${t.status} <> 'canceled'`),
     index('posts_assistant_id_idx').on(t.assistantId).where(sql`${t.assistantId} is not null`),
-    // The failed posts nobody was emailed about, looked for every 5 minutes: a handful of rows, whatever the table holds.
-    index('posts_failure_not_emailed_idx').on(t.publishAt).where(sql`${t.status} = 'failed' and ${t.failureEmailedAt} is null`),
+    // The failed posts nobody was emailed about, looked for every 5 minutes. The few that never get an email (failed
+    // more than 3 days ago with mail off, the test network) stay in it: the search is by time, so it does not read them.
+    index('posts_failure_not_told_idx').on(t.publishAt).where(sql`${t.status} = 'failed' and ${t.failureToldAt} is null`),
   ],
 );
 
@@ -1446,10 +1447,13 @@ export const subscriptions = pgTable(
     pastDueSince: timestamp('past_due_since', { withTimezone: true, precision: 3 }),
     /** Last provider state before this payment failure. Reject notices from before the last recovery. */
     pastDueAfter: timestamp('past_due_after', { withTimezone: true, precision: 3 }),
-    /** When the owners were emailed about this failed payment (`billing/plan-email.ts`). Emptied once the plan is no longer past due. */
-    pastDueEmailedAt: timestamp('past_due_emailed_at', { withTimezone: true, precision: 3 }),
+    /**
+     * The first failure (`past_due_since`) the owners were last emailed about (`billing/plan-email.ts`): the email names
+     * the day X pauses, 7 days from it, so a later failure, or one put at an earlier time, is told again.
+     */
+    pastDueToldFor: timestamp('past_due_told_for', { withTimezone: true, precision: 3 }),
     /** The end (`ends_at`) the owners were last emailed about: a plan given another end is told again. */
-    endEmailedFor: timestamp('end_emailed_for', { withTimezone: true, precision: 3 }),
+    endToldFor: timestamp('end_told_for', { withTimezone: true, precision: 3 }),
     /** The founding-member discount applies. */
     founding: boolean('founding').notNull().default(false),
     /** When the founding discount ends. Empty if none. */
@@ -1562,17 +1566,17 @@ export const billingEvents = pgTable(
 ).enableRLS();
 
 /**
- * Who was sent the email about a change to the terms or the privacy policy (`notice-command.ts`), so a run that stops
+ * Who was sent the email about a change to the terms or the privacy policy (`terms-change-command.ts`), so a run that stops
  * part way (the day's emails used up) goes on where it stopped. A row is written once the mail service took the email.
  */
-export const noticeEmails = pgTable(
-  'notice_emails',
+export const termsChangeEmails = pgTable(
+  'terms_change_emails',
   {
-    /** The notice's name in `apps/api/src/notices.ts`. */
-    notice: text('notice').notNull(),
+    /** The change's name in `apps/api/src/terms-changes.ts`. */
+    change: text('change').notNull(),
     accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
     userId: uuid('user_id').notNull().references(() => authUsers.id, { onDelete: 'cascade' }),
     sentAt: timestamp('sent_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.notice, t.userId] }), index('notice_emails_account_idx').on(t.accountId), index('notice_emails_user_idx').on(t.userId)],
+  (t) => [primaryKey({ columns: [t.change, t.userId] }), index('terms_change_emails_account_idx').on(t.accountId), index('terms_change_emails_user_idx').on(t.userId)],
 ).enableRLS();

@@ -97,12 +97,13 @@ async function main(): Promise<void> {
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
     // The same caps as the API's emails, on the same count (mailer.ts).
-    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
+    const limits = callLimitsOf(db);
+    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), limits, emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
-    tellFailed = () => emailFailedPosts(db, mailer, new URL(appUrl).origin);
+    tellFailed = () => emailFailedPosts({ db, limits, mailer }, new URL(appUrl).origin);
     const { billing } = networks;
-    if (billing) tellPlans = () => emailPlans(db, mailer, new URL(appUrl).origin, billing);
+    if (billing) tellPlans = () => emailPlans({ db, limits, mailer }, new URL(appUrl).origin, billing);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);
     // The owner of this copy hears once when Builtiz's own account at a network cannot post (X out of credit).
     const owner = process.env.OWNER_EMAIL?.trim();
