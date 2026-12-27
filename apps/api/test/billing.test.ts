@@ -451,6 +451,10 @@ describe('plans through the API and the worker', () => {
     const x = await connectedX(maya);
     const free = await dueOnX(maya, x.id, 'on free now');
     const goes = await dueOnX(maya, x.id, 'under the plan');
+    // The first job created is due second. It waits its turn, then must check the changed plan at its own claim.
+    await handle.db.update(posts).set({ publishAt: new Date(goes.publishAt.getTime() + 1) }).where(eq(posts.id, free.id));
+    expect(await publishPost(deps, free.id)).toBe('skipped');
+    expect(stand.creates).toBe(0);
     // 149 went this month; 20 more are scheduled after these: only what went counts.
     await seed(maya, x.id, 'x', 149, goes.publishAt);
     await seed(maya, x.id, 'x', 20, new Date(goes.publishAt.getTime() + 60_000), { status: 'scheduled' });

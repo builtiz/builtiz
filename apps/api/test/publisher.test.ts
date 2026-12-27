@@ -94,6 +94,83 @@ describe('the claim', () => {
   });
 });
 
+describe('destination order', () => {
+  async function pair() {
+    const second = await seedPost(handle, { text: 'second', publishAt: new Date(Date.now() - 1000) });
+    const first = await seedPost(handle, { accountId: second.accountId, text: 'first', publishAt: new Date(second.publishAt.getTime() - 100) });
+    return { first, second };
+  }
+
+  it('defers the earlier-created job behind the earlier due post, without consuming an attempt', async () => {
+    const { first, second } = await pair();
+    const network = new FakeNetwork();
+    expect(await publishPost(deps(network), second.id)).toBe('skipped');
+    expect(await row(second.id)).toMatchObject({ status: 'scheduled', notBefore: null, attempts: 0, publishAt: second.publishAt });
+    expect(await attempts(second.id)).toHaveLength(0);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, second.id)).toMatchObject([{ lane: second.accountId, state: 'created' }]);
+    expect(await publishPost(deps(network), first.id)).toBe('posted');
+    expect(await publishPost(deps(network), second.id)).toBe('posted');
+    expect(network.published.map((p) => p.postId)).toEqual([first.id, second.id]);
+  });
+
+  it('breaks equal times by id across racing claims, even while the winner prepares', async () => {
+    const { first, second } = await pair();
+    await handle.db.update(posts).set({ publishAt: second.publishAt }).where(eq(posts.id, first.id));
+    const [winner, next] = [first.id, second.id].sort() as [string, string];
+    const network = new FakeNetwork();
+    const [later, earlier] = await Promise.all([claimPost(deps(network), next), claimPost(deps(network), winner)]);
+    expect(later).toBe('skipped');
+    if (typeof earlier === 'string') throw new Error('First post was not claimed');
+    expect(await publishPost(deps(network), next)).toBe('skipped');
+    expect(await sendClaimed(deps(network), earlier)).toBe('posted');
+    expect(await publishPost(deps(network), next)).toBe('posted');
+    expect(network.published.map((p) => p.postId)).toEqual([winner, next]);
+  });
+
+  it('keeps a lost reply in front until read-back, even after a failed check', async () => {
+    const { first, second } = await pair();
+    const network = new FakeNetwork().next('lost_reply').failReads(1);
+    expect(await publishPost(deps(network), first.id)).toBe('unconfirmed');
+    await expect(checkPost(deps(network), first.id)).rejects.toThrow(/read failed/);
+    expect(await publishPost(deps(network), second.id)).toBe('skipped');
+    expect(await attempts(second.id)).toHaveLength(0);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, second.id)).toHaveLength(1);
+    expect(await checkPost(deps(network), first.id)).toBe('posted');
+    expect(await publishPost(deps(network), second.id)).toBe('posted');
+    expect(network.published.map((p) => p.postId)).toEqual([first.id, second.id]);
+    expect(await attempts(first.id)).toHaveLength(1);
+  });
+
+  it('allows progress during a proven not-sent backoff', async () => {
+    const { first, second } = await pair();
+    const network = new FakeNetwork().next('not_sent');
+    expect(await publishPost(deps(network), first.id)).toBe('not_sent');
+    expect(await publishPost(deps(network), second.id)).toBe('posted');
+    expect(network.calls).toBe(2);
+  });
+
+  it('respects the existing late-success window after an absent read', async () => {
+    const { first, second } = await pair();
+    const network = new FakeNetwork().next('unknown_unsent');
+    expect(await publishPost(deps(network), first.id)).toBe('unconfirmed');
+    expect(await checkPost(deps(network), first.id)).toBe('failed');
+    expect(await publishPost(deps(network), second.id)).toBe('skipped');
+    await handle.pool.query("update publish_attempts set armed_at = now() - interval '16 minutes' where post_id = $1", [first.id]);
+    expect(await publishPost(deps(network), second.id)).toBe('posted');
+    expect(network.records(first.id)).toBe(0);
+  });
+
+  it('fails the job if the replacement cannot be durably queued, leaving both posts untouched', async () => {
+    const { first, second } = await pair();
+    const network = new FakeNetwork();
+    const broken = { ...deps(network), queue: { ...queue, schedulePublish: async () => null } };
+    await expect(publishPost(broken, second.id)).rejects.toThrow(/defer/i);
+    expect(await attempts(second.id)).toHaveLength(0);
+    expect((await row(first.id)).status).toBe('scheduled');
+    expect(network.calls).toBe(0);
+  });
+});
+
 describe('outcomes', () => {
   it('puts a post that was provably not sent back to scheduled, with a back-off and a fresh job', async () => {
     const id = await newPost();

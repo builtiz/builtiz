@@ -108,6 +108,8 @@ describe('never in the way', () => {
     await analytics.shutdown();
     expect(transport.events).toEqual([]);
     expect(lines.join('\n')).toMatch(/\[analytics\] \d+ events not sent/);
+    expect(lines.at(-1)).toContain('transport=50');
+    expect(lines.at(-1)).toContain('gate=0');
   });
 
   it('stops waiting when PostHog hangs at shutdown', async () => {

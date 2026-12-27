@@ -1,9 +1,7 @@
 import { HomeExample } from '@/components/site/home-example';
-import { RULES } from '@builtiz/connectors/rules';
 import type { Metadata } from 'next';
 import Image from 'next/image';
-import { NetworkIcon } from '@/components/site/network-icon';
-import { StateBadge } from '@/components/post-state';
+import { DeliveryExample } from '@/components/site/delivery-example';
 import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
@@ -14,17 +12,22 @@ import {
   emailListOpen,
   HOME_WORDS,
   liveNetworkNames,
+  networksSentence,
+  reviewNetworks,
   networksAnswer,
   phaseFrom,
   PRODUCT_LINES,
   soonAnswer,
 } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
+import { canPreviewSchedule } from '@/lib/site-demo-schedule';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata } from '@/lib/site-map';
 import { networkPages } from '@/lib/site-networks';
-import { PRICING_HREF, pricingAnswer, pricingStatus } from '@/lib/site-pricing';
+import { RULES } from '@builtiz/connectors/rules';
+import { PLANS } from '@/lib/site-prices';
+import { dailyAssistantExample, monthlyPostingExample, PRICING_HREF, pricingAnswer, pricingStatus } from '@/lib/site-pricing';
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
@@ -54,15 +57,18 @@ function captureAlt(id: string): string {
  * double it (the 15 Dec audits measured 96 px between the first sections and 192 px between the later ones).
  */
 const SECTION = 'pb-16 sm:pb-section';
-/** The first section after the demo: a rule above it marks where the demo ends, with the same gap under the rule. */
-const AFTER_DEMO = `border-t border-input-edge/30 pt-16 sm:pt-section ${SECTION}`;
+// Extend the background to the page edges without widening the scrollable document.
+const AFTER_DEMO = `mb-16 border-y border-input-edge/25 bg-card py-12 shadow-[0_0_0_100vmax_var(--card)] [clip-path:inset(0_-100vmax)] sm:mb-section sm:py-16`;
 
 export default function SiteHome() {
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   // The form takes addresses only once the privacy page exists; until then the page offers none.
   const emailList = emailListOpen();
   const live = liveNetworkNames();
-  const networks = networkPages()
+  const pages = networkPages();
+  const free = pages.filter((page) => !page.inReview && page.slug !== 'x');
+  const restricted = networksSentence(reviewNetworks().map((id) => RULES[id].name));
+  const networks = pages
     .filter((page) => !page.inReview)
     .map((page) => page.slug);
   const assistants = assistantRows(address).map((assistant) => assistant.id);
@@ -88,14 +94,48 @@ export default function SiteHome() {
           subline={HOME_WORDS.subline}
           networks={networks}
           assistants={assistants}
-          prelaunch={prelaunch}
+          availability={
+            <div className="mb-3 text-body text-ink-secondary">
+              {prelaunch ? <strong className="text-foreground">{HOME_WORDS.closed}{' '}</strong> : null}
+              <a className="font-semibold text-link underline underline-offset-4" href="#account-types">Check networks and limits</a>
+            </div>
+          }
           paidAvailable={paidAvailable}
         >
           <Demo intro={<h2 className={H2}>Preview your own post</h2>} />
         </HomeExample>
       </section>
 
-      <section aria-labelledby="week" className={AFTER_DEMO}>
+      <section aria-labelledby="account-types" className={AFTER_DEMO}>
+        <div className="grid items-start gap-6 lg:grid-cols-2 lg:gap-16">
+          <div>
+            <h2 id="account-types" className={H2}>{HOME_WORDS.destinations}</h2>
+            <p className="mt-3 text-lead">
+              {HOME_WORDS.free(prelaunch, PLANS.free.postsPerMonth, PLANS.free.socialAccountsPerNetwork)} {monthlyPostingExample()}
+            </p>
+            <ul className="mt-4 divide-y divide-input-edge/30">
+              {free.map((page) => (
+                <li key={page.slug} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2 text-body">
+                  <TextLink href={page.href}>{page.name}</TextLink>
+                  <span className="text-ink-secondary">{page.destination}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+          <div className="space-y-4 text-lead">
+            <h3 className="text-step font-semibold">Other networks</h3>
+            {networks.includes('x') ? <p><TextLink href="/networks/x">X</TextLink> {HOME_WORDS.xPaid} {!paidAvailable ? HOME_WORDS.paidClosed : null}</p> : null}
+            {soon ? <p>{soon}</p> : null}
+            {restricted ? <p>{HOME_WORDS.restricted(restricted)}</p> : null}
+            <div className="flex flex-wrap gap-x-6 gap-y-2">
+              <TextLink href="/networks">See setup and permissions</TextLink>
+              <TextLink href="/pricing">Compare plans and X limits</TextLink>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="week" className={SECTION}>
         <h2 id="week" className={H2}>
           {HOME_WORDS.weekTitle}
         </h2>
@@ -123,27 +163,34 @@ export default function SiteHome() {
         </figure>
       </section>
 
-      <section aria-labelledby="once" className={SECTION}>
-        <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
-          <div>
-            <h2 id="once" className={H2}>
-              {HOME_WORDS.deliveryTitle}
-            </h2>
-            <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
+      {canPreviewSchedule(['linkedin', 'discord']) ? (
+        <section aria-labelledby="once" className={SECTION}>
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
+            <div>
+              <h2 id="once" className={H2}>
+                {HOME_WORDS.deliveryTitle}
+              </h2>
+              <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
+            </div>
+            <DeliveryExample />
           </div>
-          <PostStates network={demoNetworks()[0]!.network} />
-        </div>
-      </section>
+        </section>
+      ) : null}
 
       <section aria-labelledby="promises" className={SECTION}>
-        <h2 id="promises" className="sr-only">
-          {HOME_WORDS.promisesTitle}
-        </h2>
-        <ul className="flex max-w-[46rem] flex-col gap-3 text-promise font-bold sm:text-statement">
-          {PRODUCT_LINES.promises.map((line) => (
-            <li key={line}>{line}</li>
-          ))}
-        </ul>
+        <h2 id="promises" className={H2}>{HOME_WORDS.promisesTitle}</h2>
+        <div className="mt-5 grid gap-6 text-lead md:grid-cols-2 md:gap-12">
+          <div>
+            <p>{HOME_WORDS.access}</p>
+            <p className="mt-3">{HOME_WORDS.scheduling}</p>
+          </div>
+          <div>
+            <p>{HOME_WORDS.chat}</p>
+            <p className="mt-3">{dailyAssistantExample()}</p>
+            <p className="mt-3">{HOME_WORDS.disconnect}</p>
+            <p className="mt-3"><TextLink href="/assistants">Check assistant access and setup</TextLink></p>
+          </div>
+        </div>
       </section>
 
       <section aria-labelledby="questions" className={SECTION}>
@@ -161,7 +208,7 @@ export default function SiteHome() {
                 {soon ? ` ${soon}` : null} <TextLink href="/networks">See account types and preview access</TextLink>.
               </Question>
             ) : null}
-            <Question q={HOME_WORDS.asksQ}>{PRODUCT_LINES.asks}</Question>
+            <Question q={HOME_WORDS.asksQ}>{PRODUCT_LINES.asks} {PRODUCT_LINES.promises.slice(1).join(' ')}</Question>
             <Question q={HOME_WORDS.demo.q}>{HOME_WORDS.demo.a}</Question>
             <Question q={HOME_WORDS.cost.q}>
               {pricingAnswer()} <TextLink href={PRICING_HREF}>{HOME_WORDS.cost.link}</TextLink>.
@@ -184,47 +231,5 @@ export default function SiteHome() {
         </section>
       ) : null}
     </div>
-  );
-}
-
-/**
- * The states a post can be in, as the app shows them: its own state badges on sample posts. Drawn out of the tab
- * order, with one sentence for screen readers and a visible "Sample posts." under it.
- */
-function PostStates({ network }: { network: Parameters<typeof NetworkIcon>[0]['network'] }) {
-  const words = HOME_WORDS.sample;
-  const name = RULES[network].name;
-  return (
-    <figure className="m-0">
-      <div aria-hidden="true" inert className="overflow-hidden rounded-panel bg-card text-body shadow-lift">
-        <ul className="divide-y">
-          {words.rows.map((row) => (
-            <li key={row.state} className="flex items-center gap-3 px-5 py-4">
-              <NetworkIcon network={network} className="size-5 shrink-0" />
-              <div className="min-w-0 flex-1">
-                <p className="font-semibold">{row.when}</p>
-                <p className="truncate text-ink-secondary">{row.words}</p>
-              </div>
-              <StateBadge state={row.state} />
-            </li>
-          ))}
-          <li className="flex items-start gap-3 bg-not-posted/40 px-5 py-4">
-            <NetworkIcon network={network} className="mt-0.5 size-5 shrink-0" />
-            <div className="min-w-0 flex-1">
-              <p className="font-semibold">{words.failedAt}</p>
-              <p className="text-ink-secondary">{words.refused(name)}</p>
-              <span className="mt-2.5 inline-flex h-8 cursor-default items-center rounded-lg border border-input-edge/60 bg-card px-3 font-semibold">
-                {words.tryAgain(name)}
-              </span>
-            </div>
-            <StateBadge state="failed" />
-          </li>
-        </ul>
-      </div>
-      <figcaption className="mt-3 text-xs text-muted-foreground">
-        <span aria-hidden="true">{words.caption}</span>
-        <span className="sr-only">{words.captionForReaders}</span>
-      </figcaption>
-    </figure>
   );
 }

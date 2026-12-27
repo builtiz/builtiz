@@ -1,3 +1,4 @@
+import { verifiedIfRestored } from './restore-evidence.js';
 import { destinationDisplayName } from './networks/destination-name.js';
 import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, ScheduleLeftOut } from '@builtiz/contracts';
 import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
@@ -89,7 +90,17 @@ async function threadsAdditionBlocked(
   return requested.some((id) => !existing.has(id) && !original.has(id));
 }
 
+// Optimistic concurrency only. The owner check and scheduling rules still apply. xmin changes even
+// when Undo brings an otherwise identical row back. Never expose the internal transaction ID.
+// Use the same expression on the write so a restore or a competing edit cannot win between reads.
+const restoreReview = sql<string | null>`case when posts.status = 'on_hold' and posts.problem = 'posting_paused'
+  and posts.restored_at is not null and posts.social_account_id is not null and ${verifiedIfRestored}
+  then encode(sha256(convert_to(concat_ws('|', posts.id, posts.account_id, posts.draft_id, posts.network,
+    posts.social_account_id, extract(epoch from posts.publish_at), extract(epoch from posts.approved_at),
+    extract(epoch from posts.restored_at), posts.xmin::text), 'UTF8')), 'hex') end`;
+
 const columns = {
+  restoreReview,
   id: posts.id,
   draftId: posts.draftId,
   title: drafts.title,
@@ -116,6 +127,7 @@ const columns = {
 };
 
 type Row = {
+  restoreReview: string | null;
   id: string;
   draftId: string;
   title: string;
@@ -139,6 +151,7 @@ type Row = {
 function toPost(row: Row): Post {
   return {
     id: row.id,
+    ...(row.restoreReview ? { restoreReview: row.restoreReview } : {}),
     draftId: row.draftId,
     title: row.title,
     text: row.text,
@@ -327,7 +340,7 @@ export type ScheduleResult =
    */
   | { kind: 'existing'; posts: Post[]; leftOut?: ScheduleLeftOut[] }
   | { kind: 'not_found' }
-  | { kind: 'changed_elsewhere' }
+  | { kind: 'changed_elsewhere'; restoreReviewRequired?: true }
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
@@ -342,6 +355,7 @@ export function scheduleRefusal(result: Exclude<ScheduleResult, { kind: 'created
     case 'not_found':
       return `Builtiz couldn't find this draft. It may have been deleted. ${nothing}`;
     case 'changed_elsewhere':
+      if (result.restoreReviewRequired) return 'Nothing new was scheduled. Open the restored post and check its social account before approving it again.';
       return `This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`;
     case 'not_yet':
       return `The earlier post may still appear. Nothing new was sent or scheduled. Check your social account again in ${LATE_SUCCESS_MINUTES} minutes.`;
@@ -382,6 +396,8 @@ export async function schedule(
     revision: number;
     publishAt: Date | 'now';
     socialAccountIds?: string[] | null;
+    /** Versions of the paused posts the person actually saw for the chosen destinations. */
+    restoreReviews?: readonly string[];
     /** Give a missed post a new time only if this exact connection hold still stands. */
     missed?: { id: string; publishAt: Date; problem: MissedHold };
     /**
@@ -479,6 +495,15 @@ export async function schedule(
         if (!place || !sameHold || postOf(place)?.id !== missed.id) return { kind: 'changed_elsewhere' };
         const [held] = await tx.select({ id: posts.id }).from(posts).where(sameHold);
         if (!held) return { kind: 'changed_elsewhere' };
+      }
+      const paused = places.flatMap((target) => {
+        const post = postOf(target);
+        return post?.state === 'on_hold' && post.problem === 'posting_paused' ? [post] : [];
+      });
+      const reviews = input.restoreReviews ?? [];
+      // Bulk approval supplies no reviews. Keep the assistant's more specific refusal in beforeWrite.
+      if (!by && (reviews.length !== paused.length || paused.some(post => !post.restoreReview || !reviews.includes(post.restoreReview)))) {
+        return { kind: 'changed_elsewhere', restoreReviewRequired: true };
       }
       // A post on hold is replaced only once its account can post again (a retry). While the account still needs
       // reconnecting it keeps its time, and the reconnect schedules it (social-accounts.ts, `saveConnection`).
@@ -582,12 +607,17 @@ export async function schedule(
       for (const place of due) {
         const earlier = postOf(place);
         if (earlier) {
+          const reviewed = earlier.problem === 'posting_paused' && earlier.state === 'on_hold';
+          const stillReviewed = reviewed
+            ? sql`${restoreReview} = ${by ? '' : earlier.restoreReview ?? ''}`
+            : sql`${posts.problem} is distinct from 'posting_paused' and ${verifiedIfRestored}`;
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), sameHold, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
+            .where(and(ownPost(accountId, earlier.id), sameHold, stillReviewed, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
+          if (setAside.length === 0 && reviewed) throw new Undone<ScheduleResult>({ kind: 'changed_elsewhere', restoreReviewRequired: true });
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: missed ? 'changed_elsewhere' : 'not_yet' });
         }
         // A social account that needs reconnecting takes the post on hold: it posts at its time once the person
@@ -868,7 +898,7 @@ export async function settle(db: Database, accountId: string, id: string, posted
   return { kind: 'not_unclear', post };
 }
 
-export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_paused'; post: Post } | { kind: 'time_passed'; post: Post } | ({ kind: 'refused' } & Refusal);
+export type PostAsPlannedResult = { kind: 'review_changed' } | { kind: 'done'; post: Post } | { kind: 'not_found' } | { kind: 'not_paused'; post: Post } | { kind: 'time_passed'; post: Post } | ({ kind: 'refused' } & Refusal);
 
 /**
  * "Post as planned": the person's yes for a post Builtiz paused after a restore from a backup (restore-settle.ts). The
@@ -879,7 +909,7 @@ export type PostAsPlannedResult = { kind: 'done'; post: Post } | { kind: 'not_fo
  * The plan and the network's counts are asked again, as for a post brought back: the restore's hold may have taken the
  * place of one for the plan, and a post the plan does not cover must not read "Scheduled". Refused, it stays paused.
  */
-export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, check?: CheckPlace): Promise<PostAsPlannedResult> {
+export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, review: string | undefined, check?: CheckPlace): Promise<PostAsPlannedResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
     // The social account first, shared, then the post: the order a reconnect takes them in (social-accounts.ts).
     const [place] = await tx
@@ -893,7 +923,7 @@ export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePu
     const [row] = await tx
       .update(posts)
       .set(waits ? { problem: waitsFor } : { status: 'scheduled', problem: null, notBefore: null })
-      .where(and(ownPost(accountId, id), eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'), sql`${posts.publishAt} > now()`))
+      .where(and(ownPost(accountId, id), eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'), sql`${restoreReview} = ${review ?? ''}`, sql`${posts.publishAt} > now()`))
       .returning({ publishAt: posts.publishAt, socialAccountId: posts.socialAccountId });
     if (row && !waits) {
       const over = await overCount(tx, check, [id]);
@@ -907,7 +937,10 @@ export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePu
     if (post.state === 'scheduled') return { kind: 'done', post };
     // Pressed twice on an account that is not connected: the first press left it on hold for the account.
     if (waits && place?.restoredAt && post.state === 'on_hold' && post.problem === waitsFor && Date.parse(post.publishAt) > Date.now()) return { kind: 'done', post };
-    if (post.state === 'on_hold' && post.problem === 'posting_paused') return { kind: 'time_passed', post };
+    if (post.state === 'on_hold' && post.problem === 'posting_paused') {
+      if (!review || post.restoreReview !== review) return { kind: 'review_changed' };
+      return { kind: 'time_passed', post };
+    }
     return { kind: 'not_paused', post };
   }));
 }

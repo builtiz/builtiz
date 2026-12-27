@@ -2,7 +2,7 @@ import type { SwitchDeps } from '../src/analytics-switch.js';
 import type { SandboxCheckoutProvider } from '../src/billing/provider.js';
 import type { WebhookDeps } from '../src/billing/webhook.js';
 import type { Storage } from '../src/media/storage.js';
-import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, runMigrations, storageDeletions, type Database, type DbHandle, type NewPost, type Post } from '@builtiz/db';
+import { accounts, authOneTimeCodes, authRateLimits, authUsers, createDb, draftTexts, drafts, posts, publishAttempts, runMigrations, storageDeletions, type Database, type DbHandle, type NewPost, type Post } from '@builtiz/db';
 import { installQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import request, { type Response as TestResponse } from 'supertest';
@@ -16,7 +16,8 @@ import type { Networks } from '../src/networks/social-accounts.js';
 import { createSignIn } from '../src/sign-in/auth.js';
 import type { SignInConfig } from '../src/sign-in/config.js';
 import { memoryMailer } from '../src/sign-in/mailer.js';
-import { sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
+import type { Claimed } from '../src/publisher.js';
 
 export function testDatabaseUrl(): string {
   const url = process.env.DATABASE_URL;
@@ -38,6 +39,22 @@ export async function freshDb(): Promise<DbHandle> {
   await handle.db.execute(sql`delete from pgboss.job where name in ('publish-post', 'check-post')`);
   await startedWith(handle.db, readTokenKeys(TEST_TOKEN_KEYS));
   return handle;
+}
+
+/**
+ * Synthetic connector race fixture: older workers could already have several attempts in flight
+ * on one account. Exercise the real prepare, arm, send and record paths from that state.
+ * Current claims serialize these sends. Exercise those separately through claimPost or publishPost.
+ */
+export async function seedInFlight(handle: DbHandle, postId: string): Promise<Claimed> {
+  return handle.db.transaction(async tx => {
+    const [post] = await tx.update(posts).set({ status: 'publishing', attempts: 1 })
+      .where(and(eq(posts.id, postId), eq(posts.status, 'scheduled'), eq(posts.attempts, 0), sql`${posts.publishAt} <= now()`))
+      .returning();
+    if (!post?.socialAccountId || post.restoredAt || post.notBefore) throw new Error('Expected a fresh, due connector test post');
+    const [attempt] = await tx.insert(publishAttempts).values({ postId }).returning();
+    return { post, attemptId: attempt!.id };
+  });
 }
 
 /**

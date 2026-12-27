@@ -169,23 +169,32 @@ it('checks worker agreement again when a hosted network signup returns, then enr
     networks: createNetworks({ X_POST_CAPS: 'on', BILLING: 'free' }),
   });
   standInGitHub(VICTIM, true);
+  await handle.pool.query("delete from job_runs where name like 'billing-mode:%'");
   await markBillingMode(handle.db, 'worker', 'free');
   expect((await api.browser().get('/api/sign-in-options').expect(200)).body.signUps).toBe('open');
 
   // Supertest runs over HTTP, so copy the HTTPS state and session cookies explicitly.
   const cookieOf = (response: { headers: Record<string, unknown> }) => (response.headers['set-cookie'] as string[]).map((entry) => entry.split(';')[0]).join('; ');
-  async function hostedCallback(invalidateWorker: boolean) {
+  async function hostedCallback(workerChanged: 'mismatch' | 'conflict' | false) {
     const browser = api.browser();
     const started = await browser.post('/api/auth/sign-in/social').send({ provider: 'github', callbackURL: '/', errorCallbackURL: '/sign-in' }).expect(200);
     const state = new URL(started.body.url as string).searchParams.get('state');
-    if (invalidateWorker) await markBillingMode(handle.db, 'worker', 'off');
+    if (workerChanged) await markBillingMode(handle.db, 'worker', 'off');
+    if (workerChanged === 'conflict') await markBillingMode(handle.db, 'worker', 'free');
     return browser.get(`/api/auth/callback/github?code=stand-in-code&state=${state}`).set('cookie', cookieOf(started)).expect(302);
   }
 
-  const refused = await hostedCallback(true);
+  const refused = await hostedCallback('mismatch');
   expect(refused.headers.location).toContain('error=sign_ups_closed');
   expect(await userId(VICTIM)).toBeUndefined();
 
+  await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker-v2:off'");
+  await markBillingMode(handle.db, 'worker', 'free');
+  const conflict = await hostedCallback('conflict');
+  expect(conflict.headers.location).toContain('error=sign_ups_closed');
+  expect(await userId(VICTIM)).toBeUndefined();
+
+  await handle.pool.query("update job_runs set last_run_at = now() - interval '11 minutes' where name = 'billing-mode:worker-v2:off'");
   await markBillingMode(handle.db, 'worker', 'free');
   const recovery = await hostedCallback(false);
   expect(recovery.headers.location).not.toContain('error=');

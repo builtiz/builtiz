@@ -1,8 +1,11 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, CalendarClock } from 'lucide-react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
-import { DEMO_TEXT_MAX, demoTextLimitNotice } from '@/lib/site-demo';
+import { DemoHeader } from './demo-destinations';
+import { DemoVenue } from './demo-venue';
+import { DEMO_TEXT_MAX, demoTextLimitNotice, type DemoVersion } from '@/lib/site-demo';
+import type { DemoVenueChange } from '@/lib/site-demo-venue';
 import type { Network } from '@builtiz/connectors/rules';
 import { SAMPLE_TIMES, type SchedulePost } from '@/lib/site-demo-schedule';
 
@@ -14,15 +17,21 @@ type Props = {
   reviewing: boolean;
   onReview: (reviewing: boolean) => void;
   onChoose: (network: Network) => void;
-  onChange: (network: Network, text: string | null, typed: boolean) => void;
+  onChange: (network: Network, text: DemoVersion | null, typed: boolean) => void;
+  photoWalk: boolean;
+  onVenueChange: (changes: readonly DemoVenueChange[], direction: 'apply' | 'undo') => void;
+  initialEdit?: Network | null;
 };
 
-export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange }: Props) {
-  const [editing, setEditing] = useState<Network | null>(null);
+export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview, onChoose, onChange, photoWalk, onVenueChange, initialEdit }: Props) {
+  const [editing, setEditing] = useState<Network | null>(() => {
+    if (reviewing || !initialEdit || !posts.some((post) => post.network === initialEdit)) return null;
+    return initialEdit;
+  });
   const title = useRef<HTMLHeadingElement>(null);
   // Focus on opening and explicit review steps before a quick Edit press can move the cursor.
   // Changing the shared words can also end review and must leave the keyboard in that field.
-  const focusTitle = useRef(true);
+  const focusTitle = useRef(editing === null);
   useLayoutEffect(() => {
     if (!focusTitle.current) return;
     focusTitle.current = false;
@@ -38,7 +47,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
   return (
     <section id="demo-schedule" aria-labelledby="schedule-title" className="col-span-full min-w-0 rounded-panel bg-card px-4 py-5 shadow-card ring-1 ring-input-edge/30 sm:p-8">
       <div className="flex flex-wrap items-center justify-between gap-x-2">
-        <h2 id="schedule-title" ref={title} tabIndex={-1} className="scroll-mt-8 text-step font-bold sm:text-statement">
+        <h2 id="schedule-title" ref={title} tabIndex={-1} className="scroll-mt-24 text-step font-bold sm:text-statement">
           {reviewing ? 'Your posts' : 'Schedule preview'}
         </h2>
         <button type="button" onClick={onClose} className="min-h-11 rounded-sm px-2 text-body font-semibold text-link underline underline-offset-4">Close preview</button>
@@ -49,8 +58,11 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           <p className="mt-1 text-body text-ink-secondary">Preview only. Nothing was scheduled.</p>
         </>
       ) : (
-        <p className="mt-1 text-lead text-ink-secondary">Choose a time for the selected networks. You can edit each post.</p>
+        <p className="mt-1 text-lead text-ink-secondary">Simulate a schedule. Edit each version and choose a time. Nothing will be sent.</p>
       )}
+      <p className="mt-2 text-body text-ink-secondary">
+        One update to {posts.length} accounts counts as {posts.length} posts.
+      </p>
       <ul className="mt-5 grid divide-y border-y lg:grid-flow-col lg:auto-cols-fr lg:divide-x lg:divide-y-0">
         {posts.map(({ network, name, text, previous, own, sample, note, problem }) => {
           const active = !reviewing && editing === network;
@@ -80,7 +92,7 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
                   >
                     {active ? 'Done' : 'Edit'}
                   </button>
-                ) : null}
+                ) : !blank ? <CopyDemoPost name={name} text={text} /> : null}
               </div>
               {active ? (
                 <textarea
@@ -119,6 +131,11 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
           );
         })}
       </ul>
+      {photoWalk ? (
+        <div hidden={reviewing}>
+          <DemoVenue posts={posts} onChange={onVenueChange} />
+        </div>
+      ) : null}
       {!reviewing ? (
         <div className="mt-4 flex flex-wrap items-center gap-3 text-lead font-semibold">
           <span>Friday, Pacific time</span>
@@ -137,5 +154,95 @@ export function DemoSchedule({ onClose, posts, time, onTime, reviewing, onReview
         {reviewing ? 'Back to editing' : <>Review schedule <ArrowRight aria-hidden="true" /></>}
       </Button>
     </section>
+  );
+}
+
+type CopyProps = { name: string; text: string };
+
+export function CopyDemoPost(props: CopyProps) {
+  // Keep the draft mounted, but discard pending copies on every switch away from the editor.
+  const header = useContext(DemoHeader);
+  return header?.writing === false ? null : <CopyControl {...props} />;
+}
+
+function CopyControl({ name, text }: CopyProps) {
+  const [result, setResult] = useState<{ copied: boolean; value: string } | null>(null);
+  // Editing the post clears its previous copy result, even if the old words are later restored.
+  if (result && result.value !== text) setResult(null);
+  const request = useRef(0);
+  const button = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const titleId = useId();
+  const hintId = useId();
+
+  // A delayed clipboard response for an old version or a closed preview must not open a dialog.
+  useLayoutEffect(() => () => { request.current += 1; }, [text]);
+  const failed = result?.value === text && !result.copied;
+  useLayoutEffect(() => {
+    if (!failed) return;
+    const viewer = dialog.current;
+    if (!viewer) return;
+    viewer.showModal();
+    field.current?.focus();
+    field.current?.select();
+    return () => { if (viewer.open) viewer.close(); };
+  }, [failed]);
+
+  async function copy() {
+    const id = ++request.current;
+    let copied = true;
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      copied = false;
+    }
+    if (id === request.current) setResult({ copied, value: text });
+  }
+  function close() {
+    dialog.current?.close();
+    setResult(null);
+    button.current?.focus({ preventScroll: true });
+  }
+  return (
+    <div>
+      <button
+        ref={button}
+        type="button"
+        aria-label={`Copy post for ${name}`}
+        className="min-h-11 rounded-sm px-2 text-body font-semibold text-link underline underline-offset-4 hover:text-foreground"
+        onClick={() => void copy()}
+      >
+        Copy post
+      </button>
+      <p role="status" className="text-body text-ink-secondary">
+        {result?.value === text && result.copied ? `${name} post copied.` : null}
+      </p>
+      {failed ? (
+        <dialog
+          ref={dialog}
+          aria-labelledby={titleId}
+          aria-describedby={hintId}
+          className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-h-[calc(100dvh-2rem)] max-w-card overflow-auto rounded-panel bg-card p-4 text-foreground shadow-lift backdrop:bg-foreground/60"
+          onCancel={(event) => {
+            event.preventDefault();
+            close();
+          }}
+        >
+          <h2 id={titleId} className="text-title font-semibold">Copy {name} post</h2>
+          <p id={hintId} className="mt-2 text-body text-ink-secondary">Builtiz couldn’t copy this post. Copy the selected text.</p>
+          <textarea
+            ref={field}
+            aria-label={`Full ${name} post`}
+            readOnly
+            value={text}
+            dir="auto"
+            rows={6}
+            className="mt-3 block w-full min-w-0 max-h-[50dvh] resize-y rounded-xl border border-input-edge p-3 text-base leading-6"
+          />
+          <Button type="button" variant="secondary" className="mt-3 w-full" onClick={close}>Close copy</Button>
+        </dialog>
+      ) : null}
+    </div>
   );
 }

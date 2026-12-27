@@ -115,6 +115,36 @@ describe('images on LinkedIn', () => {
   const now = new Date('2026-12-14T10:00:00Z');
   const image = { id: 'm1', contentType: 'image/jpeg', width: 40, height: 40, description: 'A cat', bytes: new Uint8Array([0xff, 0xd8, 0xff, 1]) };
 
+  it('uses the reviewed Marketing version on Images and Posts, separate from Rest.li and the binary upload', async () => {
+    // Update the expectation only after reviewing the provider migration table and testing these paths.
+    const connector = connectors().linkedin;
+    const calls: Array<[string, string, string | undefined, string | undefined]> = [];
+    const http = {
+      request: async ({ method, url, headers }: { method: string; url: string; headers?: Record<string, string> }) => {
+        const path = new URL(url).pathname;
+        calls.push([method, path, headers?.['linkedin-version'], headers?.['x-restli-protocol-version']]);
+        if (path === '/rest/images') return answer(200, { value: { uploadUrl: 'https://upload.example.test/binary', image: 'urn:li:image:1' } });
+        if (method === 'PUT') return answer(201);
+        if (method === 'GET') return answer(200, { status: 'AVAILABLE' });
+        if (method === 'DELETE') return answer(204);
+        return answer(201, {}, { 'x-restli-id': 'urn:li:share:1' });
+      },
+    };
+    const ctx = { http, now: () => now, account: { networkAccountId: 'a' }, secrets: { author: 'urn:li:person:a' } };
+    const result = await connector.prepare!(ctx as never, { text: 'Fixture', media: [image] } as never, undefined, 'key');
+    if (!('prepared' in result)) throw new Error('Expected a prepared image');
+    expect(await connector.waitUntilReady!(ctx as never, result.prepared, 'key', new AbortController().signal)).toBeUndefined();
+    expect(await connector.publish(ctx as never, result.prepared, 'key')).toMatchObject({ kind: 'posted' });
+    await connector.deletePost!(ctx as never, 'urn:li:share:1');
+    expect(calls).toEqual([
+      ['POST', '/rest/images', '202611', '2.0.0'],
+      ['PUT', '/binary', undefined, undefined],
+      ['GET', '/rest/images/urn%3Ali%3Aimage%3A1', '202611', '2.0.0'],
+      ['POST', '/rest/posts', '202611', '2.0.0'],
+      ['DELETE', '/rest/posts/urn%3Ali%3Ashare%3A1', '202611', '2.0.0'],
+    ]);
+  });
+
   /** Runs `prepare` with one image, LinkedIn answering this upload address; answers the PUT's headers. */
   async function putHeaders(uploadUrl: string) {
     const calls: Array<{ method: string; url: string; headers: Record<string, string> }> = [];

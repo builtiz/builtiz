@@ -555,23 +555,41 @@ describe('Discord, the cases the review asked for', () => {
   });
 
   it("never writes the webhook's token in a post's or a try's details, whatever Discord answers", async () => {
-    const person = await api.person();
-    const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
-    const { webhookToken } = await storedHook(id);
-    for (const step of ['lost_reply', 'error_unsent', 'refused', 'forbidden', 'limited'] as const) {
+    const webhookTokens: string[] = [];
+    const newDestination = async (name: string) => {
+      // Each fault needs its own lane: a lost reply must keep later posts to that destination waiting.
+      const person = await api.person();
+      stand.pick(stand.addChannel(name).channelId);
+      const id = (await connectDiscord(person)).landed.searchParams.get('connected')!;
+      webhookTokens.push((await storedHook(id)).webhookToken!);
+      return { person, id };
+    };
+    for (const [step, result] of [
+      ['lost_reply', 'unconfirmed'],
+      ['error_unsent', 'unconfirmed'],
+      ['refused', 'failed'],
+      ['forbidden', 'on_hold'],
+      ['limited', 'limited'],
+    ] as const) {
+      const { person, id } = await newDestination(step);
       const postId = await scheduledPost(person, id, `fails with ${step}`);
       stand.next(step);
-      await publishPost(deps, postId);
-      await handle.db.update(socialAccounts).set({ status: 'connected', problem: null }).where(eq(socialAccounts.id, id));
+      const before = stand.sends;
+      expect(await publishPost(deps, postId)).toBe(result);
+      expect(stand.sends - before).toBe(1);
     }
+    const { person, id } = await newDestination('down');
     const down = networkRouter(handle.db, { ...networks, connectors: { ...networks.connectors, discord: realConnectors({ discord: { clientId: stand.clientId, clientSecret: stand.clientSecret, authUrl: 'http://127.0.0.1:65530', apiUrl: 'http://127.0.0.1:65530' } }).discord } }, new FakeNetwork());
-    await publishPost({ ...deps, network: down }, await scheduledPost(person, id, 'nobody answers'));
+    const postId = await scheduledPost(person, id, 'nobody answers');
+    await publishPost({ ...deps, network: down }, postId);
+    const [unreachable] = await handle.db.select().from(publishAttempts).where(eq(publishAttempts.postId, postId));
+    expect(unreachable?.error).toEqual(expect.any(String));
     const details = [
       ...(await handle.db.select({ error: posts.lastError }).from(posts)).map((row) => row.error ?? ''),
       ...(await handle.db.select({ error: publishAttempts.error }).from(publishAttempts)).map((row) => row.error ?? ''),
     ];
     expect(details.some((detail) => detail.length > 0)).toBe(true);
-    for (const detail of details) expect(detail).not.toContain(webhookToken);
+    for (const detail of details) for (const token of webhookTokens) expect(detail).not.toContain(token);
   });
 });
 

@@ -126,12 +126,16 @@ describe('the tool list', () => {
   it('lists the three posting tools with titles; schedule and post now are marked destructive; none says it is safe to repeat', async () => {
     const { claude } = await ready();
     const { message } = await rpc(claude.token, 'tools/list');
-    const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
+    const tools = message.result.tools as Array<{ name: string; title?: string; description?: string; annotations?: Record<string, unknown> }>;
     const byName = new Map(tools.map((one) => [one.name, one]));
     for (const name of ['schedule_post', 'post_now', 'unschedule_post']) {
       expect(byName.get(name)?.title, name).toBeTruthy();
       expect(byName.get(name)?.annotations?.idempotentHint, name).toBeUndefined();
       expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+    }
+    // The host must ask. The API receives the post details, never evidence of a chat reply.
+    for (const name of ['schedule_post', 'post_now', 'unschedule_post']) {
+      expect(byName.get(name)?.description).toContain('only after they say yes in the chat');
     }
     expect(byName.get('schedule_post')?.annotations?.destructiveHint).toBe(true);
     expect(byName.get('post_now')?.annotations?.destructiveHint).toBe(true);
@@ -473,18 +477,18 @@ describe('the daily limit', () => {
     expect(await assistantPostsToday(handle.db, person.accountId)).toBe(1);
   });
 
-  it(`refuses the ${ASSISTANT_POSTS_PER_DAY + 1}th post of the day, across all assistants`, async () => {
+  it(`refuses request ${ASSISTANT_POSTS_PER_DAY + 1} of the day, across all assistants`, async () => {
     const { person, claude, draft } = await ready();
     await fill(person, claude.id, ASSISTANT_POSTS_PER_DAY);
     const done = await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     expect(done.isError).toBe(true);
-    expect(done.text).toBe(`The person's AI assistants have scheduled 10 posts today, the most Builtiz allows in one day. Nothing was scheduled. The limit resets tomorrow. The person can schedule it in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
+    expect(done.text).toBe(`The person's AI assistants have used all 10 scheduling or posting requests today. Nothing was scheduled. The limit resets tomorrow. The person can schedule it in Builtiz: ${api.config.appUrl}/drafts/${draft.id}`);
     expect(await livePosts(draft.id)).toHaveLength(0);
     // The person's own Schedule is never limited.
     await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inHours(3), socialAccountIds: [(await handle.db.select().from(socialAccounts))[0]!.id] }).expect(201);
   });
 
-  it('two assistants sending the 10th post at the same moment, on two drafts: one is scheduled, one refused', async () => {
+  it('two assistants making the 10th request at the same moment, on two drafts: one is scheduled, one refused', async () => {
     const person = await api.person();
     const social = await socialAccount(person);
     const claude = await connect(person, { socialAccountIds: [social] });
@@ -497,13 +501,13 @@ describe('the daily limit', () => {
       tool(codex.token, 'post_now', two.reviewed),
     ]);
     expect(results.filter((result) => !result.isError)).toHaveLength(1);
-    expect(results.find((result) => result.isError)?.text).toMatch(/^The person's AI assistants have scheduled 10 posts today/);
+    expect(results.find((result) => result.isError)?.text).toMatch(/^The person's AI assistants have used all 10 scheduling or posting requests today/);
     expect(await assistantPostsToday(handle.db, person.accountId)).toBe(ASSISTANT_POSTS_PER_DAY);
     const written = await handle.db.select().from(posts).where(eq(posts.accountId, person.accountId));
     expect(written).toHaveLength(1);
   });
 
-  it('one post to two social accounts counts as 1', async () => {
+  it('one request creating posts to two social accounts counts as 1', async () => {
     const person = await api.person();
     const a = await socialAccount(person, 'ada.test');
     const b = await socialAccount(person, 'ada', 'mastodon');

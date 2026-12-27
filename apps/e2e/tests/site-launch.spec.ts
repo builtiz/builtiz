@@ -142,3 +142,52 @@ test.describe('Registration on a narrow screen', () => {
     });
   });
 });
+
+test('the waitlist confirms only the submitted address when a response is delayed', async ({ page }) => {
+  await page.goto(`${E2E.siteUrl}/#early-access`);
+  const pending = await page.evaluateHandle(() => {
+    const original = window.fetch.bind(window);
+    const requests: { body: unknown; finish: () => void }[] = [];
+    window.fetch = (input, init) => {
+      if (input !== '/api/early-access') return original(input, init);
+      return new Promise<Response>((resolve) => {
+        requests.push({
+          body: JSON.parse(String(init?.body)),
+          finish: () => resolve(new Response(JSON.stringify({ saved: true }), { status: 200 })),
+        });
+      });
+    };
+    return requests;
+  });
+  const form = page.getByRole('form', { name: 'Email me at launch' });
+  const field = form.getByLabel('Your email');
+  const submit = form.getByRole('button', { name: 'Email me at launch' });
+  const first = 'original@example.com';
+  const second = 'changed@example.com';
+  await field.fill(first);
+  await field.press('Enter');
+  await expect(form.getByRole('button', { name: 'Saving…' })).toBeVisible();
+  await expect(field).toHaveJSProperty('readOnly', true);
+  await expect.poll(() => pending.evaluate((requests) => requests.map((request) => request.body))).toEqual([{ email: first }]);
+  await field.press('End');
+  await field.press('x');
+  await expect(field).toHaveValue(first);
+
+  // If the field changes despite the read-only state (for example, autofill), the old answer must not confirm it.
+  await field.evaluate((input: HTMLInputElement, value) => { input.value = value; }, second);
+  await pending.evaluate((requests) => requests[0]!.finish());
+  await expect(submit).toBeEnabled();
+  await expect(field).toHaveValue(second);
+  await expect(field).toHaveJSProperty('readOnly', false);
+  await expect(form.getByText("You're on the list.")).toHaveCount(0);
+
+  await field.press('Enter');
+  await expect.poll(() => pending.evaluate((requests) => requests.map((request) => request.body))).toEqual([
+    { email: first },
+    { email: second },
+  ]);
+  await pending.evaluate((requests) => requests[1]!.finish());
+  await expect(form.getByRole('status')).toHaveText("You're on the list.");
+  await expect(field).toHaveValue(second);
+  await expect(field).toHaveJSProperty('readOnly', false);
+});

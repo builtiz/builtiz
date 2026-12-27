@@ -51,7 +51,7 @@ export async function recordWorkerHeartbeat(db: Database, paused: boolean): Prom
 }
 
 /**
- * The worker's heartbeat: one beat at once, then one every interval. A beat that
+ * The worker's heartbeat: one beat every interval. Also beat at once unless startup already wrote it. A beat that
  * fails is logged and the next one tries again; it never stops the worker.
  * Returns a function that stops it: no beat starts once it is called, and the promise it returns settles once every
  * beat already on its way has been written. A shutdown calls it first and awaits it just before the database closes.
@@ -61,6 +61,7 @@ export function startHeartbeat(
   db: Database,
   intervalMs = HEARTBEAT_SECONDS * 1000,
   record: (db: Database) => Promise<void> = (database) => recordRun(database, 'worker', HEARTBEAT_SECONDS),
+  first: 'immediate' | 'after-interval' = 'immediate',
 ): () => Promise<void> {
   const inFlight = new Set<Promise<void>>();
   let stopped = false;
@@ -73,7 +74,7 @@ export function startHeartbeat(
       .finally(() => inFlight.delete(write));
     inFlight.add(write);
   };
-  beat();
+  if (first === 'immediate') beat();
   const timer = setInterval(beat, intervalMs);
   return async () => {
     stopped = true;

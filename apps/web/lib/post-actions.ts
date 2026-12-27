@@ -441,9 +441,14 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
  * button never stays on a post it cannot send. For the account the press was made for only. True when it worked.
  */
 export async function postAsPlannedShown(post: Post, owner: string | null): Promise<boolean> {
-  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string) => postAsPlanned(id, owner) });
+  if (!stillTheirs(owner)) return false;
+  if (!post.restoreReview || !post.restoreReview.trim()) {
+    failureToast('Reload the page and check the post on its network before approving again.');
+    return false;
+  }
+  const api = ownedBy(owner, () => (stillTheirs(owner) ? owner : null), { asPlanned: (id: string, review: string) => postAsPlanned(id, review, owner) });
   try {
-    const now = await api.asPlanned(post.id);
+    const now = await api.asPlanned(post.id, post.restoreReview);
     if (!stillTheirs(owner)) return false;
     changed(now, owner);
     const name = RULES[now.network].name;

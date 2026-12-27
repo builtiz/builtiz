@@ -40,6 +40,8 @@ import { DB, NETWORKS, QUEUE } from './tokens.js';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // A 90-day local period can cross the change out of daylight saving time.
 const DELIVERY_RANGE_MAX_MS = 91 * 86_400_000;
+const validReview = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const REVIEW_CHANGED = 'Reload the post and check its social account before approving it again. Nothing new was scheduled.';
 const REVISION_MAX = 2_147_483_647;
 /** A date and time with its offset or `Z`, as JSON writes it. */
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
@@ -345,8 +347,12 @@ export class PostsController {
       throw new ConflictException({ code: 'missed_post_changed', message: 'Refresh the page to give missed posts new times.' });
     }
     const consent = readConsent(input.consent, nothing);
+    const reviews = input.restoreReviews;
+    if (reviews !== undefined && (!Array.isArray(reviews) || reviews.length > 50 || !reviews.every(validReview) || new Set(reviews).size !== reviews.length)) {
+      throw new BadRequestException(REVIEW_CHANGED);
+    }
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
         return this.scheduled(request, result);
@@ -659,9 +665,11 @@ export class PostsController {
    */
   @Post('posts/:id/post-as-planned')
   @HttpCode(200)
-  async postAsPlanned(@Req() request: object, @Param('id') id: string): Promise<ApiPost> {
+  async postAsPlanned(@Req() request: object, @Param('id') id: string, @Body() body: unknown): Promise<ApiPost> {
     if (!UUID.test(id)) throw postNotFound();
-    const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id, this.check);
+    const review = typeof body === 'object' && body !== null && 'restoreReview' in body ? body.restoreReview : undefined;
+    const result = await postAsPlanned(this.db, this.queue, currentAccount(request), id, validReview(review) ? review : undefined, this.check);
+    if (result.kind === 'review_changed') throw new ConflictException(REVIEW_CHANGED);
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
     if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was scheduled.'));

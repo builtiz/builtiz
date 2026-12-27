@@ -60,8 +60,7 @@ export function everyEmail(outside = 'Claude'): Record<string, Email> {
     'needs-reconnecting-telegram': needsReconnectingEmail({ ...reconnect, network: 'telegram', handle: '', name: outside, onHold: 1 }),
     'sign-in-ends': signInEndsEmail(ends),
     'sign-in-ends-no-posts': signInEndsEmail({ ...ends, network: 'threads', handle, after: 0 }),
-    'restore-paused': restoreEmail({ ...restore, held: 2, checking: 3, later: 4 }),
+    'restore-paused': restoreEmail({ ...restore, held: 2, checking: 3 }),
     'restore-checking': restoreEmail({ ...restore, checking: 1 }),
-    'restore-later-only': restoreEmail({ ...restore, later: 4 }),
   };
 }

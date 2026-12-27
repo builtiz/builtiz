@@ -166,10 +166,10 @@ test('an account load failure blocks granting posting and still allows revoking 
   await page.goto('/settings#ai-assistants');
   await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('radio', { name: /Schedule after you confirm/ }).check();
+  await dialog.getByRole('radio', { name: /Allow scheduling/ }).check();
   await expect(dialog.getByText(/Builtiz couldn't load your social accounts/)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Save changes' })).toBeDisabled();
-  await dialog.getByRole('radio', { name: /Schedule after you confirm/ }).press('Enter');
+  await dialog.getByRole('radio', { name: /Allow scheduling/ }).press('Enter');
   expect(writes).toEqual([]);
 
   current = assistant;
