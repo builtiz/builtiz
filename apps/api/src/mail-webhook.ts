@@ -74,13 +74,14 @@ function readEvent(body: Buffer, domain: string): { to: string; at: Date; arrive
 }
 
 /**
- * `POST /api/email/webhook/resend`: keeps whether a person's address takes Builtiz's emails (`auth_users.email_refused_at`),
- * so the app can tell them. Mounted before the JSON body reader and outside the proxy's secret and the signed-in
- * guard, like the payment provider's: the signature, over the raw body, proves who calls. Undefined deps: 404.
+ * `POST /api/email/webhook/resend`: keeps when a person's address last refused and last took an email from Builtiz
+ * (`auth_users.email_refused_at` and `email_arrived_at`), so the app can tell them (`GET /api/me`). Mounted before the
+ * JSON body reader and outside the proxy's secret and the signed-in guard, like the payment provider's: the signature,
+ * over the raw body, proves who calls. Undefined deps: 404.
  *
- * Marked when an address bounces for good, its owner marked an email as spam, or Resend no longer sends to it. Emptied
- * by a later email that arrived. Resend may send an event twice, or two in the wrong order: the events' own times
- * decide, so a repeat changes nothing. An address with no account is not kept, and no line of the log names one.
+ * Refused: the address bounced for good, its owner marked an email as spam, or Resend no longer sends to it. Resend may
+ * send an event twice, or two in the wrong order: each time is kept only when it is newer, by the event's own clock, so
+ * neither changes the answer. An address with no account is not kept, and no line of the log names one.
  */
 export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Request, response: Response) => void {
   const readRaw = raw({ type: () => true, limit: '100kb' });
@@ -103,11 +104,11 @@ export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Reques
       const event = readEvent(rawBody, deps.domain);
       // Signed, and nothing to keep: taken, so Resend does not send it again.
       if (!event) return answer(response, 200, 'Received.');
-      const { emailRefusedAt } = authUsers;
+      const last = event.arrives ? authUsers.emailArrivedAt : authUsers.emailRefusedAt;
       deps.db
         .update(authUsers)
-        .set({ emailRefusedAt: event.arrives ? null : event.at })
-        .where(and(eq(authUsers.email, event.to), event.arrives ? lt(emailRefusedAt, event.at) : or(isNull(emailRefusedAt), lt(emailRefusedAt, event.at))))
+        .set(event.arrives ? { emailArrivedAt: event.at } : { emailRefusedAt: event.at })
+        .where(and(eq(authUsers.email, event.to), or(isNull(last), lt(last, event.at))))
         .then(() => answer(response, 200, 'Received.'))
         .catch((error: unknown) => {
           reportError(error, { where: 'api', route: `POST ${RESEND_WEBHOOK_PATH}` });

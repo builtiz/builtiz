@@ -1,5 +1,5 @@
 {
-  "id": "952af551-3ce9-4766-8dc1-3ad8badbe283",
+  "id": "03b2f6f5-6ecc-43d9-a948-775e96b1a6b0",
   "prevId": "0a698765-4003-4f0a-9bd9-01c45608cf4c",
   "version": "7",
   "dialect": "postgresql",
@@ -2343,6 +2343,12 @@
         },
         "email_refused_at": {
           "name": "email_refused_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "email_arrived_at": {
+          "name": "email_arrived_at",
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": false

@@ -94,6 +94,12 @@ describe("the mail service's webhook", () => {
     expect(await refusedAt()).toBe(at(-10));
     await send(event({ type: 'email.delivered', createdAt: at(-5) })).expect(200);
     expect(await toldInTheApp()).toBe(false);
+    // Resend sends the first one again, and one that was on its way for a while.
+    await send(event({ type: 'email.suppressed', createdAt: at(-10) })).expect(200);
+    await send(event({ type: 'email.complained', createdAt: at(-6) })).expect(200);
+    expect(await toldInTheApp()).toBe(false);
+    await send(event({ type: 'email.complained', createdAt: at(-4) })).expect(200);
+    expect(await toldInTheApp()).toBe(true);
   });
 
   it('refuses a call Resend did not sign, or signed too long ago, and changes nothing', async () => {

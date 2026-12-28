@@ -83,6 +83,15 @@ describe('the email about a new sign-in', () => {
     expect(told()).toHaveLength(1);
   });
 
+  it.each([
+    ['another browser on the same system', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0', 'Firefox on Mac'],
+    ['the same browser on another system', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36', 'Chrome on Windows'],
+  ])('goes for %s', async (_, userAgent, words) => {
+    await person();
+    await signIn(userAgent);
+    expect((await waitFor(async () => told()[0], 2000)).text).toContain(words);
+  });
+
   it('goes for a sign-in with a network too', async () => {
     await person();
     await signInWithGitHub(WINDOWS);
