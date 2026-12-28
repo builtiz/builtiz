@@ -1,6 +1,7 @@
 import { accounts, authSessions, authUsers, memberships, type Database } from '@builtiz/db';
 import type { Device } from '@builtiz/contracts';
 import { and, desc, eq, gt, ne, sql } from 'drizzle-orm';
+import { knownZone } from '../city-time.js';
 
 /**
  * A browser's own description of itself, turned into two plain names: "Chrome" and "Mac". Good enough for a
@@ -76,17 +77,7 @@ export async function newSignIn(db: Database, session: { id: string; userId: str
     .where(eq(authUsers.id, session.userId))
     .limit(1);
   if (!person || (earlier.length === 0 && person.justStarted)) return undefined;
-  return { email: person.email, ...device, at: session.createdAt, timeZone: known(person.timeZone) };
+  return { email: person.email, ...device, at: session.createdAt, timeZone: knownZone(person.timeZone) };
 }
 
 const sameDevice = (a: { browser: string; system: string }, b: { browser: string; system: string }) => a.browser === b.browser && a.system === b.system;
-
-/** The time zone, or none when this runtime does not know it: the email then says universal time. */
-function known(timeZone: string | null): string | null {
-  try {
-    if (timeZone) new Intl.DateTimeFormat('en-US', { timeZone });
-    return timeZone;
-  } catch {
-    return null;
-  }
-}
