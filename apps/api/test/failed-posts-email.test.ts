@@ -7,7 +7,8 @@ import { callLimits, type CallLimits } from '../src/call-limit.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { publishPost } from '../src/publisher.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, memoryMailer, type Email, type Mailer } from '../src/sign-in/mailer.js';
+import { tellOwners } from '../src/tell-owners.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, EmailCapReached, memoryMailer, type Email, type Mailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
 import { collide, forgetEveryone, freshDb, seedPost, testDatabaseUrl } from './helpers.js';
 
@@ -275,6 +276,66 @@ describe('the email about posts that failed', () => {
       expect(await toldAt(post.id)).not.toBeNull();
       await anHourLater();
       expect(await run(good)).toBe(0);
+    }
+  });
+
+  it('writes to an owner whose co-owner takes no mail at every failure, never a day late, and holds nobody up for it', async () => {
+    const limits = callLimits(handle.db);
+    const good = memoryMailer();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    const accountsHere = [];
+    for (let n = 0; n < 3; n++) {
+      const who = await owner('bluesky');
+      // Whichever the database answers first: one dead address is the first owner's, one the second's.
+      const [second] = await handle.db.insert(authUsers).values({ email: `co-${who.email}`, name: '', emailVerified: true }).returning();
+      await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+      accountsHere.push({ who, dead: n % 2 === 0 ? who.email : `co-${who.email}` });
+    }
+    const dead = new Set(accountsHere.map((one) => one.dead));
+    const send = async (email: Email) => (dead.has(email.to) ? Promise.reject(refusal('RCPT TO', 550)) : good.send(email));
+    for (const hours of [0, 2, 4]) {
+      clock.mockReturnValue(start + hours * 3_600_000);
+      await anHourLater();
+      for (const { who } of accountsHere) await failed(who);
+      expect(await run({ send }, limits)).toBe(3);
+    }
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
+  });
+
+  it('does not make an account wait a day when one owner was refused and a cap held the other one\'s email', async () => {
+    const who = await owner('bluesky');
+    const [second] = await handle.db.insert(authUsers).values({ email: `co-${who.email}`, name: '', emailVerified: true }).returning();
+    await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+    await failed(who);
+    const limits = callLimits(handle.db);
+    const send = vi.fn(async () => Promise.reject(new EmailCapReached('hour', 1)));
+    send.mockRejectedValueOnce(refusal('RCPT TO', 550));
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    await anHourLater();
+    expect(await run(memoryMailer(), limits)).toBe(2);
+  });
+
+  it('counts one account once, whatever the emails it was refused', async () => {
+    const who = await owner('bluesky');
+    const limits = callLimits(handle.db);
+    const mailer: Mailer = { send: async () => Promise.reject(refusal('RCPT TO', 550)) };
+    const email = (to: string): Email => ({ to, subject: 'news', text: 'news' });
+    for (const kind of ['failedPosts', 'payment', 'planEnds'] as const) {
+      expect(await tellOwners({ db: handle.db, limits, mailer }, kind, who.accountId, { claim: async () => true, giveBack: async () => undefined, email })).toEqual({ told: 0, stop: false });
+    }
+  });
+
+  it('does not add up addresses refused hours apart: a quiet day of dead mailboxes is not the service', async () => {
+    const limits = callLimits(handle.db);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    for (let n = 0; n < 5; n++) {
+      clock.mockReturnValue(start + n * 2 * 3_600_000);
+      await failed(await owner('bluesky'));
+      expect(await run({ send: async () => Promise.reject(refusal('RCPT TO', 550)) }, limits)).toBe(0);
+      expect(limits.refused('tell-owners-rest')).toBeUndefined();
     }
   });
 

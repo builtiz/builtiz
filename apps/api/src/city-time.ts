@@ -2,8 +2,9 @@
 
 /** The account's zone, or null when it has none or one this runtime does not know: a person still gets their answer or email, in universal time. */
 export function knownZone(timeZone: string | null): string | null {
+  if (!timeZone) return null;
   try {
-    if (timeZone) new Intl.DateTimeFormat('en-US', { timeZone });
+    new Intl.DateTimeFormat('en-US', { timeZone });
     return timeZone;
   } catch {
     return null;

@@ -7,7 +7,7 @@ import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, notInArray, notLike, or, sql } from 'drizzle-orm';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
-import { cityTime } from './city-time.js';
+import { cityName, cityTime, knownZone } from './city-time.js';
 import { box, button, link, say, writeEmail } from './email-template.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
@@ -157,10 +157,8 @@ function list(names: string[]): string {
 
 /** The time alone, for Post now on the same day: "2:08 PM (Los Angeles time)". */
 function cityClock(at: Date, timeZone: string | null): string {
-  const zone = timeZone ?? 'UTC';
-  const when = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(at);
-  const city = timeZone ? `${timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
-  return `${when} (${city})`;
+  const when = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: knownZone(timeZone) ?? 'UTC' }).format(at);
+  return `${when} (${cityName(timeZone)})`;
 }
 
 /** The assistant's name at the start of a sentence ("This AI assistant" for one that gave none). */

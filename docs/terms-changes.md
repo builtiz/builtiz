@@ -32,6 +32,7 @@ It goes to everyone with an account whose email is confirmed, the oldest account
 | It says | Do |
 |---|---|
 | `Left: 0.` | Done |
+| `A quarter of EMAIL_MAX_PER_HOUR or EMAIL_MAX_PER_DAY is less than one email` (exit code 1) | Nothing was sent. Raise both to 4 or more |
 | `Its emails for now are used up.` (exit code 2) | Run it again in an hour, or tomorrow |
 | `Another change held those people for a moment` (exit code 2) | Run it again |
 | `The last person would hear less than 30 days before it starts.` (exit code 1) | Nothing was sent now. Move the start, in `terms-changes.ts` and on the page |

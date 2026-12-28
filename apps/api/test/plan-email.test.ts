@@ -137,6 +137,16 @@ describe('both', () => {
     expect(await run(mailer, new Date('2026-12-08T17:00:00Z'))).toBe(1); // 9:00
   });
 
+  it('rest too while the emails about failed posts rest: one mail service carries both', async () => {
+    await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
+    const limits = callLimits(handle.db);
+    limits.remember('tell-owners-rest', 60);
+    const mailer = memoryMailer();
+    const plans = (counted: CallLimits) => emailPlans({ db: handle.db, limits: counted, mailer }, APP, { mode: 'live', accounts: null }, NOW);
+    expect(await plans(limits)).toBe(0);
+    expect(await plans(callLimits(handle.db))).toBe(1);
+  });
+
   it('go in universal time to an account whose time zone this runtime does not know', async () => {
     const odd = await subscriber({ status: 'past_due', pastDueSince: inDays(-1) });
     await handle.db.update(accounts).set({ timeZone: 'Mars/Olympus' }).where(eq(accounts.id, odd.accountId));
