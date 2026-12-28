@@ -96,10 +96,13 @@ function smtpRefusal(error: unknown): SupportMailRefused | undefined {
   }
 }
 
-/** The mail service said for good that this one address takes no mail (a 5xx answer to it), so the service itself is up. */
+/**
+ * The mail service is up and did not take this one email: it answered the address or the message with a refusal, for
+ * now (4xx, a full mailbox) or for good (5xx, no such address). Not `421`, with which a service closes on everyone.
+ */
 export function addressRefused(error: unknown): boolean {
   if (!(error instanceof Error) || !('responseCode' in error) || !('command' in error)) return false;
-  return error.command === 'RCPT TO' && typeof error.responseCode === 'number' && error.responseCode >= 500 && error.responseCode < 600;
+  return (error.command === 'RCPT TO' || error.command === 'DATA') && typeof error.responseCode === 'number' && error.responseCode !== 421;
 }
 
 /**

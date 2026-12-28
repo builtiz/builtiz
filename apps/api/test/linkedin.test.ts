@@ -1,6 +1,6 @@
 import { ConnectRefused } from '@builtiz/connectors';
 import { startLinkedInStandIn, type LinkedInStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, posts, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -489,6 +489,22 @@ describe('before a LinkedIn sign-in ends', () => {
     expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 3))).toBe(1);
     expect(mailer.sent.at(-1)!.text).toContain('1 scheduled post is due after that.');
     expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 4))).toBe(0);
+  });
+
+  it('reminds an account whose time zone this runtime does not know in universal time, and still reminds the others', async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const today = new Date();
+    // 18:00 UTC: inside the hours of both.
+    const day = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 30, 18));
+    for (const timeZone of ['Mars/Olympus', 'America/Los_Angeles']) {
+      const person = await api.person();
+      await handle.db.update(accounts).set({ timeZone }).where(eq(accounts.id, person.accountId));
+      await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'linkedin', networkAccountId: `li:${timeZone}`, handle: '', name: timeZone, signInEndsAt: new Date(day.getTime() + 6 * 86_400_000) });
+    }
+    const mailer = memoryMailer();
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', day)).toBe(2);
+    expect(mailer.sent.map((email) => /\((.*?)\)/.exec(email.text)?.[1]).sort()).toEqual(['Los Angeles time', 'universal time']);
   });
 
   it('the email after it ended says how to reconnect LinkedIn, with no app password', async () => {

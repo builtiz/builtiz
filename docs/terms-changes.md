@@ -27,11 +27,12 @@ node apps/api/dist/terms-change-command.js --change terms-2027-04            # t
 node apps/api/dist/terms-change-command.js --change terms-2027-04 --confirm  # sends it
 ```
 
-It goes to everyone with an account whose email is confirmed, the oldest account first. It uses at most a quarter of the emails Builtiz may send in an hour and a day (7 and 12 by default) (`docs/architecture.md`, "Sign-in"), so people still hear about their posts. Then it stops with exit code 2: run it again in an hour or the next day, until it says nobody is left. Two runs at once never write to one person twice. Only a run that dies between a send and its record sends that one again.
+It goes to everyone with an account whose email is confirmed, the oldest account first. It uses at most a quarter of the emails Builtiz may send in an hour and a day (7 and 12 by default, and none when either limit is under 4: the command says so) (`docs/architecture.md`, "Sign-in"), so people still hear about their posts. Then it stops with exit code 2: run it again in an hour or the next day, until it says nobody is left. Two runs at once never write to one person twice. Only a run that dies between a send and its record sends that one again.
 
 | It says | Do |
 |---|---|
 | `Left: 0.` | Done |
+| `A quarter of EMAIL_MAX_PER_HOUR or EMAIL_MAX_PER_DAY is less than one email` (exit code 1) | Nothing was sent. Raise both to 4 or more |
 | `Its emails for now are used up.` (exit code 2) | Run it again in an hour, or tomorrow |
 | `Another change held those people for a moment` (exit code 2) | Run it again |
 | `The last person would hear less than 30 days before it starts.` (exit code 1) | Nothing was sent now. Move the start, in `terms-changes.ts` and on the page |

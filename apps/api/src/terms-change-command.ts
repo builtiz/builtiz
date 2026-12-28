@@ -3,7 +3,7 @@ import { callLimits } from './call-limit.js';
 import { requireEnv } from './config.js';
 import { codeOf } from './delete-account.js';
 import { isHosted } from './hosted.js';
-import { cappedMailer, emailCapsFromEnv, smtpMailer, toManyCaps } from './sign-in/mailer.js';
+import { cappedMailer, emailCapsFromEnv, smtpMailer, toManyCaps, type EmailCaps } from './sign-in/mailer.js';
 import { termsChangeEmail } from './terms-change-email.js';
 import { sendTermsChange, TERMS_CHANGE_DAYS, TERMS_CHANGES, termsChangeState } from './terms-changes.js';
 
@@ -38,10 +38,15 @@ if (confirm && !(smtpUrl && mailFrom && appUrl && /^https?:\/\/[^/]+$/.test(appU
   process.exit(1);
 }
 
+const caps = capsHere();
+if (Object.values(toManyCaps(caps)).some((most) => most < 1)) {
+  console.error(`${NAME} A quarter of EMAIL_MAX_PER_HOUR or EMAIL_MAX_PER_DAY is less than one email, so none can be sent. Raise both to 4 or more. Nothing was sent.`);
+  process.exit(1);
+}
+
 const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'), 3, 'builtiz-terms-change');
 let sent = 0;
 try {
-  const caps = emailCapsFromEnv(process.env);
   const { perDay } = toManyCaps(caps);
   const state = await termsChangeState(db, name, change, perDay);
   console.log(`${NAME} "${name}" starts on ${change.startsOn}, in ${state.daysAhead} days. Already sent to ${state.sent}. Left: ${state.left}. Days that takes at ${perDay} a day: ${state.daysToSend}. Email never confirmed, so not sent: ${state.unconfirmed}.`);
@@ -72,4 +77,14 @@ try {
   process.exitCode = 1;
 } finally {
   await pool.end();
+}
+
+/** The limits set here. One that is no number ends the command with its own sentence, which names the setting. */
+function capsHere(): EmailCaps {
+  try {
+    return emailCapsFromEnv(process.env);
+  } catch (error) {
+    console.error(`${NAME} ${error instanceof Error ? error.message : 'An email limit is not a number.'} Nothing was sent.`);
+    process.exit(1);
+  }
 }

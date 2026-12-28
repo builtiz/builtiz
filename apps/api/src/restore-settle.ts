@@ -1,6 +1,7 @@
 import { accounts, authUsers, inTransaction, memberships, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gte, sql } from 'drizzle-orm';
+import { cityName, knownZone } from './city-time.js';
 import { previousSettlement, SETTLED_RECORD, settlementReceipt, verifiedIfRestored } from './restore-evidence.js';
 import { sameYear } from './networks/email-name.js';
 import { button, say, writeEmail } from './email-template.js';
@@ -133,9 +134,9 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
  * "Nothing was posted": a post may have gone out after the copy was made, by Builtiz or by the person's own press.
  */
 export function restoreEmail(input: { to: string; backupAt: Date; timeZone: string | null; held: number; checking: number; link: string; now?: Date }): Email {
-  const zone = input.timeZone ?? 'UTC';
+  const zone = knownZone(input.timeZone) ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.backupAt, zone, input.now) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.backupAt);
-  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const city = cityName(input.timeZone);
   const { held, checking } = input;
   const lines = [
     `Builtiz had a problem with its data and went back to a copy made ${when} (${city}). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled. Sorry.`,

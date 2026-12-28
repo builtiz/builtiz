@@ -1,3 +1,4 @@
+import { cityName, knownZone } from '../city-time.js';
 import { PLACE_MOVED } from './social-accounts.js';
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
@@ -38,9 +39,9 @@ export function needsReconnectingEmail(input: {
   // A place the person named (a Discord channel) by its name, quoted, when it is safe to write in an email.
   const given = place ? placeNameForEmail(input.name) : undefined;
   const who = input.handle ? `@${input.handle}` : place ? (given ? `the ${name} ${place} "${given}"` : `your ${name} ${place}`) : (nameForEmail(input.name) ?? `your ${name} account`);
-  const zone = input.timeZone ?? 'UTC';
+  const zone = knownZone(input.timeZone) ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.at, zone) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
-  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const city = cityName(input.timeZone);
   // The first sentence: the fact, that nothing was posted since, and the time with its city.
   const fact = input.moved && place
     ? `Someone moved Builtiz's link in your ${name} server to another ${place}. Builtiz stopped posting to ${who} after ${when} (${city}).`

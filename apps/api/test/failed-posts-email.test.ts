@@ -7,7 +7,8 @@ import { callLimits, type CallLimits } from '../src/call-limit.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { SendError } from '../src/http-client.js';
 import { publishPost } from '../src/publisher.js';
-import { cappedMailer, DEFAULT_EMAIL_CAPS, memoryMailer, type Email, type Mailer } from '../src/sign-in/mailer.js';
+import { tellOwners } from '../src/tell-owners.js';
+import { cappedMailer, DEFAULT_EMAIL_CAPS, EmailCapReached, memoryMailer, type Email, type Mailer } from '../src/sign-in/mailer.js';
 import { sweep } from '../src/sweeper.js';
 import { collide, forgetEveryone, freshDb, seedPost, testDatabaseUrl } from './helpers.js';
 
@@ -20,6 +21,7 @@ beforeAll(async () => {
   queue = await createQueue(testDatabaseUrl(), { role: 'api' });
 });
 beforeEach(async () => {
+  vi.restoreAllMocks();
   await forgetEveryone(handle);
   await handle.db.execute(sql`truncate table ${posts}, ${socialAccounts}, call_limits cascade`);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
@@ -45,8 +47,10 @@ const failed = async (who: Owner, place = 0, more: Partial<NewPost> = {}) =>
   seedPost(handle, { text: 'words of the post', publishAt: new Date(Date.now() - 60_000), accountId: who.accountId, socialAccountId: who.places[place]!.id, network: who.places[place]!.network, status: 'failed', problem: 'refused', ...more });
 const toldAt = async (id: string) => (await handle.db.select({ at: posts.failureToldAt }).from(posts).where(eq(posts.id, id)))[0]!.at;
 const run = (mailer: Mailer, limits: CallLimits = callLimits(handle.db)) => emailFailedPosts({ db: handle.db, limits, mailer }, APP);
-/** What the mail library throws when the service refuses the one address of an email. */
-const noSuchAddress = () => Object.assign(new Error('550 no such mailbox'), { code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 });
+/** What the mail library throws when the service answers one of its commands with a refusal. */
+function refusal(command: string, responseCode: number): Error {
+  return Object.assign(new Error(`${responseCode} no`), { code: 'EENVELOPE', command, responseCode });
+}
 /** An hour passes for every count kept by the hour. */
 const anHourLater = () => handle.pool.query(`update call_limits set window_started_at = window_started_at - interval '61 minutes'`);
 const count = async (key: string) => (await handle.pool.query<{ calls: number }>('select calls from call_limits where key = $1', [key])).rows[0]?.calls ?? 0;
@@ -136,52 +140,135 @@ describe('the email about posts that failed', () => {
     expect(await run(mailer)).toBe(1);
   });
 
-  it('tries again an hour after the mail service did not answer, and loses nothing', async () => {
+  it('rests an hour when the mail service does not answer, then goes on and tells everyone', async () => {
     const who = [await owner('bluesky'), await owner('bluesky'), await owner('bluesky')];
     const ids = [];
     for (const one of who) ids.push((await failed(one)).id);
-    const limits = callLimits(handle.db);
     const send = vi.fn(async (email: Email) => Promise.reject(new Error(`connect ETIMEDOUT for ${email.to}`)));
+    const limits = callLimits(handle.db);
     const down = cappedMailer({ send }, limits, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
-    // An hour of sweeps, one every 5 minutes: one try for everyone, since each wait holds the sweep.
-    for (let sweeps = 0; sweeps < 12; sweeps++) expect(await run(down, limits)).toBe(0);
-    expect(send).toHaveBeenCalledTimes(1);
-    // The rest of the day, a new hour each time (the process forgets its rest, the database its hour).
-    for (let hour = 1; hour < 24; hour++) {
-      await handle.pool.query(`delete from call_limits where key like 'tell-owners:%' or key = 'email-hour'`);
-      const thisHour = callLimits(handle.db);
-      const stillDown = cappedMailer({ send }, thisHour, DEFAULT_EMAIL_CAPS, () => undefined, () => undefined);
-      for (let sweeps = 0; sweeps < 3; sweeps++) await run(stillDown, thisHour);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    // A day of sweeps, one every 5 minutes, in one process: one try an hour for everyone, since each wait holds the sweep.
+    for (let minutes = 0; minutes < 24 * 60; minutes += 5) {
+      clock.mockReturnValue(start + minutes * 60_000);
+      if (minutes % 60 === 0) await handle.pool.query(`delete from call_limits where key like 'tell-owners:%' or key = 'email-hour'`);
+      expect(await run(down, limits)).toBe(0);
     }
-    // Of the 50 emails of the day, 24.
+    expect(send).toHaveBeenCalledTimes(24);
+    // Of the 50 emails of the day.
     expect(await count('email-day')).toBe(24);
     for (const id of ids) expect(await toldAt(id)).toBeNull();
     expect(vi.mocked(console.error).mock.calls.flat().join(' ')).not.toContain('@builtiz.test');
+    clock.mockReturnValue(start + 25 * 3_600_000);
     await anHourLater();
     const back = memoryMailer();
-    expect(await run(back)).toBe(3);
+    expect(await run(back, limits)).toBe(3);
     expect(back.sent.map((email) => email.to).sort()).toEqual(who.map((one) => one.email).sort());
   });
 
-  it('goes on to everyone else when one address takes no mail, and does not write to that one again', async () => {
-    const dead = await owner('bluesky');
+  it.each([
+    ['takes no mail', refusal('RCPT TO', 550)],
+    ['is full for now', refusal('RCPT TO', 452)],
+    ['refuses this message', refusal('DATA', 554)],
+  ])('goes on to everyone else when one address %s, and tries that one again a day later', async (_, error) => {
+    const odd = await owner('bluesky');
     const others = [await owner('bluesky'), await owner('bluesky')];
-    for (const one of [dead, ...others]) await failed(one);
+    const post = await failed(odd);
+    for (const one of others) await failed(one);
     const good = memoryMailer();
-    const send = vi.fn(async (email: Email) => (email.to === dead.email ? Promise.reject(noSuchAddress()) : good.send(email)));
+    const send = vi.fn(async (email: Email) => (email.to === odd.email ? Promise.reject(error) : good.send(email)));
     const limits = callLimits(handle.db);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
     expect(await run({ send }, limits)).toBe(2);
     expect(good.sent.map((email) => email.to).sort()).toEqual(others.map((one) => one.email).sort());
+    // The other emails do not rest for it: a plan's, or the next failed post's.
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
+    expect(await toldAt(post.id)).toBeNull();
+    for (let hours = 1; hours < 24; hours += 1) {
+      clock.mockReturnValue(start + hours * 3_600_000);
+      await anHourLater();
+      await run({ send }, limits);
+    }
+    expect(send).toHaveBeenCalledTimes(3);
+    clock.mockReturnValue(start + 24 * 3_600_000 + 60_000);
     await anHourLater();
+    expect(await run(good, limits)).toBe(1);
+    expect(await toldAt(post.id)).not.toBeNull();
+  });
+
+  it('takes three accounts refused in a row for the service refusing everyone: it rests, and keeps every post to tell about', async () => {
+    const ids = [];
+    for (let n = 0; n < 6; n++) ids.push((await failed(await owner('bluesky'))).id);
+    const send = vi.fn(async () => Promise.reject(refusal('RCPT TO', 554)));
+    const limits = callLimits(handle.db);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
     expect(await run({ send }, limits)).toBe(0);
     expect(send).toHaveBeenCalledTimes(3);
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(3);
+    // Still refusing an hour later: one more try, and it rests again.
+    clock.mockReturnValue(start + 3_601_000);
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(4);
+    for (const id of ids) expect(await toldAt(id)).toBeNull();
+  });
+
+  it("never rests everyone's emails for addresses that take no mail while others do, however many there are", async () => {
+    const good = memoryMailer();
+    const limits = callLimits(handle.db);
+    for (let n = 0; n < 5; n++) {
+      const [odd, fine] = [await owner('bluesky'), await owner('bluesky')];
+      await failed(odd);
+      expect(await run({ send: async () => Promise.reject(refusal('RCPT TO', 550)) }, limits)).toBe(0);
+      expect(limits.refused('tell-owners-rest')).toBeUndefined();
+      await failed(fine);
+      expect(await run(good, limits)).toBe(1);
+    }
+  });
+
+  it('counts an account with two owners who are both refused once', async () => {
+    const limits = callLimits(handle.db);
+    for (let n = 0; n < 2; n++) {
+      const who = await owner('bluesky');
+      const [second] = await handle.db.insert(authUsers).values({ email: `second-${who.email}`, name: '', emailVerified: true }).returning();
+      await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+      await failed(who);
+    }
+    const send = vi.fn(async () => Promise.reject(refusal('RCPT TO', 550)));
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
+  });
+
+  it('takes "closing" (421), a refused sign-in or a refused sender for the service, whatever the address', async () => {
+    for (const error of [refusal('RCPT TO', 421), refusal('AUTH PLAIN', 535), refusal('MAIL FROM', 550)]) {
+      await handle.db.execute(sql`truncate table call_limits`);
+      await failed(await owner('bluesky'));
+      const limits = callLimits(handle.db);
+      const send = vi.fn(async () => Promise.reject(error));
+      await run({ send }, limits);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(limits.refused('tell-owners-rest')).toBeDefined();
+    }
+  });
+
+  it('goes in universal time to an account whose time zone this runtime does not know', async () => {
+    const who = await owner('bluesky');
+    await handle.db.update(accounts).set({ timeZone: 'Mars/Olympus' }).where(eq(accounts.id, who.accountId));
+    await failed(who);
+    const mailer = memoryMailer();
+    expect(await run(mailer)).toBe(1);
+    expect(mailer.sent[0]!.text).toContain('in universal time');
   });
 
   it('writes to each owner once, also when the other one could not be reached', async () => {
     const who = await owner('bluesky');
     const [second] = await handle.db.insert(authUsers).values({ email: 'second@builtiz.test', name: '', emailVerified: true }).returning();
     await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
-    for (const error of [noSuchAddress(), new Error('down')]) {
+    for (const error of [refusal('RCPT TO', 550), new Error('down')]) {
       const post = await failed(who);
       const good = memoryMailer();
       const mailer: Mailer = { send: async (email) => (good.sent.length > 0 ? Promise.reject(error) : good.send(email)) };
@@ -189,6 +276,66 @@ describe('the email about posts that failed', () => {
       expect(await toldAt(post.id)).not.toBeNull();
       await anHourLater();
       expect(await run(good)).toBe(0);
+    }
+  });
+
+  it('writes to an owner whose co-owner takes no mail at every failure, never a day late, and holds nobody up for it', async () => {
+    const limits = callLimits(handle.db);
+    const good = memoryMailer();
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    const accountsHere = [];
+    for (let n = 0; n < 3; n++) {
+      const who = await owner('bluesky');
+      // Whichever the database answers first: one dead address is the first owner's, one the second's.
+      const [second] = await handle.db.insert(authUsers).values({ email: `co-${who.email}`, name: '', emailVerified: true }).returning();
+      await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+      accountsHere.push({ who, dead: n % 2 === 0 ? who.email : `co-${who.email}` });
+    }
+    const dead = new Set(accountsHere.map((one) => one.dead));
+    const send = async (email: Email) => (dead.has(email.to) ? Promise.reject(refusal('RCPT TO', 550)) : good.send(email));
+    for (const hours of [0, 2, 4]) {
+      clock.mockReturnValue(start + hours * 3_600_000);
+      await anHourLater();
+      for (const { who } of accountsHere) await failed(who);
+      expect(await run({ send }, limits)).toBe(3);
+    }
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
+  });
+
+  it('does not make an account wait a day when one owner was refused and a cap held the other one\'s email', async () => {
+    const who = await owner('bluesky');
+    const [second] = await handle.db.insert(authUsers).values({ email: `co-${who.email}`, name: '', emailVerified: true }).returning();
+    await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+    await failed(who);
+    const limits = callLimits(handle.db);
+    const send = vi.fn(async () => Promise.reject(new EmailCapReached('hour', 1)));
+    send.mockRejectedValueOnce(refusal('RCPT TO', 550));
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(2);
+    await anHourLater();
+    expect(await run(memoryMailer(), limits)).toBe(2);
+  });
+
+  it('counts one account once, whatever the emails it was refused', async () => {
+    const who = await owner('bluesky');
+    const limits = callLimits(handle.db);
+    const mailer: Mailer = { send: async () => Promise.reject(refusal('RCPT TO', 550)) };
+    const email = (to: string): Email => ({ to, subject: 'news', text: 'news' });
+    for (const kind of ['failedPosts', 'payment', 'planEnds'] as const) {
+      expect(await tellOwners({ db: handle.db, limits, mailer }, kind, who.accountId, { claim: async () => true, giveBack: async () => undefined, email })).toEqual({ told: 0, stop: false });
+    }
+  });
+
+  it('does not add up addresses refused hours apart: a quiet day of dead mailboxes is not the service', async () => {
+    const limits = callLimits(handle.db);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
+    for (let n = 0; n < 5; n++) {
+      clock.mockReturnValue(start + n * 2 * 3_600_000);
+      await failed(await owner('bluesky'));
+      expect(await run({ send: async () => Promise.reject(refusal('RCPT TO', 550)) }, limits)).toBe(0);
+      expect(limits.refused('tell-owners-rest')).toBeUndefined();
     }
   });
 
