@@ -38,6 +38,11 @@ if (confirm && !(smtpUrl && mailFrom && appUrl && /^https?:\/\/[^/]+$/.test(appU
   process.exit(1);
 }
 
+if (Object.values(toManyCaps(emailCapsFromEnv(process.env))).some((most) => most < 1)) {
+  console.error(`${NAME} A quarter of EMAIL_MAX_PER_HOUR or EMAIL_MAX_PER_DAY is less than one email, so none can be sent. Raise both to 4 or more. Nothing was sent.`);
+  process.exit(1);
+}
+
 const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'), 3, 'builtiz-terms-change');
 let sent = 0;
 try {

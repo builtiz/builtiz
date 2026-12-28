@@ -97,9 +97,9 @@ export const posts = pgTable(
      */
     uploadSessionUrl: text('upload_session_url'),
     /**
-     * When this failure was settled with the account's owners: emailed (`failed-posts-email.ts`, or the late posts'
-     * email), or not to be: their addresses take no mail, or it failed before migration 0050. A failed post never goes
-     * back to scheduled (Schedule again makes a new row), so once is enough. Empty: still to tell.
+     * When the account's owners were told of this failure by email (`failed-posts-email.ts`, or the late posts' email),
+     * or the day of migration 0050 for one that failed before it. A failed post never goes back to scheduled (Schedule
+     * again makes a new row), so once is enough. Empty: still to tell.
      */
     failureToldAt: timestamp('failure_told_at', { withTimezone: true, precision: 3 }),
   },

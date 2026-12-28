@@ -1,7 +1,7 @@
 import { PLANS, type PlanName } from '@builtiz/contracts';
 import { accounts, subscriptions } from '@builtiz/db';
 import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm';
-import { cityTime } from '../city-time.js';
+import { cityTime, knownZone } from '../city-time.js';
 import { button, say, writeEmail } from '../email-template.js';
 import { privateMailResult, type Email } from '../sign-in/mailer.js';
 import { tellOwners, type TellDeps } from '../tell-owners.js';
@@ -116,34 +116,29 @@ export async function emailPlans(deps: TellDeps, appUrl: string, billing: Pick<B
       .orderBy(sql`random()`)
       .limit(200);
     for (const row of rows) {
-      // Each row on its own: one that cannot be read (a time zone this runtime does not know) never stops the others.
-      const stop = await privateMailResult('plan', () => false, async () => {
-        const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: row.timeZone ?? 'UTC' }).format(now));
-        if (hour < 9 || hour >= 21) return false;
-        const common = { plan: row.plan, timeZone: row.timeZone, appUrl, now };
-        const { pastDueSince, endsAt } = row;
-        if (row.paymentDue && pastDueSince && row.xEndsAt !== null) {
-          const ends = new Date(row.xEndsAt);
-          const payment = await tellOwners(deps, 'payment', row.accountId, {
-            claim: async () => (await db.update(subscriptions).set({ pastDueToldFor: pastDueSince }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueSince, pastDueSince), paymentDue)).returning({ id: subscriptions.id }))[0],
-            giveBack: () => db.update(subscriptions).set({ pastDueToldFor: row.pastDueToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueToldFor, pastDueSince))),
-            email: (to) => paymentFailedEmail({ ...common, to, xEndsAt: ends, over: ends <= now, waiting: row.xWaiting }),
-          });
-          sent += payment.told;
-          if (payment.stop) return true;
-        }
-        if (row.endDue && endsAt && row.endWaiting > 0) {
-          const end = await tellOwners(deps, 'planEnds', row.accountId, {
-            claim: async () => (await db.update(subscriptions).set({ endToldFor: endsAt }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endsAt, endsAt), endDue)).returning({ id: subscriptions.id }))[0],
-            giveBack: () => db.update(subscriptions).set({ endToldFor: row.endToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endToldFor, endsAt))),
-            email: (to) => planEndsEmail({ ...common, to, endsAt, waiting: row.endWaiting }),
-          });
-          sent += end.told;
-          if (end.stop) return true;
-        }
-        return false;
-      });
-      if (stop) break;
+      const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: knownZone(row.timeZone) ?? 'UTC' }).format(now));
+      if (hour < 9 || hour >= 21) continue;
+      const common = { plan: row.plan, timeZone: row.timeZone, appUrl, now };
+      const { pastDueSince, endsAt } = row;
+      if (row.paymentDue && pastDueSince && row.xEndsAt !== null) {
+        const ends = new Date(row.xEndsAt);
+        const payment = await tellOwners(deps, 'payment', row.accountId, {
+          claim: async () => (await db.update(subscriptions).set({ pastDueToldFor: pastDueSince }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueSince, pastDueSince), paymentDue)).returning({ id: subscriptions.id }))[0],
+          giveBack: () => db.update(subscriptions).set({ pastDueToldFor: row.pastDueToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.pastDueToldFor, pastDueSince))),
+          email: (to) => paymentFailedEmail({ ...common, to, xEndsAt: ends, over: ends <= now, waiting: row.xWaiting }),
+        });
+        sent += payment.told;
+        if (payment.stop) break;
+      }
+      if (row.endDue && endsAt && row.endWaiting > 0) {
+        const end = await tellOwners(deps, 'planEnds', row.accountId, {
+          claim: async () => (await db.update(subscriptions).set({ endToldFor: endsAt }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endsAt, endsAt), endDue)).returning({ id: subscriptions.id }))[0],
+          giveBack: () => db.update(subscriptions).set({ endToldFor: row.endToldFor }).where(and(eq(subscriptions.id, row.id), eq(subscriptions.endToldFor, endsAt))),
+          email: (to) => planEndsEmail({ ...common, to, endsAt, waiting: row.endWaiting }),
+        });
+        sent += end.told;
+        if (end.stop) break;
+      }
     }
   });
   return sent;

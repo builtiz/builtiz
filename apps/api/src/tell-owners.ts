@@ -10,23 +10,26 @@ export interface TellDeps {
 }
 
 const HOUR_SECONDS = 3600;
-/** Remembered by this process for an hour after the mail service did not take an email. */
+const DAY_SECONDS = 86_400;
+/** Remembered by this process for an hour after the mail service failed. */
 const REST = 'tell-owners-rest';
 
 /**
  * One email from the worker to each owner of an account, about something the database holds: posts that failed, a
  * plan. Answers how many went out, and `stop` when the caller must leave the other accounts for a later sweep.
  *
- * Every try spends the day's emails, taken or not (`cappedMailer`), so an account is tried once an hour for each
- * `kind`, and:
- * - the mail service is down (no answer, a sign-in refused): these emails rest for an hour, then go on. A day of that
- *   costs 24 emails at most, and each wait for a service that hangs holds one sweep, not every one;
- * - the service says this address takes no mail: that email ends there. The others go on, so one dead address never
- *   holds anyone else's;
- * - a cap was reached: nothing was sent, and it is tried again.
- *
  * `claim` marks the thing as told by a conditional update, so two sweeps never both write, and answers nothing when
- * there is nothing left to tell. `giveBack` takes the mark away when the email reached nobody and is tried again.
+ * there is nothing left to tell. `giveBack` takes the mark away whenever nobody was told, so it is tried again. Every
+ * try spends the day's emails, taken or not (`cappedMailer`), so an account is tried once an hour for each `kind`, and:
+ * - the mail service failed (no answer, a sign-in refused): these emails rest for an hour, all of them;
+ * - it refused the email to this address (`addressRefused`: a full mailbox, no such address): this account waits a
+ *   day, and the others go on. A second refusal within the hour is taken for the service refusing everyone: a rest;
+ * - a cap was reached: nothing was sent, and the sweep stops.
+ *
+ * The rest and the day are kept by this process: a restart forgets them, which costs one more try each.
+ *
+ * At most once, on purpose. The mark stays, and nobody else is told, when the worker is killed or the database fails
+ * between the claim and the send, and for a second owner whose email failed after the first one's was sent.
  */
 export async function tellOwners<T>(
   { db, limits, mailer }: TellDeps,
@@ -34,14 +37,15 @@ export async function tellOwners<T>(
   accountId: string,
   step: { claim: () => Promise<T | undefined>; giveBack: (claimed: T) => Promise<unknown>; email: (to: string, claimed: T) => Email },
 ): Promise<{ told: number; stop: boolean }> {
+  const refusedToday = `tell-owners-refused:${kind}:${accountId}`;
   let told = 0;
   let stop = false;
   try {
     if (limits.refused(REST)) return { told, stop: true };
+    if (limits.refused(refusedToday)) return { told, stop };
     if (!(await limits.take(`tell-owners:${kind}:${accountId}`, 1, HOUR_SECONDS)).allowed) return { told, stop };
     const claimed = await step.claim();
     if (claimed === undefined) return { told, stop };
-    let refused = 0;
     try {
       const owners = await db
         .select({ email: authUsers.email })
@@ -55,18 +59,22 @@ export async function tellOwners<T>(
           told += 1;
         } catch (error) {
           console.error(mailFailureLine(kind));
-          if (addressRefused(error)) {
-            refused += 1;
-            continue;
+          if (error instanceof EmailCapReached) stop = true;
+          else if (!addressRefused(error)) {
+            limits.remember(REST, HOUR_SECONDS);
+            stop = true;
+          } else {
+            limits.remember(refusedToday, DAY_SECONDS);
+            if (!(await limits.take('tell-owners-refusals', 1, HOUR_SECONDS)).allowed) {
+              limits.remember(REST, HOUR_SECONDS);
+              stop = true;
+            }
           }
-          stop = true;
-          if (!(error instanceof EmailCapReached)) limits.remember(REST, HOUR_SECONDS);
-          break;
+          if (stop) break;
         }
       }
     } finally {
-      // Kept when every owner's address takes no mail: trying it each hour would spend the day's emails on nobody.
-      if (told === 0 && (stop || refused === 0)) await step.giveBack(claimed);
+      if (told === 0) await step.giveBack(claimed);
     }
   } catch {
     // Never the error itself: a mail or a database failure can carry an address.
