@@ -197,15 +197,49 @@ describe('the email about posts that failed', () => {
     expect(await toldAt(post.id)).not.toBeNull();
   });
 
-  it('takes a second refusal within the hour for the service refusing everyone: it rests, and keeps every post to tell about', async () => {
+  it('takes three accounts refused in a row for the service refusing everyone: it rests, and keeps every post to tell about', async () => {
     const ids = [];
-    for (let n = 0; n < 4; n++) ids.push((await failed(await owner('bluesky'))).id);
+    for (let n = 0; n < 6; n++) ids.push((await failed(await owner('bluesky'))).id);
     const send = vi.fn(async () => Promise.reject(refusal('RCPT TO', 554)));
     const limits = callLimits(handle.db);
+    const start = Date.now();
+    const clock = vi.spyOn(Date, 'now');
     expect(await run({ send }, limits)).toBe(0);
-    expect(send).toHaveBeenCalledTimes(2);
-    expect(limits.refused('tell-owners-rest')).toBeDefined();
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(3);
+    // Still refusing an hour later: one more try, and it rests again.
+    clock.mockReturnValue(start + 3_601_000);
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(4);
     for (const id of ids) expect(await toldAt(id)).toBeNull();
+  });
+
+  it("never rests everyone's emails for addresses that take no mail while others do, however many there are", async () => {
+    const good = memoryMailer();
+    const limits = callLimits(handle.db);
+    for (let n = 0; n < 5; n++) {
+      const [odd, fine] = [await owner('bluesky'), await owner('bluesky')];
+      await failed(odd);
+      expect(await run({ send: async () => Promise.reject(refusal('RCPT TO', 550)) }, limits)).toBe(0);
+      expect(limits.refused('tell-owners-rest')).toBeUndefined();
+      await failed(fine);
+      expect(await run(good, limits)).toBe(1);
+    }
+  });
+
+  it('counts an account with two owners who are both refused once', async () => {
+    const limits = callLimits(handle.db);
+    for (let n = 0; n < 2; n++) {
+      const who = await owner('bluesky');
+      const [second] = await handle.db.insert(authUsers).values({ email: `second-${who.email}`, name: '', emailVerified: true }).returning();
+      await handle.db.insert(memberships).values({ accountId: who.accountId, userId: second!.id, role: 'owner' });
+      await failed(who);
+    }
+    const send = vi.fn(async () => Promise.reject(refusal('RCPT TO', 550)));
+    expect(await run({ send }, limits)).toBe(0);
+    expect(send).toHaveBeenCalledTimes(4);
+    expect(limits.refused('tell-owners-rest')).toBeUndefined();
   });
 
   it('takes "closing" (421), a refused sign-in or a refused sender for the service, whatever the address', async () => {
