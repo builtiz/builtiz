@@ -995,6 +995,8 @@ export interface Me {
    * older than 5 Dec 2026, which always emailed: read it as on (`assistantPostEmailsOf`).
    */
   assistantPostEmails?: boolean;
+  /** Builtiz's emails to this person's address do not arrive. Missing from an API older than 27 Dec 2026: not known. */
+  emailRefused?: boolean;
 }
 
 /** The account's own settings, as `PATCH /api/account` answers them. */
@@ -1042,7 +1044,7 @@ export interface SignInOptions {
 }
 
 export function isMe(value: unknown): value is Me {
-  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone)) && (value.assistantPostEmails === undefined || typeof value.assistantPostEmails === 'boolean');
+  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone)) && (value.assistantPostEmails === undefined || typeof value.assistantPostEmails === 'boolean') && (value.emailRefused === undefined || typeof value.emailRefused === 'boolean');
 }
 
 export function isSignInOptions(value: unknown): value is SignInOptions {

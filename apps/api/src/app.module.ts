@@ -25,6 +25,7 @@ import { ApprovalsController } from './approvals.controller.js';
 import { AssistantsController } from './assistants.controller.js';
 import { ASSISTANT_POSTING, AssistantReviewController } from './assistant-review.controller.js';
 import type { PostingDeps } from './assistant-posting.js';
+import { mailWebhook, RESEND_WEBHOOK_PATH, type MailWebhookDeps } from './mail-webhook.js';
 import { createMcpRoutes } from './mcp-server.js';
 import { placeChecker } from './networks/schedule-checks.js';
 import { READ_FIRST_MS, readBeforeNewPost } from './read-before-new-post.js';
@@ -73,6 +74,8 @@ export interface AppDeps {
   statusKeptMs?: number;
   /** The payment provider's webhook (BILLING on). Undefined: its address answers 404. */
   billingWebhook?: WebhookDeps;
+  /** The mail service's webhook (`RESEND_WEBHOOK_SECRET`). Undefined: its address answers 404. */
+  mailWebhook?: MailWebhookDeps;
   sandboxCheckout?: SandboxCheckoutProvider;
   /** Where uploaded images are kept. Undefined: this copy runs text only, and uploads answer a plain refusal. */
   storage?: Storage;
@@ -139,6 +142,7 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     ...(deps.mcpLimits ? { limits: deps.mcpLimits } : {}),
   });
   const paddleRoute = paddleWebhook(deps.billingWebhook);
+  const resendRoute = mailWebhook(deps.mailWebhook);
   const secrets = deps.proxySecrets ?? [];
   const appUrl = deps.signInConfig.appUrl;
   const refuse = (response: Response, status: number, message: string) => {
@@ -163,6 +167,8 @@ export async function createApp(deps: AppDeps): Promise<INestApplication> {
     // The payment provider calls the API's own address with no proxy secret and no person: its signature, over the
     // raw body, is checked by the route itself (billing/webhook.ts). Before the body reader, which would rewrite it.
     if (request.path === PADDLE_WEBHOOK_PATH) return paddleRoute(request, response);
+    // The mail service, in the same way (mail-webhook.ts).
+    if (request.path === RESEND_WEBHOOK_PATH) return resendRoute(request, response);
     if (!request.path.startsWith('/api/')) {
       // The MCP server and the descriptions assistants read before signing in (mcp-server.ts). Behind the proxy, like the rest.
       if (secrets.length > 0 && !hasProxySecret(secrets, request.headers)) return refuse(response, 403, NOT_THROUGH_THE_APP);

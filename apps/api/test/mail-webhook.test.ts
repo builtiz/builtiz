@@ -1,0 +1,134 @@
+import { createHmac } from 'node:crypto';
+import { authUsers, type DbHandle } from '@builtiz/db';
+import { createQueue, type Queue } from '@builtiz/queue';
+import { eq } from 'drizzle-orm';
+import request from 'supertest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { readMailWebhook, RESEND_WEBHOOK_PATH } from '../src/mail-webhook.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
+
+/** What the mail service says of an address: kept for the person it belongs to, from a signed event only. */
+let handle: DbHandle;
+let queue: Queue;
+let api: TestApp;
+let ada: TestPerson;
+
+const SECRET = `whsec_${Buffer.alloc(24, 9).toString('base64')}`;
+const MAIL = { smtpUrl: 'smtp://unused.test', from: 'Builtiz <hello@builtiz.test>' };
+const NOW = new Date('2026-12-27T12:00:00Z');
+const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000).toISOString();
+
+beforeAll(async () => {
+  handle = await freshDb();
+  queue = await createQueue(testDatabaseUrl(), { role: 'api' });
+});
+beforeEach(async () => {
+  vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  await forgetEveryone(handle);
+  api = await testApp(handle, queue, { proxySecrets: ['a-proxy-secret-for-tests-0123456789'], mailWebhook: { db: handle.db, ...readMailWebhook({ RESEND_WEBHOOK_SECRET: SECRET }, MAIL)!, now: () => NOW.getTime() } });
+  ada = await api.person('ada@builtiz.test');
+});
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await api.close();
+});
+afterAll(async () => {
+  await queue.stop();
+  await handle.pool.end();
+});
+
+interface Sent {
+  type: string;
+  to?: string[];
+  from?: string;
+  createdAt?: string;
+  bounce?: string;
+}
+const event = ({ type, to = ['ada@builtiz.test'], from = 'Builtiz <hello@builtiz.test>', createdAt = at(0), bounce }: Sent) =>
+  JSON.stringify({ type, created_at: createdAt, data: { email_id: 'an-id', from, to, subject: 'x', ...(bounce ? { bounce: { type: bounce, subType: 'General', message: 'no such mailbox' } } : {}) } });
+const sign = (body: string, seconds: number, secret = SECRET, id = 'msg_1') =>
+  `v1,${createHmac('sha256', Buffer.from(secret.slice(6), 'base64')).update(`${id}.${seconds}.${body}`).digest('base64')}`;
+/** As Resend calls: the API's own address, with no proxy secret, no origin and no cookie. */
+function send(body: string, { seconds = NOW.getTime() / 1000, signature = sign(body, seconds) }: { seconds?: number; signature?: string } = {}) {
+  return request(api.app.getHttpServer()).post(RESEND_WEBHOOK_PATH).set({ 'content-type': 'application/json', 'svix-id': 'msg_1', 'svix-timestamp': String(seconds), 'svix-signature': signature }).send(body);
+}
+const refusedAt = async (email = 'ada@builtiz.test') => (await handle.db.select({ at: authUsers.emailRefusedAt }).from(authUsers).where(eq(authUsers.email, email)))[0]?.at?.toISOString() ?? null;
+const toldInTheApp = async (who = ada) => (await who.agent.get('/api/me').expect(200)).body.emailRefused;
+
+describe("the mail service's webhook", () => {
+  it.each([
+    ['bounced for good', { type: 'email.bounced', bounce: 'Permanent' }],
+    ['was marked as spam', { type: 'email.complained' }],
+    ['is on the list Resend no longer sends to', { type: 'email.suppressed' }],
+  ])('tells the person in the app when an email %s, and nobody else', async (_, sent) => {
+    const bo = await api.person('bo@builtiz.test');
+    expect(await toldInTheApp()).toBe(false);
+    await send(event({ ...sent, to: ['Ada@Builtiz.test'] })).expect(200);
+    expect(await toldInTheApp()).toBe(true);
+    expect(await toldInTheApp(bo)).toBe(false);
+  });
+
+  it('keeps nothing from an event that says no such thing', async () => {
+    await send(event({ type: 'email.bounced', bounce: 'Transient' })).expect(200);
+    await send(event({ type: 'email.bounced', bounce: 'Undetermined' })).expect(200);
+    await send(event({ type: 'email.opened' })).expect(200);
+    await send(event({ type: 'email.suppressed', to: ['ada@builtiz.test', 'bo@builtiz.test'] })).expect(200);
+    await send(event({ type: 'email.suppressed', from: 'Another product <hi@other.test>' })).expect(200);
+    await send(event({ type: 'email.suppressed', from: 'Builtiz <hello@notbuiltiz.test>' })).expect(200);
+    await send(event({ type: 'email.suppressed', createdAt: 'yesterday' })).expect(200);
+    for (const odd of ['null', '5', '[]', '{}', 'not json', '{"type":"email.suppressed","data":null}']) await send(odd).expect(200);
+    expect(await refusedAt()).toBeNull();
+  });
+
+  it('takes an event about an address with no account, and names it nowhere', async () => {
+    await send(event({ type: 'email.suppressed', to: ['stranger@builtiz.test'] })).expect(200);
+    expect(await handle.db.select().from(authUsers)).toHaveLength(1);
+    expect(vi.mocked(console.log).mock.calls.flat().join(' ')).not.toContain('stranger');
+  });
+
+  it("goes by the events' own times: a later email that arrived ends it, an earlier one or a repeat changes nothing", async () => {
+    await send(event({ type: 'email.suppressed', createdAt: at(-10) })).expect(200);
+    await send(event({ type: 'email.delivered', createdAt: at(-20) })).expect(200);
+    expect(await refusedAt()).toBe(at(-10));
+    await send(event({ type: 'email.complained', createdAt: at(-15) })).expect(200);
+    expect(await refusedAt()).toBe(at(-10));
+    await send(event({ type: 'email.delivered', createdAt: at(-5) })).expect(200);
+    expect(await toldInTheApp()).toBe(false);
+  });
+
+  it('refuses a call Resend did not sign, or signed too long ago, and changes nothing', async () => {
+    const body = event({ type: 'email.suppressed' });
+    const now = NOW.getTime() / 1000;
+    await send(body, { signature: sign(body, now, `whsec_${Buffer.alloc(24, 1).toString('base64')}`) }).expect(400);
+    await send(body, { signature: sign(`${body} `, now) }).expect(400);
+    await send(body, { signature: sign(body, now, SECRET, 'msg_2') }).expect(400);
+    await send(body, { signature: 'v1,' }).expect(400);
+    await send(body, { signature: sign(body, now).replace('v1,', 'v2,') }).expect(400);
+    await send(body, { seconds: now - 301 }).expect(400);
+    await send(body, { seconds: now + 301 }).expect(400);
+    await request(api.app.getHttpServer()).post(RESEND_WEBHOOK_PATH).send(body).expect(400);
+    await request(api.app.getHttpServer()).get(RESEND_WEBHOOK_PATH).expect(405);
+    expect(await refusedAt()).toBeNull();
+    // While the secret changes, Resend signs with both: one that matches is enough.
+    await send(body, { signature: `v1,${Buffer.alloc(32).toString('base64')} ${sign(body, now)}`, seconds: now }).expect(200);
+    expect(await refusedAt()).toBe(at(0));
+  });
+
+  it('asks Resend to send the event again when it could not be kept', async () => {
+    vi.spyOn(handle.db, 'update').mockImplementationOnce(() => ({ set: () => ({ where: () => Promise.reject(new Error('the database did not answer')) }) }) as never);
+    await send(event({ type: 'email.suppressed' })).expect(503);
+    await send(event({ type: 'email.suppressed' })).expect(200);
+    expect(await toldInTheApp()).toBe(true);
+  });
+
+  it('answers 404 on a copy without the secret, and a secret in another shape stops the start', async () => {
+    const without = await testApp(handle, queue);
+    await request(without.app.getHttpServer()).post(RESEND_WEBHOOK_PATH).set('svix-signature', 'v1,x').send('{}').expect(404);
+    await without.close();
+    expect(readMailWebhook({}, MAIL)).toBeUndefined();
+    expect(readMailWebhook({ RESEND_WEBHOOK_SECRET: ' ' }, MAIL)).toBeUndefined();
+    expect(readMailWebhook({ RESEND_WEBHOOK_SECRET: SECRET }, { ...MAIL, from: 'hello@Builtiz.test' })?.domain).toBe('builtiz.test');
+    for (const secret of ['re_an_api_key', 'whsec_', 'whsec_c2hvcnQ=', 'whsec_not base64 at all, but long enough']) expect(() => readMailWebhook({ RESEND_WEBHOOK_SECRET: secret }, MAIL)).toThrow('starts with whsec_');
+    expect(() => readMailWebhook({ RESEND_WEBHOOK_SECRET: SECRET }, undefined)).toThrow('without email settings');
+  });
+});

@@ -242,6 +242,11 @@ export const authUsers = pgTable('auth_users', {
   email: text('email').notNull().unique('auth_users_email_unique'),
   /** True once the person showed the address is theirs: by our emailed link, or a network that confirms addresses said so. */
   emailVerified: boolean('email_confirmed').notNull().default(false),
+  /**
+   * When the mail service said that this address takes no more emails from Builtiz (it bounced for good, or its owner
+   * marked one as spam). Emptied by a later email that arrived. Empty where no mail service tells (`mail-webhook.ts`).
+   */
+  emailRefusedAt: timestamp('email_refused_at', { withTimezone: true, precision: 3 }),
   image: text('image'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),

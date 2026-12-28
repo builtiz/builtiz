@@ -1,7 +1,7 @@
 import { disconnectEveryAssistant } from '../assistants.js';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import type { Device, Me, SignInOptions } from '@builtiz/contracts';
-import { accounts, authSignInMethods, type Database } from '@builtiz/db';
+import { accounts, authSignInMethods, authUsers, type Database } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
@@ -41,8 +41,12 @@ export class SignInController {
   @Get('me')
   async me(@Req() request: object): Promise<Me> {
     const who = signedIn(request);
-    const [account] = await this.db.select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails }).from(accounts).where(eq(accounts.id, who.accountId));
-    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null, assistantPostEmails: account?.assistantPostEmails ?? true };
+    const [account] = await this.db
+      .select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails, emailRefusedAt: authUsers.emailRefusedAt })
+      .from(accounts)
+      .leftJoin(authUsers, eq(authUsers.id, who.userId))
+      .where(eq(accounts.id, who.accountId));
+    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null, assistantPostEmails: account?.assistantPostEmails ?? true, emailRefused: Boolean(account?.emailRefusedAt) };
   }
 
   /** The browsers this person is signed in on. */
