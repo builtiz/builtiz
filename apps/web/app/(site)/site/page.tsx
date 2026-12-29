@@ -136,7 +136,7 @@ export default function SiteHome() {
         <figure className="m-0 mt-10">
           {/* The whole window from 1024px, the seven days alone from 640px and four of them on a phone, each at a size that
               can be read. Only the one shown loads. */}
-          <div className="rounded-panel ring-1 ring-input-edge/40">
+          <div className="mx-auto rounded-panel ring-1 ring-input-edge/40" style={{ maxWidth: calendarWeek.width / 2 }}>
             <GuideImage
               image={calendarWeek}
               capture="calendar-week"

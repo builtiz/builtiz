@@ -3,16 +3,18 @@
 import { X } from 'lucide-react';
 import { useId, useRef, type MouseEvent, type ReactNode } from 'react';
 
-/** An enlarged picture is at least this many times as wide as on the page. Without it, Enlarge does nothing on a phone. */
+/** How many times as wide as on the page an enlarged picture is. Without it, Enlarge does nothing on a phone. */
 const ENLARGED = 1.4;
 
 /**
- * A picture that opens larger in a dialog. `preview` fills the dialog's width, is never narrower than `--enlarged`, and
- * moves inside its own box, so Close stays on the screen. `width` is the picture's size in the app.
+ * A picture that opens larger in a dialog. `preview` fills the dialog's width, keeps to `--enlarged` where that is wider,
+ * and moves inside its own box, so Close stays on the screen. `width` is the picture's size in the app, `largest` the
+ * widest it is drawn enlarged.
  */
-export function GuideImageZoom({ href, width, thumbnail, preview }: {
+export function GuideImageZoom({ href, width, largest, thumbnail, preview }: {
   href: string;
   width: number;
+  largest: number;
   thumbnail: ReactNode;
   preview: ReactNode;
 }) {
@@ -45,8 +47,8 @@ export function GuideImageZoom({ href, width, thumbnail, preview }: {
       <dialog
         ref={dialog}
         aria-labelledby={titleId}
-        className="fixed inset-0 m-auto max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel bg-card p-0 text-foreground shadow-lift backdrop:bg-foreground/60"
-        style={{ width: `calc(${width * 2}px + 2rem)` }}
+        className="fixed inset-0 m-auto max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-hidden rounded-panel bg-card p-0 text-foreground shadow-lift backdrop:bg-foreground/60"
+        style={{ width: `calc(${largest}px + 2rem)` }}
         onClose={() => opener.current?.focus({ preventScroll: true })}
         onClick={(event) => {
           if (event.target === event.currentTarget) event.currentTarget.close();
@@ -64,13 +66,14 @@ export function GuideImageZoom({ href, width, thumbnail, preview }: {
               <X aria-hidden="true" className="size-5" />
             </button>
           </div>
-          {/* Tab reaches it, so the arrow keys can move the picture. */}
+          {/* Tab reaches it, so the arrow keys can move the picture. On grey, so the buttons in a picture of a white card
+              do not look like the dialog's own. */}
           <div
             ref={viewer}
             role="region"
-            aria-labelledby={titleId}
+            aria-label="Enlarged picture"
             tabIndex={0}
-            className="min-h-0 overflow-auto overscroll-contain rounded-b-panel p-3 pt-0 -outline-offset-2 sm:p-4 sm:pt-0"
+            className="min-h-0 overflow-auto overscroll-contain rounded-b-panel bg-background p-3 -outline-offset-2 sm:p-4"
           >
             {preview}
           </div>

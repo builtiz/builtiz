@@ -198,7 +198,7 @@ describe('site-captures.json: the files that draw each picture', () => {
       });
       // Drawn where it is imported, or through a map (pictures.ts) that another file of the site reads.
       const drawn = found.some(({ path, text, name }) => {
-        if (path.endsWith('.tsx')) return text.split(name).length > 2;
+        if (path.endsWith('.tsx')) return text.match(new RegExp(`\\b${name}\\b`, 'g'))!.length > 1;
         const map = [...text.matchAll(/^export const (\w+)[^=]*= \{([\s\S]*?)^\};/gm)].find(([, , body]) => new RegExp(`\\b${name}\\b`).test(body!))?.[1];
         return Boolean(map) && sources.some((one) => one.path !== path && one.text.includes(map!));
       });

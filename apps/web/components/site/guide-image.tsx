@@ -16,6 +16,9 @@ function describe({ capture, alt: description }: Described): string {
 /** A picture's size in the app: it is taken at twice the size. */
 const appWidth = (image: StaticImageData) => Math.round(image.width / 2);
 
+/** The widest a picture is drawn enlarged. Any wider and it is soft on a sharp screen, with most of it out of view. */
+const largestWidth = (image: StaticImageData) => Math.round(appWidth(image) * 1.4);
+
 /**
  * A picture of the app that opens larger. `cuts` are parts of a wide picture that take its place, on the page and
  * enlarged, where the whole would be too small to read: `tablet` from 640 px, `phone` under it, the whole from 1024 px.
@@ -32,6 +35,7 @@ export function GuideImage({ image, label, cuts, ...described }: Picture) {
     <GuideImageZoom
       href={image.src}
       width={appWidth(image)}
+      largest={largestWidth(image)}
       thumbnail={
         <>
           <span className="sr-only">{label}</span>
@@ -45,7 +49,7 @@ export function GuideImage({ image, label, cuts, ...described }: Picture) {
       }
       preview={pictures.map(({ image, alt, shown }) => (
         // Never smaller than in the app, so its words can be read. A picture wider than the screen moves under a finger.
-        <Image key={image.src} src={image} alt={alt} unoptimized className={`h-auto w-full rounded-xl ${shown}`} style={{ minWidth: `max(${appWidth(image)}px, var(--enlarged, 0px))` }} />
+        <Image key={image.src} src={image} alt={alt} unoptimized className={`h-auto w-full rounded-xl shadow-card ${shown}`} style={{ minWidth: `clamp(${appWidth(image)}px, var(--enlarged, 0px), ${largestWidth(image)}px)` }} />
       ))}
     />
   );

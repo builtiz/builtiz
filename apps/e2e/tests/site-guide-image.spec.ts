@@ -26,13 +26,13 @@ test('a guide screenshot opens in place, closes with Escape and restores focus',
   await expect(opener).toBeFocused();
 });
 
-/** How large a picture is drawn, against its size in the app (half its pixels: the pictures are taken at twice the size). */
+/** Which picture is drawn and how large, against its size in the app (half its pixels: the pictures are taken at twice the size). */
 const drawn = (picture: Locator) => picture.evaluate(async (element) => {
   const image = element as HTMLImageElement;
   // A picture that has not loaded says it is 0 px wide, and every check on its size would pass.
   image.loading = 'eager';
   await image.decode();
-  return { width: image.getBoundingClientRect().width, appWidth: image.naturalWidth / 2 };
+  return { src: image.currentSrc, width: image.getBoundingClientRect().width, appWidth: image.naturalWidth / 2 };
 });
 
 for (const width of [320, 390]) {
@@ -54,7 +54,7 @@ for (const width of [320, 390]) {
 
       // The picture moves inside the dialog. The dialog itself stays put, with Close on the screen.
       expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
-      const viewer = dialog.getByRole('region', { name: 'Screenshot' });
+      const viewer = dialog.getByRole('region', { name: 'Enlarged picture' });
       const corner = await viewer.evaluate((element) => {
         element.scrollTo(element.scrollWidth, element.scrollHeight);
         return { left: element.scrollLeft, top: element.scrollTop };
@@ -83,14 +83,18 @@ test('the keyboard reaches an enlarged screenshot and moves around it', async ({
   const dialog = page.getByRole('dialog', { name: 'Screenshot' });
   await expect(dialog.getByRole('button', { name: 'Close screenshot' })).toBeFocused();
   await page.keyboard.press('Tab');
-  const viewer = dialog.getByRole('region', { name: 'Screenshot' });
+  const viewer = dialog.getByRole('region', { name: 'Enlarged picture' });
   await expect(viewer).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');
   await expect.poll(() => viewer.evaluate((element) => element.scrollLeft > 0 && element.scrollTop > 0)).toBe(true);
 });
 
-for (const [width, height, name] of [[768, 1024, 'the whole week'], [390, 844, 'four days']] as const) {
+for (const [width, height, file, name] of [
+  [1280, 800, 'calendar-week.', 'the whole window'],
+  [768, 1024, 'calendar-week-tablet.', 'the seven days'],
+  [390, 844, 'calendar-week-phone.', 'four days'],
+] as const) {
   test(`the home page's Calendar opens at its size in the app at ${width} px (${name})`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await page.goto(E2E.siteUrl);
@@ -99,6 +103,7 @@ for (const [width, height, name] of [[768, 1024, 'the whole week'], [390, 844, '
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Screenshot' });
     const large = await drawn(dialog.getByRole('img'));
+    for (const picture of [small, large]) expect(picture.src).toContain(`/${file}`);
     expect(large.width).toBeGreaterThanOrEqual(large.appWidth - 1);
     expect(large.width).toBeGreaterThanOrEqual(small.width * 1.4 - 1);
     await page.keyboard.press('Escape');
@@ -106,6 +111,20 @@ for (const [width, height, name] of [[768, 1024, 'the whole week'], [390, 844, '
     await expect(opener).toBeFocused();
   });
 }
+
+test('a picture opened on a phone held sideways keeps a sensible size when the phone is turned', async ({ page }) => {
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.goto(E2E.siteUrl);
+  await page.getByRole('link', { name: 'Enlarge the Calendar screenshot' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Screenshot' });
+  await expect(dialog).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  const turned = await drawn(dialog.getByRole('img'));
+  expect(turned.src).toContain('/calendar-week-phone.');
+  expect(turned.width).toBeGreaterThanOrEqual(turned.appWidth - 1);
+  expect(turned.width).toBeLessThanOrEqual(turned.appWidth * 1.4 + 1);
+  await expect(dialog.getByRole('button', { name: 'Close screenshot' })).toBeInViewport({ ratio: 1 });
+});
 
 test('modifier click preserves the original image link', async ({ page, context }) => {
   await page.goto(guide);
