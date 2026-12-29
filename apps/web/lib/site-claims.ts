@@ -209,7 +209,7 @@ export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
   marketingHeadline: 'One update. A different post for each network.',
   subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
-  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
+  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026); the bar's Free tools menu lists them too. */
   freeTool: 'Free tool:',
   closed: 'New accounts aren’t open yet.',
   destinations: 'Where can I post?',

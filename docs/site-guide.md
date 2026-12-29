@@ -233,7 +233,7 @@ Check the steps for adding a skill against Claude's own screens before a launch 
 
 After checking a server, visitors can copy their Mastodon text into a separate Bluesky version. Compare counts locally using each network's rules. Hiding the second version keeps its edits until the page closes or reloads. A failed lookup identifies the last successful server and its limit. Only the server name goes to the lookup.
 
-**Counting:** a tool calls `countToolUse` (`lib/site-analytics.ts`) from what a person does: typing, choosing a file, pressing its button. It counts once per page. Never call it when the page fills a field by itself, such as a shared example or restored work.
+**Counting:** a tool calls `countToolUse` (`lib/site-analytics.ts`) from what a person does: typing, choosing a file, pressing its button. It counts once per page. The Profile Kit counts typing and choosing only, so someone who presses nothing but its buttons is missed. Never call it when the page fills a field by itself, such as a shared example or restored work.
 
 **Components:** `Demo`, `PreviewCard`, a field and result card from the shared pieces.
 

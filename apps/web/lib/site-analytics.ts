@@ -100,7 +100,7 @@ export const POSTHOG_SETTINGS = {
   cookieless_mode: 'always',
   persistence: 'memory',
   person_profiles: 'never',
-  // Only the page view and the three site events: no clicks, no copied text, no form fields.
+  // Only the page view and the four site events: no clicks, no copied text, no form fields.
   autocapture: false,
   rageclick: false,
   capture_dead_clicks: false,
@@ -111,7 +111,7 @@ export const POSTHOG_SETTINGS = {
   // import resolves; SiteAnalytics follows later history changes with usePathname.
   capture_pageview: false,
   capture_pageleave: false,
-  // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
+  // Each event goes at once: a page view and a few events a visit, and none lost when the visitor leaves.
   request_batching: false,
   // Nothing else is asked of PostHog or loaded from it: no replay, surveys, flags, tours, chats or extra scripts.
   disable_session_recording: true,

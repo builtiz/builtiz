@@ -16,8 +16,9 @@ test('a visitor reaches the launch post skill from Free tools, downloads it, and
   await menu.getByRole('link', { name: 'Launch post skill for Claude' }).click();
   await expect(page.getByRole('heading', { level: 1, name: 'Launch post skill for Claude' })).toBeVisible();
 
-  for (const name of ['Download the skill', 'Download the skill']) {
-    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name }).first().click()]);
+  // The button at the top, then the link in step 1.
+  for (const place of [0, 1]) {
+    const [file] = await Promise.all([page.waitForEvent('download'), page.getByRole('link', { name: 'Download the skill' }).nth(place).click()]);
     expect(file.suggestedFilename()).toBe('builtiz-launch-posts.zip');
   }
   const used = () => traffic.sent.filter((sent) => isPostHog(sent) && sent.body.includes('site_tool_used'));
