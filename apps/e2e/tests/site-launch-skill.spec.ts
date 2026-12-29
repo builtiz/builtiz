@@ -75,3 +75,23 @@ for (const width of [320, 1280]) {
     expect((await new AxeBuilder({ page }).analyze()).violations.map(({ id, nodes }) => [id, nodes.map((node) => node.html)])).toEqual([]);
   });
 }
+
+test('large text on a small phone fits the page, before and after the site font loads', async ({ page, context }) => {
+  // Before its font loads the page is drawn in a wider one, so the width can depend on when it is read (CI, 29 Dec 2026).
+  await page.setViewportSize({ width: 320, height: 800 });
+  const browser = await context.newCDPSession(page);
+  await browser.send('Page.enable');
+  await browser.send('Page.setFontSizes', { fontSizes: { standard: 20, fixed: 13 } });
+  const past = () => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  const outOfItsRow = () => page.getByRole('button', { name: 'Copy the instructions' }).evaluate((button) => button.getBoundingClientRect().right - button.parentElement!.getBoundingClientRect().right);
+
+  await page.goto(PAGE);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await past()).toBeLessThanOrEqual(0);
+  expect(await outOfItsRow()).toBeLessThanOrEqual(0);
+
+  await page.route(/\.woff2?($|\?)/, (route) => route.abort());
+  await page.reload();
+  expect(await past()).toBeLessThanOrEqual(0);
+  expect(await outOfItsRow()).toBeLessThanOrEqual(0);
+});

@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Launch post skill.** `/tools/claude-launch-post-skill` offers a free skill for Claude that writes launch posts for Bluesky, X and LinkedIn, and a follow-up. The bar's Free tools menu lists every free tool. The site counts that a tool was used and on which page, never what was typed, and the privacy page says so. The steps for adding the skill come from Claude's help pages.
+- **Launch post skill.** `/tools/claude-launch-post-skill` offers a free skill for Claude that writes launch posts for Bluesky, X and LinkedIn, and a follow-up. The bar's Free tools menu lists every free tool. The site counts that a tool was used and on which page, never what was typed, and the privacy page says so. The "Plugins" steps were walked in Claude on 29 Dec.
 
 - **Hosted registration setting.** Render Blueprint syncs preserve the API's dashboard value for `SIGNUPS`. Set it explicitly to `closed` on hosted copies until registration is ready.
 

@@ -17,7 +17,8 @@ Write for Bluesky, X and LinkedIn unless the user names other places. Use the la
 
 - Use only what the user supplied. Never add a number, price, date, customer, quote, comparison, platform or result.
 - Never invent the builder's story, such as why they built it, how long it took or how they feel. If they tell the story, use it.
-- Keep names, versions, handles and links exactly as written. Put the link in every launch post.
+- Never make a claim wider than its fact. "No Acme account needed" does not mean "no sign-up" or "no account needed", so keep the name in it. "Works on Mac" does not mean "works everywhere".
+- Keep names, versions, handles and links exactly as written. Copy the whole link, with its https://, and put it in every post, the follow-up included.
 - Keep the timing. Something planned stays in the future, and a beta stays a beta.
 - Leave out private details, such as customer names, internal links and keys, even when the source holds them.
 
@@ -36,7 +37,7 @@ Then compare the posts. If two share an opening, an order of points or a closing
 - LinkedIn: 60 to 120 words in short paragraphs. The first line must make sense alone, because LinkedIn hides the rest behind "see more".
 - Another place the user names: follow the limit they give. If they give none, keep it short and say you have not checked the limit.
 
-Count the characters before you answer. If a post is too long, cut a point. Do not squeeze words.
+Count the characters before you answer. Then check each claim against the facts, and narrow any that says more. If a post is too long, cut a point. Do not squeeze words.
 
 ## The follow-up
 

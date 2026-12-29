@@ -9,22 +9,23 @@ const LINK = 'https://builtiz.com/tools/mastodon-character-limit';
 export const LAUNCH_FACTS = `We built a free Mastodon character limit checker. Each Mastodon server sets its own limit. Type your Mastodon address to see how many characters your posts can have. It reads the limit from your Mastodon server. Paste a post to check that it fits. No Builtiz account needed. ${LINK}`;
 
 export const LAUNCH_POSTS = {
-  bluesky: `You finish writing a Mastodon post, then wonder if it's too long for your server. The answer depends on where your account lives. Paste your draft here with your Mastodon address and you'll know if it fits:
-${LINK}`,
-  x: `You can now look up how long your Mastodon posts can be. Type your address and we get the number straight from your server. It's free, and you don't need a Builtiz account.
-${LINK}`,
-  linkedin: `There isn't one character limit for Mastodon. Every server picks its own.
-
-So a post that fits on one server can be too long for another.
-
-We built a free page that tells you the number for yours. It asks your server directly, so there's nothing to look up yourself.
-
-To try it, enter your Mastodon address. You'll see how many characters you have to work with. If you already have a draft, paste it in and check it before you post.
-
-You can use it without signing up for Builtiz.
+  bluesky: `You're halfway through a Mastodon post and wondering if it will fit. That depends on your server, because each one sets its own limit. Paste your draft in here with your address and you'll know. It's free.
 
 ${LINK}`,
-} as const;
+  x: `You can now look up how many characters your Mastodon posts can have. Type your address and we'll read the limit from your server. No Builtiz account needed.
 
-export const LAUNCH_FOLLOW_UP = `Our Mastodon checker tells you your server's character limit and whether your draft fits. If you've tried it, what limit did your server turn out to have?
+${LINK}`,
+  linkedin: `A post that fits on one Mastodon server can be too long for another.
+
+There's no single number to remember, because every server picks its own. If you don't know yours, you're guessing while you write.
+
+So we built a small page that finds it for you. It gets the number from your own server.
+
+To try it, enter your Mastodon address. If you've already written something, paste it in and check the length. It costs nothing, and you don't need a Builtiz account.
+
+${LINK}`,
+};
+
+export const LAUNCH_FOLLOW_UP = `Give our free checker your Mastodon address and it tells you how long your posts can be on your server. If you've tried it, what limit did it show for yours?
+
 ${LINK}`;

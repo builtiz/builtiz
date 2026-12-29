@@ -216,7 +216,7 @@ A free skill for Claude that writes a different launch post for Bluesky, X and L
 
 The sample is a real Builtiz launch, and its posts are the skill's own answer, unedited (`apps/web/lib/site-launch-skill.ts`). After changing the skill, run it on the same facts in a fresh chat, replace all four posts, then run the script above: it also writes the text the copy button uses. If a post reads badly, fix the skill, never the post. The skill does not write Show HN posts, because Hacker News asks people not to post generated text.
 
-Check the steps for adding a skill against Claude's own screens before a launch that sends people here. They were last read in Claude's help pages on 29 Dec 2026, not walked through in Claude.
+Check the steps for adding a skill against Claude's own screens before a launch that sends people here. On 29 Dec 2026 the "Plugins" steps were walked in Claude: it took the ZIP and used the skill. The "Customize" steps come from Claude's help pages and are not walked.
 
 ### Free tool (`/tools/{tool}`)
 

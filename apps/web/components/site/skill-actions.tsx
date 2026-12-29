@@ -42,7 +42,7 @@ export function SkillInstructions({ text }: { text: string }) {
   return (
     <>
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button type="button" variant="outline" size="hero" className="border-input-edge/60" disabled={!interactive} onClick={() => void copy()}>
+        <Button type="button" variant="outline" size="hero" className="h-auto min-h-12 max-w-full shrink border-input-edge/60 py-2 whitespace-normal" disabled={!interactive} onClick={() => void copy()}>
           {result === 'copied' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}Copy the instructions
         </Button>
         <span role="status" className="text-body">{result === 'copied' ? 'Copied' : result === 'failed' ? 'Select the instructions below and copy them.' : ''}</span>
