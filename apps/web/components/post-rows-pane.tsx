@@ -13,7 +13,7 @@ import { useLeaving } from '../lib/network-sign-in-go';
 import { postAsPlannedShown, settleShown } from '../lib/post-actions';
 import { addRow, allAlike, postRows, writeSummary, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
-import { needsYou } from '../lib/social-accounts';
+import { couldStillAppear, needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon, NetworkMarks } from './network-mark';
 import { StateBadge } from './post-state';
@@ -170,7 +170,7 @@ function Row({ row, post, byHere, zone, now, owner, busy, onTryAgain }: { row: A
     <li ref={rowRef} tabIndex={-1} data-post-id={post.id} data-account-id={post.socialAccount?.id} className="flex flex-col gap-1 border-t py-2.5 text-ink-secondary first:border-t-0">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
         <AccountName network={row.network} name={row.name} />
-        <StateBadge state={post.state} needsYou={needsYou(post)} />
+        <StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={couldStillAppear(post)} />
         {/* Who scheduled this account's post, when the post's accounts differ (the person one, an assistant another). */}
         {byHere && scheduledByLine([post]) ? <span className="max-w-full truncate">{scheduledByLine([post])}</span> : null}
         {/* The composer's fields show the first waiting post's time; a row shows its own only when it differs. */}

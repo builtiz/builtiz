@@ -12,7 +12,9 @@ import { canChangeTime, CHOOSE_TIME, refuseTime } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
-import { fixFirst, heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
+import { couldStillAppear, fixFirst, heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
+
+export { couldStillAppear } from './social-accounts';
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
 export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
@@ -116,11 +118,17 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
  * The line for the whole post: "Partly posted", with the outcome sentence, when some accounts posted and some did
  * not. Nothing of its own otherwise: the rows say it.
  */
-export function wholeLine(posts: readonly Pick<Post, 'state' | 'network' | 'socialAccount'>[], all: readonly Named[] = posts): { badge: 'Partly posted' | null; words: string | null } {
+export function wholeLine(posts: readonly Stayed[], all: readonly Named[] = posts): { badge: 'Partly posted' | null; words: string | null } {
   const posted = posts.filter((post) => post.state === 'posted');
-  const missed = posts.filter(notPosted);
-  if (posted.length === 0 || missed.length === 0) return { badge: null, words: null };
-  return { badge: 'Partly posted', words: `Posted on ${accountNames(posted, all)}. Not posted on ${accountNames(missed, all)}.` };
+  const missed = posts.filter((post) => notPosted(post) && !deliveryNeedsCheck(post));
+  const uncertain = posts.filter((post) => notPosted(post) && deliveryNeedsCheck(post));
+  if (posted.length === 0 || missed.length + uncertain.length === 0) return { badge: null, words: null };
+  const words = [
+    `Posted on ${accountNames(posted, all)}.`,
+    ...(missed.length ? [`Not posted on ${accountNames(missed, all)}.`] : []),
+    ...(uncertain.length ? [`Delivery is uncertain on ${accountNames(uncertain, all)}.`] : []),
+  ];
+  return { badge: 'Partly posted', words: words.join(' ') };
 }
 
 /**
@@ -158,10 +166,6 @@ export async function moveWholeToDrafts(deps: WholePostDeps, draftId: string): P
 }
 
 type Stayed = Pick<Post, 'network' | 'socialAccount' | 'state'> & Partial<Pick<Post, 'problem'>>;
-
-/** A previous attempt may still appear, even if the move itself was confirmed. */
-export const couldStillAppear = (post: Pick<Stayed, 'state' | 'problem'>) =>
-  post.state === 'failed' && (post.problem === 'not_on_network' || post.problem === 'not_found_after_check');
 
 const deliveryNeedsCheck = (post: Stayed) => unclear(post) || couldStillAppear(post) ||
   (post.state === 'on_hold' && post.problem === 'posting_paused');

@@ -4,7 +4,7 @@ import { connection } from 'next/server';
 import { Section, SectionBody } from '@/components/section';
 import { SitePages } from '@/components/sign-in/site-pages';
 import { Button } from '@/components/ui/button';
-import { CLOSED_WORDS, CONTACT_EMAIL, HOME_WORDS, phaseFrom } from '@/lib/site-claims';
+import { CLOSED_WORDS, HOME_WORDS, phaseFrom } from '@/lib/site-claims';
 import { siteAddress } from '@/lib/site-host';
 
 export const metadata: Metadata = {
@@ -40,7 +40,7 @@ export default async function WelcomePage() {
           </div>
         </SectionBody>
       </Section>
-      <SitePages supportEmail={CONTACT_EMAIL} />
+      <SitePages supportHref={`${productUrl}/support`} />
     </>
   );
 }

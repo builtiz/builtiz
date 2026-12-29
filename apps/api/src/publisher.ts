@@ -4,6 +4,7 @@ import { afterCommit, countedNetwork, reportPosted, retryable } from './analytic
 import { verifiedIfRestored } from './restore-evidence.js';
 import { laneOf, publishLane } from './lane.js';
 import { nothingCanStillPost } from './late-success.js';
+import { ordinaryMomentReached, ordinaryOrderCandidate, ordinaryLatePredecessor } from './late-drain-order.js';
 import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Database, type Post, type PostStatus, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, ne, not, or, sql } from 'drizzle-orm';
@@ -118,15 +119,23 @@ async function laneDelay(db: TxDatabase, due: Post): Promise<Date | undefined> {
     ? eq(posts.socialAccountId, due.socialAccountId)
     : and(isNull(posts.socialAccountId), eq(posts.accountId, due.accountId));
   const earlier = sql`(${posts.publishAt}, ${posts.id}) < (${due.publishAt.toISOString()}::timestamptz, ${due.id}::uuid)`;
-  // Yield briefly to the earlier job. Poll unresolved sends less often, including those waiting for the person.
+  // A missed moment may be waiting for a sweep or have a replacement after a younger reserved moment.
+  // Allocated ordinary rows wait behind that earlier ordinary post. A normal due row only waits until the
+  // missed moment is reallocated. Restrict this exception to untouched schedules; network retry/backoff, recovery holds and future user-selected times keep their own rules.
+  const autoLateOrder = due.socialAccountId ? sql`exists (select 1 from posts candidate
+    where candidate.id = ${due.id} and ${ordinaryOrderCandidate('candidate', LATE_MINUTES, TOO_LATE_HOURS)}
+      and (candidate.not_before is not null or ${ordinaryMomentReached('posts')}))
+    and ${ordinaryLatePredecessor('posts', LATE_MINUTES, TOO_LATE_HOURS)}` : undefined;
+  // Yield briefly to the earlier eligible job. Poll unresolved sends and expired late slots less often.
   const [blocker] = await db
-    .select({ wake: sql<Date>`clock_timestamp() + case when ${posts.status} = 'scheduled' then interval '1 second' else interval '15 seconds' end` })
+    .select({ wake: sql<Date>`clock_timestamp() + case when ${dueNow()} then interval '1 second' else interval '15 seconds' end` })
     .from(posts)
     .where(and(sameLane, ne(posts.id, due.id), or(
       inArray(posts.status, ['publishing', 'unconfirmed']),
       // A late network confirmation can still win over either outcome in record.
       and(or(eq(posts.status, 'failed'), and(eq(posts.status, 'on_hold'), eq(posts.problem, 'posting_paused'))), not(nothingCanStillPost)),
       and(dueNow(), earlier),
+      autoLateOrder ? and(earlier, autoLateOrder) : undefined,
     )))
     .orderBy(sql`${posts.status} = 'scheduled'`)
     .limit(1);

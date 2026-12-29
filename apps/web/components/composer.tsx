@@ -53,6 +53,7 @@ import {
   undoAllAboutToPost,
   updateWholeShown,
   watchPost,
+  watchVisibleDraftPosts,
 } from '../lib/post-actions';
 import { couldStillAppear, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
@@ -110,7 +111,7 @@ import { Notice } from './notice';
 import { CheckDialog, ScheduleBar, SettledBar } from './schedule-bar';
 import { Badge } from '@/components/ui/badge';
 import { scheduledByLine } from '../lib/assistants';
-import { backOfferedAt, CANCELED, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
+import { backOfferedAt, canceledWords, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
 import { editScheduledTime, scheduledTimeFieldsOpen, type ScheduledTimeEdit } from '../lib/scheduled-time-edit';
 import { PostRowsPane } from './post-rows-pane';
 import { Section } from './section';
@@ -502,6 +503,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   useEffect(() => {
     for (const post of soonPosts) watchPost(post, owner);
   }, [soonPosts, owner]);
+  // A delivery can wait much longer than the short countdown watch. Read only post outcomes while this draft is visible.
+  useEffect(() => watchVisibleDraftPosts(saver, owner), [saver, owner]);
   // Edits the posts do not have yet keep the row with Update post in view, even in the last seconds. A post its
   // network asked Builtiz to wait with is not posted "in a few seconds": its own row says what it waits for.
   const aboutToPost = countsDown(soonPosts, pane.changed);
@@ -873,17 +876,17 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** "Cancel post" while Post now counts down: every post about to go back to drafts, nothing posted. */
   const onCancelPost = useCallback(() => {
-    const going = cancelTakes(soonPosts, posts, madeHere);
+    const going = cancelTakes(soonPosts, posts, madeHere, settled);
     if (going.length === 0 || backBusy) return;
     setActionProblem(null);
     setBackBusy(true);
     // The bar stays until the posts are back in drafts: a cancel that came too late leaves it saying Posted.
-    void undoAllAboutToPost(going, owner, CANCELED)
+    void undoAllAboutToPost(going, owner, canceledWords(going, posts))
       .finally(() => setBackBusy(false))
       .then((back) => {
         if (back) unsettle();
       });
-  }, [backBusy, madeHere, owner, posts, soonPosts, unsettle]);
+  }, [backBusy, madeHere, owner, posts, settled, soonPosts, unsettle]);
   /** The way back the settled bar offers: Unschedule, or Cancel post while it counts down. */
   const settledBack = settled?.kind === 'scheduled' ? () => onMoveToDrafts('unschedule', settled.at) : onCancelPost;
 
