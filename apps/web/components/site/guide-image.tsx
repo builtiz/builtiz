@@ -49,7 +49,7 @@ export function GuideImage({ image, label, cuts, ...described }: Picture) {
       }
       preview={pictures.map(({ image, alt, shown }) => (
         // Never smaller than in the app, so its words can be read. A picture wider than the screen moves under a finger.
-        <Image key={image.src} src={image} alt={alt} unoptimized className={`h-auto w-full rounded-xl shadow-card ${shown}`} style={{ minWidth: `clamp(${appWidth(image)}px, var(--enlarged, 0px), ${largestWidth(image)}px)` }} />
+        <Image key={image.src} src={image} alt={alt} unoptimized className={`mx-auto h-auto w-full rounded-xl shadow-card ${shown}`} style={{ minWidth: `clamp(${appWidth(image)}px, var(--enlarged, 0px), ${largestWidth(image)}px)`, maxWidth: largestWidth(image) }} />
       ))}
     />
   );
