@@ -30,6 +30,7 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/empty-state.tsx': 'drawn only when there is nothing to show; every picture has its sample rows',
   // The app's layout: pieces that draw nothing in a picture.
   'apps/web/components/reconnect-banner.tsx': 'drawn only when an account needs reconnecting; none does in the sample data',
+  'apps/web/components/email-refused-banner.tsx': 'drawn only when emails to the person do not arrive; they do in the sample data',
   'apps/web/components/session-gate.tsx': 'asks to sign in again only when the session ends',
   'apps/web/components/connect-dialog-host.tsx': 'opens a connect form from the address; the pictures open it with its button',
   'apps/web/components/app-toaster.tsx': 'messages after an action; none in a picture',
