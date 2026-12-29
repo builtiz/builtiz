@@ -9,7 +9,7 @@ import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './draft
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNCONFIRMED_UPDATE, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateAndMoveReviewed, updateWholePost, type MovedPost, type ReviewedScheduledTime, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
-import type { DraftSaver, MediaSave } from './draft-saver';
+import { sameMedia, type DraftSaver, type MediaSave } from './draft-saver';
 import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
 import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { goTo } from './go-to';
@@ -21,9 +21,9 @@ import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
 import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
 import { failureToast, say } from './toasts';
-import { nextSettleCheck } from './post-watch';
+import { nextSettleCheck, POLL_MS, visibleWatchDelay } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
-import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type MutationFailure, type ScheduleInput, type TimeReview } from './schedule-actions';
+import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, nextTimerWait, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type MutationFailure, type ScheduleInput, type TimeReview } from './schedule-actions';
 import { browserZone, canChangeTime, refuseTime } from './schedule-times';
 import { accountZone } from './time-zone';
 import { theSession } from './session-store';
@@ -222,50 +222,214 @@ export function scheduled(post: Post, zone: string, owner: string | null, after:
   });
 }
 
-/** Posts being read again right now, so the pane, a Post now and the clock never run two loops for one post. */
-const watched = new Set<string>();
+type WatchEntry = { seen: number; latest?: PostSummary | null };
 
-/**
- * Reads one post again, just after its time and then every few seconds, until it is posted, failed or on hold
- * (lib/post-watch.ts), and shows the outcome in the pane, the lists and the Calendar. Used after Post now, and by
- * a pane whose scheduled post's time has come while it was open: the lists read themselves slower, and the pane
- * must not keep saying "Posting in a few seconds" with a button that no longer does anything.
- */
+/** A quick watch and a visible-draft read share one claim per post. Later list reads invalidate an older answer. */
+const watched = new Map<string, WatchEntry>();
+whenPostsSeen((rows) => {
+  for (const row of rows) {
+    const entry = watched.get(row.id);
+    if (entry) { entry.seen += 1; entry.latest = row; }
+  }
+});
+whenPostGone((id) => {
+  const entry = watched.get(id);
+  if (entry) { entry.seen += 1; entry.latest = null; }
+});
+
+function releaseWatch(id: string, entry: WatchEntry): void {
+  if (watched.get(id) === entry) watched.delete(id);
+}
+
+function openPost(id: string, draftId: string): Post | undefined {
+  return openDraftId() === draftId ? openDraftPosts().find((post) => post.id === id) : undefined;
+}
+
+function outcomeChanged(known: Post | PostSummary, row: PostSummary): boolean {
+  const previous = rowOf(known);
+  return row.state !== previous.state || row.problem !== previous.problem || row.publishAt !== previous.publishAt ||
+    row.postedAt !== previous.postedAt || row.url !== previous.url || row.socialAccount?.id !== previous.socialAccount?.id ||
+    row.socialAccount?.state !== previous.socialAccount?.state || row.socialAccount?.handle !== previous.socialAccount?.handle || row.socialAccount?.name !== previous.socialAccount?.name ||
+    row.planUntil !== previous.planUntil || row.earlierMayPost !== previous.earlierMayPost ||
+    row.waitingForDelivery !== previous.waitingForDelivery || row.rescheduledFor !== previous.rescheduledFor ||
+    row.title !== previous.title || row.excerpt !== previous.excerpt || row.changed !== previous.changed || row.scheduledBy !== previous.scheduledBy;
+}
+
+/** Another tab may approve different words or images without changing this post's id or delivery state. */
+function approvedChanged(known: Post, result: Post): boolean {
+  return known.text !== result.text || !!known.formatted !== !!result.formatted ||
+    !sameMedia(known.media ?? [], result.media ?? []) || known.restoreReview !== result.restoreReview;
+}
+
+/** Replace the approved post snapshot from the full API read, only if the open post has not changed since the read started.
+ * The saver holds draft words and images separately; updating a post never replaces those unsaved edits. */
+function applyWatchRow(
+  known: Post | PostSummary,
+  result: Post | null,
+  owner: string | null,
+  entry: WatchEntry,
+  seen: number,
+  before: Post | undefined,
+): boolean {
+  if (!stillTheirs(owner) || watched.get(known.id) !== entry) return false;
+  const newerObservation = seen !== entry.seen;
+  const row = result ? rowOf(result) : null;
+  // A simultaneous list poll must not starve the visible pane. A matching delivery outcome is safe to apply there,
+  // but a different outcome or a later disappearance wins, and the list itself keeps its newer observation.
+  if (newerObservation && (!row || !entry.latest || row.id !== entry.latest.id || row.draftId !== entry.latest.draftId ||
+      row.network !== entry.latest.network || outcomeChanged(entry.latest, row))) return false;
+  const current = openPost(known.id, known.draftId);
+  if (current !== before || (openDraftId() === known.draftId && !current)) return false;
+  if (!row || !result) {
+    // A confirmed absent post means the open draft's copy must stop being watched. Keep its draft text.
+    if (current) {
+      postRemoved(known.id, owner);
+      removeOpenDraftPosts(known.draftId, [known.id]);
+    }
+    return true;
+  }
+  if (row.id !== known.id || row.draftId !== known.draftId || row.network !== known.network) return false;
+  if (outcomeChanged(known, row) || (current && (outcomeChanged(current, row) || approvedChanged(current, result)))) {
+    if (!newerObservation) postChanged(row, false, owner);
+    if (row.state !== 'scheduled') {
+      toast.dismiss(scheduledToast(known.id));
+      toast.dismiss(postNowToast(known.id));
+    }
+    if (current && openPost(known.id, known.draftId) === current) {
+      // The status, approved words and approved images belong to the same API snapshot. In particular, Posted
+      // must not be attached to older approved content from before another tab's Update post.
+      setOpenDraftPost(known.draftId, result);
+    }
+  }
+  return true;
+}
+
+/** A short, quick watch after Post now or while a scheduled post comes due. Visible drafts keep checking more slowly. */
 export function watchPost(post: Post, owner: string | null): void {
   if (watched.has(post.id)) return;
-  watched.add(post.id);
-  const screen = screenFor(owner);
+  const entry = { seen: 0 };
+  watched.set(post.id, entry);
+  const api = ownedBy(owner, () => stillTheirs(owner) ? owner : null, { read: (id: string) => readPost(id, owner) });
+  const reread = async (): Promise<Post | null | undefined> => {
+    try { return await api.read(post.id); } catch (problem) { return isNotFound(problem) ? null : undefined; }
+  };
   let tries = 0;
-  const check = (known: Pick<Post, 'state' | 'publishAt' | 'problem'> | null) => {
+  const check = (known: Post | PostSummary) => {
     const wait = nextSettleCheck(known, Date.now(), tries);
-    if (wait === null) {
-      watched.delete(post.id);
+    if (wait === null || !stillTheirs(owner)) {
+      releaseWatch(post.id, entry);
       return;
     }
     window.setTimeout(() => {
+      if (!stillTheirs(owner)) {
+        releaseWatch(post.id, entry);
+        return;
+      }
+      const before = openPost(post.id, post.draftId);
+      if (openDraftId() === post.draftId && !before) {
+        releaseWatch(post.id, entry);
+        return;
+      }
+      const seen = entry.seen;
       tries += 1;
-      void screen.reread(post.id).then((row) => {
-        // Null: moved to drafts by Undo. Undefined: no answer this time; asked again.
-        if (row === null || !stillTheirs(owner)) {
-          watched.delete(post.id);
+      void reread().then((row) => {
+        if (!stillTheirs(owner)) {
+          releaseWatch(post.id, entry);
           return;
         }
-        // Also while it is still scheduled, when its network asked Builtiz to wait: the pane says so at once.
-        if (row && (row.state !== 'scheduled' || row.problem !== known?.problem || row.publishAt !== known?.publishAt)) {
-          postChanged(row, false, owner);
-          // The post is on its way or out: a message that still offers Undo would mislead.
-          if (row.state !== 'scheduled') {
-            toast.dismiss(scheduledToast(post.id));
-            toast.dismiss(postNowToast(post.id));
-          }
-          // Everything the outcome brings: the post's address once it is posted, or why it failed or waits.
-          setOpenDraftPost(post.draftId, { ...post, state: row.state, publishAt: row.publishAt, postedAt: row.postedAt, network: row.network, socialAccount: row.socialAccount, url: row.url, problem: row.problem });
+        if (row !== undefined && applyWatchRow(known, row, owner, entry, seen, before)) {
+          if (row === null) releaseWatch(post.id, entry);
+          else check(row);
+        } else {
+          // A newer list or editor observation, or a lost answer, wins. Look again without reusing the stale row.
+          check(openPost(post.id, post.draftId) ?? known);
         }
-        check(row ?? known);
       });
     }, wait);
   };
   check(post);
+}
+
+/**
+ * One slower, read-only draft poll for while its composer is visible. The original scheduled time controls when to
+ * start looking, never when to stop. A later assigned posting time can be ten minutes past that original time.
+ * Only known posts' approved snapshots are applied; the server's draft words and images never replace unsaved edits.
+ */
+export function watchVisibleDraftPosts(saver: Pick<DraftSaver, 'snapshot' | 'subscribe'>, owner: string | null): () => void {
+  let timer: number | undefined;
+  let lastPoll = -Infinity;
+  let reading = false;
+  let inFlight: { post: Post; entry: WatchEntry }[] = [];
+  let stopped = false;
+  let visibility = 0;
+  const visible = () => !stopped && document.visibilityState !== 'hidden' && stillTheirs(owner);
+  const clear = () => {
+    window.clearTimeout(timer);
+    timer = undefined;
+  };
+  const plan = () => {
+    clear();
+    if (!visible() || reading) return;
+    const { id, posts } = saver.snapshot();
+    if (!id || openDraftId() !== id) return;
+    const now = Date.now();
+    const due = posts.flatMap((post) => {
+      const delay = visibleWatchDelay(post, now);
+      return delay === null ? [] : [delay];
+    });
+    if (due.length === 0) return;
+    const wait = Math.max(Math.min(...due), lastPoll + POLL_MS - now, 0);
+    timer = window.setTimeout(run, nextTimerWait(wait));
+  };
+  const run = () => {
+    timer = undefined;
+    if (!visible()) return;
+    const { id, posts } = saver.snapshot();
+    if (!id || openDraftId() !== id) return;
+    const now = Date.now();
+    const targets = posts.flatMap((post) => {
+      if (visibleWatchDelay(post, now) !== 0 || watched.has(post.id)) return [];
+      const entry = { seen: 0 };
+      watched.set(post.id, entry);
+      return [{ post, entry, seen: entry.seen }];
+    });
+    lastPoll = now;
+    if (targets.length === 0) {
+      plan();
+      return;
+    }
+    reading = true;
+    inFlight = targets;
+    const atVisibility = visibility;
+    const api = ownedBy(owner, () => stillTheirs(owner) ? owner : null, { read: (draftId: string) => readDraft(draftId, owner) });
+    void api.read(id).then((draft) => {
+      if (!visible() || atVisibility !== visibility || draft.id !== id || saver.snapshot().id !== id || openDraftId() !== id) return;
+      for (const { post, entry, seen } of targets) {
+        const latest = draft.posts.find((candidate) => candidate.id === post.id);
+        applyWatchRow(post, latest ?? null, owner, entry, seen, post);
+      }
+    }).catch(() => undefined).finally(() => {
+      for (const { post, entry } of targets) releaseWatch(post.id, entry);
+      inFlight = [];
+      reading = false;
+      plan();
+    });
+  };
+  const visibilityChanged = () => {
+    visibility += 1;
+    if (!visible()) for (const { post, entry } of inFlight) releaseWatch(post.id, entry);
+    plan();
+  };
+  const unsubscribe = saver.subscribe(plan);
+  document.addEventListener('visibilitychange', visibilityChanged);
+  plan();
+  return () => {
+    stopped = true;
+    clear();
+    for (const { post, entry } of inFlight) releaseWatch(post.id, entry);
+    unsubscribe();
+    document.removeEventListener('visibilitychange', visibilityChanged);
+  };
 }
 
 const postNowToast = (postId: string) => `post-now-${postId}`;
@@ -428,7 +592,10 @@ export async function settleShown(post: Post, posted: boolean, network: string, 
     const current = await api.settle(post.id, posted);
     if (!stillTheirs(owner)) return;
     changed(current, owner);
-    say(posted ? `Marked as posted on ${network}.` : 'Marked as not posted.', { tone: 'worked' });
+    const words = current.state === 'posted'
+      ? posted ? `Marked as posted on ${network}.` : `Confirmed posted on ${network}.`
+      : 'Recorded your answer. This post may still appear.';
+    say(words, { tone: 'worked' });
   } catch (problem) {
     await recheckAnswer(post, owner, sentenceOf(problem, "Builtiz couldn't confirm your answer. Check the post before answering again."));
   }

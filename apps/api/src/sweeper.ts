@@ -1,6 +1,9 @@
 import { sendEvent } from '@builtiz/analytics';
 import { inTransaction } from '@builtiz/db';
 import { countedNetwork } from './analytics-events.js';
+import { sql } from 'drizzle-orm';
+import { nothingCanStillPostFor } from './late-success.js';
+import { ordinaryOrderCandidate } from './late-drain-order.js';
 import { ALREADY_THERE } from './networks/network-router.js';
 import { LATE_MINUTES, TOO_LATE_HOURS, type LateTold, type PublisherDeps } from './publisher.js';
 
@@ -183,34 +186,42 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
     // moment. Not while Builtiz paused posting: nothing can be claimed, so a moment given now would only pass.
     const spaced = deps.paused?.()
       ? 0
-      : await inTransaction(deps.db, async ({ executor }) => {
-          const { rows } = await executor.executeSql(
-            `with need as (
+      : await inTransaction(deps.db, async ({ db, executor }) => {
+          // The worker normally runs this one sweep at a time. The transaction lock also prevents
+          // concurrent sweeps on two workers from allocating independent slots on the same destination.
+          const { rows: locks } = await executor.executeSql("select pg_try_advisory_xact_lock(hashtextextended('builtiz.late-drain', 0)) as locked");
+          if (!(locks[0] as { locked: boolean } | undefined)?.locked) return 0;
+          const { rows } = await db.execute(sql`with need as (
                select id, social_account_id, publish_at from posts
                where status = 'scheduled' and social_account_id is not null
-                 and greatest(publish_at, coalesce(not_before, publish_at)) <= now() - make_interval(mins => $1)
-                 and publish_at > now() - make_interval(hours => $2)
+                 and greatest(publish_at, coalesce(not_before, publish_at)) <= now() - make_interval(mins => ${LATE_MINUTES})
+                 and publish_at > now() - make_interval(hours => ${TOO_LATE_HOURS})
+                 -- Allocating moments for untouched ordinary rows while a delivery is unresolved can
+                 -- expire those moments before anyone is eligible. Leave network retry allocations intact.
+                 and (${ordinaryOrderCandidate('posts', LATE_MINUTES, TOO_LATE_HOURS)} is not true
+                   or not exists (select 1 from posts peer where peer.social_account_id = posts.social_account_id
+                   and (peer.status in ('publishing', 'unconfirmed')
+                     or ((peer.status = 'failed' or (peer.status = 'on_hold' and peer.problem = 'posting_paused'))
+                        and not (${nothingCanStillPostFor(sql`peer.id`)})))))
                order by publish_at
-               limit $3
+               limit ${LATE_BATCH}
                for update skip locked),
              first as (
                select n.social_account_id,
                  greatest(now(), (
-                   select max(o.not_before) + make_interval(mins => $4) from posts o
-                   where o.social_account_id = n.social_account_id and o.not_before > now() - make_interval(mins => $4)
+                   select max(o.not_before) + make_interval(mins => ${LATE_SPACING_MINUTES}) from posts o
+                   where o.social_account_id = n.social_account_id and o.not_before > now() - make_interval(mins => ${LATE_SPACING_MINUTES})
                      and o.status in ('scheduled', 'publishing', 'unconfirmed', 'posted') and o.id not in (select id from need))) as at
                from need n group by n.social_account_id),
              slot as (
-               select n.id, f.at + make_interval(mins => $4 * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
+               select n.id, f.at + make_interval(mins => ${LATE_SPACING_MINUTES} * (row_number() over (partition by n.social_account_id order by n.publish_at, n.id) - 1)::int) as at
                from need n join first f on f.social_account_id = n.social_account_id)
              -- A wait its network asked for ended over 10 minutes ago: the new moment is Builtiz's own, so the post no
              -- longer says its network asked it to wait (the late stop reads that mark).
              update posts set not_before = slot.at, requeued_at = now(), problem = case when posts.problem = 'limited' then null else posts.problem end
              from slot
              where posts.id = slot.id and posts.status = 'scheduled'
-             returning posts.id, posts.social_account_id as lane, posts.not_before`,
-            [LATE_MINUTES, TOO_LATE_HOURS, LATE_BATCH, LATE_SPACING_MINUTES],
-          );
+             returning posts.id, posts.social_account_id as lane, posts.not_before`);
           for (const r of rows as Array<Row & { not_before: Date }>) await queue.schedulePublish(r.id, r.lane, new Date(r.not_before), executor);
           return rows.length;
         });

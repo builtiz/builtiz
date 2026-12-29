@@ -493,6 +493,42 @@ describe('what a post says about itself', () => {
     expect(words).not.toContain('Nothing was posted.');
   });
 
+  it('distinguishes the person’s absence answer from Builtiz’s unsuccessful check on list rows and cards', () => {
+    expect(rowNote(post({ state: 'failed', problem: 'not_on_network' }))).toBe("You said it isn't on Bluesky. It may still appear.");
+    expect(rowNote(post({ state: 'failed', problem: 'not_found_after_check' }))).toBe("Builtiz couldn't find it on Bluesky. It may still appear.");
+    expect(rowNote(post({ state: 'failed', problem: 'refused' }))).toBe('Nothing was posted.');
+    expect(rowNote(post({ state: 'checking', problem: 'unclear' }))).toBe('Check Bluesky');
+    expect(rowNote(post({ state: 'posted', problem: 'not_found_after_check' }))).toBeNull();
+  });
+
+  it('names a different post on the destination as the reason for waiting, even when a cached slot is also present', () => {
+    const waiting = post({ publishAt: '2026-11-22T17:00:00.000Z', waitingForDelivery: true, rescheduledFor: '2026-11-22T19:00:00.000Z' });
+    const when = { zone: 'America/Los_Angeles', now: NOW };
+    expect(postLine(waiting, when).words).toBe('Builtiz is waiting for another post on this account to be resolved. This post stays scheduled. Its delivery time is uncertain.');
+    expect(rowNote(waiting, when)).toBe('Waiting for another Bluesky post on this account');
+    expect(postLine(waiting, when).action).toBeNull();
+    expect(waitsForNetwork(waiting)).toBe(false);
+  });
+
+  it('shows the earliest new slot in the account time zone without replacing the original time or promising delivery', () => {
+    const original = '2026-11-22T17:00:00.000Z';
+    const later = post({ publishAt: original, rescheduledFor: '2026-11-22T19:00:00.000Z' });
+    const when = { zone: 'America/Los_Angeles', now: NOW };
+    expect(rowNote(later, when)).toBe('Earliest new Bluesky posting time Sun, Nov 22, 11:00 AM (Los Angeles time)');
+    expect(postLine(later, when).words).toBe('Builtiz assigned a later posting time. The earliest it may post is Sun, Nov 22, 11:00 AM (Los Angeles time). This post stays scheduled. Its delivery time is uncertain.');
+    expect(postLine(later, { ...when, now: NOW + 2 * 60 * 60_000 }).words).toBe('The assigned posting time has passed. This post stays scheduled. Its delivery time is uncertain.');
+    expect(rowNote(later, { ...when, now: NOW + 2 * 60 * 60_000 })).toBe('Assigned Bluesky posting time has passed');
+    expect(later.publishAt).toBe(original);
+    expect(rowNote(post({ publishAt: original }), when)).toBeNull();
+  });
+
+  it('does not rule out an earlier delivery when Builtiz paused posting and the account is gone', () => {
+    const paused = post({ state: 'on_hold', problem: 'posting_paused', socialAccount: null });
+    expect(rowNote(paused)).toBe('Builtiz paused posting');
+    expect(postLine(paused).words).toContain('may still be on Bluesky');
+    expect(postLine(paused).words).not.toContain('Nothing was posted');
+  });
+
   it('a confirmed refusal or missed time says "Nothing was posted."', () => {
     const cases = [held('needs_reconnecting', 'needs_reconnecting'), held('needs_reconnecting', 'account_cannot_post'), held('disconnected', 'disconnected'), held('connected', null), post({ state: 'failed', problem: 'refused' }), post({ state: 'failed', problem: 'too_long' })];
     for (const one of cases) expect(postLine(one).words).toContain('Nothing was posted.');

@@ -461,6 +461,28 @@ describe('a row for another account than the one signed in now', () => {
 });
 
 describe('a row of a list', () => {
+  it('keeps the API timing hints in list and Calendar summaries without moving the planned time, and drops old hints on replacement', async () => {
+    const { isPostSummary } = await import('@builtiz/contracts');
+    const original = row('waiting', -5, { network: 'bluesky', socialAccount: { id: 'fictional-account', network: 'bluesky', handle: 'demo.bsky.social', name: '', state: 'connected' } });
+    const waiting = { ...original, waitingForDelivery: true as const };
+    const later = { ...original, rescheduledFor: new Date(NOW + 60 * 60_000).toISOString() };
+    expect(store.rowOf(waiting)).toMatchObject({ waitingForDelivery: true, publishAt: original.publishAt });
+    expect(store.rowOf(later)).toMatchObject({ rescheduledFor: later.rescheduledFor, publishAt: original.publishAt });
+    expect(isPostSummary(store.rowOf(waiting))).toBe(true);
+    expect(isPostSummary(store.rowOf(later))).toBe(true);
+    expect(store.rowOf(original)).not.toHaveProperty('waitingForDelivery');
+    expect(store.rowOf(original)).not.toHaveProperty('rescheduledFor');
+    const scheduled = watch('scheduled');
+    calls[0]!.answer({ posts: [waiting], total: 1, next: null });
+    await flush();
+    store.postChanged(later);
+    expect(scheduled.list.posts[0]).toMatchObject({ rescheduledFor: later.rescheduledFor, publishAt: original.publishAt });
+    expect(scheduled.list.posts[0]).not.toHaveProperty('waitingForDelivery');
+    store.postChanged(original);
+    expect(scheduled.list.posts[0]).not.toHaveProperty('rescheduledFor');
+    scheduled.unsubscribe();
+  });
+
   it("keeps that an earlier YouTube upload may still become the post, so the list's row says it as the post does", async () => {
     const { isPostSummary } = await import('@builtiz/contracts');
     const asked = row('y', 30, { state: 'checking', network: 'youtube', problem: 'unclear', earlierMayPost: true });

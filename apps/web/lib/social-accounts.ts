@@ -10,7 +10,7 @@ import { countText, overLimit, RULES, type CountFunction, type PostNetwork } fro
 import { bannerFor, connectAddress, reconnectAddress, SOCIAL_ACCOUNTS, type BannerWords } from './connect-form';
 import { usableLink } from './account-picture';
 import { shownName } from './shown-name';
-import { rowWords as timeRowWords } from './schedule-times';
+import { rowWords as timeRowWords, whenWithCity } from './schedule-times';
 import { possessive } from './possessive';
 
 // The banner's words and the addresses of the connect form live in a small module of their own, which the frame
@@ -500,7 +500,7 @@ export interface PostLineWords {
   asPlanned?: string;
 }
 
-type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil' | 'earlierMayPost'>>;
+type LinePost = Pick<Post, 'state' | 'network' | 'socialAccount' | 'problem' | 'url'> & Partial<Pick<Post, 'publishAt' | 'planUntil' | 'earlierMayPost' | 'waitingForDelivery' | 'rescheduledFor'>>;
 
 /**
  * What every sentence about a post waiting for the plan promises, and no more. It names no way the plan comes to
@@ -568,6 +568,27 @@ export function waitsForNetwork(post: Pick<Post, 'state' | 'problem'> | null): b
   return post?.state === 'scheduled' && (post.problem === 'limited' || post.problem === 'held_by_builtiz');
 }
 
+/** A previous attempt can still appear after Builtiz or the person did not find it. */
+export const couldStillAppear = (post: { state: Post['state']; problem?: string | null }): boolean =>
+  post.state === 'failed' && (post.problem === 'not_on_network' || post.problem === 'not_found_after_check');
+
+type DelayPost = Pick<Post, 'state'> & Partial<Pick<Post, 'waitingForDelivery' | 'rescheduledFor'>>;
+
+/** Waiting for a separate delivery on the same destination, not for a network or a plan. */
+export function waitsForAnotherPost(post: DelayPost): boolean {
+  return post.state === 'scheduled' && post.waitingForDelivery === true;
+}
+
+/** The original scheduled time remains publishAt; this is only the earliest later slot. */
+export function assignedLaterSlot(post: DelayPost): number | null {
+  const at = post.rescheduledFor ? Date.parse(post.rescheduledFor) : NaN;
+  return post.state === 'scheduled' && Number.isFinite(at) ? at : null;
+}
+
+function slotWords(at: number, when?: { zone: string; now: number }): string | null {
+  return when ? whenWithCity(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
+}
+
 /** Where a person sees their own posts on a network; an address made from the @name only when there is one. */
 function ownPostsHref(network: Post['network'], handle: string): string | undefined {
   const pattern = RULES[network].ownPosts;
@@ -583,6 +604,9 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
   const account = post.socialAccount;
   const none: PostLineWords = { words: null, action: null, link: null };
   if (post.state === 'on_hold') {
+    if (!account && post.problem === 'posting_paused') {
+      return { ...none, words: `Builtiz paused posting after it went back to a copy of its data. This post may still be on ${name}. Check your social account.` };
+    }
     if (!account) return { ...none, words: REMOVED_ACCOUNT_LINE };
     // Held at its time because the plan did not cover it (billing on: no X on the plan, or its X posts for the month
     // used). A reconnect never sends it. The screen does not know the plan (it comes with Settings › Plan), so the line
@@ -659,7 +683,7 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'duplicate') return { ...none, words: `${name} refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.` };
     if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
-    if (post.problem === 'not_on_network' || post.problem === 'not_found_after_check') {
+    if (couldStillAppear(post)) {
       // The scheduled time is not the time the network received this attempt.
       const checked = post.problem === 'not_on_network' ? `You said this post isn't on ${name}.` : `Builtiz couldn't find this post on ${name}.`;
       return { ...none, words: `${checked} It may still appear. Check ${name} before trying again.` };
@@ -677,9 +701,18 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return { ...none, words: FAILED_LINE };
   }
   if (post.state === 'scheduled') {
+    if (waitsForAnotherPost(post)) return { ...none, words: 'Builtiz is waiting for another post on this account to be resolved. This post stays scheduled. Its delivery time is uncertain.' };
     // Builtiz's own problem, not the person's: nothing for them to do, and nothing was posted twice.
     if (post.problem === 'held_by_builtiz') return { ...none, words: `Builtiz can't post on ${name} right now. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` };
-    return waitsForNetwork(post) ? { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` } : none;
+    if (waitsForNetwork(post)) return { ...none, words: `${name} asked Builtiz to wait. Nothing was posted. This post stays scheduled, and Builtiz tries again by itself.` };
+    const slot = assignedLaterSlot(post);
+    if (slot !== null) {
+      if (slot <= (when?.now ?? Date.now())) return { ...none, words: 'The assigned posting time has passed. This post stays scheduled. Its delivery time is uncertain.' };
+      const time = slotWords(slot, when);
+      const earliest = time ? ` The earliest it may post is ${time}.` : '';
+      return { ...none, words: `Builtiz assigned a later posting time.${earliest} This post stays scheduled. Its delivery time is uncertain.` };
+    }
+    return none;
   }
   if (unclear(post)) {
     const ownPosts = ownPostsHref(post.network, account?.handle ?? '');
@@ -750,16 +783,27 @@ export function fixFirst(post: Pick<Post, 'state' | 'problem'>): boolean {
 const REMOVED_ACCOUNT_LINE = "This post's social account was removed. Nothing was posted.";
 
 /** What a list row or a Calendar card says under a post that needs the person or waits for its network, in a few words. Null when the state says it all. */
-export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAccount' | 'problem'>): string | null {
+export function rowNote(post: Pick<PostSummary, 'state' | 'network' | 'socialAccount' | 'problem'> & Partial<Pick<PostSummary, 'waitingForDelivery' | 'rescheduledFor'>>, when?: { zone: string; now: number }): string | null {
+  const name = RULES[post.network].name;
+  if (couldStillAppear(post)) return post.problem === 'not_on_network'
+    ? `You said it isn't on ${name}. It may still appear.`
+    : `Builtiz couldn't find it on ${name}. It may still appear.`;
   if (post.state === 'failed') return 'Nothing was posted.';
   if (unclear(post)) return `Check ${RULES[post.network].name}`;
+  if (waitsForAnotherPost(post)) return `Waiting for another ${name} post on this account`;
   if (post.state === 'scheduled' && post.problem === 'held_by_builtiz') return `Builtiz can't post on ${RULES[post.network].name}`;
-  if (waitsForNetwork(post)) return `Waiting for ${RULES[post.network].name}`;
+  if (waitsForNetwork(post)) return `Waiting for ${name}`;
+  const slot = assignedLaterSlot(post);
+  if (slot !== null) {
+    if (slot <= (when?.now ?? Date.now())) return `Assigned ${name} posting time has passed`;
+    const time = slotWords(slot, when);
+    return time ? `Earliest new ${name} posting time ${time}` : `Later ${name} posting time assigned`;
+  }
   if (post.state !== 'on_hold') return null;
+  if (post.problem === 'posting_paused') return 'Builtiz paused posting';
   const account = post.socialAccount;
   if (!account) return 'Nothing was posted.';
   if (post.problem === 'needs_plan') return 'Not covered by your plan';
-  if (post.problem === 'posting_paused') return 'Builtiz paused posting';
   if (post.problem === 'network_choice_changed') return `Check ${RULES[post.network].name} choices`;
   if (post.problem === 'video_too_long') return `Video too long for ${RULES[post.network].name}`;
   if (post.problem === 'account_not_private') return `Your ${RULES[post.network].name} account must be private`;
