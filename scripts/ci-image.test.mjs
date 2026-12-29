@@ -41,7 +41,7 @@ console.error(process.env.MIRROR_ERROR);
 process.exit(6);
 `;
 
-function run(t, { mode = 'success', content = source, tag = 'builtiz-api:ci' } = {}) {
+function run(t, { mode = 'success', content = source, tag = 'builtiz-api:ci', error = rateLimit } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'builtiz-ci-image-test-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const dockerfile = join(dir, 'Dockerfile');
@@ -61,7 +61,7 @@ function run(t, { mode = 'success', content = source, tag = 'builtiz-api:ci' } =
       GITHUB_OUTPUT: output,
       CALL_LOG: log,
       FAILURE_MODE: mode,
-      MIRROR_ERROR: rateLimit,
+      MIRROR_ERROR: error,
       OTHER_ERROR: rateLimit.replace(manifest, manifest.replace(digest, 'sha256:' + 'b'.repeat(64))),
     },
   });
@@ -92,6 +92,35 @@ test('uses the original Dockerfile and reports the original path when build succ
 
 test('retries exact ECR manifest 429 once with both FROM lines preserving their digest', t => {
   verifyFallback(run(t, { mode: 'ecr-429' }));
+});
+
+test('the real Dockerfile qualifies for the fallback, so a changed base line cannot quietly turn it off', t => {
+  const content = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
+  const image = /^FROM (\S+)/m.exec(content)[1];
+  const [name, imageDigest] = image.split('@');
+  const error = rateLimit.replaceAll(primary, image).replaceAll(digest, imageDigest);
+  const { result, calls } = run(t, { mode: 'ecr-429', content, error });
+  assert.equal(calls.length, 2, `No retry for the base ${name}: update NODE_BASE in scripts/ci-image.mjs`);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(calls[1].source, content.replaceAll(image, image.replace('public.ecr.aws/docker/library/', 'docker.io/library/')));
+  assert.doesNotMatch(calls[1].source, /^FROM public\.ecr\.aws/m);
+});
+
+test('does not retry the pinned manifest when ECR answers anything but 429', t => {
+  for (const answer of ['403 Forbidden', '404 Not Found', '500 Internal Server Error']) {
+    const { result, calls, output } = run(t, { mode: 'ecr-error', error: rateLimit.replace('429 Too Many Requests', answer) });
+    assert.equal(result.status, 6, answer);
+    assert.equal(calls.length, 1, answer);
+    assert.equal(output, '', answer);
+  }
+});
+
+test('does not retry a manifest 429 when the image that failed to resolve is not the pinned base', t => {
+  const other = 'public.ecr.aws/docker/library/other:1@' + digest;
+  const { result, calls, output } = run(t, { mode: 'ecr-error', error: rateLimit.replaceAll(primary, other) });
+  assert.equal(result.status, 6);
+  assert.equal(calls.length, 1);
+  assert.equal(output, '');
 });
 
 test('preserves app build errors and unrelated 429 without retry', t => {
