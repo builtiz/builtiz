@@ -193,7 +193,7 @@ describe('site-captures.json: the files that draw each picture', () => {
     for (const { id, file } of captureList.captures) {
       const from = file.replace('apps/web/', '@/');
       const found = sources.flatMap(({ path, text }) => {
-        const name = text.match(new RegExp(`^import (\\w+) from '${from.replace(/\./g, '\\.')}';$`, 'm'))?.[1];
+        const name = [...text.matchAll(/^import (\w+) from '([^']+)';$/gm)].find(([, , path]) => path === from)?.[1];
         return name ? [{ path, text, name }] : [];
       });
       // Drawn where it is imported, or through a map (pictures.ts) that another file of the site reads.
