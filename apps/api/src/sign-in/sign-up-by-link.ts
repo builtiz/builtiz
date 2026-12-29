@@ -45,6 +45,8 @@ export interface SignUpByLinkDeps {
   sendAlreadyHave: (email: string) => void;
   /** An account taken over by its link: its owner is told what it already held. */
   sendTakenOver: (email: string, takenOver: TakenOver) => void;
+  /** An account just made here, or made earlier and never used: its owner's first. */
+  sendWelcome: (email: string) => void;
   report: (error: unknown, route: string) => void;
 }
 
@@ -119,7 +121,7 @@ export async function takeOver(db: Database, userId: string, password?: string):
   return { tookOver: true, assistants: reportEnded(db, done.ended), endedWaysIn: done.endedWaysIn, socialAccounts: done.social, posts: done.posts };
 }
 
-export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, sendTakenOver, report }: SignUpByLinkDeps): BetterAuthPlugin {
+export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, sendTakenOver, sendWelcome, report }: SignUpByLinkDeps): BetterAuthPlugin {
   /** The waiting sign-up a token names, while its link lasts. */
   const waitingFor = async (token: string): Promise<Waiting | undefined> => {
     const [row] = await db
@@ -211,6 +213,7 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
           // Told only when there was something to take over: someone who just chose the first password of an account
           // nobody used is not told their devices were signed out.
           if (takenOver.assistants + takenOver.endedWaysIn + takenOver.socialAccounts.length + takenOver.posts > 0) sendTakenOver(email, takenOver);
+          else sendWelcome(email);
           user = { ...user, emailVerified: true };
         } else {
           try {
@@ -237,6 +240,7 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
           }
           await db.update(authUsers).set({ emailVerified: true, updatedAt: new Date() }).where(eq(authUsers.id, made));
           user = { ...user, emailVerified: true };
+          sendWelcome(email);
         }
         // The email's other waiting links are spent too: the account is made. Each row's value is exactly what start wrote.
         await db.delete(authOneTimeCodes).where(and(like(authOneTimeCodes.identifier, `${PREFIX}%`), eq(authOneTimeCodes.value, JSON.stringify({ email } satisfies Waiting))));

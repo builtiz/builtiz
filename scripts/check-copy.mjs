@@ -23,7 +23,7 @@ const API_DIRS = ['apps/api/src'];
 // so is a function whose name ends in "Email" (`undoEmail`), whatever its file. In the API only emails, controllers and the MCP server's tools and answers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
 // Text given to an Error, `super(…)` or the console is for developers and is not read.
 const SENTENCE_DIRS = ['apps/web/lib', 'apps/api/src'];
-const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|mailer|reminder|controller)[^\\/]*\.ts$|(assistant-tools|assistant-posting|restore-settle|draft-input|approvals|mcp-server)\.ts$/;
+const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|mailer|reminder|controller)[^\\/]*\.ts$|(assistant-tools|assistant-posting|restore-settle|draft-input|approvals|mcp-server|terms-changes)\.ts$/;
 // Read against the path inside the repo, never the whole one: a checkout in a folder named "emails" made every file an email.
 const EMAIL_FILES = /(email|mailer|reminder)[^/]*\.ts$/;
 const EMAIL_FUNCTION = /Email$/;
