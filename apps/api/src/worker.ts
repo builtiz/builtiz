@@ -92,7 +92,7 @@ async function main(): Promise<void> {
   if (appUrl && !/^https?:\/\/[^/]+$/.test(appUrl)) console.log('[worker] APP_URL has a path: the reconnect email is off. Set it to the web app\'s address with no path.');
   else if (smtpUrl && mailFrom && appUrl) {
     // The same caps as the API's emails, on the same count (mailer.ts).
-    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
+    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
     networks.onNeedsReconnecting = (socialAccountId) => void emailNeedsReconnecting(db, mailer, new URL(appUrl).origin, socialAccountId);

@@ -818,7 +818,7 @@ describe('post_now', () => {
     // Every account on hold: nothing says it will post.
     const held = undoEmail({ ...base, posts: [{ ...post, state: 'on_hold' }], now: new Date('2026-12-08T20:00:00Z') });
     expect(held.subject).toBe('An AI assistant asked to post for you');
-    expect(held.text).toContain('It is on hold on @ada.test on Bluesky until you reconnect, and posts at Tue, Dec 8, 2:08 PM (Los Angeles time) only if you reconnect first.');
+    expect(held.text).toContain('It is on hold on @ada.test on Bluesky until you reconnect. It posts at Tue, Dec 8, 2:08 PM (Los Angeles time) only if you reconnect first.');
     expect(held.text).toContain('If you do nothing and do not reconnect, it does not post.');
     expect(held.text).not.toContain('Builtiz will post it at');
     // A post an assistant scheduled within the hour: the same email, saying it was scheduled.

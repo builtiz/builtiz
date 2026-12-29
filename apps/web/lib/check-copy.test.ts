@@ -13,8 +13,8 @@ import { afterEach, describe, expect, it } from 'vitest';
 const repo = join(dirname(fileURLToPath(import.meta.url)), '../../..');
 let root = '';
 
-function copyOfRepo(files: Record<string, string>): string {
-  root = mkdtempSync(join(tmpdir(), 'check-copy-'));
+function copyOfRepo(files: Record<string, string>, folder = 'check-copy-'): string {
+  root = mkdtempSync(join(tmpdir(), folder));
   mkdirSync(join(root, 'docs'));
   copyFileSync(join(repo, 'docs/ui-copy.md'), join(root, 'docs/ui-copy.md'));
   // The check reads code with the TypeScript compiler the web app installs.
@@ -33,9 +33,9 @@ function copyOfRepo(files: Record<string, string>): string {
   return root;
 }
 
-function check(files: Record<string, string>, today?: string): { failed: boolean; errors: string[]; warnings: string[] } {
+function check(files: Record<string, string>, today?: string, folder?: string): { failed: boolean; errors: string[]; warnings: string[] } {
   const env = { ...process.env, GITHUB_ACTIONS: '', CHECK_COPY_TODAY: today ?? '' };
-  const run = spawnSync(process.execPath, [join(repo, 'scripts/check-copy.mjs')], { cwd: copyOfRepo(files), encoding: 'utf8', env });
+  const run = spawnSync(process.execPath, [join(repo, 'scripts/check-copy.mjs')], { cwd: copyOfRepo(files, folder), encoding: 'utf8', env });
   const lines = run.stdout.split('\n');
   return { failed: run.status !== 0, errors: lines.filter((line) => line.startsWith('error')), warnings: lines.filter((line) => line.startsWith('warning')) };
 }
@@ -76,6 +76,27 @@ describe("Telegram's words in the copy check", () => {
     expect(result.failed).toBe(true);
     expect(result.errors.length).toBeGreaterThan(0);
     for (const error of result.errors) expect(error).toMatch(/telegram-connect\.controller\.ts:2:/);
+  });
+
+  it('reads an email in any file by the function that writes it, its button too', () => {
+    const long = 'Press this button now to finish';
+    const result = check({
+      'apps/api/src/assistant-posting.ts': `export function undoEmail() { return writeEmail({ blocks: [button('${long}', at)] }); }\nexport function answer() { return button('${long}', at); }\n`,
+      'apps/api/src/sign-in/mailer.ts': "export const emails = { one: () => say('Please verify your address now.') };\n",
+      'apps/api/src/restore-settle.ts': "export function restoreEmail() { return say('Please verify your address now.'); }\n",
+    });
+    expect(result.errors.filter((line) => /assistant-posting\.ts/.test(line))).toHaveLength(1);
+    expect(result.errors.join('\n')).toMatch(/assistant-posting\.ts:1.*buttons are 1 to 4 words/);
+    expect(result.errors.join('\n')).toMatch(/mailer\.ts/);
+    expect(result.errors.join('\n')).toMatch(/restore-settle\.ts/);
+  });
+
+  it('reads a file by its place in the repo, never by the folder the repo is in', () => {
+    // "email" is allowed 25 words and its own key; a page's rule must hold in a checkout whose folder is named after emails.
+    const words = `export const words = '${Array.from({ length: 22 }, () => 'word').join(' ').replace('word', 'Word')}.';\n`;
+    expect(check({ 'apps/web/lib/plain.ts': words }, undefined, 'customer-emails-').errors.join('\n')).toMatch(/plain\.ts.*22 words \(limit 20\)/);
+    rmSync(root, { recursive: true, force: true });
+    expect(check({ 'apps/api/src/late-posts-email.ts': words }, undefined, 'customer-emails-').errors).toEqual([]);
   });
 
   it('reads an email sentence that leads to a link, so its words are checked too', () => {

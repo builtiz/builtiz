@@ -64,7 +64,8 @@ try {
   // It queues the checks only, as the API queues jobs; the worker runs them.
   queue = await createQueue(connectionString, { role: 'api', ...(ssl ? { ssl } : {}), applicationName: 'builtiz-restore-settle-queue' });
   const email = async (accountIds: string[]) => {
-    const result = await emailRestored(db, smtpMailer(smtpUrl!, mailFrom!), new URL(appUrl!).origin, accountIds, backupAt);
+    const { origin } = new URL(appUrl!);
+    const result = await emailRestored(db, smtpMailer(smtpUrl!, mailFrom!, origin), origin, accountIds, backupAt);
     console.log(`${NAME} Emails sent: ${result.sent}. Not sent: ${result.failed}.`);
     if (result.failed > 0) {
       console.log(`${NAME} Some people were not told. Run it again with --email in place of --confirm: it emails everyone again, those already told too.`);
