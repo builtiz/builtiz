@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ArrowDown, Check, Copy, Download, Eye, FolderOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { countToolUse } from '@/lib/site-analytics';
 import { BIO_DESTINATIONS as choices } from '@/lib/site-bio-destinations';
 import { lengthNote } from '@/lib/profile-length';
 import { EXAMPLE, promptFor, type Brief } from '@/lib/profile-copy';
@@ -164,7 +165,7 @@ export function ProfileKit() {
     else setPending(value);
   }
   return (
-    <div className="space-y-12 sm:space-y-16">
+    <div className="space-y-12 sm:space-y-16" onInput={countToolUse}>
     <section id="bios" aria-label="Write bios" className="ph-no-capture mt-2 min-w-0 scroll-mt-24 space-y-5">
       <div className="grid min-w-0 grid-cols-1 rounded-3xl bg-card shadow-card lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
         <div className="min-w-0 p-4 sm:p-7">

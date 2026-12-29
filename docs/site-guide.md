@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 27 Dec 2026 (manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 29 Dec 2026 (the launch post skill's page and the count of tools used, 29 Dec; manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -49,7 +49,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | AI assistants | `/assistants` | One card per assistant tested within 90 days |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for thirteen assistants (ten on 8 Dec, Muse Code, Grok Bot and Grok on 14 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec, Codex 11 Dec, Claude Code and Claude 12 Dec), the nine others hidden until tested |
 | Assistant x network | `/assistants/{assistant}/{network}` | Not built: replaced by answers on the pages that exist (Register 10 Dec, 17) |
-| Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit` and `/tools/social-media-bio-generator` | Mastodon lookup and Profile Kit |
+| Free tool | `/tools/{tool}` (`/tools/mastodon-character-limit`) | Six: character counter, image checker, link length checker, Profile Kit, Mastodon lookup and the launch post skill. The bar's Free tools menu lists them all |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
 | Pricing | `/pricing` | Built 11 Dec 2026: the plans are shown before they can be paid for |
 | Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
@@ -208,7 +208,15 @@ Preview profile shows the selected name and bio. Choose a picture to preview the
 
 The browser builds suggestions from complete phrases and sentences. Use the optional prompt or download a writing skill to ask your own assistant for rewrites or translations. Copy the finished text and update the profile on the network.
 
-Regenerate the two text-only skill downloads with `python3 apps/web/scripts/build-bio-skill.py` after editing either skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
+Regenerate the three text-only skill downloads (two here, one on the launch post skill's page) with `python3 apps/web/scripts/build-bio-skill.py` after editing a skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
+
+### Launch post skill (`/tools/claude-launch-post-skill`)
+
+A free skill for Claude that writes a different launch post for Bluesky, X and LinkedIn, and a follow-up for a week later (decided 29 Dec). The page shows what it writes first, then how to add it. The instructions can also be read, or copied into another assistant.
+
+The sample is a real Builtiz launch, and its posts are the skill's own answer, unedited (`apps/web/lib/site-launch-skill.ts`). After changing the skill, run it on the same facts in a fresh chat, replace all four posts, then run the script above: it also writes the text the copy button uses. If a post reads badly, fix the skill, never the post. The skill does not write Show HN posts, because Hacker News asks people not to post generated text.
+
+Check the steps for adding a skill against Claude's own screens before a launch that sends people here. They were last read in Claude's help pages on 29 Dec 2026, not walked through in Claude.
 
 ### Free tool (`/tools/{tool}`)
 
@@ -224,6 +232,8 @@ Regenerate the two text-only skill downloads with `python3 apps/web/scripts/buil
 **Data:** the registry and `lib/site-demo.ts` for the preview; for the Mastodon lookup, the server's instance information read by the API at `POST /api/tools/mastodon-limit` (20 lookups a minute from one address, 10 servers read at once, a 10-minute memory, only `https` addresses on public hosts, 5 seconds a server in all, only answers shaped like Mastodon's; the same reader as the assistants' `find_mastodon_limit`). What a visitor types goes in the body and is never saved. That address goes into `siteApiPaths` (`lib/site-host.ts`) and `lib/proxy-rules.ts`, with tests, or the site host answers not-found. The list beside the lookup (8 servers, `LISTED_SERVERS` in `apps/api/src/mastodon-limits.ts`) is the table `mastodon_server_limits`: the page reads it from `GET /api/tools/mastodon-limits` when it is drawn (every 10 minutes), and that call starts a refresh at most once a minute, which reads each server about once a day. Only a copy with public pages (`SITE_HOST`) asks, so a self-hosted API never reads these servers. A tool is a `tools` line in `SITE_PAGES`, so the footer and the sitemap list it; its words and rules are in `lib/site-tools.ts`.
 
 After checking a server, visitors can copy their Mastodon text into a separate Bluesky version. Compare counts locally using each network's rules. Hiding the second version keeps its edits until the page closes or reloads. A failed lookup identifies the last successful server and its limit. Only the server name goes to the lookup.
+
+**Counting:** a tool calls `countToolUse` (`lib/site-analytics.ts`) from what a person does: typing, choosing a file, pressing its button. It counts once per page. Never call it when the page fills a field by itself, such as a shared example or restored work.
 
 **Components:** `Demo`, `PreviewCard`, a field and result card from the shared pieces.
 

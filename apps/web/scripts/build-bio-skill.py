@@ -1,6 +1,7 @@
-"""Rebuild both downloads with python3 apps/web/scripts/build-bio-skill.py, or add --check to verify."""
+"""Rebuild the skill downloads and the text the launch page copies with python3 apps/web/scripts/build-bio-skill.py, or add --check to verify."""
 
 import argparse
+import json
 from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo
@@ -10,7 +11,7 @@ parser.add_argument("--check", action="store_true")
 args = parser.parse_args()
 
 web = Path(__file__).resolve().parents[1]
-for name in ("builtiz-bios", "builtiz-repurpose"):
+for name in ("builtiz-bios", "builtiz-repurpose", "builtiz-launch-posts"):
     target = web / "public/site/downloads" / f"{name}.zip"
     entry = ZipInfo(f"{name}/SKILL.md")  # Fixed 1980 timestamp, stored without compression.
     entry.create_system = 3  # Unix, regardless of the build host.
@@ -20,9 +21,16 @@ for name in ("builtiz-bios", "builtiz-repurpose"):
     with ZipFile(buffer, "w") as archive:
         archive.writestr(entry, source)
 
-    if args.check:
-        if not target.is_file() or target.read_bytes() != buffer.getvalue():
-            raise SystemExit(f"Missing or stale {target.name}. Run python3 apps/web/scripts/build-bio-skill.py")
-    else:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(buffer.getvalue())
+    outputs = {target: buffer.getvalue()}
+    if name == "builtiz-launch-posts":
+        # What "Copy the instructions" copies: the skill without its header, which only Claude reads.
+        body = source.split("---\n", 2)[2].strip()
+        outputs[web / "lib/site-launch-instructions.json"] = (json.dumps({"instructions": body}, ensure_ascii=False, indent=2) + "\n").encode()
+
+    for path, data in outputs.items():
+        if args.check:
+            if not path.is_file() or path.read_bytes() != data:
+                raise SystemExit(f"Missing or stale {path.name}. Run python3 apps/web/scripts/build-bio-skill.py")
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)

@@ -5,6 +5,7 @@ import { Check, Copy } from 'lucide-react';
 import { RULES } from '@builtiz/connectors/rules';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
+import { countToolUse } from '@/lib/site-analytics';
 import { checkerEntryKey } from '@/lib/checker-return';
 import { checkLink, checkMessageLinks, compareLinkedPost, MESSAGE_MAX } from '@/lib/link-checker';
 import { TextLink } from './text-link';
@@ -83,7 +84,7 @@ export function LinkChecker() {
   const over = comparison?.results.filter((row) => row.over) ?? [];
 
   return (
-    <div className="ph-no-capture mt-8 min-w-0 sm:mt-10">
+    <div className="ph-no-capture mt-8 min-w-0 sm:mt-10" onInput={countToolUse}>
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-6">
         <section aria-labelledby="link-check-write" className="min-w-0 rounded-panel bg-card p-5 shadow-card sm:p-6">
           <h2 id="link-check-write" className="text-display">Write your post</h2>

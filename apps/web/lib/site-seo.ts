@@ -7,10 +7,12 @@
  */
 import type { Metadata } from 'next';
 import shareCards from './site-share-cards.json';
+import { ASSISTANTS } from './site-assistants';
 import { NETWORK_PAGES, stepCount } from './site-networks';
 import { planNames } from './site-pricing';
 
 export const SITE_NAME = 'Builtiz';
+const CLAUDE = ASSISTANTS.find(({ id }) => id === 'claude')!.name;
 
 /** "3 steps": how many steps a network page lists, so a description never says a number its page does not show. */
 function connectSteps(network: keyof typeof NETWORK_PAGES): string {
@@ -121,6 +123,10 @@ export const SITE_SEO = {
   '/tools/social-media-bio-generator': {
     title: 'Social media bio generator, free Profile Kit',
     description: 'Turn one description into bios for 10 networks. Edit each version, crop a profile picture or banner and download free AI writing skills. No sign-up.',
+  },
+  '/tools/claude-launch-post-skill': {
+    title: `${CLAUDE} skill for launch posts, free`,
+    description: `Tell ${CLAUDE} what you shipped and get different launch posts for Bluesky, X and LinkedIn, plus a follow-up. Free download. No account needed.`,
   },
   '/tools/mastodon-character-limit': {
     title: 'Mastodon character limit by server, free',

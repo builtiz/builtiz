@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEve
 import { MASTODON_LOOKUP_MAX, mastodonHost, type ListedMastodonServer, type MastodonLimit } from '@builtiz/contracts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { countToolUse } from '@/lib/site-analytics';
 import { blueskyComparisonCount, mastodonComparisonCount } from '@/lib/mastodon-comparison';
 import {
   mastodonToolEntryKey,
@@ -213,6 +214,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    countToolUse();
     void lookUp(field.current?.value ?? '');
   };
 
@@ -238,7 +240,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
   };
 
   return (
-    <div className="self-start rounded-panel bg-card p-5 shadow-card sm:p-6">
+    <div className="self-start rounded-panel bg-card p-5 shadow-card sm:p-6" onInput={countToolUse}>
       <form noValidate onSubmit={submit} aria-label={WORDS.title}>
         <label htmlFor={FIELD_ID} className="text-lead font-semibold">
           {WORDS.label}

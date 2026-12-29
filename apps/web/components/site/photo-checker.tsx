@@ -5,6 +5,7 @@ import { Check, Copy, ImagePlus, LockKeyhole } from 'lucide-react';
 import { countSeen, RULES } from '@builtiz/connectors/rules';
 import { Button } from '@/components/ui/button';
 import { NetworkIcon } from '@/components/network-mark';
+import { countToolUse } from '@/lib/site-analytics';
 import { PHOTO_NETWORKS, photoCheck, photoFormat, type PhotoInfo, type PhotoNetwork } from '@/lib/photo-checker';
 import { readPicture } from '@/lib/profile-images';
 import { TEXT_LINK } from './text-link';
@@ -185,7 +186,7 @@ export function PhotoChecker() {
   }
 
   return (
-    <div className="ph-no-capture mt-8 min-w-0 space-y-6">
+    <div className="ph-no-capture mt-8 min-w-0 space-y-6" onInput={countToolUse}>
       <section aria-labelledby="photo-check-input-heading" className="rounded-panel bg-card p-5 shadow-card sm:p-7">
         <h2 id="photo-check-input-heading" className="text-display">Choose a photo and write its description</h2>
         <div className="mt-5 grid min-w-0 gap-6 md:grid-cols-2 md:gap-8">
