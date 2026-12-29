@@ -55,6 +55,8 @@ export function everyEmail(outside = 'Claude'): Record<string, Email> {
     'password-changed': emails.passwordChanged(to, APP),
     'password-changed-assistants': emails.passwordChanged(to, APP, 2),
     'password-changed-taken-back': emails.passwordChanged(to, APP, 1, kept),
+    'new-sign-in': emails.newSignIn(to, { browser: 'Chrome', system: 'Mac', at, timeZone, appUrl: APP, now: at }),
+    'new-sign-in-unnamed': emails.newSignIn(to, { browser: 'A browser', system: 'a device', at, timeZone: null, appUrl: APP, now: at }),
     'already-have-account': emails.alreadyHaveAccount(to, APP),
     'assistant-connected': emails.assistantConnected(to, assistant),
     'assistant-connected-drafts-only': emails.assistantConnected(to, { ...assistant, canPost: false }),
