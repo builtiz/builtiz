@@ -50,7 +50,7 @@ export default function ProfileKitPage() {
             </div>
           ))}
         </div>
-        <p className="mt-4 text-lead">Launching something? Get the <TextLink href="/tools/claude-launch-post-skill">launch post skill for {claude}</TextLink>.</p>
+        <p className="mt-4 text-lead text-ink-secondary">Launching something? Get the <TextLink href="/tools/claude-launch-post-skill">launch post skill for {claude}</TextLink>.</p>
         <p className="mt-4 text-lead text-ink-secondary">Use your existing AI plan. Builtiz charges no extra AI fee. Your assistant’s usage limits still apply.</p>
         {pages.some(page => page.href === '/assistants') && (
           <a className={`mt-4 ${STANDALONE_LINK}`} href="/assistants">Use your AI assistant with Builtiz</a>
