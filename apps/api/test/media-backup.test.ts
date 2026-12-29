@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { accounts, createDb, jobRuns, media, storageDeletions, type DbHandle } from '@builtiz/db';
-import { eq, sql } from 'drizzle-orm';
+import { eq, inArray, sql } from 'drizzle-orm';
 import sharp from 'sharp';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { BACKUP_JOB, BACKUP_KEPT_DAYS, backUpFiles, removeOldBackups } from '../src/media/backup.js';
+import { BACKUP_JOB, BACKUP_PAIR_EPOCH, BACKUP_KEPT_DAYS, backUpFiles, removeOldBackups, sweepMediaBackups } from '../src/media/backup.js';
 import { checkUpload, removeDeletedFiles, uploadKey } from '../src/media/media.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
@@ -36,6 +36,12 @@ async function kept(minute: number, options: { stored?: boolean; deleted?: boole
     .returning();
   return { id: row!.id, key };
 }
+async function addSmall(id: string, stored = true): Promise<string> {
+  const key = `small/${randomUUID()}.jpg`;
+  if (stored) await storage.put(key, Buffer.from('small'), 'image/jpeg');
+  await handle.db.update(media).set({ smallKey: key }).where(eq(media.id, id));
+  return key;
+}
 const backedUp = async (id: string) => (await handle.db.select().from(media).where(eq(media.id, id)))[0]!.backedUpAt !== null;
 
 beforeAll(async () => {
@@ -47,7 +53,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await handle.db.execute(sql`truncate table ${media}, ${storageDeletions} cascade`);
-  await handle.db.delete(jobRuns).where(eq(jobRuns.name, BACKUP_JOB));
+  await handle.db.delete(jobRuns).where(inArray(jobRuns.name, [BACKUP_JOB, BACKUP_PAIR_EPOCH]));
   files().clear();
   copies().clear();
   stand.calls.length = 0;
@@ -74,6 +80,176 @@ describe('the nightly second copy of stored files', () => {
     // The next night finds nothing new: no file is copied a second time.
     expect(await backUpFiles(deps(), { now: MIDNIGHT })).toEqual({ ran: true, copied: 0, missing: 0, finished: true });
     expect(copyCalls()).toBe(2);
+  });
+
+  it('copies both the original and a present small copy for images and video posters', async () => {
+    const image = await kept(1);
+    const preview = await addSmall(image.id);
+    const video = await kept(2);
+    await handle.db.update(media).set({ kind: 'video' }).where(eq(media.id, video.id));
+    const poster = await addSmall(video.id);
+
+    const marking: Storage = {
+      ...storage,
+      copyToBackup: async (key) => {
+        if (key === preview) expect(await backedUp(image.id)).toBe(false);
+        if (key === poster) expect(await backedUp(video.id)).toBe(false);
+        return storage.copyToBackup(key);
+      },
+    };
+    expect(await backUpFiles({ db: handle.db, storage: marking }, { now: NIGHT })).toEqual({ ran: true, copied: 2, missing: 0, finished: true });
+    expect([...copies().keys()].sort()).toEqual([image.key, preview, video.key, poster].sort());
+    expect(copies().get(preview)?.body.toString()).toBe('small');
+    expect(await backedUp(image.id)).toBe(true);
+    expect(await backedUp(video.id)).toBe(true);
+    expect(await backUpFiles(deps(), { now: MIDNIGHT })).toMatchObject({ copied: 0 });
+    expect(copyCalls()).toBe(4);
+  });
+
+  it('retains the successful original after a small-copy fault and retries both without marking a partial pair', async () => {
+    const original = await kept(1);
+    const preview = await addSmall(original.id);
+    stand.failNext(new RegExp(`^PUT /files-backup/${preview}$`), 500, 3);
+
+    await expect(backUpFiles(deps(), { now: NIGHT })).rejects.toThrow('copy');
+    expect(copies().has(original.key)).toBe(true);
+    expect(copies().has(preview)).toBe(false);
+    expect(await backedUp(original.id)).toBe(false);
+    expect(await handle.db.select().from(jobRuns).where(eq(jobRuns.name, BACKUP_JOB))).toHaveLength(0);
+
+    expect(await backUpFiles(deps(), { now: NIGHT })).toEqual({ ran: true, copied: 1, missing: 0, finished: true });
+    expect(copies().has(preview)).toBe(true);
+    expect(await backedUp(original.id)).toBe(true);
+  });
+
+  it('does not mark a pair when the small-copy response is truncated after an HTTP success', async () => {
+    const file = await kept(1);
+    const preview = await addSmall(file.id);
+    stand.failNext(new RegExp(`^PUT /files-backup/${preview}$`), 200, 1, {
+      body: '<CopyObjectResult><ETag>abc</ETag>',
+      interrupted: true,
+    });
+    await expect(backUpFiles(deps(), { now: NIGHT })).rejects.toThrow('copy');
+    expect(copies().has(file.key)).toBe(true);
+    expect(await backedUp(file.id)).toBe(false);
+    expect(await backUpFiles(deps(), { now: NIGHT })).toMatchObject({ copied: 1, finished: true });
+  });
+
+  it('retries a missing small key the next night, and copies later complete pairs meanwhile', async () => {
+    const incomplete = await kept(1);
+    const preview = await addSmall(incomplete.id, false);
+    const later = await kept(2);
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      expect(await backUpFiles(deps(), { now: NIGHT, page: 1 })).toEqual({ ran: true, copied: 1, missing: 1, finished: true });
+      expect(copies().has(incomplete.key)).toBe(true);
+      expect(copies().has(preview)).toBe(false);
+      expect(await backedUp(incomplete.id)).toBe(false);
+      expect(await backedUp(later.id)).toBe(true);
+      expect(JSON.stringify(logged.mock.calls)).not.toContain(preview);
+
+      await storage.put(preview, Buffer.from('restored small'), 'image/jpeg');
+      expect(await backUpFiles(deps(), { now: MIDNIGHT })).toEqual({ ran: true, copied: 1, missing: 0, finished: true });
+      expect(copies().get(preview)?.body.toString()).toBe('restored small');
+      expect(await backedUp(incomplete.id)).toBe(true);
+    } finally {
+      logged.mockRestore();
+    }
+  });
+
+  it('does not mark a stale pair when a small key changes during copy, and tries again that night', async () => {
+    const file = await kept(1);
+    const oldSmall = await addSmall(file.id);
+    let currentSmall: string | undefined;
+    const racing: Storage = {
+      ...storage,
+      copyToBackup: async (key) => {
+        const copied = await storage.copyToBackup(key);
+        if (key === oldSmall) currentSmall = await addSmall(file.id);
+        return copied;
+      },
+    };
+    expect(await backUpFiles({ db: handle.db, storage: racing }, { now: NIGHT })).toEqual({ ran: true, copied: 0, missing: 0, finished: false });
+    expect(await backedUp(file.id)).toBe(false);
+    expect(copies().has(currentSmall!)).toBe(false);
+    expect(await backUpFiles(deps(), { now: NIGHT })).toEqual({ ran: true, copied: 1, missing: 0, finished: true });
+    expect(copies().has(currentSmall!)).toBe(true);
+    expect(await backedUp(file.id)).toBe(true);
+  });
+
+  it('does not mark a deleted pair and retains its copies until the existing cleanup deadline', async () => {
+    const file = await kept(1);
+    const preview = await addSmall(file.id);
+    const racing: Storage = {
+      ...storage,
+      copyToBackup: async (key) => {
+        const copied = await storage.copyToBackup(key);
+        if (key === preview) {
+          await handle.db.update(media).set({ deletedAt: sql`now()` }).where(eq(media.id, file.id));
+          await handle.db.insert(storageDeletions).values([
+            { storageKey: file.key, createdAt: dueNow },
+            { storageKey: preview, createdAt: dueNow },
+          ]);
+          expect(await removeDeletedFiles(deps(), 0)).toBe(2);
+        }
+        return copied;
+      },
+    };
+    expect(await backUpFiles({ db: handle.db, storage: racing }, { now: NIGHT })).toEqual({ ran: true, copied: 0, missing: 0, finished: false });
+    expect(await backedUp(file.id)).toBe(false);
+    expect(copies().has(file.key)).toBe(true);
+    expect(copies().has(preview)).toBe(true);
+    expect(files().has(file.key)).toBe(false);
+    expect(files().has(preview)).toBe(false);
+    await handle.db.update(storageDeletions).set({ removedAt: NIGHT });
+    const expiry = NIGHT.getTime() + BACKUP_KEPT_DAYS * 24 * 3_600_000;
+    expect(await removeOldBackups(deps(), new Date(expiry - 1))).toBe(0);
+    expect(await removeOldBackups(deps(), new Date(expiry))).toBe(2);
+    expect(copies().size).toBe(0);
+  });
+
+  it('recopies legacy original-only marks with small keys, preserving earlier verified marks until success', async () => {
+    const old = new Date(NIGHT.getTime() - 1000);
+    const legacy = await kept(1);
+    const small = await addSmall(legacy.id);
+    const originalOnly = await kept(2);
+    for (const file of [legacy, originalOnly]) {
+      await storage.copyToBackup(file.key);
+      await handle.db.update(media).set({ backedUpAt: old }).where(eq(media.id, file.id));
+    }
+    await handle.db.insert(jobRuns).values({ name: BACKUP_JOB, periodSeconds: 86_400, lastRunAt: old });
+    stand.failNext(new RegExp(`^PUT /files-backup/${small}$`), 500, 3);
+    await expect(backUpFiles(deps(), { now: NIGHT })).rejects.toThrow('copy');
+    const marked = (await handle.db.select().from(media).where(eq(media.id, legacy.id)))[0]!;
+    expect(marked.backedUpAt).toEqual(old);
+    expect(copies().has(legacy.key)).toBe(true);
+
+    expect(await backUpFiles(deps(), { now: NIGHT })).toEqual({ ran: true, copied: 1, missing: 0, finished: true });
+    expect(copies().has(small)).toBe(true);
+    expect((await handle.db.select().from(media).where(eq(media.id, legacy.id)))[0]?.backedUpAt?.getTime()).toBeGreaterThan(old.getTime());
+    expect((await handle.db.select().from(media).where(eq(media.id, originalOnly.id)))[0]?.backedUpAt).toEqual(old);
+    expect(await backUpFiles(deps(), { now: MIDNIGHT })).toMatchObject({ copied: 0 });
+  });
+
+  it('keeps the exact first-run timestamp when deciding if a dated mark and same-day scan are old', async () => {
+    // job_runs is a full-precision timestamp while media times are stored to milliseconds.
+    const beforeEpoch = sql`'2026-03-01T10:00:00.000400Z'::timestamptz`;
+    const epoch = sql`'2026-03-01T10:00:00.000500Z'::timestamptz`;
+    await handle.db.insert(jobRuns).values([
+      { name: BACKUP_JOB, periodSeconds: 86_400, lastRunAt: beforeEpoch },
+      { name: BACKUP_PAIR_EPOCH, periodSeconds: 0, firstRunAt: epoch, lastRunAt: epoch },
+    ]);
+    const first = await kept(1);
+    const second = await kept(1); // Same upload time means the ID must advance the cursor.
+    for (const file of [first, second]) {
+      await addSmall(file.id);
+      await handle.db.update(media).set({ backedUpAt: NIGHT }).where(eq(media.id, file.id));
+    }
+
+    const oneMillisecondLater = new Date(NIGHT.getTime() + 1);
+    expect(await backUpFiles(deps(), { now: oneMillisecondLater, page: 1 })).toEqual({ ran: true, copied: 2, missing: 0, finished: true });
+    expect(copyCalls()).toBe(4);
+    expect(await backUpFiles(deps(), { now: oneMillisecondLater })).toMatchObject({ ran: false });
   });
 
   it('runs at most once a night: not again before midnight UTC, and again from midnight', async () => {
@@ -146,6 +322,7 @@ describe('the nightly second copy of stored files', () => {
     expect(await removeOldBackups({ db: handle.db, storage: plain })).toBe(0);
     expect(await backedUp(file.id)).toBe(false);
     expect(stand.calls.filter((line) => line.includes('backup'))).toEqual([]);
+    expect(await handle.db.select().from(jobRuns).where(eq(jobRuns.name, BACKUP_PAIR_EPOCH))).toHaveLength(0);
     // A deleted file's row goes as soon as the file does: there is no copy to wait for.
     await handle.db.insert(storageDeletions).values({ storageKey: file.key, createdAt: dueNow });
     expect(await removeDeletedFiles({ db: handle.db, storage: plain }, 0)).toBe(1);
@@ -202,6 +379,20 @@ describe('the copy of a deleted file', () => {
     } finally {
       await pool.end();
     }
+  });
+
+  it('removes expired copies even when a retained file keeps failing to copy', async () => {
+    const expired = await deletedWithCopy();
+    const active = await kept(2);
+    const end = new Date(REMOVED.getTime() + retentionMs);
+    await handle.db.update(storageDeletions).set({ removedAt: REMOVED });
+    stand.failNext(new RegExp(`^PUT /files-backup/${active.key}$`), 500, 6);
+    await expect(sweepMediaBackups(deps(), { now: end })).rejects.toThrow('copy');
+    expect(copies().has(expired)).toBe(false);
+    expect(await handle.db.select().from(storageDeletions)).toHaveLength(0);
+    expect(await backedUp(active.id)).toBe(false);
+    await expect(sweepMediaBackups(deps(), { now: end })).rejects.toThrow('copy');
+    expect(await backedUp(active.id)).toBe(false);
   });
 
   it('by the database clock when no time is given: a copy removed today stays', async () => {
