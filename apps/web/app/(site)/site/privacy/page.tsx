@@ -61,6 +61,11 @@ export default function PrivacyPage() {
           <List>
             <li>Your email address. You need one to have an account.</li>
             <li>
+              When an email from Builtiz last arrived, and when your address last refused one or you marked one as spam. If emails stop arriving,
+              Builtiz tells you in the app.
+            </li>
+            <li>When Builtiz emailed you about a failed post, your plan or changed terms, so you get each email once.</li>
+            <li>
               Before your account exists: the email you gave to create it, so the link Builtiz sends can finish it. If you do not choose a password,
               Builtiz deletes it within about 1 day.
             </li>
@@ -307,8 +312,9 @@ export default function PrivacyPage() {
               To give you the service you asked for: your account, your drafts, posting at your times, and your AI assistants. The law calls this a contract with you.
             </li>
             <li>
-              To email you about your account: your address, your password, a network to reconnect, or a newly connected AI assistant. This is
-              also part of the contract.
+              To email you about your account: your address, your password, a new sign-in, or an AI assistant. Also when your account is ready or
+              deleted, and before this policy or the terms change. Builtiz also emails you about your posts, a network to reconnect, your plan and
+              your payments. All of this is part of the contract too.
             </li>
             <li>
               To keep Builtiz and your account safe: limits on sign-in tries, logs, and checks against misuse. The law calls this a legitimate interest. You can object
@@ -398,7 +404,7 @@ export default function PrivacyPage() {
               ['Render', 'Runs the code that saves your work and posts for you', 'United States (Oregon)'],
               ['Supabase', 'Stores your account and your work', 'United States (Oregon)'],
               ['Cloudflare', 'Stores the images and videos you add', 'Western North America'],
-              ['Resend', 'Sends the emails Builtiz writes to you', 'United States'],
+              ['Resend', 'Sends the emails Builtiz writes to you, and tells Builtiz whether they arrive', 'United States'],
               ['Google Workspace', 'Receives the emails you write to Builtiz', 'United States and other countries'],
               ['PostHog', 'Counts visits to the public pages and use of the app when you share usage', 'European Union (Germany)'],
               ['Sentry', 'Receives reports when part of Builtiz stops working, with none of your words', 'European Union (Germany)'],
@@ -533,7 +539,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-16"
+      effective="2026-12-28"
       summary={{
         title: 'In short',
         body: (
