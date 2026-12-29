@@ -127,6 +127,19 @@ export function sameHost(host: string | null, siteHost: string): boolean {
   return Boolean(host) && hostName(host as string) === siteHost;
 }
 
+/**
+ * A link to the public app root may carry standard campaign attribution. Only those keys can
+ * be ignored for the welcome page. App destinations and any unrecognized query stay intact.
+ */
+const CAMPAIGN_KEYS: ReadonlySet<string> = new Set([
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_id', 'utm_term', 'utm_content',
+  'gclid', 'dclid', 'fbclid', 'msclkid',
+]);
+
+function welcomeSearch(search: string): boolean {
+  return Array.from(new URLSearchParams(search).keys()).every((key) => CAMPAIGN_KEYS.has(key));
+}
+
 export function hostPlan(input: SiteSettings & { host: string | null; pathname: string; search: string; emailList?: boolean; signedOutRead?: boolean }): HostPlan {
   const { siteHost, appUrl, host, pathname, search, emailList = emailListOpen(), signedOutRead = false } = input;
   const parts = pathParts(pathname);
@@ -145,8 +158,8 @@ export function hostPlan(input: SiteSettings & { host: string | null; pathname: 
 
   if (!isSiteHost) {
     if (first === SITE_PREFIX.slice(1)) return { kind: 'not-found' };
-    // App links such as /?view=failed return to that view after sign-in.
-    if (siteHost !== null && appUrl && signedOutRead && pathname === '/' && search === '' && sameHost(host, hostName(new URL(appUrl).host))) {
+    // App links such as /?view=failed return to that view after sign-in, even with campaign attribution.
+    if (siteHost !== null && appUrl && signedOutRead && pathname === '/' && welcomeSearch(search) && sameHost(host, hostName(new URL(appUrl).host))) {
       return { kind: 'rewrite', path: '/welcome', search: '', noindex: true };
     }
     return { kind: 'next', noindex: siteHost !== null };

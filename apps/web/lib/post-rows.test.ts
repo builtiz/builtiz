@@ -123,6 +123,12 @@ describe('a chosen account not in the post yet', () => {
 describe('the line for the whole post', () => {
   it('says what posted and what did not, as "Partly posted"', () => {
     expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed' })])).toEqual({ badge: 'Partly posted', words: 'Posted on Bluesky. Not posted on LinkedIn.' });
+    for (const problem of ['not_on_network', 'not_found_after_check'] as const) {
+      expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'failed', problem })]))
+        .toEqual({ badge: 'Partly posted', words: 'Posted on Bluesky. Delivery is uncertain on LinkedIn.' });
+    }
+    expect(wholeLine([post(SKY, { state: 'posted' }), post(LINKED, { state: 'on_hold', problem: 'posting_paused' })]))
+      .toEqual({ badge: 'Partly posted', words: 'Posted on Bluesky. Delivery is uncertain on LinkedIn.' });
   });
 
   it('names the refused account in Write even when the other account on the same network is still uncertain', () => {

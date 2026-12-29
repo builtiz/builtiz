@@ -394,7 +394,15 @@ describe('the answer to "Did it reach its network?"', () => {
     const post = postOf({ state: 'checking' as Post['state'] });
     settlePost.mockResolvedValue({ ...post, state: 'failed' });
     await settleShown(post, false, 'LinkedIn', 'owner');
-    expect(say).toHaveBeenCalledWith('Marked as not posted.', { tone: 'worked' });
+    expect(say).toHaveBeenCalledWith('Recorded your answer. This post may still appear.', { tone: 'worked' });
+  });
+
+  it('uses the returned posted state when a late confirmation beats the absence answer', async () => {
+    const { settleShown } = await import('./post-actions');
+    const post = postOf({ state: 'checking' });
+    settlePost.mockResolvedValue({ ...post, state: 'posted' });
+    await settleShown(post, false, 'LinkedIn', 'owner');
+    expect(say).toHaveBeenCalledWith('Confirmed posted on LinkedIn.', { tone: 'worked' });
   });
 
   it.each([true, false])('reads the committed answer after the reply is lost (%s) without sending it again', async (posted) => {

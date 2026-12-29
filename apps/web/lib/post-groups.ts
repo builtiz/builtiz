@@ -19,12 +19,13 @@ import { canChangeTime } from './schedule-times';
 import type { PostState, PostSummary } from '@builtiz/contracts';
 import type { PostNetwork } from '@builtiz/connectors/rules';
 import { wholeLine } from './post-rows';
-import { needsYou } from './social-accounts';
+import { couldStillAppear, needsYou } from './social-accounts';
 
 /** The rows that show as one block: one state, and "Needs you" apart from the rest of that state. */
-export type Family = PostState | `${PostState}:needs_you`;
+export type Family = PostState | `${PostState}:needs_you` | 'failed:uncertain';
 
 export function familyOf(row: Pick<PostSummary, 'state' | 'problem' | 'socialAccount' | 'publishAt'>): Family {
+  if (couldStillAppear(row)) return 'failed:uncertain';
   return needsYou(row) ? `${row.state}:needs_you` : row.state;
 }
 

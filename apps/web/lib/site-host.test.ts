@@ -186,6 +186,20 @@ describe('welcome on the app host', () => {
     }
   });
 
+  it('serves the welcome for campaign links to the signed-out app root', () => {
+    const input = { ...SITE, host: 'app.builtiz.com', pathname: '/', signedOutRead: true };
+    for (const search of [
+      '?utm_source=directory',
+      '?utm_source=directory&utm_medium=referral&utm_campaign=launch',
+      '?gclid=example&fbclid=example',
+      '?%75tm_campaign=example&utm_term=calendar',
+    ]) {
+      expect(hostPlan({ ...input, search })).toEqual({ kind: 'rewrite', path: '/welcome', search: '', noindex: true });
+      expect(hostPlan({ ...input, search, signedOutRead: false })).toEqual({ kind: 'next', noindex: true });
+      expect(hostPlan({ ...input, search, pathname: '/calendar' })).toEqual({ kind: 'next', noindex: true });
+    }
+  });
+
   it('keeps the normal host plan for other paths, hosts and authenticated requests', () => {
     const input = { ...SITE, host: 'app.builtiz.com', pathname: '/', search: '', signedOutRead: true };
     for (const change of [
@@ -194,6 +208,9 @@ describe('welcome on the app host', () => {
       { search: '?view=failed' },
       { search: '?view=scheduled' },
       { search: '?view=posted' },
+      { search: '?utm_source=directory&view=failed' },
+      { search: '?utm_campaign=launch&next=%2Fsettings%2Fplan' },
+      { search: '?marketing=unknown' },
       { pathname: '/assistants/allow' },
       { pathname: '/api/me' },
       { pathname: '/pay', search: '?_ptxn=txn_example' },

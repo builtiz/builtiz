@@ -419,6 +419,10 @@ export interface Post {
    * and from an API older than the web app.
    */
   earlierMayPost?: true;
+  /** A due connected post waits for an unresolved delivery on this destination. Read-time hint, absent otherwise. */
+  waitingForDelivery?: true;
+  /** A later moment assigned by the late drain, when known. The worker may still have to wait; this is not a promise. */
+  rescheduledFor?: string;
   /**
    * Only on the answer to a change (a new time, Undo, Move to drafts, new words), with billing on: the account's other
    * posts that the change put on hold for the plan or took off that hold (the plan covers a month's earliest posts,
@@ -722,6 +726,10 @@ export interface PostSummary {
   planUntil?: string;
   /** As `Post.earlierMayPost`: asked of the person because an earlier upload may still become this post. */
   earlierMayPost?: true;
+  /** As `Post.waitingForDelivery`. */
+  waitingForDelivery?: true;
+  /** As `Post.rescheduledFor`. */
+  rescheduledFor?: string;
 }
 
 /** `scheduled`: every post not posted yet, soonest first (Scheduled, Posting now, Checking, Failed). `posted`: posted, newest first. */
@@ -881,6 +889,13 @@ const isTimeOrNull = (value: unknown) => value === null || typeof value === 'str
 const hasAlsoChanged = (value: Record<string, unknown>): boolean =>
   value.alsoChanged === undefined || (Array.isArray(value.alsoChanged) && value.alsoChanged.every((one) => isPost(one) && one.alsoChanged === undefined));
 
+/** The API omits delivery timing hints when there is nothing to tell. Its times use canonical UTC ISO strings. */
+function hasDeliveryTiming(value: Record<string, unknown>): boolean {
+  if (value.waitingForDelivery !== undefined && value.waitingForDelivery !== true) return false;
+  const at = value.rescheduledFor;
+  return at === undefined || (typeof at === 'string' && !Number.isNaN(Date.parse(at)) && new Date(at).toISOString() === at);
+}
+
 export function isPost(value: unknown): value is Post {
   return (
     isRecord(value) &&
@@ -894,6 +909,7 @@ export function isPost(value: unknown): value is Post {
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
+    hasDeliveryTiming(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
     (value.planUntil === undefined || isText(value.planUntil)) &&
@@ -913,6 +929,7 @@ export function isPostSummary(value: unknown): value is PostSummary {
     isText(value.publishAt) &&
     isTimeOrNull(value.postedAt) &&
     hasPlace(value) &&
+    hasDeliveryTiming(value) &&
     typeof value.changed === 'boolean' &&
     (value.scheduledBy === null || isText(value.scheduledBy)) &&
     (value.planUntil === undefined || isText(value.planUntil)) &&

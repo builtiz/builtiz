@@ -54,6 +54,19 @@ describe('rows grouped into posts as people see them', () => {
     ]);
   });
 
+  it('separates uncertain failed deliveries from confirmed failures and never calls an uncertain account not posted', () => {
+    const groups = groupRows([
+      row('ok', 'A', { network: 'discord', state: 'posted' }),
+      row('refusal', 'A', { network: 'linkedin', state: 'failed', problem: 'refused' }),
+      row('missing', 'A', { network: 'bluesky', state: 'failed', problem: 'not_found_after_check' }),
+      row('person', 'A', { network: 'mastodon', state: 'failed', problem: 'not_on_network' }),
+    ]);
+    expect(groups.map((group) => group.family)).toEqual(['posted', 'failed', 'failed:uncertain']);
+    expect(groups[1]!.partly).toContain('Not posted on LinkedIn.');
+    expect(groups[2]!.partly).toContain('Delivery is uncertain on Bluesky and Mastodon.');
+    expect(groups[2]!.partly).not.toMatch(/Not posted on Bluesky|Not posted on Mastodon/);
+  });
+
   it('says a draft split into its own items: each item of it knows, so its menu can name its accounts', () => {
     const groups = groupRows([row('a1', 'A'), row('a2', 'A', { network: 'linkedin', state: 'failed' }), row('b1', 'B')]);
     expect(groups.map((group) => group.split)).toEqual([true, true, false]);

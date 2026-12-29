@@ -19,7 +19,13 @@ test('the app root explains Builtiz and links to its public pages before sign-in
   for (const label of ['Pricing', 'Terms', 'Privacy', 'Refunds']) {
     await expect(page.getByRole('link', { name: label })).toHaveAttribute('href', `${E2E.siteUrl}/${label.toLowerCase()}`);
   }
-  await expect(page.getByRole('link', { name: 'Support' })).toHaveAttribute('href', 'mailto:hello@builtiz.com');
+  const supportLink = page.getByRole('link', { name: 'Support' });
+  await expect(supportLink).toHaveAttribute('href', `${E2E.siteUrl}/support`);
+  const [support] = await Promise.all([page.context().waitForEvent('page'), supportLink.click()]);
+  await expect(support).toHaveURL(`${E2E.siteUrl}/support`);
+  await expect(support.getByRole('heading', { level: 1, name: 'Support' })).toBeVisible();
+  await expect(support.getByRole('main').getByRole('link', { name: 'hello@builtiz.com' })).toHaveAttribute('href', 'mailto:hello@builtiz.com');
+  await support.close();
 
   await signIn.click();
   await expect(page).toHaveURL(url => url.pathname === '/sign-in');

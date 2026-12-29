@@ -1108,9 +1108,11 @@ describe('unschedule_post', () => {
   });
 
   it('keeps a started Threads container when an assistant, approval or email Undo tries to unschedule it', async () => {
-    const { person, claude, draft } = await ready();
+    const { person, social, claude, draft } = await ready();
     await tool(claude.token, 'schedule_post', { ...draft.reviewed, publishAt: inHours(3) });
     const [post] = await livePosts(draft.id);
+    // Model a coherent Threads destination and started container, without contacting the provider.
+    await handle.db.update(socialAccounts).set({ network: 'threads' }).where(eq(socialAccounts.id, social));
     await handle.db.update(posts)
       .set({ network: 'threads', postKey: 'container-in-progress' })
       .where(eq(posts.id, post!.id));
