@@ -94,6 +94,12 @@ test('retries exact ECR manifest 429 once with both FROM lines preserving their 
   verifyFallback(run(t, { mode: 'ecr-429' }));
 });
 
+test('retries when ECR answers 429 to the HEAD request that comes before the GET', t => {
+  const error = rateLimit.replace('failed to copy: unexpected status from GET request', 'unexpected status from HEAD request');
+  assert.notEqual(error, rateLimit);
+  verifyFallback(run(t, { mode: 'ecr-429', error }));
+});
+
 test('the real Dockerfile qualifies for the fallback, so a changed base line cannot quietly turn it off', t => {
   const content = readFileSync(new URL('../Dockerfile', import.meta.url), 'utf8');
   const image = /^FROM (\S+)/m.exec(content)[1];

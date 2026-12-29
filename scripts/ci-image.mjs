@@ -15,7 +15,7 @@ function fallbackFor(dockerfile, failure) {
   const digest = primary.split('@')[1];
   const manifest = `https://public.ecr.aws/v2/docker/library/node/manifests/${digest}`;
   if (!failure.includes(`failed to resolve source metadata for ${primary}:`) ||
-      !failure.includes(`GET request to ${manifest}: 429 Too Many Requests`)) return null;
+      !['HEAD', 'GET'].some(method => failure.includes(`${method} request to ${manifest}: 429 Too Many Requests`))) return null;
   const alternate = primary.replace('public.ecr.aws/docker/library/', 'docker.io/library/');
   return dockerfile.replaceAll(NODE_BASE, (_line, _image, stage) => `FROM ${alternate} AS ${stage}`);
 }
