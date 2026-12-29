@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
@@ -184,6 +184,26 @@ describe('site-captures.json: the files that draw each picture', () => {
     const all = captureList.captures as { id: string; sources: string[]; assistant?: string }[];
     for (const capture of all.filter((one) => one.id.startsWith('calendar-') || one.assistant)) expect(capture.sources, capture.id).toContain('scripts/site-demo-seed.sql');
     for (const capture of all.filter((one) => one.assistant)) expect(capture.sources, capture.id).toContain('scripts/site-assistant-seed.sql');
+  });
+
+  it('lists only pictures a page draws, so no retake makes one nobody sees', () => {
+    const files = ['apps/web/app/(site)', 'apps/web/components/site'].flatMap((folder) =>
+      readdirSync(join(root, folder), { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).map((name) => join(folder, name)));
+    const sources = files.map((path) => ({ path, text: readFileSync(join(root, path), 'utf8') }));
+    for (const { id, file } of captureList.captures) {
+      const from = file.replace('apps/web/', '@/');
+      const found = sources.flatMap(({ path, text }) => {
+        const name = text.match(new RegExp(`^import (\\w+) from '${from.replace(/\./g, '\\.')}';$`, 'm'))?.[1];
+        return name ? [{ path, text, name }] : [];
+      });
+      // Drawn where it is imported, or through a map (pictures.ts) that another file of the site reads.
+      const drawn = found.some(({ path, text, name }) => {
+        if (path.endsWith('.tsx')) return text.split(name).length > 2;
+        const map = [...text.matchAll(/^export const (\w+)[^=]*= \{([\s\S]*?)^\};/gm)].find(([, , body]) => new RegExp(`\\b${name}\\b`).test(body!))?.[1];
+        return Boolean(map) && sources.some((one) => one.path !== path && one.text.includes(map!));
+      });
+      expect(drawn, id).toBe(true);
+    }
   });
 
   it('leaves out only files that exist, and lists each source once', () => {

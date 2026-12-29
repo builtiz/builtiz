@@ -1,7 +1,7 @@
 import { HomeExample } from '@/components/site/home-example';
 import type { Metadata } from 'next';
-import Image from 'next/image';
 import { DeliveryExample } from '@/components/site/delivery-example';
+import { GuideImage } from '@/components/site/guide-image';
 import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
@@ -31,7 +31,7 @@ import { dailyAssistantExample, monthlyPostingExample, PRICING_HREF, pricingAnsw
 import { homeStructuredData, jsonLd } from '@/lib/site-structured-data';
 import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
-import captureList from '@/lib/site-captures.json';
+import calendarWeekTablet from '@/public/site/calendar-week-tablet.webp';
 import { numbersFont } from '@/components/site/numbers-font';
 import { TextLink } from '@/components/site/text-link';
 import { H2, LEAD } from '@/components/site/site-pieces';
@@ -44,13 +44,6 @@ const settings = readSiteSettings(process.env);
 const siteHost = settings.siteHost;
 /** Builtiz's address for assistants, read at build: an assistant's page, and so its row here, is drawn only with one. */
 const address = serverAddress(settings.appUrl ?? '');
-
-/** A capture's alt text as lib/site-captures.json holds it, beside the files that draw it. */
-function captureAlt(id: string): string {
-  const capture = captureList.captures.find((one) => one.id === id);
-  if (!capture) throw new Error(`lib/site-captures.json has no capture "${id}".`);
-  return capture.alt;
-}
 
 /**
  * One gap between sections (apps/web/DESIGN.md, Layout): each section carries it below itself, so no two meet and
@@ -141,22 +134,17 @@ export default function SiteHome() {
         </h2>
         <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
         <figure className="m-0 mt-10">
-          <div className="overflow-hidden rounded-panel shadow-lift ring-1 ring-input-edge/40">
-            {/* The whole week from 640px; on a phone, four days at a size that can be read. Only the one shown loads. Both are
-                WebP made for this size (scripts/site-demo-seed.sql says how), so they are served as they are. */}
-            <Image
-              src={calendarWeek}
-              alt={captureAlt('calendar-week')}
-              sizes="(min-width: 1200px) 1152px, 100vw"
-              unoptimized
-              className="hidden h-auto w-full sm:block"
-            />
-            <Image
-              src={calendarWeekPhone}
-              alt={captureAlt('calendar-week-phone')}
-              sizes="100vw"
-              unoptimized
-              className="block h-auto w-full sm:hidden"
+          {/* The whole window from 1024px, the seven days alone from 640px and four of them on a phone, each at a size that
+              can be read. Only the one shown loads. */}
+          <div className="rounded-panel ring-1 ring-input-edge/40">
+            <GuideImage
+              image={calendarWeek}
+              capture="calendar-week"
+              cuts={{
+                tablet: { image: calendarWeekTablet, capture: 'calendar-week-tablet' },
+                phone: { image: calendarWeekPhone, capture: 'calendar-week-phone' },
+              }}
+              label={HOME_WORDS.weekEnlarge}
             />
           </div>
           <figcaption className="mt-3 text-xs text-muted-foreground">{HOME_WORDS.weekCaption}</figcaption>

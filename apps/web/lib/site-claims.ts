@@ -224,6 +224,7 @@ export const HOME_WORDS = {
   disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
+  weekEnlarge: 'Enlarge the Calendar screenshot',
   deliveryTitle: 'What happened to my post?',
   promisesTitle: 'You choose who can post',
   questionsTitle: 'Questions',
