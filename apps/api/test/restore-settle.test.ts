@@ -547,7 +547,7 @@ describe('the command', () => {
     expect(one.text).toBe(
       [
         'Builtiz had a problem with its data and went back to a copy made Sat, Dec 12, 9:30 PM (universal time). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled. Sorry.',
-        '1 post was paused. Check its network first. If it already went out or you canceled it, move it to drafts. If you are unsure, leave it paused. Otherwise, review it and press "Post as planned" or choose a new time.',
+        '1 post was paused. Check its network first. If it was already posted or you canceled it, move it to drafts. If you are unsure, leave it paused. Otherwise, review it and press "Post as planned" or choose a new time.',
         '1 post whose time has passed is being checked with its network. If it is already there, it shows as posted. If Builtiz cannot find it, it waits for you. Builtiz does not post it again by itself.',
         'Open Builtiz to see them:',
         'https://app.example/?view=scheduled',

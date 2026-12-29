@@ -49,7 +49,7 @@ describe('Support uses only part of the general mail budget', () => {
     await expect(restarted.mailer.send(support)).rejects.toMatchObject({ code: 'EMAIL_CAP_SUPPORT_DAY', cap: 10 });
     expect(await counts()).toMatchObject({ 'email-hour': 4, 'email-day': 10 });
     await restarted.mailer.send(email(1));
-    await restarted.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    await restarted.mailer.send(emails.passwordChanged('bea@builtiz.test', 'https://app.builtiz.test'));
     await restarted.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
     expect(await counts()).toMatchObject({ 'email-hour': 6, 'email-day': 12, 'email-sign-in-hour': 1, 'email-sign-in-day': 1 });
     expect(restarted.inner.sent).toHaveLength(7);
@@ -159,7 +159,7 @@ describe('The cap on emails', () => {
     await expect(api.mailer.send(email(2))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
     await api.mailer.send(emails.finishSignUp('ada@builtiz.test', 'https://app.builtiz.test/c'));
     await api.mailer.send(emails.resetPassword('bea@builtiz.test', 'https://app.builtiz.test/r'));
-    await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'));
+    await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test'));
     expect(await counts()).toMatchObject({ 'email-hour': 3, 'email-day': 2, 'email-sign-in-hour': 3, 'email-sign-in-day': 3 });
     expect(api.alarms.map((alarm) => alarm.code)).toEqual(['EMAIL_CAP_HOUR']);
     // Their own hour is reached: nobody can sign in without them, so they are still sent, and the cap is reported
@@ -183,10 +183,10 @@ describe('The cap on emails', () => {
     const api = process_({ perHour: 1, perDay: 3 });
     await api.mailer.send(email(0));
     const assistant = { name: 'Claude', address: 'claude.ai', canPost: false, settingsLink: 'https://app.builtiz.test/settings' };
-    await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
+    await api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test'));
     await api.mailer.send(emails.assistantConnected('ada@builtiz.test', assistant));
     await api.mailer.send(emails.assistantMayDoMore('ada@builtiz.test', assistant));
-    await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    await api.mailer.send(emails.passwordChanged('bea@builtiz.test', 'https://app.builtiz.test'));
     expect(api.inner.sent).toHaveLength(5);
     // Counted until each cap is reached, so the report says when; one report a window.
     expect(await counts()).toMatchObject({ 'email-hour': 2, 'email-day': 4 });
@@ -198,10 +198,10 @@ describe('The cap on emails', () => {
     // A signed-in person can send these in a loop (change the password again and again), so one address gets 5 an
     // hour, counted from the first; the rest are not sent. Another address still gets its own.
     // (The first of each kind in a day is apart from that count: 3 of ada's 3 so far, so 5 more go.)
-    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test'));
-    await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test'));
+    await expect(api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
     await expect(api.mailer.send(emails.assistantConnected('Ada+x@Builtiz.test', assistant))).rejects.toBeInstanceOf(EmailRecipientCapReached);
-    await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    await api.mailer.send(emails.passwordChanged('bea@builtiz.test', 'https://app.builtiz.test'));
     expect(api.inner.sent).toHaveLength(11);
     expect(api.lines.join(' ')).not.toContain('@builtiz.test');
   });
@@ -211,7 +211,7 @@ describe('The cap on emails', () => {
     const sent = () => api.inner.sent.length;
     const loop = async (times: number) => {
       const outcomes: string[] = [];
-      for (let n = 0; n < times; n += 1) outcomes.push(await api.mailer.send(emails.passwordChanged('ada@builtiz.test')).then(() => 'sent', (error: Error) => error.name));
+      for (let n = 0; n < times; n += 1) outcomes.push(await api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test')).then(() => 'sent', (error: Error) => error.name));
       return outcomes;
     };
     // The cap is far away: counted by address all the same, so a loop cannot fill everyone's budget.
@@ -231,7 +231,7 @@ describe('The cap on emails', () => {
     expect(await loop(2)).toEqual(['EmailRecipientCapReached', 'EmailRecipientCapReached']);
     expect(await counts()).toMatchObject({ 'email-hour': 11, 'email-day': 11 });
     // Another person's security email still goes.
-    await api.mailer.send(emails.passwordChanged('bea@builtiz.test'));
+    await api.mailer.send(emails.passwordChanged('bea@builtiz.test', 'https://app.builtiz.test'));
     expect(sent()).toBe(1);
     // The day's hash is kept a day, not two like other counts: gone at 25 hours, there at 23.
     const day = recipientKey('ada@builtiz.test', SECRET, 'security-day');
@@ -246,8 +246,8 @@ describe('The cap on emails', () => {
     const api = process_({ perHour: 100, perDay: 100 });
     const assistant = { name: 'Claude', address: 'claude.ai', canPost: true, settingsLink: 'https://app.builtiz.test/settings' };
     const outcome = (sending: Promise<void>) => sending.then(() => 'sent', (error: Error) => error.name);
-    for (let n = 0; n < 6; n += 1) expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test')))).toBe('sent');
-    expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test')))).toBe('EmailRecipientCapReached');
+    for (let n = 0; n < 6; n += 1) expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test')))).toBe('sent');
+    expect(await outcome(api.mailer.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test')))).toBe('EmailRecipientCapReached');
     // The count is used up, in the same hour: each other kind's first email of the day still goes, once.
     expect(await outcome(api.mailer.send(emails.assistantConnected('ada@builtiz.test', assistant)))).toBe('sent');
     expect(await outcome(api.mailer.send(emails.assistantMayDoMore('Ada+x@builtiz.test', assistant)))).toBe('sent');
@@ -263,8 +263,8 @@ describe('The cap on emails', () => {
     const inner = memoryMailer();
     const lines: string[] = [];
     const worker = cappedMailer(inner, callLimits(handle.db), { perHour: 1, perDay: 5, signInPerHour: 5, signInPerDay: 5 }, () => undefined, (line) => lines.push(line));
-    await worker.send(emails.passwordChanged('ada@builtiz.test'));
-    await expect(worker.send(emails.passwordChanged('ada@builtiz.test'))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
+    await worker.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test'));
+    await expect(worker.send(emails.passwordChanged('ada@builtiz.test', 'https://app.builtiz.test'))).rejects.toMatchObject({ code: 'EMAIL_CAP_HOUR' });
     expect(inner.sent).toHaveLength(1);
     expect(Object.keys(await counts()).filter((key) => key.startsWith('email-to'))).toEqual([]);
     expect(lines.filter((line) => line.includes('NOT SENT'))).toHaveLength(1);
@@ -286,8 +286,8 @@ describe('The cap on emails', () => {
     expect((await counts())['email-sign-in-hour']).toBe(6);
     // "You already have an account" carries no link, so it is counted apart: a stranger who sends 5 of those cannot
     // use up a person's reset emails, and gets no more than 5 through either.
-    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'));
-    await expect(api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test/sign-in'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
+    for (let n = 0; n < 5; n += 1) await api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test'));
+    await expect(api.mailer.send(emails.alreadyHaveAccount('cy@builtiz.test', 'https://app.builtiz.test'))).rejects.toBeInstanceOf(EmailRecipientCapReached);
     await api.mailer.send(emails.resetPassword('cy@builtiz.test', 'https://app.builtiz.test/r'));
     // What was not sent is not in the hour's or the day's count, and no report is made: a stranger could send without end.
     const now = await counts();

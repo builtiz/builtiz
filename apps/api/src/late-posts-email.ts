@@ -1,6 +1,7 @@
 import { RULES, type PostNetwork } from '@builtiz/connectors';
 import { authUsers, memberships, type Database } from '@builtiz/db';
 import { and, eq } from 'drizzle-orm';
+import { button, link, say, writeEmail } from './email-template.js';
 import type { LateTold } from './publisher.js';
 import { privateMailResult, type Email, type Mailer } from './sign-in/mailer.js';
 
@@ -49,16 +50,23 @@ export function latePostsEmail(input: { to: string; tooLate: number; unreachable
   const one = settled === 1;
   const next =
     settled === 0
-      ? `Open Scheduled, look at your social account, then say whether the ${unclear === 1 ? 'post is' : 'posts are'} there:\n\n${input.appUrl}/?view=scheduled`
+      ? `Open Scheduled, look at your social account, then say whether the ${unclear === 1 ? 'post is' : 'posts are'} there:`
       : input.tooLate + limited === 0
-        ? `Open Failed to schedule ${one ? 'it' : 'them'} again, or move ${one ? 'it' : 'them'} to drafts:\n\n${input.appUrl}/?view=failed`
-        : `Open Scheduled to give ${one ? 'it a new time' : 'them new times'}, or move ${one ? 'it' : 'them'} to drafts${input.unreachable > 0 ? '. The failed ones are under Failed' : ''}:\n\n${input.appUrl}/?view=scheduled`;
-  const alsoCheck = settled > 0 && unclear > 0 ? `\n\nFor the ${unclear === 1 ? 'post' : 'posts'} Builtiz could not check, look at your social account, then say under Scheduled whether ${unclear === 1 ? 'it is' : 'they are'} there.` : '';
-  return {
+        ? `Open Failed to schedule ${one ? 'it' : 'them'} again, or move ${one ? 'it' : 'them'} to drafts:`
+        : `Open Scheduled to give ${one ? 'it a new time' : 'them new times'}, or move ${one ? 'it' : 'them'} to drafts:`;
+  const scheduled = `${input.appUrl}/?view=scheduled`;
+  const failed = `${input.appUrl}/?view=failed`;
+  const onlyFailed = settled > 0 && input.tooLate + limited === 0;
+  const place = onlyFailed ? button('Open Failed', failed) : button('Open Scheduled', scheduled);
+  // Posts in the other list have their own link: the button opens only one.
+  const alsoFailed = input.unreachable > 0 && !onlyFailed ? [say(input.unreachable === 1 ? 'The failed one is under Failed:' : 'The failed ones are under Failed:'), link('Open Failed', failed)] : [];
+  const alsoCheck = settled > 0 && unclear > 0 ? [say(`For the ${unclear === 1 ? 'post' : 'posts'} Builtiz could not check, look at your social account, then say under Scheduled whether ${unclear === 1 ? 'it is' : 'they are'} there${onlyFailed ? ':' : '.'}`), ...(onlyFailed ? [link('Open Scheduled', scheduled)] : [])] : [];
+  return writeEmail({
     to: input.to,
     subject: unclear === 0 ? (total === 1 ? '1 post was not posted' : `${total} posts were not posted`) : settled === 0 ? `${unclear === 1 ? '1 post needs' : `${unclear} posts need`} you to check` : `${total} posts need a check or a new time`,
-    text: `${facts.join(' ')}${unclear === 0 ? ' Nothing was posted.' : ''}\n\n${next}${alsoCheck}`,
-  };
+    preview: unclear === 0 ? 'Nothing was posted. Open Builtiz to choose what happens next.' : 'Look at your social account, then tell Builtiz what you see.',
+    blocks: [say(`${facts.join(' ')}${unclear === 0 ? ' Nothing was posted.' : ''}`), say(next), place, ...alsoFailed, ...alsoCheck],
+  });
 }
 
 /** Sends that email to every owner of the account. A failure is logged and never thrown: the posts are settled either way. */

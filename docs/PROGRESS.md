@@ -4,6 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Emails to people.** Every email a person gets (13 of them) has one look, on a computer and a phone, with one button and the same words as plain text. "Your password changed" now links to the page that resets it. The copy check reads all of them; before, it never read the sign-in and restore emails. Click and open tracking must stay off for the sending domain, since the links hold secrets (`docs/architecture.md`). Not sent by any code yet: deletion done, payment failed or plan ended, a change of terms, launch day, a post a network refused.
 - **Hosted registration setting.** Render Blueprint syncs preserve the API's dashboard value for `SIGNUPS`. Set it explicitly to `closed` on hosted copies until registration is ready.
 
 - **Worker rollout.** Hosted signup and the publishing monitor require one current matching worker policy. Each worker renews its own mode. Mixed modes and legacy reports block readiness through the ten-minute recovery window. Keep registration closed until the old processes have drained.

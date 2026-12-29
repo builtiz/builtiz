@@ -442,7 +442,7 @@ describe('24 hours late', () => {
     const email = latePostsEmail({ to: 'maya@example.com', tooLate: 2, unreachable: 1, appUrl: 'https://app.example' });
     expect(email.subject).toBe('3 posts were not posted');
     expect(email.text).toBe(
-      'Builtiz was more than 24 hours late with 2 posts, so it did not post them. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
+      'Builtiz was more than 24 hours late with 2 posts, so it did not post them. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts:\n\nhttps://app.example/?view=scheduled\n\nThe failed one is under Failed:\n\nhttps://app.example/?view=failed',
     );
   });
 
@@ -463,7 +463,7 @@ describe('24 hours late', () => {
     const mixed = latePostsEmail({ to: 'maya@example.com', tooLate: 1, unreachable: 1, limitedOn: { x: 2, mastodon: 1 }, appUrl: 'https://app.example' });
     expect(mixed.subject).toBe('5 posts were not posted');
     expect(mixed.text).toBe(
-      'Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts. The failed ones are under Failed:\n\nhttps://app.example/?view=scheduled',
+      'Builtiz could not post 3 posts for 24 hours, because their networks were still asking it to wait. Builtiz was more than 24 hours late with 1 post, so it did not post it. 1 post failed, because Builtiz could not post it for 24 hours. Nothing was posted.\n\nOpen Scheduled to give them new times, or move them to drafts:\n\nhttps://app.example/?view=scheduled\n\nThe failed one is under Failed:\n\nhttps://app.example/?view=failed',
     );
     const two = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 0, limitedOn: { linkedin: 2 }, appUrl: 'https://app.example' });
     expect(two.text.startsWith('Builtiz could not post 2 posts for 24 hours, because LinkedIn was still asking it to wait. Nothing was posted.')).toBe(true);
@@ -539,7 +539,7 @@ describe('a post still being checked after 24 hours', () => {
     const both = latePostsEmail({ to: 'maya@example.com', tooLate: 0, unreachable: 2, unclear: 1, appUrl: 'https://app.example' });
     expect(both.subject).toBe('3 posts need a check or a new time');
     expect(both.text).toBe(
-      '2 posts failed, because Builtiz could not post them for 24 hours. Those posts were not posted. Builtiz tried for 24 hours and could not see whether 1 post was posted.\n\nOpen Failed to schedule them again, or move them to drafts:\n\nhttps://app.example/?view=failed\n\nFor the post Builtiz could not check, look at your social account, then say under Scheduled whether it is there.',
+      '2 posts failed, because Builtiz could not post them for 24 hours. Those posts were not posted. Builtiz tried for 24 hours and could not see whether 1 post was posted.\n\nOpen Failed to schedule them again, or move them to drafts:\n\nhttps://app.example/?view=failed\n\nFor the post Builtiz could not check, look at your social account, then say under Scheduled whether it is there:\n\nhttps://app.example/?view=scheduled',
     );
   });
 

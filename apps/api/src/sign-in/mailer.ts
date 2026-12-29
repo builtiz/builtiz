@@ -3,15 +3,19 @@ import { createTransport } from 'nodemailer';
 import { RULES } from '@builtiz/connectors';
 import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
+import { box, button, emailHtml, link, say, writeEmail, type EmailBlock } from '../email-template.js';
 import { nameForEmail } from '../networks/email-name.js';
 
-/** One email, as plain text. Every word in it follows docs/ui-copy.md. */
+/** One email. A person's emails are written with `writeEmail` (email-template.ts). Every word follows docs/ui-copy.md. */
 export interface Email {
   to: string;
   /** For support replies only. A single verified account address from the database. */
   verifiedReplyTo?: string;
   subject: string;
   text: string;
+  /** The line an inbox shows after the subject, and the pieces its HTML is drawn from. Without them the email goes as plain text alone. */
+  preview?: string;
+  blocks?: EmailBlock[];
   /**
    * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
    * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
@@ -80,15 +84,16 @@ function smtpRefusal(error: unknown): SupportMailRefused | undefined {
 
 /**
  * Sends through any mail service that speaks SMTP: Resend on the hosted copy,
- * the self-hoster's own elsewhere. One path for both.
+ * the self-hoster's own elsewhere. One path for both. `appUrl` is the web app's address with no path, for the HTML.
  */
-export function smtpMailer(smtpUrl: string, from: string): Mailer {
+export function smtpMailer(smtpUrl: string, from: string, appUrl: string): Mailer {
   const transport = createTransport(smtpUrl);
   return {
     async send(email) {
+      const html = emailHtml(email, appUrl);
       try {
         await transport.sendMail({
-          from, to: email.to, subject: email.subject, text: email.text,
+          from, to: email.to, subject: email.subject, text: email.text, ...(html ? { html } : {}),
           ...(email.verifiedReplyTo ? { replyTo: { name: '', address: email.verifiedReplyTo } } : {}),
         });
       } catch (error) {
@@ -332,14 +337,19 @@ export function memoryMailer(): Mailer & { sent: Email[] } {
   };
 }
 
-/** The emails sign-in sends. Whole sentences, no text from outside in a subject. */
-/** The lines both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
-function assistantLines(input: { name: string; address: string; canPost: boolean; settingsLink: string }): string {
-  return `Name: ${input.name}\nConnects through: ${input.address}\n\n${
-    input.canPost
-      ? 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells chat assistants to ask you first but cannot check what you agreed to in chat.'
-      : 'It can see connected accounts, read posts and edit drafts. It cannot schedule or post.'
-  }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
+/** The pieces both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
+function aboutAssistant(input: { name: string; address: string; canPost: boolean; settingsLink: string }): EmailBlock[] {
+  return [
+    box(`Name: ${input.name}\nConnects through: ${input.address}`),
+    say(
+      input.canPost
+        ? 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells chat assistants to ask you first but cannot check what you agreed to in chat.'
+        : 'It can see connected accounts, read posts and edit drafts. It cannot schedule or post.',
+    ),
+    say('If this was not you, disconnect it in Settings, under AI assistants:'),
+    button('Open AI assistants', input.settingsLink),
+    say('Then sign out of your other devices there, and change your password if you have one.'),
+  ];
 }
 
 /**
@@ -360,79 +370,127 @@ function accountForEmail(account: Kept['socialAccounts'][number]): string {
   return `${RULES[account.network].name}: ${who}`;
 }
 
-function keptLines(kept: Kept | undefined): string {
-  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return '';
+function aboutKept(kept: Kept | undefined, appUrl: string): EmailBlock[] {
+  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return [];
   const shown = kept.socialAccounts.slice(0, SHOWN_ACCOUNTS).map(accountForEmail);
   const more = kept.socialAccounts.length - shown.length;
   const check = [shown.length > 0 ? 'disconnect it on the Social accounts page' : '', kept.posts > 0 ? `check ${kept.posts === 1 ? 'it' : 'them'} in Calendar` : ''].filter(Boolean).join(', and ');
-  const intro = `This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`;
-  const list = shown.length > 0 ? [`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`] : [];
   const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 post' : `${kept.posts} posts`} scheduled or on hold. ` : '';
-  return ['', intro, ...list, `${posts}If any of this is not yours, ${check}.`].join('\n\n');
+  return [
+    say(`This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`),
+    ...(shown.length > 0 ? [box(`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`)] : []),
+    say(`${posts}If any of this is not yours, ${check}:`),
+    ...(shown.length > 0 ? [link('Open Social accounts', `${appUrl}/social-accounts`)] : []),
+    ...(kept.posts > 0 ? [link('Open Calendar', `${appUrl}/calendar`)] : []),
+  ];
 }
 
+/** The emails sign-in sends. Whole sentences, no text from outside in a subject or a preview. `appUrl` is the web app's address with no path. */
 export const emails = {
   /** Create account's link (sign-up-by-link.ts): the account is made when the password is chosen there. */
-  finishSignUp: (to: string, link: string): Email => ({
-    to,
-    anyoneCanAsk: 'link',
-    subject: 'Finish creating your Builtiz account',
-    text: `Open this link to choose your password and finish creating your Builtiz account:\n\n${link}\n\nThe link works once, for 24 hours. If you did not ask for a Builtiz account, you can ignore this email. Nothing is created until the password is chosen.`,
-  }),
-  resetPassword: (to: string, link: string): Email => ({
-    to,
-    anyoneCanAsk: 'link',
-    subject: 'Reset your Builtiz password',
-    text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
-  }),
+  finishSignUp: (to: string, finishLink: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'link',
+      subject: 'Finish creating your Builtiz account',
+      preview: 'Choose your password. The link works once, for 24 hours.',
+      blocks: [
+        say('Choose your password to finish creating your Builtiz account:'),
+        button('Choose your password', finishLink),
+        say('The link works once, for 24 hours.'),
+        say('If you did not ask for a Builtiz account, you can ignore this email. Nothing is created until the password is chosen.'),
+      ],
+    }),
+  resetPassword: (to: string, resetLink: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'link',
+      subject: 'Reset your Builtiz password',
+      preview: 'Choose a new password. The link works once, for 1 hour.',
+      blocks: [
+        say('Choose a new password for your Builtiz account:'),
+        button('Choose a new password', resetLink),
+        say('The link works once, for 1 hour.'),
+        say('If you did not ask for it, you can ignore this email. Your password stays the same.'),
+      ],
+    }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
-  passwordChanged: (to: string, assistants = 0, kept?: Kept): Email => ({
-    to,
-    security: 'password',
-    subject: 'Your Builtiz password changed',
-    text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
-      assistants === 1
-        ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
-        : assistants > 1
-          ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
-          : ''
-    }${keptLines(kept)}\n\nIf you did not change it, reset your password now from the sign-in screen.`,
-  }),
+  passwordChanged: (to: string, appUrl: string, assistants = 0, kept?: Kept): Email =>
+    writeEmail({
+      to,
+      security: 'password',
+      subject: 'Your Builtiz password changed',
+      preview: 'If you did not change it, reset your password now.',
+      blocks: [
+        say(
+          `Your Builtiz password was changed, and Builtiz signed out your other devices.${
+            assistants === 1
+              ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
+              : assistants > 1
+                ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
+                : ''
+          }`,
+        ),
+        ...aboutKept(kept, appUrl),
+        say('If you did not change it, reset your password now:'),
+        button('Reset your password', `${appUrl}/forgot-password`),
+      ],
+    }),
   /**
    * A security email, like "your password changed": an AI assistant was allowed on the account. The assistant's
    * name comes from outside, so it is never in the subject (docs/ui-copy.md rule 15).
    */
-  assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
-    to,
-    security: 'assistant-connected',
-    // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
-    subject: 'An AI assistant connected to Builtiz',
-    // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
-    text: `An AI assistant connected to your Builtiz account.\n\n${assistantLines(input)}`,
-  }),
-  assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
-    to,
-    security: 'assistant-more',
-    // Sent at Allow for an assistant already connected: what it may do changes at once.
-    subject: 'An AI assistant may do more in Builtiz',
-    text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
-  }),
+  assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email =>
+    writeEmail({
+      to,
+      security: 'assistant-connected',
+      // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
+      subject: 'An AI assistant connected to Builtiz',
+      preview: 'If this was not you, disconnect it now.',
+      // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
+      blocks: [say('An AI assistant connected to your Builtiz account.'), ...aboutAssistant(input)],
+    }),
+  assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email =>
+    writeEmail({
+      to,
+      security: 'assistant-more',
+      // Sent at Allow for an assistant already connected: what it may do changes at once.
+      subject: 'An AI assistant may do more in Builtiz',
+      preview: 'If this was not you, disconnect it now.',
+      blocks: [say('An AI assistant on your Builtiz account may now do more.'), ...aboutAssistant(input)],
+    }),
   /**
    * A security email: another computer signed in to Builtiz's command line, already connected on the account. Every
    * computer shares one "Command line", so without this a code someone sent the person, typed and allowed, is silent.
    */
-  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email => ({
-    to,
-    security: 'command-line-signed-in',
-    subject: "A computer signed in to Builtiz's command line",
-    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
-      input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
-    }\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
-  }),
-  alreadyHaveAccount: (to: string, signInLink: string): Email => ({
-    to,
-    anyoneCanAsk: 'notice',
-    subject: 'You already have a Builtiz account',
-    text: `Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.\n\nSign in here:\n\n${signInLink}\n\nIf you forgot your password, choose "Forgot password?" on that screen.`,
-  }),
+  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email =>
+    writeEmail({
+      to,
+      security: 'command-line-signed-in',
+      subject: "A computer signed in to Builtiz's command line",
+      preview: 'If this was not you, disconnect it now.',
+      blocks: [
+        say(
+          `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
+            input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
+          }`,
+        ),
+        say('If you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:'),
+        button('Open AI assistants', input.settingsLink),
+      ],
+    }),
+  alreadyHaveAccount: (to: string, appUrl: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'notice',
+      subject: 'You already have a Builtiz account',
+      preview: 'Nothing changed. Sign in, or reset your password.',
+      blocks: [
+        say('Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.'),
+        say('Sign in here:'),
+        button('Sign in', `${appUrl}/sign-in`),
+        say('If you forgot your password, reset it:'),
+        link('Reset your password', `${appUrl}/forgot-password`),
+      ],
+    }),
 };

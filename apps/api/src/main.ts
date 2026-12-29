@@ -48,7 +48,7 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   // At most so many emails an hour and a day, the worker's included; one over is logged and reported, never lost in silence.
   const mailer = signInConfig.mail
-    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
+    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from, signInConfig.appUrl), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
     : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer, billingMode: networks.billing?.mode ?? 'off' });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.

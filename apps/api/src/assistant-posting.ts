@@ -8,6 +8,7 @@ import { and, desc, eq, gt, inArray, isNull, ne, notInArray, notLike, or, sql } 
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityTime } from './city-time.js';
+import { box, button, link, say, writeEmail } from './email-template.js';
 import { placeNameForEmail } from './networks/email-name.js';
 import { readDraft } from './drafts.js';
 import { refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
@@ -824,21 +825,22 @@ export function hashToken(token: string): string {
 /**
  * The email for an assistant's Post now, or a post it scheduled within the hour (`kind`), sent once the posts are
  * written. Builtiz's words first; the assistant's name and the post's words, which come from outside, only on their
- * own lines, never in the subject.
+ * own lines, never in the subject. The link opens a page and stops nothing by itself (a mail scanner opens links
+ * too), so the button never says it does.
  */
 export function undoEmail(input: { to: string; assistant: string; posts: Post[]; timeZone: string | null; undoLink: string; settingsLink: string; now?: Date; kind?: 'now' | 'scheduled' }): Email {
   const asked = input.kind === 'scheduled' ? 'An AI assistant asked Builtiz to schedule this.' : 'An AI assistant asked Builtiz to post this now.';
   const first = input.posts[0]!;
   const at = cityTime(new Date(first.publishAt), input.timeZone, input.now);
   // A network with its own words posts those: the email shows the first, and says when others differ.
-  const ownWords = input.posts.some((post) => post.text !== first.text) ? '\n\nSome networks post their own words. Builtiz shows them in the post.' : '';
+  const ownWords = input.posts.some((post) => post.text !== first.text) ? [say('Some networks post their own words. Builtiz shows them in the post.')] : [];
   // On hold for two reasons, each in its own words: a reconnect does nothing for a post the plan does not cover.
   const names = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
   const forPlan = input.posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
   const held = input.posts.filter((post) => post.state === 'on_hold' && post.problem !== 'needs_plan');
   const going = input.posts.filter((post) => post.state !== 'on_hold');
   const heldWhere = names(held);
-  const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect, and posts at its time only if you reconnect first.` : '';
+  const heldWords = held.length > 0 ? ` On ${heldWhere} it is on hold until you reconnect. It posts there at its time only if you reconnect first.` : '';
   const planWords = forPlan.length > 0 ? ` On ${names(forPlan)} it is on hold, because your plan does not cover it in its month. Builtiz posts it at its time if your plan covers it by then.` : '';
   const where = names(going);
   // Every account on hold: nothing posts at the time unless the person reconnects first, or the plan covers it by
@@ -848,7 +850,7 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
     ? `${asked} Nothing is posted yet. Builtiz will post it at ${at} on ${where}.${heldWords}${planWords}`
     : held.length === 0
       ? `${asked} Nothing is posted yet. It is on hold on ${names(forPlan)}, because your plan does not cover it in its month. Builtiz posts it at ${at} if your plan covers it by then.`
-      : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect, and posts at ${at} only if you reconnect first.${planWords}`;
+      : `${asked} Nothing is posted yet. It is on hold on ${heldWhere} until you reconnect. It posts at ${at} only if you reconnect first.${planWords}`;
   const closing = posting
     ? `If you do nothing, it posts at ${at}.`
     : forPlan.length === 0
@@ -857,14 +859,43 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
         ? 'If you do nothing, it posts only if your plan covers it by then.'
         : 'If you do nothing and do not reconnect, it posts only where your plan covers it by then.';
   const words = Array.from(first.text).length > 500 ? `${Array.from(first.text).slice(0, 500).join('')}…` : first.text;
-  return {
+  return writeEmail({
     to: input.to,
     // At most 50 characters and no time: the body gives the time with its city (docs/ui-copy.md, "Email").
     subject: posting ? 'An AI assistant will post for you soon' : 'An AI assistant asked to post for you',
+    preview: 'Nothing is posted yet. You can still stop it.',
     // Builtiz cannot see the chat, so the email never says the person agreed: it is how they find out if they did not.
     // The Undo link comes before the post's words, which come from outside and could hold a link of their own.
-    text: `${opening}\n\nTo stop it, open this link before then and press Undo. You don't need to sign in, and it works once:\n\n${input.undoLink}\n\nIf you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${input.settingsLink}\n\n${closing}\n\nAssistant: ${input.assistant}\n\nThe words:\n\n${words}${ownWords}`,
-  };
+    blocks: [
+      say(opening),
+      say("To stop it, open the Undo page before then and press Undo. You don't need to sign in, and it works once:"),
+      button('Open the Undo page', input.undoLink),
+      say('If you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:'),
+      link('Open AI assistants', input.settingsLink),
+      say(closing),
+      box(`Assistant: ${input.assistant}`),
+      say('The words:'),
+      box(words),
+      ...ownWords,
+    ],
+  });
+}
+
+/** The same email when the post changed while Builtiz was checking it: no time and no words, since both may be old. */
+export function undoChangedEmail(input: { to: string; assistant: string; undoLink: string; settingsLink: string }): Email {
+  return writeEmail({
+    to: input.to,
+    subject: 'An AI assistant asked to post for you',
+    preview: 'A post is still waiting. You can still stop it.',
+    blocks: [
+      say('An AI assistant asked Builtiz to post for you. The post changed while Builtiz was checking it. A post is still waiting.'),
+      say("To stop any posts still waiting from this request, open the Undo page and press Undo. You don't need to sign in, and it works once:"),
+      button('Open the Undo page', input.undoLink),
+      say('If you did not say yes to this in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:'),
+      link('Open AI assistants', input.settingsLink),
+      box(`Assistant: ${input.assistant}`),
+    ],
+  });
 }
 
 /**
@@ -883,11 +914,7 @@ async function emailUndo(deps: PostingDeps, assistant: LiveAssistant, written: P
     const undoLink = `${deps.appUrl}/undo/${undo.id}#${undo.token}`;
     const settings = settingsLink(deps.appUrl);
     if (changed) {
-      await deps.mailer.send({
-        to: person.email,
-        subject: 'An AI assistant asked to post for you',
-        text: `An AI assistant asked Builtiz to post for you. The post changed while Builtiz was checking it. A post is still waiting.\n\nTo stop any posts still waiting from this request, open this link and press Undo. It works once without signing in.\n\n${undoLink}\n\nIf you did not say yes in the chat, press Undo. Then disconnect the assistant in Settings, under AI assistants:\n\n${settings}\n\nAssistant: ${assistant.name}`,
-      });
+      await deps.mailer.send(undoChangedEmail({ to: person.email, assistant: assistant.name, undoLink, settingsLink: settings }));
       return;
     }
     await deps.mailer.send(undoEmail({ to: person.email, assistant: assistant.name, posts: going, timeZone, undoLink, settingsLink: settings, kind: now ? 'now' : 'scheduled' }));
