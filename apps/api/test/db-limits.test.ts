@@ -72,7 +72,8 @@ describe('database time limits', () => {
 
   it('stops waiting for a locked row after the limit, inside a transaction', async () => {
     const post = await seedPost(direct, { text: 'locked', publishAt: new Date() });
-    const waiter = createDb(testDatabaseUrl(), 1, 'limits-lock', fast);
+    // The connection's own limit sits far behind the lock's, so a busy machine cannot let it answer first.
+    const waiter = createDb(testDatabaseUrl(), 1, 'limits-lock', { ...fast, queryTimeoutMs: 1_500 });
     const holder = await direct.pool.connect();
     try {
       await holder.query('begin');
