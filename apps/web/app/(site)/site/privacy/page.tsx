@@ -64,7 +64,10 @@ export default function PrivacyPage() {
               When an email from Builtiz last arrived, and when your address last refused one or you marked one as spam. If emails stop arriving,
               Builtiz tells you in the app.
             </li>
-            <li>When Builtiz emailed you about a failed post, your plan or changed terms, so you get each email once.</li>
+            <li>
+              Which emails Builtiz sent you about failed posts, your plan, and changes to the terms or this policy. That way you get each one
+              once.
+            </li>
             <li>
               Before your account exists: the email you gave to create it, so the link Builtiz sends can finish it. If you do not choose a password,
               Builtiz deletes it within about 1 day.
@@ -312,8 +315,8 @@ export default function PrivacyPage() {
               To give you the service you asked for: your account, your drafts, posting at your times, and your AI assistants. The law calls this a contract with you.
             </li>
             <li>
-              To email you about your account: your address, your password, a new sign-in, or an AI assistant. Also when your account is ready or
-              deleted, and before this policy or the terms change. Builtiz also emails you about your posts, a network to reconnect, your plan and
+              To email you about your account: your address, your password, a new sign-in, or an AI assistant you connected. Also when your account
+              is ready or deleted, and before this policy or the terms change. Builtiz also emails you about your posts, a network to reconnect, your plan and
               your payments. All of this is part of the contract too.
             </li>
             <li>
