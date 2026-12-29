@@ -56,6 +56,8 @@ const TABLES: Record<string, string | null> = {
   // What the account paid for: ended at the provider first, then deleted with the account.
   subscriptions: 'select count(*) from subscriptions where account_id = $1',
   sandbox_checkouts: 'select count(*) from sandbox_checkouts where account_id = $1',
+  // Which changes of the terms the person was emailed about.
+  terms_change_emails: 'select count(*) from terms_change_emails where account_id = $1 or user_id::text = any($2)',
   checkout_transactions: 'select count(*) from checkout_transactions where account_id = $1',
   auth_oauth_refresh_tokens: 'select count(*) from auth_oauth_refresh_tokens where user_id::text = any($2)',
   auth_oauth_access_tokens: 'select count(*) from auth_oauth_access_tokens where user_id::text = any($2)',
@@ -221,6 +223,8 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   // The Undo link an assistant's email carries.
   await handle.pool.query(`insert into undo_links (account_id, draft_id, post_ids, token_hash, expires_at) values ($1, $2, '{}', 'h', now() + interval '1 hour')`, [person.accountId, written.rows[0].id]);
   await handle.pool.query(`insert into auth_one_time_codes (purpose_and_owner, value, expires_at) values ($1, $2, now() + interval '10 minutes')`, [randomUUID(), JSON.stringify({ type: 'authorization_code', query: {}, userId: person.userId })]);
+  // Emailed about a change of the terms.
+  await handle.pool.query(`insert into terms_change_emails (change, account_id, user_id) values ('terms-test', $1, $2)`, [person.accountId, person.userId]);
   // On the launch list too, before the account was made.
   await handle.db.insert(earlyAccessSignups).values({ email: person.email, consentText: 'Builtiz emails you once when it opens.' });
   return person;

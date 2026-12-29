@@ -3,6 +3,7 @@ import { dirname, join, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { box, button, emailHtml, link, say, writeEmail } from '../src/email-template.js';
+import { SITE } from '../src/hosted.js';
 import { APP, everyEmail, HOSTILE } from './every-email.js';
 
 /** The addresses a press in the HTML opens, as the browser reads them. */
@@ -30,13 +31,18 @@ describe('an email written once, as plain text and as HTML', () => {
   });
 });
 
-describe.each(all)('the email "%s"', (_name, email) => {
+/** Builtiz's own places: this copy's app, and the public pages (the terms, what a deletion leaves). */
+const OURS = [APP, SITE];
+/** The one email with nothing to open: the account is gone, and a copy someone else runs has no page about it. */
+const NOTHING_TO_OPEN = ['account-deleted-self-hosted'];
+
+describe.each(all)('the email "%s"', (name, email) => {
   const html = emailHtml(email, APP)!;
 
   it('says in HTML every word the plain text says', () => {
     const page = seen(html);
     // An address is the next case's: under a link the page shows its label.
-    const lines = email.text.split('\n').filter((line) => line && !line.startsWith(APP));
+    const lines = email.text.split('\n').filter((line) => line && !OURS.some((origin) => line.startsWith(origin)));
     expect(lines.length).toBeGreaterThan(1);
     for (const line of lines) expect(page).toContain(line.replace(/\s+/g, ' ').trim());
     for (const block of email.blocks!) if ('label' in block) expect(page).toContain(block.label);
@@ -47,12 +53,12 @@ describe.each(all)('the email "%s"', (_name, email) => {
     const inHtml = linksIn(html);
     expect(inHtml.at(-1)).toBe(APP); // the last line's: which copy of Builtiz wrote
     expect(new Set(inHtml.slice(0, -1))).toEqual(new Set(inText));
-    for (const url of inHtml) expect(new URL(url).origin).toBe(APP);
+    for (const url of inHtml) expect(OURS).toContain(new URL(url).origin);
   });
 
   it('has one heading and one button, a subject that fits and a preview of its own', () => {
     expect(html.match(/<h1/g)).toHaveLength(1);
-    expect(email.blocks!.filter((block) => block.kind === 'button')).toHaveLength(1);
+    expect(email.blocks!.filter((block) => block.kind === 'button')).toHaveLength(NOTHING_TO_OPEN.includes(name) ? 0 : 1);
     expect(email.subject.length).toBeLessThanOrEqual(50);
     expect(email.preview!.length).toBeGreaterThan(0);
     expect(email.preview!.length).toBeLessThanOrEqual(90);
@@ -91,7 +97,7 @@ describe('words from outside', () => {
       for (const block of email.blocks!) if ('text' in block && block.text.includes('evil.test')) carried[block.kind] += 1;
       expect(html.match(/<img /g), name).toHaveLength(1); // Builtiz's icon
       expect(html, name).not.toContain('onerror="');
-      expect(linksIn(html).filter((url) => new URL(url).origin !== APP), name).toEqual([]);
+      expect(linksIn(html).filter((url) => !OURS.includes(new URL(url).origin)), name).toEqual([]);
       expect(`${email.subject} ${email.preview}`, name).not.toMatch(/evil|<|>/);
     }
     // The case means nothing unless the words reached both kinds: Builtiz's own sentences (a handle) and a box.
