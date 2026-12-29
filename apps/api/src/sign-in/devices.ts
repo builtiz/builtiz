@@ -49,14 +49,16 @@ export interface NewSignIn {
 /**
  * Whether a sign-in just made is one to email its person about. Answers nothing when:
  * - they are already signed in on that browser and system;
- * - they are signed in nowhere, and the account was made or its password chosen in the last hour. The welcome or "your
- *   password changed" has told them, and this is them starting to use it.
+ * - they are signed in nowhere, and the account was made in the last hour, or its password was chosen in it and this
+ *   sign-in used that password. The welcome or "your password changed" has told them, and this is them starting to use
+ *   it. A sign-in with a network after a reset is told: a new password does not close that way in.
  *
  * Only live sign-ins are compared with, so nothing more is kept about a person's devices. The price: signing in again
  * after a sign-out or 7 days away is told too, and a stranger on the same browser and system as a live sign-in is not
- * noticed. Only earlier ones count: of two made at the same moment one is always first, so a pair never hides itself.
+ * noticed. The browser names itself, so someone who knows or guesses the person's can send that name on purpose.
+ * Only earlier ones count: of two made at the same moment one is always first, so a pair never hides itself.
  */
-export async function newSignIn(db: Database, session: { id: string; userId: string; userAgent?: string | null; createdAt: Date }): Promise<NewSignIn | undefined> {
+export async function newSignIn(db: Database, session: { id: string; userId: string; userAgent?: string | null; createdAt: Date }, withNetwork: boolean): Promise<NewSignIn | undefined> {
   const earlier = await db
     .select({ userAgent: authSessions.userAgent })
     .from(authSessions)
@@ -67,15 +69,16 @@ export async function newSignIn(db: Database, session: { id: string; userId: str
     .select({
       email: authUsers.email,
       timeZone: accounts.timeZone,
-      justStarted: sql<boolean>`(auth_users.created_at > now() - interval '1 hour' or exists (
-        select 1 from auth_sign_in_methods m where m.user_id = auth_users.id and m.method = 'credential' and m.updated_at > now() - interval '1 hour'))`,
+      justMade: sql<boolean>`auth_users.created_at > now() - interval '1 hour'`,
+      justChosen: sql<boolean>`exists (
+        select 1 from auth_sign_in_methods m where m.user_id = auth_users.id and m.method = 'credential' and m.updated_at > now() - interval '1 hour')`,
     })
     .from(authUsers)
     .leftJoin(memberships, and(eq(memberships.userId, authUsers.id), eq(memberships.role, 'owner')))
     .leftJoin(accounts, eq(accounts.id, memberships.accountId))
     .where(eq(authUsers.id, session.userId))
     .limit(1);
-  if (!person || (earlier.length === 0 && person.justStarted)) return undefined;
+  if (!person || (earlier.length === 0 && (person.justMade || (person.justChosen && !withNetwork)))) return undefined;
   return { email: person.email, ...device, at: session.createdAt, timeZone: person.timeZone };
 }
 

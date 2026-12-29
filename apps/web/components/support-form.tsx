@@ -2,7 +2,8 @@
 
 import { useRef, useState } from 'react';
 import { refusedForNotSignedIn } from '@/lib/refused';
-import { theSession } from '@/lib/session-store';
+import { refusedReplyWords } from '@/lib/email-refused';
+import { theSession, useSession } from '@/lib/session-store';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { SUPPORT_EMAIL, supportMessage } from '@/lib/support-message';
@@ -21,6 +22,7 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
   const draft = supportMessage(topic, followUp, reference);
   const sending = useRef(false);
   const [account] = useState(currentAccount);
+  const refusedReply = refusedReplyWords(useSession().me);
   const canSend = Boolean(message.trim()) && (state === 'idle' || state === 'retry');
   async function send() {
     if (!account || currentAccount() !== account || !canSend || sending.current) return;
@@ -93,7 +95,8 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       <label htmlFor="support-reference" className="font-semibold">Reference or other context (optional)</label>
       <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
       {topic === 'Billing' && !billing && !initialReference ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan" target="_blank" rel="noreferrer">Open Plan and billing<span className="sr-only"> (opens in a new tab)</span></a></p> : null}
-      <p className="text-ink-secondary">{inApp ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
+      {refusedReply ? <p className="[overflow-wrap:anywhere]"><strong>{refusedReply}</strong></p> : null}
+      <p className="text-ink-secondary">{inApp && !refusedReply ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
       {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!canSend} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
       {state === 'sending' ? <p role="status">Sending…</p> : null}
       {state === 'sent' ? <p role="status" className="[overflow-wrap:anywhere]">Your message was sent to Builtiz.{sendReference ? <> For follow-up, use reference <strong>{sendReference}</strong>.</> : null}</p> : null}

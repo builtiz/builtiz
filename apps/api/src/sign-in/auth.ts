@@ -343,9 +343,10 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
       session: {
         create: {
           // Not awaited, and it never throws: an email never delays or stops a sign-in.
-          after: async (session) => {
+          after: async (session, context) => {
             if (!withMail) return;
-            void newSignIn(db, session)
+            const withNetwork = context?.path === '/callback/:id' || context?.path === '/sign-in/social';
+            void newSignIn(db, session, withNetwork)
               .then((found) => found && send(emails.newSignIn(found.email, { ...found, appUrl })))
               .catch(() => log('[api] A new sign-in could not be checked for its email.'));
           },

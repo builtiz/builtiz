@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { authUsers, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMailWebhook, RESEND_WEBHOOK_PATH } from '../src/mail-webhook.js';
@@ -121,8 +121,12 @@ describe("the mail service's webhook", () => {
   });
 
   it('asks Resend to send the event again when it could not be kept', async () => {
-    vi.spyOn(handle.db, 'update').mockImplementationOnce(() => ({ set: () => ({ where: () => Promise.reject(new Error('the database did not answer')) }) }) as never);
-    await send(event({ type: 'email.suppressed' })).expect(503);
+    await handle.db.execute(sql`alter table auth_users rename column email_refused_at to away`);
+    try {
+      await send(event({ type: 'email.suppressed' })).expect(503);
+    } finally {
+      await handle.db.execute(sql`alter table auth_users rename column away to email_refused_at`);
+    }
     await send(event({ type: 'email.suppressed' })).expect(200);
     expect(await toldInTheApp()).toBe(true);
   });

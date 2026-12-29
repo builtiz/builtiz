@@ -507,6 +507,7 @@ export const emails = {
         say('If this was you, there is nothing to do.'),
         say('If it was not, reset your password. That signs out every device:'),
         button('Reset your password', `${input.appUrl}/forgot-password`),
+        say('If you also sign in with Google, GitHub or another network, change your password there too.'),
       ],
     }),
   /**

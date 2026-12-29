@@ -1,6 +1,6 @@
 import { accounts, authSessions, authSignInMethods, authUsers, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { newSignIn } from '../src/sign-in/devices.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, waitFor, type TestApp, type TestPerson } from './helpers.js';
@@ -52,6 +52,13 @@ async function longAgo() {
 }
 const signIn = (userAgent: string, password = TEST_PASSWORD) => api.browser().post('/api/auth/sign-in/email').set('user-agent', userAgent).send({ email: ADA, password }).expect(200);
 
+async function reset(newPassword: string) {
+  await api.browser().post('/api/auth/request-password-reset').send({ email: ADA }).expect(200);
+  await waitFor(async () => api.mailer.sent.find((sent) => sent.text.includes('/reset-password')), 2000);
+  const token = new URL(api.linkSentTo(ADA), api.config.appUrl).pathname.split('/').pop();
+  await api.browser().post('/api/auth/reset-password').send({ token, newPassword }).expect(200);
+}
+
 /** GitHub's answers for one person whose email it has confirmed. */
 async function signInWithGitHub(userAgent: string) {
   const real = globalThis.fetch;
@@ -79,6 +86,7 @@ describe('the email about a new sign-in', () => {
     expect(email.text).toContain('Firefox on Windows');
     expect(email.text).toContain('(Los Angeles time)');
     expect(email.text).toContain(`${api.config.appUrl}/forgot-password`);
+    expect(email.text).toContain('another network, change your password there too');
     await settled();
     expect(told()).toHaveLength(1);
   });
@@ -127,7 +135,7 @@ describe('the email about a new sign-in', () => {
       .values(['one', 'two'].map((token) => ({ userId: who.userId, token, userAgent: WINDOWS, createdAt: at, expiresAt: new Date(at.getTime() + 86_400_000) })))
       .returning();
     // Both are written before either is looked at, as when they collide.
-    const found = await Promise.all(pair.map((session) => newSignIn(handle.db, session)));
+    const found = await Promise.all(pair.map((session) => newSignIn(handle.db, session, false)));
     expect(found.filter(Boolean)).toHaveLength(1);
   });
 
@@ -148,15 +156,56 @@ describe('the email about a new sign-in', () => {
     expect(told()).toEqual([]);
 
     await longAgo();
-    await api.browser().post('/api/auth/request-password-reset').send({ email: ADA }).expect(200);
-    await waitFor(async () => api.mailer.sent.find((sent) => sent.text.includes('/reset-password')), 2000);
-    const token = new URL(api.linkSentTo(ADA), api.config.appUrl).pathname.split('/').pop();
-    await api.browser().post('/api/auth/reset-password').send({ token, newPassword: 'a third good password' }).expect(200);
+    await reset('a third good password');
     await signIn(WINDOWS, 'a third good password');
     await settled();
     expect(told()).toEqual([]);
     await signIn(MAC, 'a third good password');
     await waitFor(async () => told()[0], 2000);
+  });
+
+  it("compares with the person's own sign-ins: someone else's on that browser and system hides nothing", async () => {
+    await person();
+    const grace = await api.person('grace@builtiz.test');
+    await handle.db.update(authSessions).set({ userAgent: WINDOWS }).where(eq(authSessions.userId, grace.userId));
+    await longAgo();
+    await signIn(WINDOWS);
+    expect(await waitFor(async () => told()[0], 2000)).toMatchObject({ to: ADA });
+  });
+
+  it('goes for a sign-in with a network right after a reset: a new password does not close that way in', async () => {
+    await person();
+    await signInWithGitHub(MAC);
+    await longAgo();
+    await reset('a fourth good password');
+    await signInWithGitHub(WINDOWS);
+    await waitFor(async () => told()[0], 2000);
+  });
+
+  it('gives advice that works for a person with no password: a reset makes one and signs out every device', async () => {
+    const who = await person();
+    await signInWithGitHub(MAC);
+    await handle.db.delete(authSignInMethods).where(and(eq(authSignInMethods.userId, who.userId), eq(authSignInMethods.providerId, 'credential')));
+    await reset('a first good password');
+    expect(await handle.db.select().from(authSessions).where(eq(authSessions.userId, who.userId))).toEqual([]);
+    await signIn(MAC, 'a first good password');
+  });
+
+  it('never stops a sign-in when the check itself fails', async () => {
+    await person();
+    const unheld: unknown[] = [];
+    const hear = (reason: unknown) => unheld.push(reason);
+    process.on('unhandledRejection', hear);
+    await handle.db.execute(sql`alter table accounts rename to accounts_away`);
+    try {
+      await signIn(WINDOWS);
+      await settled();
+    } finally {
+      await handle.db.execute(sql`alter table accounts_away rename to accounts`);
+      process.off('unhandledRejection', hear);
+    }
+    expect(unheld).toEqual([]);
+    expect(told()).toEqual([]);
   });
 
   it('never stops a sign-in: an odd time zone, or a mail service that is down', async () => {
