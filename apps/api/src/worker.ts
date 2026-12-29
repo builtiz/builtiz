@@ -30,7 +30,7 @@ import { startupErrorLine } from './startup-error.js';
 import { KeysCannotRead } from './networks/secrets.js';
 import { startWorkerBillingReports } from './billing/billing-agree.js';
 import { sweep } from './sweeper.js';
-import { backUpFiles, removeOldBackups } from './media/backup.js';
+import { sweepMediaBackups } from './media/backup.js';
 import { checkUpload, removeDeletedFiles, sweepMedia } from './media/media.js';
 import { postImageAddress } from './media/post-images.js';
 import { mediaAddress, mediaHostFromEnv } from './media/media-host.js';
@@ -292,8 +292,7 @@ async function main(): Promise<void> {
         name: 'files copied to the backup',
         route: 'media',
         run: async () => {
-          const copy = await backUpFiles({ db, storage });
-          const ended = await removeOldBackups({ db, storage });
+          const { copy, ended } = await sweepMediaBackups({ db, storage });
           if (copy.copied > 0 || copy.missing > 0 || ended > 0) console.log(`[worker] files copied to the backup bucket: ${copy.copied}, not in the main bucket: ${copy.missing}, still to copy: ${copy.finished ? 'none' : 'some'}, old copies removed: ${ended}`);
         },
       },

@@ -21,7 +21,7 @@ export interface StorageStandIn {
   /** Every request served, oldest first: "PUT /bucket/key". */
   calls: string[];
   /** Answer the next requests whose line matches with this status, `times` times. */
-  failNext(match: RegExp, status: number, times?: number): void;
+  failNext(match: RegExp, status: number, times?: number, response?: { body: string; interrupted?: boolean }): void;
   stop(): Promise<void>;
 }
 
@@ -50,7 +50,7 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
   const buckets = new Map<string, Map<string, { body: Buffer; contentType: string; etag: string }>>();
   const bucket = (name: string) => buckets.get(name) ?? buckets.set(name, new Map()).get(name)!;
   const calls: string[] = [];
-  const failures: { match: RegExp; status: number; left: number }[] = [];
+  const failures: { match: RegExp; status: number; left: number; response?: { body: string; interrupted?: boolean } }[] = [];
 
   /** Signs the request again with the same key, time and headers; the signatures must be equal. */
   async function signedBy(request: IncomingMessage, url: URL): Promise<'ok' | 'SignatureDoesNotMatch' | 'ExpiredRequest' | 'AccessDenied'> {
@@ -94,7 +94,11 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
       if (failure) {
         failure.left -= 1;
         request.resume();
-        return answer(failure.status, { 'content-type': 'application/xml' }, xml('InternalError'));
+        const body = failure.response?.body ?? xml('InternalError');
+        const interrupted: Record<string, string> = failure.response?.interrupted
+          ? { 'content-length': String(Buffer.byteLength(body) + 1), connection: 'close' }
+          : {};
+        return answer(failure.status, { 'content-type': 'application/xml', ...interrupted }, body);
       }
       const signed = await signedBy(request, url);
       if (signed !== 'ok') {
@@ -167,7 +171,7 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
           const from = bucket(fromBucket ?? '').get(fromKey.join('/'));
           if (!from) return answer(404, {}, xml('NoSuchKey'));
           files.set(key, { ...from });
-          return answer(200, { 'content-type': 'application/xml' }, '<CopyObjectResult/>');
+          return answer(200, { 'content-type': 'application/xml' }, `<?xml version="1.0" encoding="UTF-8"?><CopyObjectResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><LastModified>${now().toISOString()}</LastModified><ETag>"${from.etag}"</ETag></CopyObjectResult>`);
         }
         const body = await bodyOf(request, 60_000_000);
         if (!body) return answer(400, {}, xml('EntityTooLarge'));
@@ -204,7 +208,7 @@ export async function startStorageStandIn(options: { port?: number; allowedOrigi
     secretAccessKey,
     bucket,
     calls,
-    failNext: (match, status, times = 1) => void failures.push({ match, status, left: times }),
+    failNext: (match, status, times = 1, response) => void failures.push({ match, status, left: times, response }),
     stop: () =>
       new Promise<void>((resolve) => {
         server.closeAllConnections();
