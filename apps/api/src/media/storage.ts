@@ -310,10 +310,18 @@ export function createStorage(config: StorageConfig) {
     async copyToBackup(key: string): Promise<'copied' | 'missing'> {
       if (!config.backupBucket) throw new Error('no backup bucket is set');
       const answer = await call(address(key, config.backupBucket), { method: 'PUT', headers: { 'x-amz-copy-source': `/${config.bucket}/${checkedKey(key)}` } });
-      const said = await answer.text().catch(() => '');
+      const said = await answer.text().catch(() => { throw new StorageFailure(answer.status, 'copy (incomplete response)'); });
       if (answer.status === 404 && /<Code>NoSuchKey<\/Code>/.test(said)) return 'missing';
-      // A copy can answer 200 and still carry an error in its body.
-      if (!answer.ok || /<Error>/.test(said)) throw new StorageFailure(answer.status, 'copy');
+      // S3-compatible copies may return HTTP 200 before reporting an embedded error. Require a
+      // complete CopyObjectResult document with a nonempty ETag, even if the transport says success.
+      const result = /^(?:<\?xml\s+[^?]*\?>\s*)?<((?:[\w.-]+:)?CopyObjectResult)(?:\s+[^<>]*?)?>([\s\S]*)<\/\1>$/u.exec(said.trim());
+      const fields = result?.[2] ?? '';
+      const completeFields = /^\s*(?:<((?:[\w.-]+:)?[A-Za-z_][\w.-]*)(?:\s+[^<>]*?)?>[^<>]*<\/\1>\s*)+$/u.test(fields);
+      const etags = [...fields.matchAll(/<((?:[\w.-]+:)?ETag)>([^<>]+)<\/\1>/gu)];
+      const etag = unquote(etags[0]?.[2]?.trim().replace(/&quot;|&#34;|&#x22;/gi, '"') ?? '').trim();
+      if (!answer.ok || !result || !completeFields || !etag || etags.length !== 1 || /<(?:[\w.-]+:)?Error\b/u.test(fields)) {
+        throw new StorageFailure(answer.status, 'copy');
+      }
       return 'copied';
     },
   };
