@@ -65,6 +65,37 @@ describe('storage', () => {
     expect(stand.bucket('files-backup').get('a/kept.jpg')?.body.toString()).toBe('keep me');
   });
 
+  it.each([
+    '',
+    '<CopyObjectResult/>',
+    '<CopyObjectResult><ETag>"abc"</ETag>',
+    '<CopyObjectResult><ETag>""</ETag></CopyObjectResult>',
+    '<CopyObjectResult><ETag>&quot;&quot;</ETag></CopyObjectResult>',
+    '<CopyObjectResult><ETag>abc</ETag><LastModified></CopyObjectResult>',
+    '<Error xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Code>InternalError</Code></Error>',
+    '<CopyObjectResult><ETag>abc</ETag><Error type="copy">InternalError</Error></CopyObjectResult>',
+  ])('refuses an incomplete or error response to a successful HTTP copy (%s)', async (body) => {
+    stand.failNext(/^PUT \/files-backup\/a\/response.jpg$/, 200, 1, { body });
+    await expect(storage.copyToBackup('a/response.jpg')).rejects.toBeInstanceOf(StorageFailure);
+  });
+
+  it('refuses a copy response whose connection ends before the promised length', async () => {
+    stand.failNext(/^PUT \/files-backup\/a\/response.jpg$/, 200, 1, {
+      body: '<CopyObjectResult><ETag>abc</ETag></CopyObjectResult>',
+      interrupted: true,
+    });
+    await expect(storage.copyToBackup('a/response.jpg')).rejects.toBeInstanceOf(StorageFailure);
+  });
+
+  it('accepts a complete namespaced copy response with an entity-quoted opaque ETag', async () => {
+    const body = '<?xml version="1.0" encoding="UTF-8"?>' +
+      '<s3:CopyObjectResult xmlns:s3="http://s3.amazonaws.com/doc/2006-03-01/">' +
+      '<s3:ETag>&quot;opaque-2&quot;</s3:ETag><s3:LastModified>2026-03-01T10:00:00.000Z</s3:LastModified>' +
+      '</s3:CopyObjectResult>';
+    stand.failNext(/^PUT \/files-backup\/a\/response.jpg$/, 200, 1, { body });
+    await expect(storage.copyToBackup('a/response.jpg')).resolves.toBe('copied');
+  });
+
   it('says a file is missing when the main bucket no longer has it, and copies nothing', async () => {
     expect(await storage.copyToBackup('a/kept.jpg')).toBe('missing');
     expect(await storage.copyToBackup('a/never.jpg')).toBe('missing');
