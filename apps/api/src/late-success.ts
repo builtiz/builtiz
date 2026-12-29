@@ -1,5 +1,5 @@
 import { posts, publishAttempts } from '@builtiz/db';
-import { sql } from 'drizzle-orm';
+import { sql, type SQLWrapper } from 'drizzle-orm';
 
 /**
  * How long after a try was armed a late "posted" can still be recorded for it: the 5-minute hard limit of
@@ -13,9 +13,9 @@ export const LATE_SUCCESS_MINUTES = 15;
  * outcome can arrive. Otherwise the person could schedule the draft again and the same words post twice.
  * Its negation is a failed post a plan still counts (`billing/plans.ts`): it may yet turn out posted.
  */
-export const nothingCanStillPost = sql`not exists (
+export const nothingCanStillPostFor = (postId: SQLWrapper) => sql`not exists (
   select 1 from ${publishAttempts} a
-  where a.post_id = ${posts.id}
+  where a.post_id = ${postId}
     and a.phase <> 'abandoned'
     and a.outcome is distinct from 'rejected'
     and a.outcome is distinct from 'not_sent'
@@ -23,3 +23,5 @@ export const nothingCanStillPost = sql`not exists (
     and a.outcome is distinct from 'limited'
     and coalesce(a.armed_at, a.claimed_at) > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
 )`;
+
+export const nothingCanStillPost = nothingCanStillPostFor(posts.id);

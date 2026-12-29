@@ -20,6 +20,8 @@ import { check, exactlyOnceHolds, orderHolds, summarize, type CheckResult, type 
 import type { LedgerRecord } from './fake-network-server.ts';
 import { startFreezableProxy, type FreezableProxy } from './freezable-proxy.ts';
 import { loadTarget, processSettings, verifyTarget, workerPolicy } from './target.ts';
+import { dropWorkerConnections, type DisconnectEvidence } from './drop-connections.ts';
+import { observeFaultAfterDeadline, readFaultDeadline, validateFaultObservationSeconds } from './fault-observation.ts';
 import { observeDuring, summarizeObservations, type Burst } from './soak-observations.ts';
 import { measureWorkerRssMb, summarizeSoakMemory } from './worker-memory.ts';
 
@@ -54,6 +56,8 @@ const options = {
   soakBurstPosts: opt('soak-burst-posts', 200),
   /** How long after the last due time to wait for everything to settle. */
   settleSeconds: opt('settle-seconds', 600),
+  /** Extra observation of a failed faults run, measured from its original deadline. */
+  faultObservationSeconds: validateFaultObservationSeconds(opt('fault-observation-seconds', 0)),
   /** How long the `freeze` scenario holds the database connection frozen. */
   freezeSeconds: opt('freeze-seconds', 45),
   port: opt('port', 4100),
@@ -346,6 +350,7 @@ interface Ctx {
   startWorker: (name: string) => Proc;
   log: (line: string) => void;
   proxy: FreezableProxy | null;
+  disconnect: DisconnectEvidence | null;
 }
 
 /** Waits for the fake network this run started. Another process on the port would mix two runs' ledgers. */
@@ -440,7 +445,7 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   })();
 
   // Events
-  const ctx: Ctx = { handle: base.handle, workers, network, startWorker, log, proxy };
+  const ctx: Ctx = { handle: base.handle, workers, network, startWorker, log, proxy, disconnect: null };
   for (const e of [...plan.events].sort((a, b) => a.atSeconds - b.atSeconds)) {
     const wait = t0 + e.atSeconds * 1000 - Date.now();
     if (wait > 0) await sleep(wait);
@@ -456,8 +461,24 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
   const lastDue = t0 + options.spreadSeconds * 1000;
   const wait = lastDue - Date.now();
   if (wait > 0) await sleep(wait);
-  const settlement = await settle(base.handle, runTag, network, lastDue + options.settleSeconds * 1000);
+  const deadline = lastDue + options.settleSeconds * 1000;
+  const settlement = await settle(base.handle, runTag, network, deadline);
   log(`${settlement.confirmed ? 'settled' : 'timed out'} ${((settlement.at - lastDue) / 1000).toFixed(1)} s after the last due time`);
+  const observation = plan.name === 'faults' ? await observeFaultAfterDeadline(
+    settlement, deadline, options.faultObservationSeconds,
+    async () => {
+      try {
+        const state = await readFaultDeadline(base.handle, runTag, deadline);
+        writeFileSync(`${dir}fault-deadline.json`, JSON.stringify(state, null, 2));
+        return state;
+      } catch {
+        log('fault deadline snapshot unavailable');
+        return null;
+      }
+    },
+    (until) => settle(base.handle, runTag, network, until),
+  ) : null;
+  if (observation) log(`fault observation ${observation.finalSettlement.confirmed ? 'settled' : 'timed out'} ${((observation.finalSettlement.at - lastDue) / 1000).toFixed(1)} s after the last due time; original deadline failed`);
   await sleep(2_000);
   sampling = false;
   await sampler;
@@ -488,6 +509,16 @@ async function runScenario(plan: ScenarioPlan, base: { handle: DbHandle; queue: 
     options,
     network: plan.network ?? {},
     events,
+    ...(plan.name === 'drop' ? { disconnect: ctx.disconnect } : {}),
+    ...(observation ? {
+      faultObservation: {
+        ...observation,
+        finalResult: check(postsRows, ledger, new Date(), {
+          requested: options.posts, committed, scheduleFailed, settled: observation.finalSettlement.confirmed,
+          allowFailures: true, network: netStats,
+        }),
+      },
+    } : {}),
     workers: workerSummary,
     networkStats: netStats,
     result,
@@ -568,14 +599,13 @@ const plans: Record<string, () => ScenarioPlan> = {
     events: [
       {
         atSeconds: 15,
-        label: 'terminate every other database connection',
+        label: 'terminate the publishing worker database connections',
         run: async (ctx) => {
-          const rows = await q<{ n: number }>(
-            ctx.handle,
-            `select count(pg_terminate_backend(pid))::int as n from pg_stat_activity
-             where datname = current_database() and pid <> pg_backend_pid() and backend_type = 'client backend'`,
-          );
-          ctx.log(`terminated ${rows[0]?.n ?? 0} connections`);
+          ctx.disconnect = await dropWorkerConnections(ctx.handle);
+          if (!ctx.disconnect.complete) {
+            throw new Error(`worker disconnect unconfirmed: ${ctx.disconnect.confirmed} confirmed of ${ctx.disconnect.attempted} attempted (${ctx.disconnect.signalled} signalled)`);
+          }
+          ctx.log(`terminated ${ctx.disconnect.confirmed} connections`);
         },
       },
     ],
@@ -719,7 +749,7 @@ async function main() {
   await runMigrations(databaseUrl);
   await installQueue(connectionString, { ssl });
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-loadtest-queue', ssl });
-  const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult }> = [];
+  const summary: Array<{ scenario: string; exactlyOnce: boolean; result: CheckResult; disconnect?: DisconnectEvidence | null }> = [];
   for (const name of names) {
     if (name === 'soak') {
       const r = await runSoak({ handle, queue });
@@ -729,7 +759,7 @@ async function main() {
     const plan = plans[name];
     if (!plan) throw new Error(`Unknown scenario ${name}. Use: ${Object.keys(plans).join(', ')}, soak, all`);
     const r = await runScenario(plan(), { handle, queue });
-    summary.push({ scenario: name, exactlyOnce: r.exactlyOnce, result: r.result });
+    summary.push({ scenario: name, exactlyOnce: r.exactlyOnce, result: r.result, disconnect: r.disconnect });
   }
   await queue.stop();
   await handle.pool.end();
@@ -740,7 +770,10 @@ async function main() {
     const timing = lateness.count ? `${lateness.p50}/${lateness.p99}/${lateness.max}s` : 'unavailable';
     console.log(`${s.scenario.padEnd(12)} delivery integrity: ${s.exactlyOnce ? 'yes' : 'NO '}  ${JSON.stringify(byStatus)}  sentTwice=${sentTwice}  lateness p50/p99/max=${timing}`);
   }
-  process.exit(summary.every((s) => s.exactlyOnce && orderHolds(s.result)) ? 0 : 1);
+  const drop = summary.find((s) => s.scenario === 'drop');
+  if (drop) console.log(`drop         worker disconnect: ${drop.disconnect?.complete === true ? 'confirmed' : 'UNVERIFIED'}`);
+  process.exit(summary.every((s) => s.exactlyOnce && orderHolds(s.result) &&
+    (s.scenario !== 'drop' || s.disconnect?.complete === true)) ? 0 : 1);
 }
 
 await main();

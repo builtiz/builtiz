@@ -426,7 +426,7 @@ export function SettledBar({
   const now = useNow(settled.kind === 'posting' ? 1000 : 30_000);
   const words = settledWords(settled, zone, now);
   const bar = useBarHeight();
-  const posting = settled.kind === 'posting';
+  const canceling = words.back === 'Cancel post';
   // "Cancel post" goes when the countdown ends: the keyboard on it moves to the bar's line ("Posting…", then
   // "Posted…"), not to the page, nor to "Write another", which a late Enter meant for Cancel post would press.
   const backHeld = useRef(false);
@@ -450,8 +450,8 @@ export function SettledBar({
   const retime = settled.kind === 'scheduled' ? <QuietLink onClick={onRetime}>Change the time</QuietLink> : null;
   const back = words.back ? (
     <Button
-      variant={posting ? 'outline' : 'ghost'}
-      className={`${BIG} flex-none ${posting ? '' : 'text-ink-secondary'} aria-disabled:opacity-50`}
+      variant={canceling ? 'outline' : 'ghost'}
+      className={`${BIG} flex-none ${canceling ? '' : 'text-ink-secondary'} aria-disabled:opacity-50`}
       aria-disabled={backBusy || undefined}
       aria-keyshortcuts={keyOffered ? 'Control+Z Meta+Z' : undefined}
       title={keyOffered ? `${words.back} · Ctrl+Z, or Command+Z on a Mac` : undefined}
@@ -490,9 +490,9 @@ export function SettledBar({
             </span>
           </span>
         </div>
-        <div className={BUTTONS}>
+        <div className={`${BUTTONS} flex-wrap @min-compose-split/compose:flex-nowrap`}>
           {/* Wide, the way back sits first; narrow, only Cancel post keeps a button (Unschedule is a link below). */}
-          {back ? <span className={posting ? 'contents' : 'hidden @min-compose-split/compose:contents'}>{back}</span> : null}
+          {back ? <span className={canceling ? 'contents' : 'hidden @min-compose-split/compose:contents'}>{back}</span> : null}
           {settled.kind !== 'posting' ? (
             <Button variant="outline" className={`${BIG} flex-none`} onClick={onCalendar}>
               See it on the Calendar
@@ -506,7 +506,8 @@ export function SettledBar({
             }}
             // Orange only right after this pane's press; a post opened later was opened to look or change, not to leave.
             variant={fresh ? 'default' : 'outline'}
-            className={`${MAIN_SIZE} ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
+            // Keep its full label width so the actions wrap before a button's text runs out of room.
+            className={`${MAIN_SIZE} min-w-max ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
             onClick={onWriteAnother}
           >
             Write another
@@ -516,7 +517,7 @@ export function SettledBar({
         <p className="order-last flex w-full flex-wrap items-center justify-center gap-x-4 text-xs text-ink-secondary @min-compose-split/compose:hidden">
           {words.sub ? <span>{words.sub}</span> : null}
           {retime}
-          {words.back && !posting ? <QuietLink onClick={() => (backBusy ? undefined : onBack())}>{words.back}</QuietLink> : null}
+          {words.back && !canceling ? <QuietLink onClick={() => (backBusy ? undefined : onBack())}>{words.back}</QuietLink> : null}
         </p>
       </div>
     </div>

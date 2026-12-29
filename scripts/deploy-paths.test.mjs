@@ -98,6 +98,16 @@ test("render.yaml's build filters are the derived list, on every service", () =>
   }
 });
 
+test('the Render Blueprint leaves the registration setting with the operator', () => {
+  const yaml = read('render.yaml');
+  const api = yaml.split(/^  - type:/m).find((block) => /^    name: builtiz-api$/m.test(block));
+  assert.ok(api, 'the API service exists');
+  assert.equal([...yaml.matchAll(/^      - key: SIGNUPS(?:\s|$)/gm)].length, 1);
+  const signup = /^      - key: SIGNUPS(?:[ \t]+#.*)?\n((?:^        [^\n]*\n)*)/m.exec(api);
+  assert.ok(signup, 'the API declares SIGNUPS');
+  assert.equal(signup[1].trim(), 'sync: false', 'a Blueprint sync must preserve the dashboard value');
+});
+
 test('every service in render.yaml is built from the one Dockerfile', () => {
   const yaml = read('render.yaml');
   assert.equal([...yaml.matchAll(/^    dockerfilePath: (\S+)$/gm)].every((match) => match[1] === './Dockerfile'), true);

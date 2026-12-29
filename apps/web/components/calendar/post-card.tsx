@@ -9,7 +9,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { canMove, showsStateWord } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { canChangeTime, timeWords } from '../../lib/schedule-times';
-import { needsYou, rowNote } from '../../lib/social-accounts';
+import { assignedLaterSlot, couldStillAppear, needsYou, rowNote, waitsForAnotherPost } from '../../lib/social-accounts';
 import { useUndoFor } from '../../lib/undo-offers';
 import { moreName, NetworkMarks } from '../network-mark';
 import { NEEDS_YOU, StateBadge, STATE_DOT, STATE_FILL, STATE_WORDS, toneOf } from '../post-state';
@@ -45,10 +45,12 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
   const at = Date.parse(post.publishAt);
   // Every post can be picked up: one that cannot move says why when it is let go.
   const movable = drag.enabled;
-  const failed = post.state === 'failed';
-  const onHold = post.state === 'on_hold';
+  const deliveryUnconfirmed = couldStillAppear(post);
+  const failed = post.state === 'failed' && !deliveryUnconfirmed;
+  const onHold = post.state === 'on_hold' || deliveryUnconfirmed;
   // What a post that needs the person says under its words: it is news, so it is said in words.
-  const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
+  const now = Date.now();
+  const notes = [...new Set(rows.map((row) => rowNote(row, { zone, now })).filter((note): note is string => note !== null))];
   const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
   const words = post.excerpt || post.title || 'No text yet';
   const menu = rowActions(rows.find((row) => canChangeTime(row)) ?? post);
@@ -114,7 +116,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
             <NetworkMarks posts={rows} max={CARD_MARKS} />
           </span>
         </span>
-        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
+        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={deliveryUnconfirmed} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
         <span className="flex min-w-0 items-start gap-1 text-ink-secondary @max-[7rem]/card:flex-col @max-[7rem]/card:gap-0.5">
           {/* The mark's place in a card too narrow to hold it on the time line: a line of its own above the words, so they keep the card's width and break between words. */}
@@ -171,7 +173,18 @@ export const PostChip = memo(
     const post = group.rows[0]!;
     const rows = group.rows;
     const movable = drag.enabled;
-    const word = needsYou(post) ? NEEDS_YOU : CHIP_WORD[post.state];
+    const now = Date.now();
+    const deliveryUnconfirmed = couldStillAppear(post);
+    const waiting = rows.some(waitsForAnotherPost);
+    const laterSlot = rows.some((row) => (assignedLaterSlot(row) ?? 0) > now);
+    const slotPassed = rows.some((row) => assignedLaterSlot(row) !== null);
+    const word = deliveryUnconfirmed ? 'Check' : waiting ? 'Waiting' : laterSlot ? 'Later time' : slotPassed ? 'Time passed' : needsYou(post) ? NEEDS_YOU : CHIP_WORD[post.state];
+    const delayNotes = rows.flatMap((row) => {
+      if (!couldStillAppear(row) && !waitsForAnotherPost(row) && assignedLaterSlot(row) === null) return [];
+      const note = rowNote(row, { zone, now });
+      return note ? [note] : [];
+    });
+    const notes = [...new Set([...delayNotes, ...(group.partly ? [group.partly] : [])])].join(' ');
     return (
       <Link
         href={actions.postHref(post.draftId)}
@@ -181,7 +194,7 @@ export const PostChip = memo(
         data-post-ids={rows.map((row) => row.id).join(' ')}
         data-draft-id={post.draftId}
         data-dragging={drag.dragged?.kind === 'post' && drag.dragged.post.id === post.id ? '' : undefined}
-        title={group.partly ?? undefined}
+        title={notes || undefined}
         {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
         className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[toneOf(post)]}`}
       >
@@ -195,8 +208,8 @@ export const PostChip = memo(
           </span>
         ) : null}
         <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
-        {/* No room for a note in a chip: where the post did go is said for screen readers, and on hover. */}
-        {group.partly ? <span className="sr-only">{` ${group.partly}`}</span> : null}
+        {/* A chip keeps the full delivery and timing notes for screen readers and on hover. */}
+        {notes ? <span className="sr-only">{` ${notes}`}</span> : null}
       </Link>
     );
   },

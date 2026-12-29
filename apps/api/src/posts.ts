@@ -1,4 +1,5 @@
 import { verifiedIfRestored } from './restore-evidence.js';
+import { ordinaryMomentReached, ordinaryOrderCandidate, ordinaryLatePredecessor } from './late-drain-order.js';
 import { destinationDisplayName } from './networks/destination-name.js';
 import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, ScheduleLeftOut } from '@builtiz/contracts';
 import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
@@ -8,7 +9,8 @@ import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { planMonth, type Billing } from './billing/plans.js';
 import { laneOf } from './lane.js';
-import { LATE_SUCCESS_MINUTES, nothingCanStillPost } from './late-success.js';
+import { LATE_SUCCESS_MINUTES, nothingCanStillPost, nothingCanStillPostFor } from './late-success.js';
+import { LATE_MINUTES, TOO_LATE_HOURS } from './publisher.js';
 import type { ReadFirst } from './read-before-new-post.js';
 import { leftOutReason, overCount, postsBefore, refusalSentence, type CheckPlace, type Refusal } from './networks/schedule-checks.js';
 import { defaultFor, readConnected, readForNewPost, unchooseIfUnused } from './networks/social-accounts.js';
@@ -99,6 +101,49 @@ const restoreReview = sql<string | null>`case when posts.status = 'on_hold' and 
     posts.social_account_id, extract(epoch from posts.publish_at), extract(epoch from posts.approved_at),
     extract(epoch from posts.restored_at), posts.xmin::text), 'UTF8')), 'hex') end`;
 
+// These hints describe the read's snapshot. The worker still owns every claim, including its locks and retries.
+const connectedOverdue = sql`${posts.status} = 'scheduled'
+  and ${posts.socialAccountId} is not null
+  and ${socialAccounts.accountId} = ${posts.accountId}
+  and ${socialAccounts.network} = ${posts.network}
+  and ${socialAccounts.status} = 'connected'
+  and ${posts.problem} is null
+  and ${posts.publishAt} <= now()
+  and ${posts.publishAt} > now() - make_interval(hours => ${TOO_LATE_HOURS})
+  and ${verifiedIfRestored}`;
+
+// Match the unresolved-delivery and ordinary late-predecessor branches of laneDelay (publisher.ts).
+// Every caller already names the owner. Compute that account's unresolved destinations as one uncorrelated
+// set, so the database can reuse it across the rows of a list or calendar instead of scanning once per post.
+const waitingForDeliveryFor = (accountId: string) => sql<boolean>`case when ${connectedOverdue}
+  and (${posts.notBefore} is null or ${posts.notBefore} <= now())
+  then (${posts.socialAccountId} in (
+    select peer.social_account_id from posts peer
+    where peer.account_id = ${accountId} and peer.social_account_id is not null
+      and (peer.status in ('publishing', 'unconfirmed')
+        or ((peer.status = 'failed' or (peer.status = 'on_hold' and peer.problem = 'posting_paused'))
+          and not (${nothingCanStillPostFor(sql`peer.id`)})))
+  ) or case when ${ordinaryOrderCandidate('posts', LATE_MINUTES, TOO_LATE_HOURS)}
+    then exists (select 1 from posts peer
+      where peer.account_id = ${accountId} and peer.social_account_id = ${posts.socialAccountId}
+        and (peer.publish_at, peer.id) < (${posts.publishAt}, ${posts.id})
+        and ${ordinaryLatePredecessor('peer', LATE_MINUTES, TOO_LATE_HOURS)}
+        and (${posts.notBefore} is not null or ${ordinaryMomentReached('peer')}))
+    else false end)
+  else false end`;
+
+// not_before also holds network limits, backoff and upload resumes. For a never-attempted connected post,
+// a sweep timestamp plus a later moment after the overdue threshold identifies the late drain. Omit old
+// slots and attempted rows whose delay may have another cause; never invent a new moment.
+const assignedLaterSlot = sql<boolean>`case when ${connectedOverdue}
+  and ${posts.attempts} = 0
+  and ${posts.requeuedAt} >= ${posts.publishAt} + make_interval(mins => ${LATE_MINUTES})
+  and ${posts.requeuedAt} <= now()
+  and ${posts.notBefore} >= ${posts.requeuedAt}
+  and ${posts.notBefore} > now()
+  and ${posts.notBefore} < ${posts.publishAt} + make_interval(hours => ${TOO_LATE_HOURS})
+  then true else false end`;
+
 const columns = {
   restoreReview,
   id: posts.id,
@@ -108,6 +153,8 @@ const columns = {
   formatted: posts.formatted,
   status: posts.status,
   publishAt: posts.publishAt,
+  notBefore: posts.notBefore,
+  assignedLaterSlot,
   postedAt: posts.postedAt,
   url: posts.url,
   problem: posts.problem,
@@ -135,6 +182,9 @@ type Row = {
   formatted: boolean;
   status: PostStatus;
   publishAt: Date;
+  notBefore: Date | null;
+  waitingForDelivery: boolean;
+  assignedLaterSlot: boolean;
   postedAt: Date | null;
   url: string | null;
   problem: string | null;
@@ -158,6 +208,8 @@ function toPost(row: Row): Post {
     formatted: row.formatted,
     state: STATE[row.status as Exclude<PostStatus, 'canceled'>],
     publishAt: row.publishAt.toISOString(),
+    ...(row.waitingForDelivery ? { waitingForDelivery: true as const } : {}),
+    ...(row.assignedLaterSlot && row.notBefore ? { rescheduledFor: row.notBefore.toISOString() } : {}),
     postedAt: row.postedAt?.toISOString() ?? null,
     network: row.socialNetwork ?? 'test',
     socialAccount:
@@ -173,12 +225,12 @@ function toPost(row: Row): Post {
   };
 }
 
-function selectPosts(db: Reader) {
+function selectPosts(db: Reader, accountId: string) {
   return db
-    .select(columns)
+    .select({ ...columns, waitingForDelivery: waitingForDeliveryFor(accountId) })
     .from(posts)
     .innerJoin(drafts, eq(drafts.id, posts.draftId))
-    .leftJoin(socialAccounts, eq(socialAccounts.id, posts.socialAccountId))
+    .leftJoin(socialAccounts, and(eq(socialAccounts.id, posts.socialAccountId), eq(socialAccounts.accountId, posts.accountId), eq(socialAccounts.network, posts.network)))
     .leftJoin(assistants, eq(assistants.id, posts.assistantId))
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, posts.draftId), eq(draftTexts.networkFamily, 'short')))
     .leftJoin(draftVersions, and(eq(draftVersions.draftId, posts.draftId), eq(draftVersions.network, posts.network)));
@@ -186,7 +238,7 @@ function selectPosts(db: Reader) {
 
 /** One post of the account that is not canceled. A canceled one answers "not found", as a missing one does. */
 export async function readPost(db: Reader, accountId: string, id: string): Promise<Post | undefined> {
-  const [row] = await selectPosts(db).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
+  const [row] = await selectPosts(db, accountId).where(and(ownPost(accountId, id), inArray(posts.status, [...LIVE_POST_STATUSES])));
   return row ? (await withMedia(db, [toPost(row)]))[0] : undefined;
 }
 
@@ -212,7 +264,7 @@ async function withMedia<T extends Pick<Post, 'id' | 'draftId' | 'network' | 'ch
 
 /** The draft's posts that are not canceled, one per social account (and one on the test network), oldest first. */
 export async function readPostsOfDraft(db: Reader, accountId: string, draftId: string): Promise<Post[]> {
-  const rows = await selectPosts(db)
+  const rows = await selectPosts(db, accountId)
     .where(and(eq(posts.draftId, draftId), eq(posts.accountId, accountId), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.createdAt), asc(posts.id));
   return withMedia(db, rows.map(toPost));
@@ -1218,7 +1270,7 @@ export async function listPosts(
     : undefined;
   const order = view === 'scheduled' ? [asc(posts.publishAt), asc(posts.id)] : [desc(posts.publishAt), desc(posts.id)];
   const [rows, [total]] = await Promise.all([
-    selectPosts(db).where(and(mine, beyond, matches)).orderBy(...order).limit(PAGE_SIZE + 1),
+    selectPosts(db, accountId).where(and(mine, beyond, matches)).orderBy(...order).limit(PAGE_SIZE + 1),
     // Posts as people see them: one per draft, however many accounts it posts to.
     db.select({ total: sql<number>`count(distinct ${posts.draftId})::int` }).from(posts).where(mine),
   ]);
@@ -1233,7 +1285,7 @@ export async function listPosts(
 
 /** The Calendar's read: every live post of the account from `from` (included) to `to` (left out), soonest first. */
 export async function listPostsBetween(db: Reader, accountId: string, from: Date, to: Date): Promise<PostRange> {
-  const rows = await selectPosts(db)
+  const rows = await selectPosts(db, accountId)
     .where(and(eq(posts.accountId, accountId), gte(posts.publishAt, from), lt(posts.publishAt, to), inArray(posts.status, [...LIVE_POST_STATUSES])))
     .orderBy(asc(posts.publishAt), asc(posts.id))
     .limit(RANGE_LIMIT + 1);
@@ -1244,7 +1296,7 @@ const DELIVERY_RANGE_LIMIT = 2_000;
 
 /** One snapshot of real deliveries in the period, ordered by when they posted. */
 export async function listDeliveries(db: Reader, accountId: string, from: Date, to: Date): Promise<PostPage | null> {
-  const rows = await selectPosts(db)
+  const rows = await selectPosts(db, accountId)
     .where(and(
       eq(posts.accountId, accountId), eq(posts.status, 'posted'), eq(socialAccounts.accountId, accountId),
       inArray(posts.network, [...SOCIAL_NETWORKS]), gte(posts.postedAt, from), lt(posts.postedAt, to),

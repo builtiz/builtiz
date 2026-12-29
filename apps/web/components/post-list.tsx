@@ -15,7 +15,7 @@ import { loadMorePosts, loadPosts, searchPosts, usePostCounts, usePosts, OUT_OF_
 import { missedNotice, SCHEDULING } from '../lib/missed-posts';
 import { NO_SOCIAL_ACCOUNT, rowActions, planRoomNote } from '../lib/schedule-actions';
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
-import { connectedOf, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
+import { connectedOf, couldStillAppear, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
 import { canChangeTime, aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
@@ -204,7 +204,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     const inTabOrder = item.key === tabRow ? 0 : -1;
                     // Decided by a row that can still change its time, when the post has one (a post on several accounts).
                     const actions = rowActions(rows.find((row) => canChangeTime(row)) ?? post);
-                    const notes = [...new Set(rows.map(rowNote).filter((note): note is string => note !== null))];
+                    const notes = [...new Set(rows.map((row) => rowNote(row, { zone: zone.shown, now })).filter((note): note is string => note !== null))];
                     const changedHere = rows.some((row) => row.changed && row.state === 'scheduled');
                     return (
                       <li key={item.key}>
@@ -228,7 +228,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
                           <span className="mt-1 flex flex-wrap items-center gap-1.5">
                             {/* The list already says its own state: a row's badge shows only when it differs (On hold in Scheduled, say). */}
-                            {post.state !== view || needsYou(post) ? <StateBadge state={post.state} needsYou={needsYou(post)} /> : null}
+                            {post.state !== view || needsYou(post) || couldStillAppear(post) ? <StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={couldStillAppear(post)} /> : null}
                             {changedHere ? <Badge variant="needs-you">Edited · post not updated</Badge> : null}
                             {/* One mark and name per account: the post goes to each. Three at most, then "+N"; all are said and on hover. */}
                             <NetworkMarks posts={rows} max={3} named />

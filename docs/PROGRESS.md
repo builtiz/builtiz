@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Hosted registration setting.** Render Blueprint syncs preserve the API's dashboard value for `SIGNUPS`. Set it explicitly to `closed` on hosted copies until registration is ready.
+
 - **Worker rollout.** Hosted signup and the publishing monitor require one current matching worker policy. Each worker renews its own mode. Mixed modes and legacy reports block readiness through the ten-minute recovery window. Keep registration closed until the old processes have drained.
 
 - **Local recovery checks.** Restored pauses require a current review to release or replace. A subsequent restore rechecks verified overdue pauses. Later posts wait for possible late confirmations on paused sends. Ambiguous settlement records stop the command. The local drill compares large-object identifiers in addition to table counts. Hosted recovery and real delivery outcomes remain unverified.
