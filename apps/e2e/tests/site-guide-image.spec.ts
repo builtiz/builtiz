@@ -54,7 +54,7 @@ for (const width of [320, 390]) {
 
       // The picture moves inside the dialog. The dialog itself stays put, with Close on the screen.
       expect(await dialog.evaluate((element) => element.scrollWidth <= element.clientWidth && element.scrollHeight <= element.clientHeight)).toBe(true);
-      const viewer = dialog.getByRole('region', { name: 'Enlarged picture' });
+      const viewer = dialog.getByRole('region', { name: 'Enlarged screenshot' });
       const corner = await viewer.evaluate((element) => {
         element.scrollTo(element.scrollWidth, element.scrollHeight);
         return { left: element.scrollLeft, top: element.scrollTop };
@@ -83,7 +83,7 @@ test('the keyboard reaches an enlarged screenshot and moves around it', async ({
   const dialog = page.getByRole('dialog', { name: 'Screenshot' });
   await expect(dialog.getByRole('button', { name: 'Close screenshot' })).toBeFocused();
   await page.keyboard.press('Tab');
-  const viewer = dialog.getByRole('region', { name: 'Enlarged picture' });
+  const viewer = dialog.getByRole('region', { name: 'Enlarged screenshot' });
   await expect(viewer).toBeFocused();
   await page.keyboard.press('ArrowRight');
   await page.keyboard.press('ArrowDown');

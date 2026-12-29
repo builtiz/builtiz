@@ -71,7 +71,7 @@ export function GuideImageZoom({ href, width, largest, thumbnail, preview }: {
           <div
             ref={viewer}
             role="region"
-            aria-label="Enlarged picture"
+            aria-label="Enlarged screenshot"
             tabIndex={0}
             className="min-h-0 overflow-auto overscroll-contain rounded-b-panel bg-background p-3 -outline-offset-2 sm:p-4"
           >
