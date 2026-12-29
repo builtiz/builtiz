@@ -23,7 +23,7 @@ import { shownName } from './shown-name';
 import { msUntilSoon, nextTimerWait, type TargetAccount } from './schedule-actions';
 import { targetsChanged } from './calendar-moves';
 import { nextFreeTime } from './next-free-time';
-import { waitsForNetwork } from './social-accounts';
+import { assignedLaterSlot, waitsForAnotherPost, waitsForNetwork } from './social-accounts';
 import { saysOnlyItsState, type AccountRow } from './post-rows';
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -242,29 +242,54 @@ export type Settled =
   /** Waits for its time: "Scheduled for Wed, Nov 25, 9:05 AM on 2 networks". */
   | { kind: 'scheduled'; at: number; networks: SocialNetwork[] }
   /** Post now, or a post whose time is here: it counts down to `at`. */
-  | { kind: 'posting'; at: number; networks: SocialNetwork[] }
+  | { kind: 'posting'; at: number; networks: SocialNetwork[]; pending?: WaitingPosts }
+  /** Still scheduled beyond its countdown, with only these destinations available to cancel. */
+  | ({ kind: 'waiting' } & WaitingPosts)
   /** Every post this pane made with Post now went out. */
   | { kind: 'posted'; networks: SocialNetwork[] };
 
-type SettlePost = Pick<Post, 'id' | 'state' | 'publishAt' | 'network'>;
+type SettlePost = Pick<Post, 'id' | 'state' | 'publishAt' | 'network'> & Partial<Pick<Post, 'problem' | 'waitingForDelivery' | 'rescheduledFor'>>;
+type WaitingPosts = { ids: string[]; networks: SocialNetwork[] };
+
+const pendingOf = (posts: readonly SettlePost[]): WaitingPosts => {
+  const pending = posts.filter((post) => post.state === 'scheduled');
+  return { ids: pending.map((post) => post.id), networks: networksOf(pending) };
+};
+
+const delayed = (post: SettlePost): boolean => post.state === 'scheduled' &&
+  (waitsForNetwork({ state: post.state, problem: post.problem ?? null }) || waitsForAnotherPost(post) || assignedLaterSlot(post) !== null);
+
+const remainsScheduled = (post: SettlePost, now: number): boolean =>
+  post.state === 'scheduled' && (delayed(post) || Date.parse(post.publishAt) <= now);
+
+function postingOf(posts: readonly SettlePost[]): Settled {
+  const pending = pendingOf(posts);
+  return { kind: 'posting', at: Math.max(...posts.map((post) => Date.parse(post.publishAt))), networks: networksOf(posts), ...(pending.ids.length ? { pending } : {}) };
+}
 
 /**
  * What the bar says, or null when it shows the date and time with the buttons.
  * - `soon`: posts about to be posted (Post now, or their time is here), as the pane decides them.
  * - `waiting`: the posts that wait for their time; `changed`: their words are older than the draft's.
  * - `retiming`: "Change the time" was pressed; the fields are back.
- * - `madeHere`: the posts the last Post now in this pane made: past their time they are posting, and once they went
- *   out, the bar says Posted.
+ * - `madeHere`: the posts the last Post now in this pane made. Their actual state determines whether the bar says
+ *   Still scheduled, Posting now or Posted.
  */
 export function settledOf(input: { soon: readonly SettlePost[]; waiting: readonly SettlePost[]; changed: boolean; retiming: boolean; posts: readonly SettlePost[]; madeHere: readonly string[]; now: number }): Settled | null {
   const { soon, waiting, changed, retiming, posts, madeHere, now } = input;
-  if (soon.length > 0) return { kind: 'posting', at: Math.max(...soon.map((post) => Date.parse(post.publishAt))), networks: networksOf(soon) };
   const made = posts.filter((post) => madeHere.includes(post.id));
   const going = made.filter((post) => post.state === 'scheduled' || post.state === 'posting');
-  if (made.length > 0 && going.length > 0 && going.every((post) => post.state === 'posting' || Date.parse(post.publishAt) <= now)) {
-    return { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks: networksOf(going) };
+  // One Post now can leave some accounts posting (or already posted) and others still waiting. The way back only
+  // acts on the scheduled accounts of this press, even after their originally promised time.
+  if (made.some((post) => remainsScheduled(post, now))) return changed || retiming ? null : { kind: 'waiting', ...pendingOf(made) };
+  if (soon.length > 0 && !soon.some((post) => remainsScheduled(post, now))) return postingOf(soon);
+  if (going.length > 0 && going.every((post) => post.state === 'posting')) return postingOf(going);
+  if (waiting.length > 0) {
+    if (changed || retiming) return null;
+    const late = waiting.filter((post) => remainsScheduled(post, now));
+    if (late.length > 0) return { kind: 'waiting', ...pendingOf(late) };
+    return { kind: 'scheduled', at: Date.parse(waiting[0]!.publishAt), networks: networksOf(waiting) };
   }
-  if (waiting.length > 0) return changed || retiming ? null : { kind: 'scheduled', at: Date.parse(waiting[0]!.publishAt), networks: networksOf(waiting) };
   const posted = made.filter((post) => post.state === 'posted');
   if (made.length > 0 && posted.length > 0 && made.every((post) => post.state === 'posted' || post.state === 'on_hold')) return { kind: 'posted', networks: networksOf(posted) };
   return null;
@@ -286,6 +311,11 @@ export interface SettledWords {
 }
 
 /** What the settled bar says at `now`. */
+function stillScheduledWords(pending: WaitingPosts): SettledWords {
+  const names = sayWhere(pending.networks);
+  return { line: names ? `Still scheduled on ${names}` : 'Still scheduled', sub: 'Delivery time is uncertain.', back: 'Cancel post', pill: 'Scheduled · waiting' };
+}
+
 export function settledWords(settled: Settled, zone: string, now: number): SettledWords {
   // The test network of a local build is named nowhere: the line says only what happened.
   const named = sayWhere(settled.networks);
@@ -294,8 +324,10 @@ export function settledWords(settled: Settled, zone: string, now: number): Settl
     const when = whenWords(settled.at, zone, now);
     return { line: `Scheduled for ${when}${where}`, sub: zoneName(zone), back: 'Unschedule', pill: `Scheduled · ${when}` };
   }
+  if (settled.kind === 'waiting') return stillScheduledWords(settled);
   if (settled.kind === 'posting') {
     const left = secondsLeft(settled.at, now);
+    if (left === 0 && settled.pending) return stillScheduledWords(settled.pending);
     if (left === 0) return { line: named ? `Posting on ${named} now` : 'Posting now', sub: '', back: null, pill: 'Posting now' };
     return { line: `Posting${where} in ${left} ${left === 1 ? 'second' : 'seconds'}`, sub: 'Nothing is posted yet.', back: 'Cancel post', pill: 'Posting now' };
   }
@@ -307,9 +339,13 @@ export function settledSaid(settled: Settled, zone: string, now: number): string
   const named = sayWhere(settled.networks);
   const where = named ? ` on ${named}` : '';
   if (settled.kind === 'scheduled') return `Scheduled for ${whenWords(settled.at, zone, now)} (${zoneName(zone)})${where}. Unschedule is in the bar.`;
+  if (settled.kind === 'waiting' || (settled.kind === 'posting' && settled.pending && secondsLeft(settled.at, now) === 0)) {
+    const words = settledWords(settled, zone, now);
+    return `${words.line}. ${words.sub} Cancel post is in the bar.`;
+  }
   if (settled.kind === 'posting') {
     const left = secondsLeft(settled.at, now);
-    return `Posting${where} in ${left === 1 ? '1 second' : `${left} seconds`}. Cancel post is in the bar.`;
+    return left === 0 ? settledWords(settled, zone, now).line : `Posting${where} in ${left === 1 ? '1 second' : `${left} seconds`}. Cancel post is in the bar.`;
   }
   return named ? `Posted on ${named}.` : 'Posted.';
 }
@@ -403,13 +439,21 @@ export function settledByPress(made: readonly SettlePost[], at: number | 'now'):
   const going = made.filter((post) => post.state !== 'on_hold');
   if (going.length === 0) return null;
   const networks = networksOf(going);
-  if (at === 'now') return { settled: { kind: 'posting', at: Math.max(...going.map((post) => Date.parse(post.publishAt))), networks }, madeHere: going.map((post) => post.id) };
+  if (at === 'now') return { settled: going.some(delayed) ? { kind: 'waiting', ...pendingOf(going) } : postingOf(going), madeHere: going.map((post) => post.id) };
   return { settled: { kind: 'scheduled', at, networks }, madeHere: [] };
 }
 
 /** The posts "Cancel post" takes back: those about to be posted, else those this pane's Post now made that still wait. */
-export function cancelTakes<T extends Pick<Post, 'id' | 'state'>>(soon: readonly T[], posts: readonly T[], madeHere: readonly string[]): T[] {
-  return soon.length > 0 ? [...soon] : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
+export function cancelTakes<T extends Pick<Post, 'id' | 'state'>>(soon: readonly T[], posts: readonly T[], madeHere: readonly string[], settled?: Settled | null): T[] {
+  const ids = settled?.kind === 'waiting' ? settled.ids : settled?.kind === 'posting' ? settled.pending?.ids : undefined;
+  if (ids) return posts.filter((post) => ids.includes(post.id) && post.state === 'scheduled');
+  return soon.length > 0 ? soon.filter((post) => post.state === 'scheduled') : posts.filter((post) => madeHere.includes(post.id) && post.state === 'scheduled');
+}
+
+/** Never claim nothing was posted when a different destination was left alone. */
+export function canceledWords(canceled: readonly Pick<Post, 'id'>[], all: readonly Pick<Post, 'id'>[]): string {
+  if (all.every((post) => canceled.some((one) => one.id === post.id))) return CANCELED;
+  return canceled.length === 1 ? 'Canceled the scheduled post.' : 'Canceled the scheduled posts.';
 }
 
 /** True while the settled bar offers its way back (Unschedule, or Cancel post while it counts down). */
@@ -439,8 +483,8 @@ export function soonOf<T extends Pick<Post, 'state' | 'publishAt'>>(waiting: rea
 /**
  * True when the bar counts the posts about to be posted down. Not while they lack the draft's newest words (the row
  * with Update post stays in view, even in the last seconds), nor when a network asked Builtiz to wait: such a post is
- * not posted "in a few seconds", and its own row says what it waits for.
+ * not posted "in a few seconds", and its own row says what it waits for or names its later slot.
  */
-export function countsDown(soon: readonly Pick<Post, 'state' | 'problem'>[], changed: boolean): boolean {
-  return soon.length > 0 && !changed && !soon.some((post) => waitsForNetwork(post));
+export function countsDown(soon: readonly (Pick<Post, 'state' | 'problem'> & Partial<Pick<Post, 'waitingForDelivery' | 'rescheduledFor'>>)[], changed: boolean): boolean {
+  return soon.length > 0 && !changed && !soon.some((post) => waitsForNetwork(post) || waitsForAnotherPost(post) || assignedLaterSlot(post) !== null);
 }

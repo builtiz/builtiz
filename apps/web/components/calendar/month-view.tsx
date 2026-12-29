@@ -4,7 +4,7 @@ import type { PostSummary } from '@builtiz/contracts';
 import { memo, useCallback, useRef, useState, type KeyboardEvent } from 'react';
 import { chipsOf, dateWords, dropKey, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
 import { NEEDS_YOU, STATE_DOT, STATE_WORDS, toneOf } from '../post-state';
-import { needsYou } from '../../lib/social-accounts';
+import { couldStillAppear, needsYou } from '../../lib/social-accounts';
 import { DayColumns } from './day-columns';
 import { dropPlace, type DragControl } from './drag';
 import { PostChip } from './post-card';
@@ -178,7 +178,7 @@ const MonthDay = memo(function MonthDay({
         <span aria-hidden="true" className="flex flex-wrap items-center justify-center gap-0.5">
           {groups.slice(0, DOTS).map(({ rows: [post] }) => (
             // A failed post is a small diamond and one on hold a small square, not a round dot: told by shape as well as colour.
-            <span key={post!.id} title={needsYou(post!) ? NEEDS_YOU : STATE_WORDS[post!.state]} className={`size-1.5 ${post!.state === 'failed' ? 'rotate-45' : toneOf(post!) === 'on_hold' ? '' : 'rounded-full'} ${STATE_DOT[toneOf(post!)]}`} />
+            <span key={post!.id} title={couldStillAppear(post!) ? 'Check delivery' : needsYou(post!) ? NEEDS_YOU : STATE_WORDS[post!.state]} className={`size-1.5 ${toneOf(post!) === 'failed' ? 'rotate-45' : toneOf(post!) === 'on_hold' ? '' : 'rounded-full'} ${STATE_DOT[toneOf(post!)]}`} />
           ))}
           {groups.length > DOTS ? <span className="text-xs leading-none font-semibold text-ink-secondary">{`${DOTS}+`}</span> : null}
         </span>

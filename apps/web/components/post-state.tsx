@@ -1,5 +1,6 @@
 import type { PostState } from '@builtiz/contracts';
 import { Badge } from '@/components/ui/badge';
+import { couldStillAppear } from '@/lib/social-accounts';
 
 /** The words of a post's state (docs/ui-copy.md glossary). */
 export const STATE_WORDS: Record<PostState, string> = {
@@ -46,13 +47,13 @@ export const STATE_DOT: Record<PostState, string> = {
 
 /** The state whose colour a post wears: one LinkedIn could not be asked about wears "Needs you", not Checking's grey. */
 export function toneOf(post: { state: PostState; problem?: string | null }): PostState {
-  return post.state === 'checking' && post.problem === 'unclear' ? 'on_hold' : post.state;
+  return (post.state === 'checking' && post.problem === 'unclear') || couldStillAppear(post) ? 'on_hold' : post.state;
 }
 
 /** The glossary's word for a post only the person can settle: one on hold whose time passed, or one LinkedIn could not be asked about (lib/social-accounts.ts `needsYou`). */
 export const NEEDS_YOU = 'Needs you';
 
 /** A post's state in words, as a badge. `needsYou`: a post on hold past its time says "Needs you", so two kinds of waiting never look the same. */
-export function StateBadge({ state, needsYou = false }: { state: PostState; needsYou?: boolean }) {
-  return <Badge variant={needsYou ? 'needs-you' : STATE_TONE[state]}>{needsYou ? NEEDS_YOU : STATE_WORDS[state]}</Badge>;
+export function StateBadge({ state, needsYou = false, deliveryUnconfirmed = false }: { state: PostState; needsYou?: boolean; deliveryUnconfirmed?: boolean }) {
+  return <Badge variant={needsYou || deliveryUnconfirmed ? 'needs-you' : STATE_TONE[state]}>{deliveryUnconfirmed ? 'Check delivery' : needsYou ? NEEDS_YOU : STATE_WORDS[state]}</Badge>;
 }

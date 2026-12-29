@@ -29,6 +29,7 @@ import {
   undoKey,
   backOfferedAt,
   cancelTakes,
+  canceledWords,
   countsDown,
   placeAtPress,
   setAsideBy,
@@ -51,7 +52,7 @@ const ZONE = 'America/Los_Angeles';
 const NOW = Date.parse('2026-11-24T18:00:00Z');
 const WED_905 = Date.parse('2026-11-25T17:05:00Z');
 
-const post = (id: string, network: 'bluesky' | 'linkedin', state: 'scheduled' | 'posting' | 'posted' | 'failed' | 'on_hold' | 'checking', publishAt = WED_905) => ({ id, network, state, publishAt: new Date(publishAt).toISOString() });
+const post = (id: string, network: Account['network'], state: 'scheduled' | 'posting' | 'posted' | 'failed' | 'on_hold' | 'checking', publishAt = WED_905) => ({ id, network, state, publishAt: new Date(publishAt).toISOString() });
 
 describe('where, in a button and in a sentence', () => {
   it('a button names one network, else counts them', () => {
@@ -107,7 +108,7 @@ describe('the settled bar', () => {
 
   it('posting: counts down to the latest time of the posts about to post', () => {
     const soon = [post('a', 'bluesky', 'scheduled', NOW + 14_000), post('b', 'linkedin', 'scheduled', NOW + 15_000)];
-    expect(settledOf({ ...base, soon, waiting: soon, posts: soon })).toEqual({ kind: 'posting', at: NOW + 15_000, networks: ['bluesky', 'linkedin'] });
+    expect(settledOf({ ...base, soon, waiting: soon, posts: soon })).toEqual({ kind: 'posting', at: NOW + 15_000, networks: ['bluesky', 'linkedin'], pending: { ids: ['a', 'b'], networks: ['bluesky', 'linkedin'] } });
   });
 
   it('past its time, a post made here is still posting until it is posted; then Posted', () => {
@@ -119,6 +120,33 @@ describe('the settled bar', () => {
     expect(settledOf({ ...base, posts: [post('a', 'bluesky', 'failed', NOW - 1000)], madeHere: ['a'] })).toBeNull();
     // A post that went out before this pane opened: no "Just now".
     expect(settledOf({ ...base, posts: [post('a', 'bluesky', 'posted', NOW - 1000)] })).toBeNull();
+  });
+
+  it('keeps only the delayed scheduled destinations cancellable when another part of a Post now already started', () => {
+    const waiting = { ...post('a', 'bluesky', 'scheduled', NOW - 600_000), waitingForDelivery: true as const };
+    const later = { ...post('b', 'mastodon', 'scheduled', NOW - 600_000), rescheduledFor: new Date(NOW + 60_000).toISOString() };
+    const started = post('c', 'linkedin', 'posting', NOW - 600_000);
+    const posted = post('done', 'discord', 'posted', NOW - 600_000);
+    const unrelated = post('other', 'telegram', 'scheduled', NOW + 2_000);
+    const posts = [waiting, later, started, posted, unrelated];
+    const input = { ...base, posts, waiting: [waiting, later, unrelated], madeHere: ['a', 'b', 'c', 'done'], soon: [unrelated] };
+    const settled = settledOf(input)!;
+    expect(settled).toEqual({ kind: 'waiting', ids: ['a', 'b'], networks: ['bluesky', 'mastodon'] });
+    expect(settledWords(settled, ZONE, NOW)).toMatchObject({ line: 'Still scheduled on Bluesky and Mastodon', sub: 'Delivery time is uncertain.', back: 'Cancel post' });
+    expect(backOfferedAt(settled, ZONE, NOW)).toBe(true);
+    expect(cancelTakes([unrelated], posts, input.madeHere, settled).map((one) => one.id)).toEqual(['a', 'b']);
+    expect(canceledWords([waiting, later], posts)).toBe('Canceled the scheduled posts.');
+    expect(settledOf({ ...input, changed: true })).toBeNull();
+    const expired = { ...later, rescheduledFor: undefined };
+    expect(settledOf({ ...base, posts: [expired], waiting: [expired], madeHere: ['b'] })).toMatchObject({ kind: 'waiting', ids: ['b'] });
+  });
+
+  it('does not announce Posting now at zero seconds while the last observation still says scheduled', () => {
+    const item = post('a', 'bluesky', 'scheduled', NOW + 5_000);
+    const settled = settledOf({ ...base, soon: [item], waiting: [item], posts: [item], madeHere: ['a'] })!;
+    expect(settledWords(settled, ZONE, NOW)).toMatchObject({ line: 'Posting on Bluesky in 5 seconds', back: 'Cancel post' });
+    expect(settledWords(settled, ZONE, NOW + 5_000)).toMatchObject({ line: 'Still scheduled on Bluesky', back: 'Cancel post' });
+    expect(cancelTakes([item], [{ ...item, state: 'posting' }], ['a'], settled)).toEqual([]);
   });
 
   it('says what happened, the way back, and the header pill', () => {
@@ -265,7 +293,7 @@ describe('the press', () => {
   it('Schedule settles the bar on its time and networks; Post now counts down to its latest post and keeps the posts it made', () => {
     const made = [post('a', 'linkedin', 'scheduled', NOW + 15_000), post('b', 'bluesky', 'scheduled', NOW + 16_000), post('c', 'linkedin', 'on_hold', NOW + 15_000)];
     expect(settledByPress(made, WED_905)).toEqual({ settled: { kind: 'scheduled', at: WED_905, networks: ['bluesky', 'linkedin'] }, madeHere: [] });
-    expect(settledByPress(made, 'now')).toEqual({ settled: { kind: 'posting', at: NOW + 16_000, networks: ['bluesky', 'linkedin'] }, madeHere: ['a', 'b'] });
+    expect(settledByPress(made, 'now')).toEqual({ settled: { kind: 'posting', at: NOW + 16_000, networks: ['bluesky', 'linkedin'], pending: { ids: ['a', 'b'], networks: ['bluesky', 'linkedin'] } }, madeHere: ['a', 'b'] });
   });
 
   it('every post went straight on hold: nothing is settled, their rows say so', () => {
@@ -314,6 +342,8 @@ describe('posts about to be posted', () => {
     expect(countsDown(soon, false)).toBe(true);
     expect(countsDown(soon, true)).toBe(false);
     expect(countsDown([...soon, { ...post('b', 'linkedin', 'scheduled', NOW + 10_000), problem: 'limited' as const }], false)).toBe(false);
+    expect(countsDown([...soon, { ...soon[0]!, waitingForDelivery: true }], false)).toBe(false);
+    expect(countsDown([...soon, { ...soon[0]!, rescheduledFor: new Date(NOW + 60_000).toISOString() }], false)).toBe(false);
     expect(countsDown([], false)).toBe(false);
   });
 });
