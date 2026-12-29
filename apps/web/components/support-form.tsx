@@ -85,6 +85,7 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
     <SectionHeader title="How can we help?" titleId="support-title" />
     <SectionBody>
       <p>Tell us about a problem, ask about billing, or share an idea. Nothing is sent until you choose to send it.</p>
+      {refusedReply ? <p className="[overflow-wrap:anywhere]"><strong>{refusedReply}</strong></p> : null}
       <label htmlFor="support-topic" className="font-semibold">Topic</label>
       <select id="support-topic" value={topic} disabled={state === 'sending'} onChange={event => { edit(); setTopic(event.target.value); }} className="rounded-lg border bg-card p-2">
         <option>Help</option><option>Bug report</option><option>Billing</option><option>Feedback</option><option>Feature request</option>
@@ -95,7 +96,6 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       <label htmlFor="support-reference" className="font-semibold">Reference or other context (optional)</label>
       <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
       {topic === 'Billing' && !billing && !initialReference ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan" target="_blank" rel="noreferrer">Open Plan and billing<span className="sr-only"> (opens in a new tab)</span></a></p> : null}
-      {refusedReply ? <p className="[overflow-wrap:anywhere]"><strong>{refusedReply}</strong></p> : null}
       <p className="text-ink-secondary">{inApp && !refusedReply ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
       {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!canSend} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
       {state === 'sending' ? <p role="status">Sending…</p> : null}
