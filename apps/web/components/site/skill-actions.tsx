@@ -49,8 +49,8 @@ export function SkillInstructions({ text }: { text: string }) {
       </div>
       <noscript><p className="mt-2 text-body text-ink-secondary">Open “Read the instructions”, then select and copy them.</p></noscript>
       <details ref={words} className="mt-2">
-        <summary className="w-fit cursor-pointer rounded-md py-3 text-body leading-5 font-semibold underline underline-offset-4 hover:decoration-2">Read the instructions</summary>
-        <div tabIndex={0} role="region" aria-label="Skill instructions" className="max-h-96 overflow-y-auto rounded-xl bg-background p-4 text-body leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</div>
+        <summary className="w-fit cursor-pointer rounded-md py-3 text-lead leading-5 font-semibold underline underline-offset-4 hover:decoration-2 active:decoration-2">Read the instructions</summary>
+        <div tabIndex={0} role="region" aria-label="Skill instructions" className="max-h-[min(24rem,60vh)] max-w-[40rem] scroll-mt-24 overflow-y-auto rounded-xl bg-background p-4 text-body leading-6 whitespace-pre-wrap [overflow-wrap:anywhere]">{text}</div>
       </details>
     </>
   );

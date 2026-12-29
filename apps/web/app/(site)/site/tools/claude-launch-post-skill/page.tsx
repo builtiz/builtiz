@@ -22,7 +22,7 @@ const { siteHost } = readSiteSettings(process.env);
 /** The name as the list of assistants gives it. */
 const claude = ASSISTANTS.find(({ id }) => id === 'claude')!.name;
 
-const POST = 'mt-3 text-lead leading-6 max-w-[38rem] whitespace-pre-line [overflow-wrap:anywhere]';
+const POST = 'mt-3 text-lead leading-6 max-w-[34rem] whitespace-pre-line [overflow-wrap:anywhere]';
 
 function Post({ title, mark, children }: { title: string; mark?: ReactNode; children: string }) {
   return (
@@ -55,7 +55,7 @@ export default function LaunchPostSkillPage() {
           <div className="grid min-w-0 gap-4 lg:gap-6">
             <div className="min-w-0 rounded-2xl bg-card p-6 shadow-card">
               <h3 className="text-title font-semibold">You give {claude} the facts</h3>
-              <div className="mt-3 rounded-xl bg-background p-4"><p className="max-w-[42rem] text-lead leading-6 [overflow-wrap:anywhere]">{LAUNCH_FACTS}</p></div>
+              <div className="mt-3 rounded-xl bg-background p-4"><p className="max-w-[34rem] text-lead leading-6 [overflow-wrap:anywhere]">{LAUNCH_FACTS}</p></div>
             </div>
             <Post title="Bluesky" mark={<NetworkIcon network="bluesky" className="size-5" />}>{LAUNCH_POSTS.bluesky}</Post>
             <Post title="X" mark={<NetworkIcon network="x" className="size-5" />}>{LAUNCH_POSTS.x}</Post>
@@ -76,8 +76,8 @@ export default function LaunchPostSkillPage() {
             <li>Choose the ZIP file you downloaded.</li>
             <li>Start a chat: “Write launch posts for my new release.” Then share your facts.</li>
           </ol>
-          <p className="mt-5 text-lead leading-6 text-ink-secondary">If you see “Customize” instead of “Plugins”, open “Skills” there, press “+”, then “Create skill”, then “Upload a skill”.</p>
-          <p className="mt-3 text-lead leading-6 text-ink-secondary">Can’t use it? In {claude}’s settings, open “Capabilities” and turn on “Code execution and file creation”. Your settings may say “Create and edit files”.</p>
+          <p className="mt-5 max-w-[34rem] text-lead leading-6 text-ink-secondary">If you see “Customize” instead of “Plugins”, open “Skills” there, press “+”, then “Create skill”, then “Upload a skill”.</p>
+          <p className="mt-3 max-w-[34rem] text-lead leading-6 text-ink-secondary">Can’t use it? In {claude}’s settings, open “Capabilities” and turn on “Code execution and file creation”. Your settings may say “Create and edit files”.</p>
         </section>
         <section aria-labelledby="other" className="min-w-0 rounded-2xl bg-card p-6 shadow-card sm:p-8">
           <h2 id="other" className={H2_REFERENCE}>Using another assistant?</h2>
