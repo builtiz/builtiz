@@ -9,6 +9,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { signedIn } from './account.js';
 import { callLimitsOf } from './call-limit.js';
+import { emailRefused } from './mail-webhook.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { EmailCapReached, SupportMailCounterUnavailable, SupportMailRefused, type Mailer } from './sign-in/mailer.js';
 import { DB, MAILER, SIGN_IN_CONFIG } from './tokens.js';
@@ -56,7 +57,7 @@ export class SupportController {
     const { accountId, userId } = signedIn(request);
     if (!this.enabled || !this.config.mail) throw new ServiceUnavailableException(UNAVAILABLE);
     const { topic, message, reference } = supportMessage(body);
-    const [user] = await this.db.select({ email: authUsers.email, verified: authUsers.emailVerified }).from(authUsers)
+    const [user] = await this.db.select({ email: authUsers.email, verified: authUsers.emailVerified, emailRefused }).from(authUsers)
       .innerJoin(memberships, eq(memberships.userId, authUsers.id))
       .where(and(eq(authUsers.id, userId), eq(memberships.accountId, accountId)));
     if (!user) throw new ForbiddenException('This account is no longer available. Nothing was sent.');
@@ -166,7 +167,7 @@ export class SupportController {
         to: SUPPORT_ADDRESS,
         verifiedReplyTo: user.email,
         subject: `Builtiz support · ${topic}`,
-        text: [`Support reference: ${receipt}`, `Reply email: ${user.email}`, ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
+        text: [`Support reference: ${receipt}`, `Reply email: ${user.email}`, ...(user.emailRefused ? ['Emails to this address do not arrive: look for another one in the message.'] : []), ...(reference ? [`Reference: ${reference}`] : []), '', message].join('\n'),
       });
     } catch (error) {
       if (error instanceof EmailCapReached) {

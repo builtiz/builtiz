@@ -2,9 +2,10 @@ import { disconnectEveryAssistant } from '../assistants.js';
 import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, HttpCode, Inject, NotFoundException, Param, Post, Req, Res } from '@nestjs/common';
 import type { Device, Me, SignInOptions } from '@builtiz/contracts';
 import { accounts, authSignInMethods, authUsers, type Database } from '@builtiz/db';
-import { eq, sql } from 'drizzle-orm';
+import { eq } from 'drizzle-orm';
 import { fromNodeHeaders } from 'better-auth/node';
 import { signedIn } from '../account.js';
+import { emailRefused } from '../mail-webhook.js';
 import { DB, MAILER, NETWORKS as POSTING_NETWORKS, SIGN_IN, SIGN_IN_CONFIG } from '../tokens.js';
 import { NOT_YOURS_YET, type SignIn } from './auth.js';
 import { hostedSignupsHavePlan } from '../billing/billing-agree.js';
@@ -42,7 +43,7 @@ export class SignInController {
   async me(@Req() request: object): Promise<Me> {
     const who = signedIn(request);
     const [account] = await this.db
-      .select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails, emailRefused: sql<boolean | null>`${authUsers.emailRefusedAt} > coalesce(${authUsers.emailArrivedAt}, '-infinity')` })
+      .select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails, emailRefused })
       .from(accounts)
       .leftJoin(authUsers, eq(authUsers.id, who.userId))
       .where(eq(accounts.id, who.accountId));

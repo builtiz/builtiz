@@ -1,6 +1,6 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { authUsers, type Database } from '@builtiz/db';
-import { and, eq, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { raw, type Request, type Response } from 'express';
 import { reportError } from './error-reports.js';
 import type { SignInConfig } from './sign-in/config.js';
@@ -72,6 +72,9 @@ function readEvent(body: Buffer, domain: string): { to: string; at: Date; arrive
   if (typeof to !== 'string' || typeof data?.from !== 'string' || domainOf(data.from) !== domain || Number.isNaN(at.getTime())) return undefined;
   return { to: to.trim().toLowerCase(), at, arrives: !refused };
 }
+
+/** Whether emails to a person do not arrive, for a query that reads `auth_users`: the last refusal is later than the last arrival. */
+export const emailRefused = sql<boolean>`coalesce(${authUsers.emailRefusedAt} > coalesce(${authUsers.emailArrivedAt}, '-infinity'), false)`;
 
 /**
  * `POST /api/email/webhook/resend`: keeps when a person's address last refused and last took an email from Builtiz
