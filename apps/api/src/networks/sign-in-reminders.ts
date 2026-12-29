@@ -1,6 +1,8 @@
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { cityName, knownZone } from '../city-time.js';
+import { button, say, writeEmail } from '../email-template.js';
 import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail } from './email-name.js';
@@ -26,24 +28,27 @@ export function signInEndsEmail(input: {
   link: string;
 }): Email {
   const network = RULES[input.network].name;
-  const zone = input.timeZone ?? 'UTC';
+  const zone = knownZone(input.timeZone) ?? 'UTC';
   const day = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.endsAt, zone) ? {} : { year: 'numeric' }), timeZone: zone }).format(input.endsAt);
   const time = new Intl.DateTimeFormat('en-US', { hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.endsAt);
-  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const city = cityName(input.timeZone);
   const days = RULES[input.network].signInDays ?? 60;
   const who = input.handle ? `@${input.handle}` : (nameForEmail(input.name) ?? `your ${network} account`);
   const waiting =
     input.after === 0
-      ? ''
-      : `${input.after === 1 ? '1 scheduled post is' : `${input.after} scheduled posts are`} due after that. If you don't reconnect, ${input.after === 1 ? 'it waits' : 'they wait'} on hold, and nothing is posted.\n\n`;
-  return {
+      ? []
+      : [say(`${input.after === 1 ? '1 scheduled post is' : `${input.after} scheduled posts are`} due after that. If you don't reconnect, ${input.after === 1 ? 'it waits' : 'they wait'} on hold, and nothing is posted.`)];
+  return writeEmail({
     to: input.to,
     subject: `Reconnect ${network} by ${day}`,
-    text:
-      `${network} asks you to sign in again every ${days} days. Builtiz can post as ${who} until ${day}, ${time} (${city}).\n\n` +
-      waiting +
-      `Reconnect now and the ${days} days start again. It takes about 1 minute:\n\n${input.link}`,
-  };
+    preview: 'Sign in again before then. It takes about 1 minute.',
+    blocks: [
+      say(`${network} asks you to sign in again every ${days} days. Builtiz can post as ${who} until ${day}, ${time} (${city}).`),
+      ...waiting,
+      say(`Reconnect now and the ${days} days start again. It takes about 1 minute:`),
+      button(`Reconnect ${network}`, input.link),
+    ],
+  });
 }
 
 /**
@@ -79,7 +84,7 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
     )
     .limit(200);
   for (const { row, timeZone } of soon) {
-    const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: timeZone ?? 'UTC' }).format(now));
+    const hour = Number(new Intl.DateTimeFormat('en-US', { hour: 'numeric', hourCycle: 'h23', timeZone: knownZone(timeZone) ?? 'UTC' }).format(now));
     if (hour < 9 || hour >= 21) continue;
     const endsAt = row.signInEndsAt!;
     const [after] = await db

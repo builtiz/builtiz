@@ -1,8 +1,10 @@
 import { accounts, authUsers, inTransaction, memberships, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, gte, sql } from 'drizzle-orm';
+import { cityName, knownZone } from './city-time.js';
 import { previousSettlement, SETTLED_RECORD, settlementReceipt, verifiedIfRestored } from './restore-evidence.js';
 import { sameYear } from './networks/email-name.js';
+import { button, say, writeEmail } from './email-template.js';
 import type { Email, Mailer } from './sign-in/mailer.js';
 
 export interface RestoreSettled {
@@ -132,29 +134,30 @@ export async function settleRestore(deps: { db: Database; queue: Pick<Queue, 'sc
  * "Nothing was posted": a post may have gone out after the copy was made, by Builtiz or by the person's own press.
  */
 export function restoreEmail(input: { to: string; backupAt: Date; timeZone: string | null; held: number; checking: number; link: string; now?: Date }): Email {
-  const zone = input.timeZone ?? 'UTC';
+  const zone = knownZone(input.timeZone) ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.backupAt, zone, input.now) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.backupAt);
-  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const city = cityName(input.timeZone);
   const { held, checking } = input;
   const lines = [
     `Builtiz had a problem with its data and went back to a copy made ${when} (${city}). What you did in Builtiz after that time is gone: drafts you wrote, and posts you scheduled, edited, moved or unscheduled. Sorry.`,
     held === 1
-      ? '1 post was paused. Check its network first. If it already went out or you canceled it, move it to drafts. If you are unsure, leave it paused. Otherwise, review it and press "Post as planned" or choose a new time.'
+      ? '1 post was paused. Check its network first. If it was already posted or you canceled it, move it to drafts. If you are unsure, leave it paused. Otherwise, review it and press "Post as planned" or choose a new time.'
       : held > 1
-        ? `${held} posts were paused. Check each network first. If a post already went out or you canceled it, move it to drafts. If you are unsure, leave it paused. For each post you still want to publish, review it and press "Post as planned" or choose a new time.`
+        ? `${held} posts were paused. Check each network first. If a post was already posted or you canceled it, move it to drafts. If you are unsure, leave it paused. For each one you still want to post, review it and press "Post as planned" or choose a new time.`
         : null,
     checking === 1
       ? '1 post whose time has passed is being checked with its network. If it is already there, it shows as posted. If Builtiz cannot find it, it waits for you. Builtiz does not post it again by itself.'
       : checking > 1
         ? `${checking} posts whose time has passed are being checked with their networks. Each one that is already there shows as posted. Each one Builtiz cannot find waits for you. Builtiz does not post any of them again by itself.`
         : null,
-    'Open Builtiz to see them:',
+    held + checking === 1 ? 'Open Builtiz to see it:' : 'Open Builtiz to see them:',
   ].filter((line) => line !== null);
-  return {
+  return writeEmail({
     to: input.to,
     subject: held > 0 ? (held === 1 ? 'Builtiz paused 1 of your posts' : `Builtiz paused ${held} of your posts`) : checking > 0 ? (checking === 1 ? 'Builtiz is checking 1 of your posts' : `Builtiz is checking ${checking} of your posts`) : 'Builtiz went back to a copy of its data',
-    text: `${lines.join('\n\n')}\n\n${input.link}`,
-  };
+    preview: 'Recent changes may be missing. Check your posts.',
+    blocks: [...lines.map(say), button('Open Scheduled', input.link)],
+  });
 }
 
 /**

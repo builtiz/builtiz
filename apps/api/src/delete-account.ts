@@ -516,6 +516,7 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
     const counts = await tx.execute<Record<string, string>>(sql`
       select
         (select count(*) from auth_sessions where user_id in (${ids})) as auth_sessions,
+        (select count(*) from terms_change_emails where user_id in (${ids})) as terms_change_emails,
         (select count(*) from auth_sign_in_methods where user_id in (${ids})) as auth_sign_in_methods,
         (select count(*) from auth_oauth_refresh_tokens where user_id in (${ids})) as auth_oauth_refresh_tokens,
         (select count(*) from auth_oauth_access_tokens where user_id in (${ids})) as auth_oauth_access_tokens,

@@ -3,15 +3,19 @@ import { createTransport } from 'nodemailer';
 import { RULES } from '@builtiz/connectors';
 import type { SocialNetwork } from '@builtiz/db';
 import type { CallLimits } from '../call-limit.js';
+import { box, button, emailHtml, link, say, writeEmail, type EmailBlock } from '../email-template.js';
 import { nameForEmail } from '../networks/email-name.js';
 
-/** One email, as plain text. Every word in it follows docs/ui-copy.md. */
+/** One email. A person's emails are written with `writeEmail` (email-template.ts). Every word follows docs/ui-copy.md. */
 export interface Email {
   to: string;
   /** For support replies only. A single verified account address from the database. */
   verifiedReplyTo?: string;
   subject: string;
   text: string;
+  /** The line an inbox shows after the subject, and the pieces its HTML is drawn from. Without them the email goes as plain text alone. */
+  preview?: string;
+  blocks?: EmailBlock[];
   /**
    * An email anyone can make Builtiz send to any address, with no sign-in. A stranger can cause them at
    * will, so they have a budget of their own that no other email shares, and one address gets only a few an hour
@@ -27,6 +31,12 @@ export interface Email {
    * first (a signed-in person can cause them at will); those pass a reached cap, sent, counted and reported.
    */
   security?: 'password' | 'assistant-connected' | 'assistant-more' | 'command-line-signed-in';
+  /**
+   * An email sent to many people in a short time: the welcome on a day of many sign-ups, a change of the terms to
+   * everyone. Each of the two uses at most a quarter of the general budget, counted apart, so neither uses up the
+   * other or the emails about people's posts.
+   */
+  toMany?: 'welcome' | 'terms-change';
 }
 
 export interface Mailer {
@@ -38,7 +48,14 @@ const MAIL_FAILURE_LINES = {
   reconnect: '[social-accounts] the email about a reconnect was not sent; private details omitted',
   latePosts: '[late-posts] the email about posts that were not posted was not sent; private details omitted',
   signInReminder: '[social-accounts] a reminder before a sign-in ends was not sent; private details omitted',
+  accountDeleted: '[delete-account] the email that the account was deleted was not sent; private details omitted',
+  failedPosts: '[failed-posts] the email about posts that failed was not sent; private details omitted',
+  plan: '[billing] the emails about plans stopped part way; private details omitted',
+  payment: '[billing] the email about a failed payment was not sent; private details omitted',
+  planEnds: '[billing] the email before a plan ends was not sent; private details omitted',
 } as const;
+
+export type MailFailure = keyof typeof MAIL_FAILURE_LINES;
 
 /** A mail transport error can carry an address, SMTP reply or credential. Log only the failed safe step. */
 export function mailFailureLine(kind: keyof typeof MAIL_FAILURE_LINES): string {
@@ -79,16 +96,33 @@ function smtpRefusal(error: unknown): SupportMailRefused | undefined {
 }
 
 /**
- * Sends through any mail service that speaks SMTP: Resend on the hosted copy,
- * the self-hoster's own elsewhere. One path for both.
+ * The mail service is up and did not take this one email: it answered the address or the message with a refusal, for
+ * now (4xx, a full mailbox) or for good (5xx, no such address). Not `421`, with which a service closes on everyone.
  */
-export function smtpMailer(smtpUrl: string, from: string): Mailer {
-  const transport = createTransport(smtpUrl);
+export function addressRefused(error: unknown): boolean {
+  if (!(error instanceof Error) || !('responseCode' in error) || !('command' in error)) return false;
+  return (error.command === 'RCPT TO' || error.command === 'DATA') && typeof error.responseCode === 'number' && error.responseCode !== 421;
+}
+
+/**
+ * How long one email waits for the mail service, in milliseconds. The library's own (2 minutes to connect, 10 of
+ * silence) would hold the worker's sweep, and every post it looks after, behind a service that hangs. A value in
+ * SMTP_URL wins (`?socketTimeout=60000`).
+ */
+const MAIL_WAITS = { connectionTimeout: 10_000, greetingTimeout: 10_000, socketTimeout: 30_000 } as const;
+
+/**
+ * Sends through any mail service that speaks SMTP: Resend on the hosted copy,
+ * the self-hoster's own elsewhere. One path for both. `appUrl` is the web app's address with no path, for the HTML.
+ */
+export function smtpMailer(smtpUrl: string, from: string, appUrl: string): Mailer {
+  const transport = createTransport({ url: smtpUrl, ...MAIL_WAITS });
   return {
     async send(email) {
+      const html = emailHtml(email, appUrl);
       try {
         await transport.sendMail({
-          from, to: email.to, subject: email.subject, text: email.text,
+          from, to: email.to, subject: email.subject, text: email.text, ...(html ? { html } : {}),
           ...(email.verifiedReplyTo ? { replyTo: { name: '', address: email.verifiedReplyTo } } : {}),
         });
       } catch (error) {
@@ -113,6 +147,8 @@ export interface EmailCaps {
 }
 /** Sized so both budgets together sit under the smallest allowance in use, 100 emails a day (the mail service's free plan): the cap reports before the service refuses. */
 export const DEFAULT_EMAIL_CAPS: EmailCaps = { perHour: 30, perDay: 50, signInPerHour: 20, signInPerDay: 40 };
+/** How many emails of one `Email.toMany` kind go out in an hour and a day: a quarter of the general budget, rounded down, so with fewer than 4 none do. */
+export const toManyCaps = (caps: EmailCaps) => ({ perHour: Math.floor(caps.perHour / 4), perDay: Math.floor(caps.perDay / 4) });
 /** Emails anyone can ask for (`Email.anyoneCanAsk`) that one address gets in an hour, whoever asks. */
 export const EMAILS_TO_ONE_ADDRESS_PER_HOUR = 5;
 const HOUR_SECONDS = 3600;
@@ -157,11 +193,11 @@ export function emailCapsFromEnv(env: Record<string, string | undefined>): Email
 /** Thrown for an email that was not sent because a cap was reached. Every caller already handles a failed send. */
 export class EmailCapReached extends Error {
   /** What the error report carries: it sends an error's type and code, never its message (error-reports.ts). */
-  readonly code: `EMAIL_CAP_${'' | 'SIGN_IN_' | 'SUPPORT_'}${'HOUR' | 'DAY'}`;
-  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' | 'support' = 'all') {
+  readonly code: `EMAIL_CAP_${'' | 'SIGN_IN_' | 'SUPPORT_' | 'WELCOME_' | 'TERMS_CHANGE_'}${'HOUR' | 'DAY'}`;
+  constructor(readonly window: 'hour' | 'day', readonly cap: number, readonly budget: 'all' | 'sign-in' | 'support' | NonNullable<Email['toMany']> = 'all') {
     super(`EMAIL_CAP_REACHED: the cap of ${cap} ${budget === 'all' ? '' : budget + ' '}emails a${window === 'hour' ? 'n hour' : ' day'} was reached`);
     this.name = 'EmailCapReached';
-    this.code = `EMAIL_CAP_${budget === 'sign-in' ? 'SIGN_IN_' : budget === 'support' ? 'SUPPORT_' : ''}${window === 'hour' ? 'HOUR' : 'DAY'}`;
+    this.code = `EMAIL_CAP_${({ all: '', 'sign-in': 'SIGN_IN_', support: 'SUPPORT_', welcome: 'WELCOME_', 'terms-change': 'TERMS_CHANGE_' } as const)[budget]}${window === 'hour' ? 'HOUR' : 'DAY'}`;
   }
 }
 
@@ -197,6 +233,8 @@ export class EmailRecipientCapReached extends Error {
  * - Direct support submissions first have to fit a fifth of each general limit (6/hour and 10/day by
  *   default). No extra capacity is added. With fewer than five slots, all are reserved for ordinary mail.
  *   Support is optional, so unlike account recovery it must never send uncounted.
+ * - The welcome and a change of the terms (`Email.toMany`) first have to fit a quarter of each general limit (7/hour
+ *   and 12/day by default), each counted apart, so a day of many sign-ups leaves the rest for people's posts.
  * - Every other email, including admitted support submissions, counts under `email-hour` and `email-day`, against `caps.perHour` and `caps.perDay`.
  * - A security email (`Email.security`) is counted by address from the first one, under `recipientKey`:
  *   the first of each kind in a day always goes, then `EMAILS_TO_ONE_ADDRESS_PER_HOUR` an hour and
@@ -225,6 +263,14 @@ export function cappedMailer(
     support: [
       { window: 'hour', key: 'email-support-hour', cap: Math.floor(caps.perHour / 5), seconds: HOUR_SECONDS },
       { window: 'day', key: 'email-support-day', cap: Math.floor(caps.perDay / 5), seconds: 86_400 },
+    ],
+    welcome: [
+      { window: 'hour', key: 'email-welcome-hour', cap: toManyCaps(caps).perHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-welcome-day', cap: toManyCaps(caps).perDay, seconds: 86_400 },
+    ],
+    'terms-change': [
+      { window: 'hour', key: 'email-terms-change-hour', cap: toManyCaps(caps).perHour, seconds: HOUR_SECONDS },
+      { window: 'day', key: 'email-terms-change-day', cap: toManyCaps(caps).perDay, seconds: 86_400 },
     ],
     'sign-in': [
       { window: 'hour', key: 'email-sign-in-hour', cap: caps.signInPerHour, seconds: HOUR_SECONDS },
@@ -271,18 +317,21 @@ export function cappedMailer(
           throw new EmailRecipientCapReached();
         }
       }
-      // Check support first so a refused submission cannot spend an ordinary mail slot. Use separate
+      // Check the smaller share first so a refused email cannot spend an ordinary mail slot. Use separate
       // keys because the shared counter caches a refusal for the whole window, across mail types.
-      if (support) {
-        for (const { window, key, cap, seconds } of budgets.support) {
+      const share = support ? 'support' : email.toMany;
+      if (share) {
+        for (const { window, key, cap, seconds } of budgets[share]) {
           const told = limits.refused(key) !== undefined;
-          const count = await limits.take(key, cap, seconds).catch(() => {
-            throw new SupportMailCounterUnavailable();
+          const count = await limits.take(key, cap, seconds).catch((error: unknown) => {
+            if (support) throw new SupportMailCounterUnavailable();
+            uncounted(error);
+            return { allowed: true };
           });
           if (count.allowed) continue;
-          const reached = new EmailCapReached(window, cap, 'support');
+          const reached = new EmailCapReached(window, cap, share);
           if (!told) alarm(reached);
-          log(`[mail] NOT SENT, support reached its cap of ${cap} per ${window}`);
+          log(`[mail] NOT SENT, ${share} reached its cap of ${cap} per ${window}`);
           throw reached;
         }
       }
@@ -332,14 +381,19 @@ export function memoryMailer(): Mailer & { sent: Email[] } {
   };
 }
 
-/** The emails sign-in sends. Whole sentences, no text from outside in a subject. */
-/** The lines both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
-function assistantLines(input: { name: string; address: string; canPost: boolean; settingsLink: string }): string {
-  return `Name: ${input.name}\nConnects through: ${input.address}\n\n${
-    input.canPost
-      ? 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells chat assistants to ask you first but cannot check what you agreed to in chat.'
-      : 'It can see connected accounts, read posts and edit drafts. It cannot schedule or post.'
-  }\n\nIf this was not you, disconnect it in Settings, under AI assistants:\n\n${input.settingsLink}\n\nThen sign out of your other devices there, and change your password if you have one.`;
+/** The pieces both assistant emails share: who it is, what it may do, and what to do if it was not the person. */
+function aboutAssistant(input: { name: string; address: string; canPost: boolean; settingsLink: string }): EmailBlock[] {
+  return [
+    box(`Name: ${input.name}\nConnects through: ${input.address}`),
+    say(
+      input.canPost
+        ? 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells chat assistants to ask you first but cannot check what you agreed to in chat.'
+        : 'It can see connected accounts, read posts and edit drafts. It cannot schedule or post.',
+    ),
+    say('If this was not you, disconnect it in Settings, under AI assistants:'),
+    button('Open AI assistants', input.settingsLink),
+    say('Then sign out of your other devices there, and change your password if you have one.'),
+  ];
 }
 
 /**
@@ -354,85 +408,147 @@ interface Kept {
 
 const SHOWN_ACCOUNTS = 10;
 
-function accountForEmail(account: Kept['socialAccounts'][number]): string {
+export function accountForEmail(account: Kept['socialAccounts'][number]): string {
   const handle = account.handle.normalize('NFKC').replace(/\s+/g, '').slice(0, 80);
   const who = /^@?[\p{L}\p{N}._:@-]+$/u.test(handle) ? handle : (nameForEmail(account.name) ?? 'an account');
   return `${RULES[account.network].name}: ${who}`;
 }
 
-function keptLines(kept: Kept | undefined): string {
-  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return '';
+function aboutKept(kept: Kept | undefined, appUrl: string): EmailBlock[] {
+  if (!kept || (kept.socialAccounts.length === 0 && kept.posts === 0)) return [];
   const shown = kept.socialAccounts.slice(0, SHOWN_ACCOUNTS).map(accountForEmail);
   const more = kept.socialAccounts.length - shown.length;
   const check = [shown.length > 0 ? 'disconnect it on the Social accounts page' : '', kept.posts > 0 ? `check ${kept.posts === 1 ? 'it' : 'them'} in Calendar` : ''].filter(Boolean).join(', and ');
-  const intro = `This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`;
-  const list = shown.length > 0 ? [`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`] : [];
   const posts = kept.posts > 0 ? `It has ${kept.posts === 1 ? '1 post' : `${kept.posts} posts`} scheduled or on hold. ` : '';
-  return ['', intro, ...list, `${posts}If any of this is not yours, ${check}.`].join('\n\n');
+  return [
+    say(`This account was made before its email was confirmed, so someone else may have set it up.${shown.length > 0 ? ' It already had these social accounts connected:' : ''}`),
+    ...(shown.length > 0 ? [box(`${shown.join('\n')}${more > 0 ? `\nand ${more} more` : ''}`)] : []),
+    say(`${posts}If any of this is not yours, ${check}:`),
+    ...(shown.length > 0 ? [link('Open Social accounts', `${appUrl}/social-accounts`)] : []),
+    ...(kept.posts > 0 ? [link('Open Calendar', `${appUrl}/calendar`)] : []),
+  ];
 }
 
+/** The emails sign-in sends. Whole sentences, no text from outside in a subject or a preview. `appUrl` is the web app's address with no path. */
 export const emails = {
   /** Create account's link (sign-up-by-link.ts): the account is made when the password is chosen there. */
-  finishSignUp: (to: string, link: string): Email => ({
-    to,
-    anyoneCanAsk: 'link',
-    subject: 'Finish creating your Builtiz account',
-    text: `Open this link to choose your password and finish creating your Builtiz account:\n\n${link}\n\nThe link works once, for 24 hours. If you did not ask for a Builtiz account, you can ignore this email. Nothing is created until the password is chosen.`,
-  }),
-  resetPassword: (to: string, link: string): Email => ({
-    to,
-    anyoneCanAsk: 'link',
-    subject: 'Reset your Builtiz password',
-    text: `Open this link to choose a new password for Builtiz:\n\n${link}\n\nThe link works once, for 1 hour. If you did not ask for it, you can ignore this email. Your password stays the same.`,
-  }),
+  finishSignUp: (to: string, finishLink: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'link',
+      subject: 'Finish creating your Builtiz account',
+      preview: 'Choose your password. The link works once, for 24 hours.',
+      blocks: [
+        say('Choose your password to finish creating your Builtiz account:'),
+        button('Choose your password', finishLink),
+        say('The link works once, for 24 hours.'),
+        say('If you did not ask for a Builtiz account, you can ignore this email. Nothing is created until the password is chosen.'),
+      ],
+    }),
+  /** Once, when the account is made. What to do first, and nothing else: it sells nothing, so it needs no way to unsubscribe. */
+  welcome: (to: string, appUrl: string): Email =>
+    writeEmail({
+      to,
+      toMany: 'welcome',
+      subject: 'Your Builtiz account is ready',
+      preview: 'Connect a social account, then schedule your first post.',
+      blocks: [
+        say('Your account is ready, and uses this email address.'),
+        say('Start by connecting a social account, so Builtiz has somewhere to post:'),
+        button('Connect an account', `${appUrl}/social-accounts`),
+        say('Then write a post and pick its time. Nothing is posted until you schedule it.'),
+      ],
+    }),
+  resetPassword: (to: string, resetLink: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'link',
+      subject: 'Reset your Builtiz password',
+      preview: 'Choose a new password. The link works once, for 1 hour.',
+      blocks: [
+        say('Choose a new password for your Builtiz account:'),
+        button('Choose a new password', resetLink),
+        say('The link works once, for 1 hour.'),
+        say('If you did not ask for it, you can ignore this email. Your password stays the same.'),
+      ],
+    }),
   /** `assistants`: how many AI assistants the change disconnected. They are named in a sentence of their own only when there were any. */
-  passwordChanged: (to: string, assistants = 0, kept?: Kept): Email => ({
-    to,
-    security: 'password',
-    subject: 'Your Builtiz password changed',
-    text: `Your Builtiz password was changed, and Builtiz signed out your other devices.${
-      assistants === 1
-        ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
-        : assistants > 1
-          ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
-          : ''
-    }${keptLines(kept)}\n\nIf you did not change it, reset your password now from the sign-in screen.`,
-  }),
+  passwordChanged: (to: string, appUrl: string, assistants = 0, kept?: Kept): Email =>
+    writeEmail({
+      to,
+      security: 'password',
+      subject: 'Your Builtiz password changed',
+      preview: 'If you did not change it, reset your password now.',
+      blocks: [
+        say(
+          `Your Builtiz password was changed, and Builtiz signed out your other devices.${
+            assistants === 1
+              ? ' It also disconnected your AI assistant. To use it again, connect Builtiz again from it.'
+              : assistants > 1
+                ? ` It also disconnected your ${assistants} AI assistants. To use one again, connect Builtiz again from it.`
+                : ''
+          }`,
+        ),
+        ...aboutKept(kept, appUrl),
+        say('If you did not change it, reset your password now:'),
+        button('Reset your password', `${appUrl}/forgot-password`),
+      ],
+    }),
   /**
    * A security email, like "your password changed": an AI assistant was allowed on the account. The assistant's
    * name comes from outside, so it is never in the subject (docs/ui-copy.md rule 15).
    */
-  assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
-    to,
-    security: 'assistant-connected',
-    // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
-    subject: 'An AI assistant connected to Builtiz',
-    // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
-    text: `An AI assistant connected to your Builtiz account.\n\n${assistantLines(input)}`,
-  }),
-  assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email => ({
-    to,
-    security: 'assistant-more',
-    // Sent at Allow for an assistant already connected: what it may do changes at once.
-    subject: 'An AI assistant may do more in Builtiz',
-    text: `An AI assistant on your Builtiz account may now do more.\n\n${assistantLines(input)}`,
-  }),
+  assistantConnected: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email =>
+    writeEmail({
+      to,
+      security: 'assistant-connected',
+      // Sent when the assistant's app collects its first key after Allow, so it is connected (Register, 9 Dec, 19).
+      subject: 'An AI assistant connected to Builtiz',
+      preview: 'If this was not you, disconnect it now.',
+      // Builtiz's own words first; the assistant's name and address, which come from outside, only on their own lines.
+      blocks: [say('An AI assistant connected to your Builtiz account.'), ...aboutAssistant(input)],
+    }),
+  assistantMayDoMore: (to: string, input: { name: string; address: string; canPost: boolean; settingsLink: string }): Email =>
+    writeEmail({
+      to,
+      security: 'assistant-more',
+      // Sent at Allow for an assistant already connected: what it may do changes at once.
+      subject: 'An AI assistant may do more in Builtiz',
+      preview: 'If this was not you, disconnect it now.',
+      blocks: [say('An AI assistant on your Builtiz account may now do more.'), ...aboutAssistant(input)],
+    }),
   /**
    * A security email: another computer signed in to Builtiz's command line, already connected on the account. Every
    * computer shares one "Command line", so without this a code someone sent the person, typed and allowed, is silent.
    */
-  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email => ({
-    to,
-    security: 'command-line-signed-in',
-    subject: "A computer signed in to Builtiz's command line",
-    text: `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
-      input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
-    }\n\nIf you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:\n\n${input.settingsLink}`,
-  }),
-  alreadyHaveAccount: (to: string, signInLink: string): Email => ({
-    to,
-    anyoneCanAsk: 'notice',
-    subject: 'You already have a Builtiz account',
-    text: `Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.\n\nSign in here:\n\n${signInLink}\n\nIf you forgot your password, choose "Forgot password?" on that screen.`,
-  }),
+  commandLineSignedIn: (to: string, input: { settingsLink: string; mayDoMore?: boolean }): Email =>
+    writeEmail({
+      to,
+      security: 'command-line-signed-in',
+      subject: "A computer signed in to Builtiz's command line",
+      preview: 'If this was not you, disconnect it now.',
+      blocks: [
+        say(
+          `A computer signed in to Builtiz's command line on your account, with a code you allowed.${
+            input.mayDoMore ? ' It may now do more than before, on every computer signed in.' : ''
+          }`,
+        ),
+        say('If you did not run builtiz login yourself, someone else may have sent you that code. Disconnect "Command line" in Settings, under AI assistants:'),
+        button('Open AI assistants', input.settingsLink),
+      ],
+    }),
+  alreadyHaveAccount: (to: string, appUrl: string): Email =>
+    writeEmail({
+      to,
+      anyoneCanAsk: 'notice',
+      subject: 'You already have a Builtiz account',
+      preview: 'Nothing changed. Sign in, or reset your password.',
+      blocks: [
+        say('Someone tried to create a Builtiz account with this email. You already have one, so nothing changed.'),
+        say('Sign in here:'),
+        button('Sign in', `${appUrl}/sign-in`),
+        say('If you forgot your password, reset it:'),
+        link('Reset your password', `${appUrl}/forgot-password`),
+      ],
+    }),
 };

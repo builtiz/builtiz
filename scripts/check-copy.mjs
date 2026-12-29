@@ -19,11 +19,14 @@ const LEGAL_FILES = /^apps\/web\/(app\/\(site\)\/site\/(privacy|data-deletion|te
 const API_DIRS = ['apps/api/src'];
 // Sentences people see that live in plain code: the web app's rules and words (lib/), and the API's emails and
 // refusals. A string counts as a sentence when it has 3 words or more, starts with a capital letter or a
-// placeholder, and ends with ".", "?" or "…". Files whose name holds "email" or "reminder" are emails. In the API
-// only emails, controllers and the MCP server's tools and answers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
+// placeholder, and ends with ".", "?" or "…". Files whose name holds "email", "mailer" or "reminder" are emails, and
+// so is a function whose name ends in "Email" (`undoEmail`), whatever its file. In the API only emails, controllers and the MCP server's tools and answers hold words people see; the rest speak to whoever runs the copy (logs, scripts).
 // Text given to an Error, `super(…)` or the console is for developers and is not read.
 const SENTENCE_DIRS = ['apps/web/lib', 'apps/api/src'];
-const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|reminder|controller)[^\\/]*\.ts$|(assistant-tools|assistant-posting|draft-input|approvals|mcp-server)\.ts$/;
+const PEOPLE_FILES = /(^|[\\/])apps[\\/]web[\\/]lib[\\/]|(email|mailer|reminder|controller)[^\\/]*\.ts$|(assistant-tools|assistant-posting|restore-settle|draft-input|approvals|mcp-server|terms-changes)\.ts$/;
+// Read against the path inside the repo, never the whole one: a checkout in a folder named "emails" made every file an email.
+const EMAIL_FILES = /(email|mailer|reminder)[^/]*\.ts$/;
+const EMAIL_FUNCTION = /Email$/;
 const PROPER_NOUNS = new Set(['Builtiz', 'X', 'LinkedIn', 'Bluesky', 'GitHub']);
 
 const errors = [];
@@ -404,14 +407,15 @@ if (ts) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const fileKey = /email|reminder/i.test(file) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
+    const fileKey = EMAIL_FILES.test(libPath) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
-    const visit = (n, inRefusals = false, whole = false) => {
+    const visit = (n, inRefusals = false, whole = false, inEmail = false) => {
+      if (ts.isFunctionDeclaration(n) && n.name && EMAIL_FUNCTION.test(n.name.getText())) inEmail = true;
       // The home page's words (WORD_LISTS) and the list of pages' labels (WORD_FIELDS) were text in a page, read whatever
       // their shape; moved into lib/, they are read the same way, short labels too, so no word escapes by moving.
       if (WORD_LISTS[libPath] && ts.isVariableDeclaration(n) && n.name.getText() === WORD_LISTS[libPath]) {
-        ts.forEachChild(n, (child) => visit(child, inRefusals, true));
+        ts.forEachChild(n, (child) => visit(child, inRefusals, true, inEmail));
         return;
       }
       // A sample post's state is a code, and its times are the sample's own, drawn as data.
@@ -429,7 +433,7 @@ if (ts) {
         ts.forEachChild(n, (child) => visit(child, true));
         return;
       }
-      const key = inRefusals ? 'telegram.connect' : fileKey;
+      const key = inRefusals ? 'telegram.connect' : inEmail ? 'email.text' : fileKey;
       // An exception's text is checked by step 4 already; an Error's, super's and the console's are for developers.
       if (ts.isNewExpression(n) && /(Exception|Error|Failure|Problem|Refused|Ended)$/.test(n.expression.getText())) return;
       if (ts.isCallExpression(n) && /^(super|console\.\w+)$/.test(n.expression.getText())) return;
@@ -446,7 +450,12 @@ if (ts) {
         const subject = literalText(n.initializer);
         if (subject !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.subject', subject);
       }
-      ts.forEachChild(n, (child) => visit(child, inRefusals, whole));
+      // So is the label of its button or link (email-template.ts), which ends with no full stop.
+      if (key === 'email.text' && ts.isCallExpression(n) && /^(button|link)$/.test(n.expression.getText()) && n.arguments[0]) {
+        const label = literalText(n.arguments[0]);
+        if (label !== null) checkText(`${relative(root, file)}:${lineOf(src, n)}`, 'email.button', label);
+      }
+      ts.forEachChild(n, (child) => visit(child, inRefusals, whole, inEmail));
     };
     visit(src);
   }

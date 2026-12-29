@@ -1,7 +1,9 @@
+import { cityName, knownZone } from '../city-time.js';
 import { PLACE_MOVED } from './social-accounts.js';
 import { RULES } from '@builtiz/connectors/rules';
 import { accounts, authUsers, memberships, posts, socialAccounts, type Database } from '@builtiz/db';
 import { and, eq, inArray, isNull, ne, or, sql } from 'drizzle-orm';
+import { button, say, writeEmail } from '../email-template.js';
 import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
 import { nameForEmail, placeNameForEmail } from './email-name.js';
@@ -37,12 +39,12 @@ export function needsReconnectingEmail(input: {
   // A place the person named (a Discord channel) by its name, quoted, when it is safe to write in an email.
   const given = place ? placeNameForEmail(input.name) : undefined;
   const who = input.handle ? `@${input.handle}` : place ? (given ? `the ${name} ${place} "${given}"` : `your ${name} ${place}`) : (nameForEmail(input.name) ?? `your ${name} account`);
-  const zone = input.timeZone ?? 'UTC';
+  const zone = knownZone(input.timeZone) ?? 'UTC';
   const when = new Intl.DateTimeFormat('en-US', { weekday: 'short', month: 'short', day: 'numeric', ...(sameYear(input.at, zone) ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit', timeZone: zone }).format(input.at);
-  const city = input.timeZone ? `${input.timeZone.split('/').pop()!.replaceAll('_', ' ')} time` : 'universal time';
+  const city = cityName(input.timeZone);
   // The first sentence: the fact, that nothing was posted since, and the time with its city.
   const fact = input.moved && place
-    ? `Someone moved Builtiz's link in your ${name} server to another ${place}, so Builtiz stopped posting to ${who} after ${when} (${city}).`
+    ? `Someone moved Builtiz's link in your ${name} server to another ${place}. Builtiz stopped posting to ${who} after ${when} (${city}).`
     : input.cannotPost
     ? place
       ? `${name} won't take posts from Builtiz in ${who}, so nothing was posted there after ${when} (${city}).`
@@ -51,7 +53,9 @@ export function needsReconnectingEmail(input: {
   const held =
     input.onHold === 0
       ? 'No post is waiting.'
-      : `${input.onHold === 1 ? '1 post is on hold.' : `${input.onHold} posts are on hold.`} Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
+      : input.onHold === 1
+        ? '1 post is on hold. It posts at its time once you reconnect. If its time passes first, it waits for you.'
+        : `${input.onHold} posts are on hold. Each posts at its time once you reconnect. A post whose time passes first waits for you.`;
   const next = input.cannotPost
     ? place
       ? `Builtiz posts only to ${name} text and announcement ${place}s where it may send messages. Check the ${place}'s settings on ${name}, then reconnect it in Builtiz:`
@@ -63,11 +67,12 @@ export function needsReconnectingEmail(input: {
         : RULES[input.network].signIn !== 'app-password'
       ? `Reconnect it in Builtiz. You sign in on ${name} again, and it takes about 1 minute:`
       : `Reconnect it in Builtiz. You need a new app password from ${name}, under "App passwords" in its settings:`;
-  return {
+  return writeEmail({
     to: input.to,
     subject: `${name} needs reconnecting`,
-    text: `${fact}\n\n${held}\n\n${next}\n\n${input.link}`,
-  };
+    preview: input.onHold === 0 ? 'Builtiz can post there again once you reconnect.' : input.onHold === 1 ? '1 post waits on hold until you reconnect.' : 'Posts wait on hold until you reconnect.',
+    blocks: [say(fact), say(held), say(next), button(`Reconnect ${name}`, input.link)],
+  });
 }
 
 /** Sends that email to every owner of the social account's account. A failure is logged and never thrown. */

@@ -189,8 +189,9 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
               appUrl,
               mayStart,
               sendLink: (email, link) => send(emails.finishSignUp(email, link)),
-              sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, `${appUrl}/sign-in`)),
-              sendTakenOver: (email, takenOver) => send(emails.passwordChanged(email, takenOver.assistants, takenOver)),
+              sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, appUrl)),
+              sendTakenOver: (email, takenOver) => send(emails.passwordChanged(email, appUrl, takenOver.assistants, takenOver)),
+              sendWelcome: (email) => send(emails.welcome(email, appUrl)),
               report: (error, route) => reportError(error, { where: 'api', route }),
             }),
           ]
@@ -242,10 +243,10 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
         await db.delete(authSessions).where(eq(authSessions.userId, user.id));
         // As the person's other devices are signed out, so are their AI assistants.
         const disconnected = takenOver.tookOver ? takenOver.assistants : await disconnectEveryAssistant(db, user.id);
-        if (withMail) send(emails.passwordChanged(user.email, disconnected, takenOver.tookOver ? takenOver : undefined));
+        if (withMail) send(emails.passwordChanged(user.email, appUrl, disconnected, takenOver.tookOver ? takenOver : undefined));
       },
       onExistingUserSignUp: async ({ user }) => {
-        if (withMail) send(emails.alreadyHaveAccount(user.email, `${appUrl}/sign-in`));
+        if (withMail) send(emails.alreadyHaveAccount(user.email, appUrl));
       },
     },
     emailVerification: {
@@ -331,6 +332,9 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
           // and take the drafts written before sign-in existed. On any other setting nobody does.
           after: async (user) => {
             await ensureAccountFor(db, user.id, { takeEarlierDrafts: config.signUps === 'first-person', freePlanEnrolled });
+            // Made by a network that confirmed the email. One made from the emailed link is not confirmed yet here:
+            // its welcome waits until its password is in (sign-up-by-link.ts).
+            if (withMail && user.emailVerified) send(emails.welcome(user.email, appUrl));
           },
         },
       },
@@ -451,7 +455,7 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
           }
           // As the person's other devices are signed out, so are their AI assistants.
           const disconnected = user ? await disconnectEveryAssistant(db, user.id) : 0;
-          if (withMail && user?.email) send(emails.passwordChanged(user.email, disconnected));
+          if (withMail && user?.email) send(emails.passwordChanged(user.email, appUrl, disconnected));
         }
       }),
     },

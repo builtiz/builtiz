@@ -1,9 +1,12 @@
 import { deleterFromEnv } from '@builtiz/analytics';
 import { createDb } from '@builtiz/db';
+import { emailAccountDeleted } from './account-deleted-email.js';
 import { requireEnv } from './config.js';
-import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion, type AnalyticsDeletion, type Removed } from './delete-account.js';
+import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion, storedEmail, type AnalyticsDeletion, type Removed } from './delete-account.js';
 import { loadBillingProvider } from './billing/paddle.js';
+import { isHosted } from './hosted.js';
 import { loadNetworks } from './networks/networks.js';
+import { privateMailResult, smtpMailer } from './sign-in/mailer.js';
 
 /**
  * Deletes one person's account on their request, by hand, until in-app delete exists (docs/account-deletion.md).
@@ -16,8 +19,11 @@ import { loadNetworks } from './networks/networks.js';
  *                                                                               account it has not accepted, or
  *                                                                               accepted within the last week
  *
+ * With `--email … --confirm` it then emails the person that it is done, where SMTP_URL, MAIL_FROM and APP_URL are set
+ * (the API's host). `--again` emails nobody: they were told the first time.
+ *
  * It prints counts by table, never an address or any content. Exit code 0 when done or nothing to do, 1 on
- * wrong use, a refusal or a deletion PostHog did not accept, 2 when a post of the account is being sent (run it
+ * wrong use, a refusal, an email the mail service did not take or a deletion PostHog did not accept, 2 when a post of the account is being sent (run it
  * again in a minute).
  */
 const args = process.argv.slice(2).filter((arg) => arg !== '--');
@@ -144,7 +150,24 @@ try {
     } else {
       console.log(`[delete-account] Deleted account ${report.accountId ?? '(none yet)'}. Network sign-ins ended at their network: ${report.signedOut} of ${report.signIns}. Removed:`);
       show(report.removed);
-      if (report.signedOut < report.signIns) console.log('[delete-account] A network did not end every sign-in: tell the person where to remove Builtiz on that network (docs/account-deletion.md).');
+      const { SMTP_URL: smtpUrl, MAIL_FROM: mailFrom, APP_URL: appUrl } = process.env;
+      const mailReady = smtpUrl && mailFrom && appUrl && /^https?:\/\/[^/]+$/.test(appUrl);
+      let hosted = false;
+      // The account is gone by now: whatever goes wrong with the email, PostHog is still asked below.
+      const told =
+        mailReady &&
+        (await privateMailResult('accountDeleted', () => false, async () => {
+          hosted = isHosted(appUrl);
+          return emailAccountDeleted(smtpMailer(smtpUrl, mailFrom, appUrl), { to: storedEmail(email!), hosted, networks: (report.removed.social_accounts ?? 0) > 0 });
+        }));
+      console.log(
+        told
+          ? '[delete-account] Emailed the person that it is done.'
+          : `[delete-account] The person was NOT emailed${mailReady ? '' : ' (SMTP_URL, MAIL_FROM and APP_URL are not all set here)'}. Reply to them by hand (docs/account-deletion.md, "Reply").`,
+      );
+      if (mailReady && !told) process.exitCode = 1;
+      // The hosted copy's email links to the steps for every network.
+      if (report.signedOut < report.signIns && !(told && hosted)) console.log('[delete-account] A network did not end every sign-in: tell the person where to remove Builtiz on that network (docs/account-deletion.md).');
       if (report.accountId) {
         if (analytics.kind === 'on') console.log('[delete-account] Waiting for events still on their way, then asking PostHog to delete what it holds for the account (about a minute).');
         showAnalytics(await deleteAnalytics(db, analytics, { confirm: true, accountIds: [report.accountId] }));

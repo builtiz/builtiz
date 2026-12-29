@@ -85,6 +85,27 @@ export async function schedulePost(
   return post.body.posts[0];
 }
 
+/**
+ * Makes two changes to the same row meet: holds the rows `lock` names until both runs wait for them, then lets go. Two
+ * runs merely started together rarely meet, so a test of a claim passes with the claim taken out.
+ */
+export async function collide<T>(handle: DbHandle, lock: string, run: () => Promise<T>): Promise<[T, T]> {
+  const holder = await handle.pool.connect();
+  try {
+    await holder.query('begin');
+    await holder.query(lock);
+    const both = Promise.all([run(), run()]);
+    await waitFor(async () => {
+      const { rows } = await handle.pool.query('select count(*)::int as n from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0');
+      return rows[0].n >= 2 || undefined;
+    }, 5000);
+    await holder.query('rollback');
+    return await both;
+  } finally {
+    holder.release();
+  }
+}
+
 export async function waitFor<T>(check: () => Promise<T | undefined>, timeoutMs: number, stepMs = 100): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
