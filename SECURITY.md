@@ -4,7 +4,7 @@ Builtiz holds sign-ins to people's social accounts, so a security report comes b
 
 ## Report a problem privately
 
-Use [GitHub's private report form](https://github.com/builtiz/builtiz/security/advisories/new). Only you and the maintainer can read it. Please do not open a public issue for a security problem.
+Use [GitHub's private report form](https://github.com/builtiz/builtiz/security/advisories/new). The report stays private: it is visible to you, to the people who manage this repository's security, and to anyone they add to help fix it. Please do not open a public issue for a security problem.
 
 If you cannot use GitHub, write to hello@builtiz.com with "Security" in the subject. Do not put the details in the first email: ask for a private place to send them.
 

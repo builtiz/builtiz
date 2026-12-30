@@ -2,7 +2,7 @@ blank_issues_enabled: true
 contact_links:
   - name: Report a security problem privately
     url: https://github.com/builtiz/builtiz/security/advisories/new
-    about: Never in a public issue. Only you and the maintainer can read it.
+    about: Never in a public issue. This form sends a private report to the people who manage this repository's security.
   - name: Help with an account
     url: https://builtiz.com/support
     about: For your own account, posts or payments on app.builtiz.com.
