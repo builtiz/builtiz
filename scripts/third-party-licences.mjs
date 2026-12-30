@@ -22,6 +22,8 @@ export function part({ name, version, license, homepage, folder }) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const listed = JSON.parse(execFileSync('pnpm', ['licenses', 'list', '--prod', '--json', '--filter', '@builtiz/web...'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 }));
   const parts = Object.values(listed).flat()
+    // Sentry's command line tool: Dockerfile.web checks that it is not in the image.
+    .filter((one) => one.name !== 'sentry')
     .flatMap((one) => one.paths.map((folder, at) => ({ ...one, folder, version: one.versions[at] ?? one.versions[0] })))
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(part);

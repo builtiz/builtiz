@@ -61,7 +61,7 @@ jobs:
           - { processor: amd64, machine: ubuntu-24.04 }
           - { processor: arm64, machine: ubuntu-24.04-arm }
     runs-on: ${{ matrix.machine }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, isOut, isVersion, notGreen } from './release-images.mjs';
+import { CHECKS, FETCH_SOURCE, isOut, isVersion, notGreen, published, sourceDockerfile, unpublished } from './release-images.mjs';
 
 const file = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -46,4 +49,70 @@ test('only "no such package" or a list without it means a version is not out', a
   const full = { status: 200, body: Array.from({ length: 100 }, () => listed([])) };
   assert.equal(await isOut('api', '0.1.0', answering(full, { status: 200, body: [listed(['0.1.0'])] })), true, 'on the second page');
   for (const status of [401, 403, 429, 500]) await assert.rejects(isOut('api', '0.1.0', answering({ status, body: {} })), new RegExp(String(status)));
+});
+
+test("FFmpeg's source is published before the image that holds FFmpeg", () => {
+  assert.deepEqual(published('0.1.0'), [['api', '0.1.0-source'], ['api', '0.1.0'], ['web', '0.1.0']]);
+});
+
+test('a second run publishes the source again unless the image it belongs to is out', async () => {
+  const left = async (...out) => (await unpublished('0.1.0', async (image, tag) => out.includes(`${image}:${tag}`))).map((one) => one.join(':'));
+  assert.deepEqual(await left('api:0.1.0-source'), ['api:0.1.0-source', 'api:0.1.0', 'web:0.1.0']);
+  assert.deepEqual(await left('api:0.1.0-source', 'api:0.1.0'), ['web:0.1.0']);
+});
+
+test('the source is worked out against the base the image is really built on', () => {
+  const dockerfile = file('Dockerfile');
+  const base = dockerfile.match(/^FROM (\S+@sha256:[0-9a-f]{64}) AS runtime$/m)[1];
+  assert.ok(sourceDockerfile(dockerfile, 'the-api-image').startsWith(`FROM ${base} AS base\n`));
+  assert.throws(() => sourceDockerfile('FROM scratch\n', 'x'), /names no base/);
+});
+
+/** Runs the fetch as the image does, with stand-ins for Debian's tools and a folder in place of the root. */
+function fetchSource(t, { installed, served }) {
+  const root = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const bin = join(root, 'bin');
+  mkdirSync(bin);
+  const tool = (name, text) => { writeFileSync(join(bin, name), `#!/bin/sh\n${text}\n`); chmodSync(join(bin, name), 0o755); };
+  writeFileSync(join(root, 'installed'), installed.join('\n') + '\n');
+  writeFileSync(join(root, 'before'), 'bash bash=5.2-1\nlibfoo1 foo=1:2.0-1\n');
+  writeFileSync(join(root, 'debian.sources'), 'Types: deb\nURIs: http://deb.debian.org/debian\n');
+  tool('dpkg-query', `cat ${root}/installed`);
+  // Serves each package asked for at the version in `served`, whatever was asked.
+  tool('apt-get', `[ "$1" = source ] || exit 0\nfor one in "$@"; do case "$one" in *=*) echo "$one" >> ${root}/asked;; esac; done\n` +
+    served.map(([name, version]) => `printf 'Format: 3.0\\nVersion: ${version}\\n' > '${name}_${version.replace(/^\d+:/, '')}.dsc'`).join('\n'));
+  const script = FETCH_SOURCE.replaceAll('/etc/apt/sources.list.d', root).replace(/(?<=\s)\/(before|after|wanted|source)\b/g, `${root}/$1`);
+  const { status, stderr } = spawnSync('sh', ['-c', script], { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  const read = (name) => existsSync(join(root, name)) ? readFileSync(join(root, name), 'utf8') : '';
+  return { status, stderr, asked: read('asked').split('\n').filter(Boolean), sources: read('debian.sources'), files: existsSync(join(root, 'source')) ? readdirSync(join(root, 'source')).sort() : [] };
+}
+const INSTALLED = ['bash bash=5.2-1', 'ffmpeg ffmpeg=7:5.1-0+deb12u1', 'libavcodec59 ffmpeg=7:5.1-0+deb12u1', 'libfoo-extra foo=1:2.0-1', 'libfoo1 foo=1:2.0-1', 'libx264-164 x264=2:0.164-1'];
+
+test('it asks for the source of FFmpeg and of all that came with it, once each, and of nothing else', (t) => {
+  const got = fetchSource(t, { installed: INSTALLED, served: [['ffmpeg', '7:5.1-0+deb12u1'], ['foo', '1:2.0-1'], ['x264', '2:0.164-1']] });
+  assert.equal(got.status, 0, got.stderr);
+  // foo's library was there before; the package that came with FFmpeg has the same source, so it counts.
+  assert.deepEqual(got.asked, ['ffmpeg=7:5.1-0+deb12u1', 'foo=1:2.0-1', 'x264=2:0.164-1']);
+  assert.match(got.sources, /^Types: deb deb-src$/m);
+  assert.deepEqual(got.files, ['SOURCES.txt', 'ffmpeg_5.1-0+deb12u1.dsc', 'foo_2.0-1.dsc', 'x264_0.164-1.dsc']);
+});
+
+test('a source at another version, or an image without FFmpeg, stops the release', (t) => {
+  const other = fetchSource(t, { installed: INSTALLED, served: [['ffmpeg', '7:5.1-0+deb12u2'], ['foo', '1:2.0-1'], ['x264', '2:0.164-1']] });
+  assert.notEqual(other.status, 0);
+  assert.match(other.stderr, /No source for ffmpeg 7:5\.1-0\+deb12u1/);
+  const without = fetchSource(t, { installed: INSTALLED.filter((one) => !one.includes('ffmpeg')), served: [['foo', '1:2.0-1'], ['x264', '2:0.164-1']] });
+  assert.notEqual(without.status, 0);
+  assert.match(without.stderr, /no FFmpeg of its own/);
+});
+
+test('every font the web app ships has its licence text in the image', () => {
+  const listed = spawnSync('git', ['grep', '-hE', "from 'next/font/google'", '--', 'apps/web'], { encoding: 'utf8', cwd: new URL('..', import.meta.url) }).stdout;
+  const fonts = [...new Set([...listed.matchAll(/import \{([^}]+)\}/g)].flatMap((match) => match[1].split(',')).map((name) => name.trim().toLowerCase().replaceAll('_', '-')))].sort();
+  assert.ok(fonts.length >= 3, 'the fonts were not found');
+  const texts = readdirSync(new URL('../docs/font-licences', import.meta.url)).map((name) => name.replace('.txt', ''));
+  assert.deepEqual(texts.sort(), fonts);
+  assert.match(file('Dockerfile.web'), /^COPY docs\/font-licences font-licences$/m);
+  for (const name of texts) assert.match(file(`docs/font-licences/${name}.txt`), /^Copyright [^]*SIL OPEN FONT LICENSE Version 1\.1/);
 });

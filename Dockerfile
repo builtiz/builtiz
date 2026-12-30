@@ -25,8 +25,13 @@ COPY packages/queue/package.json packages/queue/
 COPY apps/api/package.json apps/api/
 # Install production packages, then remove the package managers and their caches:
 # nothing at run time needs npm, yarn, corepack or pnpm, and less in the image is less to patch.
+# Sentry's command line tool goes too: it is not open source, and only an uploader nobody here runs loads it. Builtiz
+# loads Sentry only where error reports are on, so start it here: a build fails if it ever needs the tool.
 RUN corepack enable \
  && pnpm install --prod --frozen-lockfile --filter @builtiz/api... \
+ && rm -rf node_modules/.pnpm/sentry@* \
+ && find . \( -path '*/node_modules/sentry' -o -path '*/.bin/sentry' \) -prune -exec rm -rf {} + \
+ && (cd apps/api && node --input-type=module -e "(await import('@sentry/nestjs')).init({})") \
  && corepack disable \
  && rm -rf /root/.cache /root/.npm \
       /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \

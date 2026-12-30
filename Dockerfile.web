@@ -10,6 +10,8 @@ ENV NEXT_TELEMETRY_DISABLED=1
 RUN pnpm install --frozen-lockfile --filter @builtiz/web... \
  && BUILTIZ_STANDALONE=1 pnpm --filter @builtiz/web run build \
  && node scripts/third-party-licences.mjs > /third-party-licences.txt
+# Sentry's command line tool is not open source and stays out of the image, as in Dockerfile.
+RUN test -z "$(find apps/web/.next/standalone -path '*/node_modules/sentry' -o -name 'sentry@*')"
 
 FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3001
@@ -21,6 +23,7 @@ COPY --from=build --chown=1001:1001 /app/apps/web/public apps/web/public
 # Whoever gets the image gets its licence, and what else is inside (docs/image-licences.md).
 COPY LICENSE docs/image-licences.md ./
 COPY --from=build /third-party-licences.txt ./
+COPY docs/font-licences font-licences
 USER 1001:1001
 EXPOSE 3001
 CMD ["node", "apps/web/server.js"]
