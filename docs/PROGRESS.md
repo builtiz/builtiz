@@ -51,6 +51,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local database connection diagnostics.** A dropped idle connection records one fixed recovery line; connection addresses, credentials and query details stay out of process logs.
 
+- **Queue migration completion.** The API’s pre-deploy step waits for pg-boss background index builds to finish and verifies the grouped-fetch index. Workers can start once the schema is installed. Publishing uses singleton lanes and does not depend on this index.
+
 - **Local migration-wait diagnostics.** A worker waiting for the API's migrations records only the failed safe step; database addresses, query values, credentials and other driver detail stay out of retry and final failure logs. The worker still retries and the running version stays when the limit expires.
 
 - **Local billing reconciliation diagnostics.** Worker logs name only fixed recovery steps; provider subscription IDs, replies and transport details stay out of process logs.
