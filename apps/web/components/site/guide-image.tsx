@@ -21,7 +21,7 @@ const largestWidth = (image: StaticImageData) => Math.round(appWidth(image) * 1.
 
 /**
  * A picture of the app that opens larger. `cuts` are parts of a wide picture that take its place, on the page and
- * enlarged, where the whole would be too small to read: `tablet` from 640 px, `phone` under it, the whole from 1024 px.
+ * enlarged, where the whole would be too small to read: `tablet` from 40rem, `phone` under it, the whole from 64rem.
  */
 export function GuideImage({ image, label, cuts, ...described }: Picture) {
   const pictures = cuts
@@ -35,6 +35,8 @@ export function GuideImage({ image, label, cuts, ...described }: Picture) {
     <GuideImageZoom
       href={image.src}
       width={appWidth(image)}
+      tabletWidth={cuts ? appWidth(cuts.tablet.image) : undefined}
+      phoneWidth={cuts ? appWidth(cuts.phone.image) : undefined}
       largest={largestWidth(image)}
       thumbnail={
         <>

@@ -1,6 +1,6 @@
-import type { Locator } from '@playwright/test';
 import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
+import { drawn } from './site-guide-image-measure.ts';
 
 const guide = `${E2E.siteUrl}/networks/bluesky`;
 const screenshot = /Enlarge the Bluesky setup screenshot/;
@@ -24,15 +24,6 @@ test('a guide screenshot opens in place, closes with Escape and restores focus',
   await page.mouse.click(4, 4);
   await expect(dialog).toBeHidden();
   await expect(opener).toBeFocused();
-});
-
-/** Which picture is drawn and how large, against its size in the app (half its pixels: the pictures are taken at twice the size). */
-const drawn = (picture: Locator) => picture.evaluate(async (element) => {
-  const image = element as HTMLImageElement;
-  // A picture that has not loaded says it is 0 px wide, and every check on its size would pass.
-  image.loading = 'eager';
-  await image.decode();
-  return { src: image.currentSrc, width: image.getBoundingClientRect().width, appWidth: image.naturalWidth / 2 };
 });
 
 for (const width of [320, 390]) {
@@ -104,6 +95,7 @@ for (const [width, height, file, name] of [
     const dialog = page.getByRole('dialog', { name: 'Screenshot' });
     const large = await drawn(dialog.getByRole('img'));
     for (const picture of [small, large]) expect(picture.src).toContain(`/${file}`);
+    expect(small.width).toBeLessThanOrEqual(small.appWidth + 1);
     expect(large.width).toBeGreaterThanOrEqual(large.appWidth - 1);
     expect(large.width).toBeGreaterThanOrEqual(small.width * 1.4 - 1);
     await page.keyboard.press('Escape');

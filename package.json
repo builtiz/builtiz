@@ -22,7 +22,7 @@
     "db:studio": "pnpm --filter @builtiz/db run studio"
   },
   "devDependencies": {
-    "@typescript-eslint/parser": "8.76.0",
+    "@typescript-eslint/parser": "8.77.0",
     "eslint": "10.17.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "typescript": "5.9.3"

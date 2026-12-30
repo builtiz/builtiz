@@ -1,19 +1,21 @@
 'use client';
 
 import { X } from 'lucide-react';
-import { useId, useRef, type MouseEvent, type ReactNode } from 'react';
+import { useId, useRef, type CSSProperties, type MouseEvent, type ReactNode } from 'react';
 
 /** How many times as wide as on the page an enlarged picture is. Without it, Enlarge does nothing on a phone. */
 const ENLARGED = 1.4;
 
 /**
  * A picture that opens larger in a dialog. `preview` fills the dialog's width, keeps to `--enlarged` where that is wider,
- * and moves inside its own box, so Close stays on the screen. `width` is the picture's size in the app, `largest` the
- * widest it is drawn enlarged.
+ * and moves inside its own box, so Close stays on the screen. The opener is capped at the size of the visible crop
+ * in the app, using the same font-size-dependent breakpoints as the thumbnail.
  */
-export function GuideImageZoom({ href, width, largest, thumbnail, preview }: {
+export function GuideImageZoom({ href, width, tabletWidth = width, phoneWidth = width, largest, thumbnail, preview }: {
   href: string;
   width: number;
+  tabletWidth?: number;
+  phoneWidth?: number;
   largest: number;
   thumbnail: ReactNode;
   preview: ReactNode;
@@ -39,8 +41,12 @@ export function GuideImageZoom({ href, width, largest, thumbnail, preview }: {
         ref={opener}
         href={href}
         onClick={open}
-        className="group/zoom relative mx-auto block w-full cursor-zoom-in rounded-panel bg-card shadow-lift"
-        style={{ maxWidth: width }}
+        className="group/zoom relative mx-auto block w-full max-w-[var(--phone-width)] cursor-zoom-in rounded-panel bg-card shadow-lift sm:max-w-[var(--tablet-width)] lg:max-w-[var(--wide-width)]"
+        style={{
+          '--phone-width': `${phoneWidth}px`,
+          '--tablet-width': `${tabletWidth}px`,
+          '--wide-width': `${width}px`,
+        } as CSSProperties}
       >
         {thumbnail}
       </a>
