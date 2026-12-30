@@ -88,6 +88,13 @@ test('a compose file is read for its images', () => {
   assert.deepEqual(unpinned('docker-compose.yml', `    image: "postgres:17@${DIGEST}"\n`), []);
 });
 
+test("Builtiz's own images are named by version, in a compose file only", () => {
+  assert.deepEqual(unpinned('compose.self-host.yml', 'services:\n  api:\n    image: ghcr.io/builtiz/api:0.1.0\n'), []);
+  assert.equal(unpinned('compose.self-host.yml', '    image: ghcr.io/builtiz/api:latest\n').length, 1);
+  assert.equal(unpinned('compose.self-host.yml', '    image: ghcr.io/other/api:0.1.0\n').length, 1);
+  assert.equal(unpinned('.github/workflows/ci.yml', '    image: ghcr.io/builtiz/api:0.1.0\n').length, 1);
+});
+
 test('a problem names its file and line', () => {
   assert.match(workflow('\n\n      - uses: actions/checkout@v4\n')[0], /^\.github\/workflows\/ci\.yml:3: /);
 });

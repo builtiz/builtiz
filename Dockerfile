@@ -47,6 +47,8 @@ COPY --from=build /app/apps/api/dist apps/api/dist
 # Supabase's root certificate, public and the same for every Supabase project. DATABASE_CA_FILE points
 # here on the hosted copy, so every database connection checks the server against it.
 COPY certs certs
+# Whoever gets the image gets its licence, and what else is inside (docs/image-licences.md).
+COPY LICENSE docs/image-licences.md ./
 USER node
 EXPOSE 3000
 CMD ["node", "apps/api/dist/main.js"]

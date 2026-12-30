@@ -27,7 +27,7 @@ export const TARGETS = {
   image: {
     package: '@builtiz/api',
     services: ['builtiz-api', 'builtiz-worker', 'builtiz-video-worker'],
-    root: [...ROOT_FOR_ALL, 'Dockerfile', '.dockerignore', 'render.yaml', 'certs/**'],
+    root: [...ROOT_FOR_ALL, 'Dockerfile', '.dockerignore', 'render.yaml', 'LICENSE', 'certs/**'],
   },
   web: { package: '@builtiz/web', services: [], root: [...ROOT_FOR_ALL, '.nvmrc'] },
 };
