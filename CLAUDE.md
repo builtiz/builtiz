@@ -65,7 +65,7 @@ Node 22.22.0 or later in the 22.x series and pnpm 10 (`corepack enable`). Local 
 
 ## Public on GitHub
 
-This repo is public since 14 Dec 2026 (the founder's call; whether to rewrite its history before launch is open), so everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
+This repo is public since 14 Dec 2026 (the founder's call) and keeps its history (decided 30 Dec 2026), so everything written here is public at once. The full rules are in `docs/public-repo.md`; these three hold for every commit:
 
 - **Never on GitHub:** secrets or keys; account, billing or vendor details; legal notes; personal details about the founder; user data; links to private documents.
 - **Commits carry GitHub's noreply address,** never a personal one. A machine's git setting may hold a personal address, so pass the noreply one on each commit and check `git log --format='%ae %ce' origin/dev..HEAD` before every push.
