@@ -148,9 +148,9 @@ describe('the home page promise', () => {
   });
 
   it('separates manual review from assistant scheduling authority', () => {
-    expect(startingChoice(null, ['a', 'b'])).toEqual({ canPost: true, socialAccountIds: ['a', 'b'] });
-    expect(HOME_WORDS.scheduling).toContain('scheduling enabled and all eligible accounts selected');
-    expect(HOME_WORDS.scheduling).toContain('prevent the assistant from scheduling or posting');
+    expect(startingChoice(null, ['a', 'b'])).toEqual({ canPost: false, socialAccountIds: [] });
+    expect(HOME_WORDS.scheduling).toContain('start with “Drafts only”');
+    expect(HOME_WORDS.scheduling).toContain('Turn on scheduling and select the accounts');
     expect(HOME_WORDS.chat).toContain('can’t check what you agreed to in chat');
     expect(PRODUCT_LINES.promises[0]).toBe('You choose which accounts your assistant can post to.');
     expect(PRODUCT_LINES.asks).toContain('Drafts only');

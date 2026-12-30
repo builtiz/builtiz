@@ -253,7 +253,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 transition-colors duration-150 hover:text-foreground active:text-foreground pointer-coarse:min-h-11';
 
   return (
-    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] xl:gap-x-20">
+    <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-3 sm:gap-y-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] xl:gap-x-20">
       <div className="flex min-w-0 flex-col">
         {header?.intro ?? intro}
         <div
@@ -315,8 +315,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </div>
         </div>
-        <p data-editor-only="" id="demo-kept" className="mt-2 text-sm text-ink-secondary sm:text-body">
-          Simulation only. {canSchedule ? 'Edit each version without AI. ' : null}Nothing is saved, scheduled or posted.
+        <p data-editor-only="" id="demo-kept" className="mt-2 text-sm leading-5 text-ink-secondary sm:text-body sm:leading-normal">
+          Simulation only. Nothing is saved, scheduled or posted.
+          {example && canSchedule ? ' Typing here replaces both samples.' : null}
         </p>
       </div>
 
@@ -369,6 +370,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
           {cardStates.map((one, index) => {
             const note = one.note;
             const version = previewText(one.network, text, posts);
+            const audience = posts.find((post) => post.network === one.network)?.audience;
             return (
               <li
                 key={one.network}
@@ -414,6 +416,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   ) : null}
                 </div>
                 <p className="mb-2 text-body text-ink-secondary sm:hidden">{note.detail}</p>
+                {audience ? <p className="mt-2 text-body text-ink-secondary">Sample audience: {audience}</p> : null}
                 {one.network === 'discord' && (
                   <p className="mt-2 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
                 )}
@@ -432,6 +435,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             );
           })}
         </ul>
+        {canSchedule ? <p data-editor-only="" className="mt-2 text-body text-ink-secondary">Edit each version without AI.</p> : null}
         <div data-editor-only="" className="mt-4 rounded-2xl bg-card shadow-card ring-1 ring-input-edge/40">
           <button
             type="button"

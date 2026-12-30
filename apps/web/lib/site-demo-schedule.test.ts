@@ -201,6 +201,9 @@ it('opens the workshop and map with distinct editable versions for their audienc
     const posts = schedulePosts(sample.text, NO_VERSIONS, sample.pair);
     expect(posts.map((post) => post.network)).toEqual(id === 'workshop' ? ['telegram', 'discord'] : ['bluesky', 'linkedin']);
     expect(posts[0]!.text).not.toEqual(posts[1]!.text);
+    expect(posts.map(({ audience }) => audience)).toEqual(id === 'workshop' ? ['Workshop attendees', 'Workshop mentors'] : ['Daily riders', 'Transit planners']);
+    expect(schedulePosts(sample.text, { [posts[0]!.network]: 'My version' }, sample.pair)[0]?.audience).toBeUndefined();
+    expect(schedulePosts('My shared post', NO_VERSIONS, sample.pair).every(({ audience }) => !audience)).toBe(true);
     expect(posts.every((post) => !post.problem && post.text !== sample.text)).toBe(true);
   }
 });

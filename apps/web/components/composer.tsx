@@ -114,6 +114,7 @@ import { scheduledByLine } from '../lib/assistants';
 import { backOfferedAt, canceledWords, cancelTakes, checkPlan, choiceOnceSettled, countsDown, placeAtPress, setAsideBy, settledByPress, settledOf, settledSaid, settledWords, soonCheck, soonOf, coveredFor, openLayers, rowsRepeatBar, typingIn, undoKey, fullMonth } from '../lib/schedule-bar';
 import { editScheduledTime, scheduledTimeFieldsOpen, type ScheduledTimeEdit } from '../lib/scheduled-time-edit';
 import { PostRowsPane } from './post-rows-pane';
+import { sameDelivery } from '../lib/delivery-row';
 import { Section } from './section';
 import { useWriteFold } from './write-fold';
 import { foldButton } from '../lib/draft-list';
@@ -579,7 +580,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
    * "Add to this post" or "Try again", which goes only after its declaration is shown here.
    */
   // An autosave can return a different restore pause behind the dialog. Keep the rows the person saw before opening it.
-  const [check, setCheck] = useState<{ at: number | 'now'; only?: TargetAccount; posts: readonly Post[] } | null>(null);
+  const [check, setCheck] = useState<{ at: number | 'now'; only?: TargetAccount; posts: readonly Post[]; retry?: Post } | null>(null);
   /** What the check shows going, and what its press then sends (and agrees to): every press sends only these. */
   const checkGoes = check?.only ? whatFits([check.only], words, posts).targets : plan.targets;
   /** What had the keyboard when the check opened, so "Keep editing" returns there. */
@@ -682,7 +683,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const changeTikTok = useCallback((next: NonNullable<NetworkDetails['tiktok']>) => saver.change({ networkDetails: { ...saver.snapshot().networkDetails, tiktok: next } }), [saver]);
 
   const press = useCallback(
-    async (at: number | 'now', only: TargetAccount | null = null, checked?: readonly TargetAccount[]): Promise<string | null> => {
+    async (at: number | 'now', only: TargetAccount | null = null, checked?: readonly TargetAccount[], retry?: Post): Promise<string | null> => {
       const now = at === 'now';
       let accountZone: string;
       try {
@@ -705,7 +706,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
       // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { shownPosts: check?.posts ?? posts, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { shownPosts: check?.posts ?? posts, retry, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -734,11 +735,11 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** The orange button (or Post now): Schedule on what fits, at the time the fields show. */
   const scheduleAt = useCallback(
-    async (at: number | 'now', checked?: readonly TargetAccount[], only: TargetAccount | null = null) => {
+    async (at: number | 'now', checked?: readonly TargetAccount[], only: TargetAccount | null = null, retry?: Post) => {
       if (scheduling) return;
       setActionProblem(null);
       setScheduling(true);
-      const problem = await press(at, only, checked);
+      const problem = await press(at, only, checked, retry);
       setScheduling(false);
       setCheck(null);
       if (problem) setActionProblem(problem);
@@ -768,7 +769,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** "Add to this post" or "Try again on LinkedIn": that one account alone. */
   const onOne = useCallback(
-    async (account: TargetAccount, at: number | 'now', checkAgain = false) => {
+    async (account: TargetAccount, at: number | 'now', checkAgain = false, retry?: Post) => {
       if (addingTo) return;
       // Check the destination again before a possible duplicate, or when TikTok requires its declaration.
       if (checkAgain || account.network === 'tiktok') {
@@ -777,12 +778,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         const fit = whatFits([account], words, posts);
         if (fit.targets.length === 0) return void setActionProblem(fit.left[0] ? `${fit.left[0].reason} ${at === 'now' ? 'Nothing was posted.' : 'Nothing was scheduled.'}` : null);
         checkOpener.current = document.activeElement instanceof HTMLElement && document.activeElement !== document.body ? document.activeElement : null;
-        setCheck({ at, only: account, posts });
+        setCheck({ at, only: account, posts, retry });
         return;
       }
       setActionProblem(null);
       setAddingTo(account.id);
-      const problem = await press(at, account);
+      const problem = await press(at, account, undefined, retry);
       setAddingTo(null);
       if (problem) setActionProblem(problem);
     },
@@ -1900,6 +1901,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             {rowsRepeatBar(settledKind, postRows(posts, { zone: zone.shown, now: Date.now() }), addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
+              accounts={social.accounts}
               zone={zone.shown}
               owner={owner}
               addable={addable}
@@ -1907,7 +1909,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               onTryAgain={(post) => {
                 const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
                 // Every press answers: an account no longer here says so instead of doing nothing.
-                if (account) void onOne(account, 'now', couldStillAppear(post));
+                const current = saver.snapshot().posts.find((one) => one.id === post.id);
+                if (account && sameDelivery(post, current)) void onOne(account, 'now', couldStillAppear(post), post);
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}
@@ -2240,7 +2243,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         at={check?.at ?? 'now'}
         zone={zone.shown}
         busy={scheduling}
-        onConfirm={() => check && void scheduleAt(check.at, checkGoes, check.only ?? null)}
+        onConfirm={() => check && void scheduleAt(check.at, checkGoes, check.only ?? null, check.retry)}
         onClose={() => {
           setCheck(null);
           const back = checkOpener.current;

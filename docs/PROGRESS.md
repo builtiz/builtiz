@@ -19,6 +19,10 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Publishing order.** The worker defers a post behind an earlier eligible post or an unresolved send on the same destination. The load runner checks storage order and overlapping requests separately from duplicate delivery.
 
+- **Review before acting.** Assistant guides link to the matching home example. New connections start with Drafts only. Permission rows show account and network names. Delivery rows show the recorded time when available and give a support reference for uncertain outcomes. A retry stops if the selected delivery changed before or during a save, or if the API finds it has changed when the retry arrives. The app sends the reviewed delivery by ID and its destination, state, problem and time.
+
+- **Post now at the end of a month.** When Post now waits for another post to be scheduled, it checks the same time it saves for publishing, read after the wait. Each post uses the month and day counted. Waiting for another press no longer shortens Undo. If an account has used its allowance in the new month, that account is left out. If none fit, nothing is written.
+
 - **Support and measurement.** Support reserves two markers for the same hour so losing one during that window does not allow a duplicate handoff. Analytics checks deletion readiness again just before handing events to the transport.
 
 - **Public launch pages.** The home page lists available account types and limits, defaults to a manual post preview, and demonstrates review and delivery with sample posts. Preview edits, venue changes, Undo and clipboard fallback preserve each network’s version. Pricing includes sticky plan labels, a posting estimate and explicit X limits. The LinkedIn guide recommends text while image delivery is unconfirmed. The waitlist confirms only the submitted email address.
@@ -168,6 +172,8 @@ As of 19 Dec 2026; a line added later carries its own date. Built one thin slice
 - **Hosting:** API, worker and video worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
 ## Done
+
+- **29 Dec · CI image builds (#359).** If the only final build error reports a 429 on a HEAD or GET request for the pinned Node manifest during Amazon ECR metadata lookup, CI retries once on Docker Hub with the same digest. A refusal there fails the build. Render still uses ECR.
 
 - **28 Dec · Making the public pages' pictures readable.** Enlarge now shows a screenshot at least as large as in the app and 1.4 times its size on the page, and it moves under a finger or the arrow keys while Close stays in view. The home page's Calendar opens larger too, and from 640 to 1023 px it shows the seven days alone. Captures end in the card itself, with no line of shadow. Thirteen Approvals pictures no page had drawn since 17 Dec are gone, and a test fails on a listed picture that no page draws.
 

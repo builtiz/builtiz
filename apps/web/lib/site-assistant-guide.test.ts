@@ -50,6 +50,7 @@ describe('assistant guides', () => {
     expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
       .toEqual(['/networks/bluesky?assistant=chatgpt', '/networks/discord?assistant=chatgpt']);
     expect(firstDraft).toContain('Example only.');
+    expect(firstDraft).toContain('href="/?assistant=chatgpt&amp;pair=bluesky,discord#example"');
     expect(html).toContain('Preview with ChatGPT');
   });
 
@@ -136,13 +137,15 @@ describe('assistant guides', () => {
         expect(renderedText(menu)).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
       }
       const setup = visible.split('id="connect"')[1]!.split('id="check"')[0]!;
-      expect(renderedText(setup)).toContain('New connections start with scheduling enabled. Existing connections use your saved choice.');
+      expect(renderedText(setup)).toContain('New connections start with “Drafts only”. Existing connections use your saved choice.');
       const permissionFigure = setup.split('<figure')[1]!.split('</figure>')[0]!;
       expect(permissionFigure).toContain('Enlarge the permissions screenshot');
       expect(permissionFigure).toContain(`src="/allow-${assistant}.webp"`);
       expect(permissionFigure).toContain(`alt="Allow ${name} to use Builtiz?`);
       expect(permissionFigure).toContain('cannot check what you agreed to in chat');
       expect(permissionFigure).toContain('With “Drafts only”, you schedule or post yourself.');
+      expect(permissionFigure).toContain('“Drafts only” is selected.');
+      expect(permissionFigure).not.toContain('“Allow scheduling” is selected.');
       expect(main).toContain('Allow scheduling');
       expect(main).not.toMatch(/Schedule after you confirm|never posts without your yes/i);
       expect(main).toContain('haven’t connected any yet');
@@ -185,6 +188,8 @@ describe('assistant guides', () => {
       expect(renderedText(example)).toContain('Friday at 2 PM');
       expect(example).toContain('The time is a suggestion. Nothing is scheduled.');
       expect(example).toContain('A phone is enough.');
+      expect(renderedText(html)).toContain('Saturday’s free photo walk');
+      expect(renderedText(html)).toContain('and bring a phone.');
       expect(example).toContain('Join us for a free photo walk');
       expect(example).toContain('Saturday’s photo walk is on.');
       expect(example).toContain('Launch');

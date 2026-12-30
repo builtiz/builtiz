@@ -103,7 +103,7 @@ async function readAs<T>(response: Response, hasShape: (value: unknown) => value
  * press. `existed` is true when every account named already had a live post: nothing was scheduled now.
  */
 export async function schedulePost(draftId: string, input: ScheduleInput, account?: string | null): Promise<{ posts: Post[]; existed: boolean; leftOut: ScheduleLeftOut[] }> {
-  const response = await send(`drafts/${draftId}/schedule`, { method: 'POST', body: input }, account);
+  const response = await send(`drafts/${draftId}/${input.retryReview ? 'retry-reviewed' : 'schedule'}`, { method: 'POST', body: input }, account);
   const answer = noted(await readAs(response, isScheduled), account);
   return { posts: answer.posts, existed: response.status === 200, leftOut: answer.leftOut ?? [] };
 }

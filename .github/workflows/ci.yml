@@ -221,8 +221,6 @@ jobs:
     if: ${{ !cancelled() && needs.changes.outputs.docs-only != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      E2E_POSTGRES_URL: postgresql://postgres@127.0.0.1:5432
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -241,21 +239,35 @@ jobs:
       - run: pnpm --filter "@builtiz/api..." run build
       # All projects use the default headless shell. No test opens the headed Chromium binary.
       - run: pnpm --filter @builtiz/e2e exec playwright install --with-deps --only-shell chromium
-      - run: pnpm e2e
-      # The billing regression attaches only its synthetic Plan & billing main region. Keep the exact-revision
-      # evidence briefly for release review; no account chrome, provider page or live data is included.
-      - name: Upload sanitized plan-return evidence
-        if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.number == 293 }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: plan-return-evidence-${{ github.event.pull_request.head.sha || github.sha }}
-          path: apps/e2e/test-results/**/plan-return-*.png
-          if-no-files-found: error
-          retention-days: 1
-      - name: Stop test Postgres
+        env:
+          PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/builtiz-chromium
+      # The regular suite builds with the real synthetic API and can fetch Google Fonts. Reuse that build for
+      # billing, with its own database, first account and loopback-only network.
+      - name: Build and run the signed-in browser tests
+        run: |
+          mkdir -p "$RUNNER_TEMP/builtiz-home"
+          env -i PATH="$PATH" HOME="$RUNNER_TEMP/builtiz-home" CI=true \
+            PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/builtiz-chromium" \
+            E2E_POSTGRES_URL=postgresql://postgres@127.0.0.1:5432 \
+            pnpm --filter @builtiz/e2e run e2e --project=signed-in
+      - name: Stop signed-in test Postgres
         if: always() && steps.postgres.outputs.id != ''
         env:
           CONTAINER_ID: ${{ steps.postgres.outputs.id }}
+        run: docker rm -f "$CONTAINER_ID"
+      - uses: ./.github/actions/test-postgres
+        id: billing-postgres
+        with:
+          database: postgres
+          isolated: 'true'
+      - name: Run billing browser tests in the loopback-only network
+        env:
+          CONTAINER_ID: ${{ steps.billing-postgres.outputs.id }}
+        run: bash scripts/ci-e2e-isolated.sh
+      - name: Stop billing test Postgres
+        if: always() && steps.billing-postgres.outputs.id != ''
+        env:
+          CONTAINER_ID: ${{ steps.billing-postgres.outputs.id }}
         run: docker rm -f "$CONTAINER_ID"
 
   secrets:
@@ -290,8 +302,9 @@ jobs:
           docker run --rm --network none --read-only --tmpfs /tmp:rw,noexec,nosuid,size=32m
           -v "$PWD/scripts/check-worker-video.mjs:/app/scripts/check-worker-video.mjs:ro"
           builtiz-api:ci node scripts/check-worker-video.mjs
-      # Reuse the cached build stage for Vitest. Keep the test runner separate from the worker's
-      # production dependencies. The suite's ../src imports resolve to the compiled worker code.
+      # Start the Vitest build with the Dockerfile that succeeded, including any switch to Docker Hub.
+      # Keep the test runner separate from the worker's production dependencies.
+      # The suite's ../src imports resolve to the compiled worker code.
       - name: Run the FFmpeg suite on the worker image
         env:
           CI_DOCKERFILE: ${{ steps.image-build.outputs.dockerfile }}

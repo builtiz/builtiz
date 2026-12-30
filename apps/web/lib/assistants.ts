@@ -139,7 +139,7 @@ export function emailsSavedLine(on: boolean): string {
 }
 export const denyRequest = (request: string) => send('POST', 'assistants/deny', isAssistantRedirect, { request }, true);
 
-/** The two things an assistant may be allowed, in the order the screen offers them. The first is chosen at first. */
+/** The two levels of access a person can choose for an assistant. */
 export const CHOICES = [
   { canPost: true, label: 'Allow scheduling', hint: 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
   { canPost: false, label: 'Drafts only', hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
@@ -175,13 +175,13 @@ export const DRAFTS_ONLY_LIMIT = "It can't schedule or post.";
 
 /**
  * Where to start the permission screen's choices: what the assistant may do today when it is already connected
- * (asking again shows the same choices), else "Allow scheduling" with every available posting account ticked.
+ * (asking again shows the same choices), else "Drafts only" with no posting accounts selected.
  */
 export function startingChoice(connected: Assistant | null, socialAccountIds: readonly string[] | null): { canPost: boolean; socialAccountIds: string[] } {
+  if (!connected) return { canPost: false, socialAccountIds: [] };
   // The social accounts could not be read: a connected assistant keeps the ones it has, never loses them unseen.
-  if (socialAccountIds === null) return { canPost: connected?.canPost ?? true, socialAccountIds: connected ? [...connected.socialAccountIds] : [] };
-  if (connected) return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
-  return { canPost: true, socialAccountIds: [...socialAccountIds] };
+  if (socialAccountIds === null) return { canPost: connected.canPost, socialAccountIds: [...connected.socialAccountIds] };
+  return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
 }
 
 /** A picture after "May post to", named on hover and to screen readers: its network and name, and when it needs reconnecting. */

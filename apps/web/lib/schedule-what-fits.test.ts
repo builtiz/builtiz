@@ -200,6 +200,45 @@ describe('Schedule sends only what fits', () => {
     expect(calls).toEqual([{ draftId: 'd1', revision: 5, now: true, socialAccountIds: ['sky', 'linked'] }]);
   });
 
+  describe('retry of a reviewed delivery', () => {
+    const failed = post(SKY, { state: 'failed', problem: 'not_on_network' });
+    const replacement = { ...failed, id: 'new-attempt' };
+
+    it('refuses a replacement received while the confirmation is open', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [replacement] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY], connected: 1, shown: [SKY], retry: failed })).toEqual({
+        ok: false, message: 'This post changed. Nothing new was posted. Check the post before trying again.',
+      });
+      expect(open.flush).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    it.each([
+      ['replaced', [replacement]],
+      ['removed', []],
+      ['changed problem', [{ ...failed, problem: null }]],
+      ['rescheduled', [post(SKY)]],
+    ] as const)('refuses a delivery %s while saving', async (_, posts) => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', posts: [failed] }, { saveState: 'saved', revision: 4, posts: [...posts] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY], connected: 1, retry: failed })).toEqual({
+        ok: false, message: 'This post changed. Nothing new was posted. Check the post before trying again.',
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it('retries the same delivery after saving even when another account changes', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ saveState: 'unsaved', posts: [failed] }, { saveState: 'saved', revision: 4, posts: [post(LINKED), { ...failed }] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY], connected: 2, retry: failed })).toMatchObject({ ok: true });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 4, now: true, socialAccountIds: ['sky'], retryReview: {
+        postId: failed.id, socialAccountId: SKY.id, network: failed.network, state: failed.state,
+        problem: failed.problem, publishAt: failed.publishAt,
+      } }]);
+    });
+  });
+
   describe('reviews of posts paused after recovery', () => {
     const paused = (account: PostSocialAccount, review: string | undefined) =>
       post(account, { state: 'on_hold', problem: 'posting_paused', restoreReview: review });

@@ -55,6 +55,14 @@ const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
   },
 };
 
+// The paired sample messages were written for these audiences. Only display
+// the label for the original sample wording, not for visitor-written versions.
+const SAMPLE_AUDIENCES: Partial<Record<DemoMoment['id'], Partial<Record<Network, string>>>> = {
+  event: { bluesky: 'Photo walk guests', linkedin: 'Photo walk guests', discord: 'Photo walk crew' },
+  workshop: { telegram: 'Workshop attendees', discord: 'Workshop mentors' },
+  map: { bluesky: 'Daily riders', linkedin: 'Transit planners' },
+};
+
 export function changeVersion(versions: DemoVersions, network: Network, text: DemoVersion | null, currentText = ''): DemoVersions {
   const edit = versions[network];
   const previous = typeof edit === 'object' && 'previous' in edit ? edit.previous : edit ?? currentText;
@@ -72,7 +80,8 @@ export function schedulePosts(shared: string, versions: DemoVersions, destinatio
     const text = version ?? shared;
     const note = demoNote(network, text);
     const problem = !text.trim() ? 'Add some text.' : note.tone === 'over' ? note.detail : null;
-    return { network, name: RULES[network].name, text, previous, venue, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
+    const audience = moment && example !== undefined && version === example ? SAMPLE_AUDIENCES[moment.id]?.[network] : undefined;
+    return { audience, network, name: RULES[network].name, text, previous, venue, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
   });
 }
 

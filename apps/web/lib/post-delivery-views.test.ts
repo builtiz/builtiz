@@ -80,6 +80,33 @@ describe('the settled delivery bar', () => {
 });
 
 describe('delivery notes in the rendered post and Calendar', () => {
+  it('shows the whole destination name and records the time from the posted row', () => {
+    const item = post();
+    const postedAt = '2026-11-22T17:30:00.000Z';
+    const handle = `${'long'.repeat(24)}.example.test`;
+    const recorded = post({ state: 'posted', postedAt, socialAccount: { ...item.socialAccount!, handle } });
+    const html = pane(recorded);
+    expect(html).toContain(`<span class="min-w-0 [overflow-wrap:anywhere]">@${handle}</span>`);
+    expect(html).toContain(`Recorded <time dateTime="${postedAt}">`);
+    expect(html).toContain('9:30 AM');
+    expect(html).not.toContain('9:00 AM');
+
+    // A manual settlement may have no link. A recorded time is not proof of network publication time.
+    expect(pane({ ...recorded, url: null })).toContain('Recorded <time');
+    const legacy = pane({ ...recorded, postedAt: null });
+    expect(legacy).not.toContain('Recorded');
+    expect(legacy).not.toContain('9:00 AM');
+    expect(legacy).not.toContain('<time');
+  });
+
+  it.each(['not_found_after_check', 'not_on_network'] as const)('shows support for %s with only that post reference', (problem) => {
+    const id = '123e4567-e89b-42d3-a456-426614174000';
+    const html = pane(post({ id, state: 'failed', problem }));
+    expect(html).toContain('Copy reference');
+    expect(html).toContain(`/settings/support?topic=publishing&amp;ref=${id}`);
+    expect(pane(post({ id, state: 'failed', problem: 'refused' }))).not.toContain('Copy reference');
+  });
+
   it.each(['not_found_after_check', 'not_on_network'] as const)('shows that %s can still be delivered, including the chip accessible text', (problem) => {
     const item = post({ state: 'failed', problem });
     const detail = plain(pane(item));

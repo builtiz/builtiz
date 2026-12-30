@@ -220,7 +220,7 @@ export const HOME_WORDS = {
   restricted: (names: string) => `Only Builtiz test accounts can connect to ${names}.`,
   access: 'You can write and edit every version without AI. A connected assistant can read your drafts, posts and connected accounts.',
   chat: 'With scheduling enabled, your assistant can post to the accounts you select. Builtiz can’t check what you agreed to in chat.',
-  scheduling: 'New connections start with scheduling enabled and all eligible accounts selected. Choose “Drafts only” to prevent the assistant from scheduling or posting.',
+  scheduling: 'New connections start with “Drafts only”. Turn on scheduling and select the accounts if you want your assistant to schedule or post.',
   disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',

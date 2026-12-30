@@ -147,7 +147,7 @@ describe('Allow screenshot descriptions', () => {
       `Allow ${name} to use Builtiz? Sample request through ${address}.`,
       'Allow it only if you asked to connect.',
       `Both options let ${name} see connected accounts, read posts and edit drafts.`,
-      `“${CHOICES[0].label}” is selected. ${name} can schedule, post and unschedule only on accounts you choose.`,
+      `“${CHOICES[1].label}” is selected. With “${CHOICES[0].label}”, ${name} can schedule, post and unschedule only on accounts you choose.`,
       'Builtiz tells it to ask you first but cannot check what you agreed to in chat.',
       `With “${CHOICES[1].label}”, you schedule or post yourself.`,
     ].join(' '));

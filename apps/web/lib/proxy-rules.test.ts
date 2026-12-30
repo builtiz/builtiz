@@ -48,13 +48,13 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
   });
 
-  it('only forwards guarded missed-post recovery for a same-site JSON post to a draft', () => {
-    const path = `drafts/${ID}/recover-missed`;
+  it.each(['recover-missed', 'retry-reviewed'])('only forwards %s for a same-site JSON post to a draft', action => {
+    const path = `drafts/${ID}/${action}`;
     expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: true, search: 'none' });
     expect(forwarded('GET', path)).toBe('refused 404');
     expect(forwarded('PATCH', path)).toBe('refused 404');
     expect(forwarded('POST', `${path}/more`)).toBe('refused 404');
-    expect(forwarded('POST', 'drafts/unknown/recover-missed')).toBe('refused 404');
+    expect(forwarded('POST', `drafts/unknown/${action}`)).toBe('refused 404');
     expect(forwarded('POST', path, { contentType: 'text/plain' })).toBe('refused 415');
     expect(forwarded('POST', path, { clientHeader: null })).toBe('refused 403');
     expect(forwarded('POST', path, { fetchSite: 'cross-site' })).toBe('refused 403');

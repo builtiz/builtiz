@@ -4,6 +4,9 @@ inputs:
   database:
     description: Database the test starts with
     required: true
+  isolated:
+    description: Use a loopback-only network namespace instead of publishing the database port
+    default: 'false'
 outputs:
   id:
     description: Container to remove after testing
@@ -17,4 +20,5 @@ runs:
         PG_PRIMARY: public.ecr.aws/docker/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         PG_MIRROR: docker.io/library/postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
         POSTGRES_DB: ${{ inputs.database }}
+        POSTGRES_ISOLATED: ${{ inputs.isolated }}
       run: bash "$GITHUB_ACTION_PATH/start.sh"

@@ -37,8 +37,9 @@ describe('the shared daily assistant request count', () => {
 });
 
 describe('the permission screen\'s starting choice', () => {
-  it('starts a new assistant on "Allow scheduling" with every social account ticked', () => {
-    expect(startingChoice(null, ['s1', 's2'])).toEqual({ canPost: true, socialAccountIds: ['s1', 's2'] });
+  it('starts a new assistant on "Drafts only" without selecting posting accounts', () => {
+    expect(startingChoice(null, ['s1', 's2'])).toEqual({ canPost: false, socialAccountIds: [] });
+    expect(startingChoice(null, [])).toEqual({ canPost: false, socialAccountIds: [] });
   });
 
   it('starts a connected one on what it may do today, without accounts that are gone', () => {
@@ -51,7 +52,7 @@ describe('the permission screen\'s starting choice', () => {
 
   it('keeps a connected one\'s accounts when the list could not be read', () => {
     expect(startingChoice(ASSISTANT, null)).toEqual({ canPost: false, socialAccountIds: ['s1', 'gone'] });
-    expect(startingChoice(null, null)).toEqual({ canPost: true, socialAccountIds: [] });
+    expect(startingChoice(null, null)).toEqual({ canPost: false, socialAccountIds: [] });
   });
 });
 
@@ -84,6 +85,35 @@ describe('words', () => {
     expect(POSTING_LIMITS.join(' ')).toContain('until posting starts');
     expect(DRAFTS_ONLY_LIMIT).toBe("It can't schedule or post.");
     expect([html, ASSISTANTS_PROMISE, ...POSTING_LIMITS].join(' ')).not.toMatch(/never posts without|only after you confirm/i);
+  });
+
+  it.each(['allow', 'settings'] as const)('shows the full account name and network together on %s', place => {
+    const account: SocialAccount = {
+      id: 'long', network: 'bluesky', handle: `${'long'.repeat(24)}.example.test`, name: '',
+      avatarUrl: null, state: 'connected', problem: null, connectedAt: '2026-12-01T00:00:00.000Z',
+      signInEndsAt: null, textMax: null, onHold: 0,
+    };
+    const telegram: SocialAccount = {
+      ...account, id: 'telegram', network: 'telegram', handle: '',
+      name: 'Private book club · 2', state: 'needs_reconnecting',
+    };
+    const html = renderToStaticMarkup(createElement(AssistantChoices, {
+      name: 'Assistant', value: { canPost: true, socialAccountIds: [telegram.id] },
+      onChange: () => {}, socialAccounts: [account, telegram], place,
+    }));
+    const labels = html.match(/<label[^>]*>.*?<\/label>/g) ?? [];
+    const sky = labels.find(label => label.includes(account.handle))!;
+    const chat = labels.find(label => label.includes(telegram.name))!;
+    expect(sky).toContain('type="checkbox"');
+    expect(sky).not.toContain('checked=""');
+    expect(sky).toContain(`<span>@${account.handle}</span><span class="text-sm text-muted-foreground">Bluesky</span>`);
+    expect(chat).toContain('checked=""');
+    expect(chat).toContain(`<span>${telegram.name}</span><span class="text-sm text-muted-foreground">Telegram</span>`);
+    expect(chat).toContain('Needs reconnecting');
+    for (const label of [sky, chat]) {
+      expect(label).toContain('[overflow-wrap:anywhere]');
+      expect(label).not.toContain('truncate');
+    }
   });
 
   it('tells an app on this computer from a web address, by the words the API sends', () => {

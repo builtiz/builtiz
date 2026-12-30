@@ -29,10 +29,19 @@ fs.appendFileSync(process.env.CALL_LOG, JSON.stringify(call) + '\\n');
 const mode = process.env.FAILURE_MODE;
 const isAlternate = source.includes('FROM docker.io/library/node:22-slim@');
 if (isAlternate) {
+  if (mode === 'hub-refused') {
+    fs.writeSync(2, 'ERROR: failed to build: Docker Hub returned 401 Unauthorized');
+    process.exit(17);
+  }
   if (mode === 'fallback-fails') process.exit(17);
   process.exit(0);
 }
 if (mode === 'success') process.exit(0);
+if (mode === 'layer-429') {
+  fs.writeSync(1, 'downloading a layer\\n');
+  fs.writeSync(2, process.env.MIRROR_ERROR);
+  process.exit(8);
+}
 if (mode === 'app-error') { console.error('ERROR: failed to build: failed to solve: process "/bin/sh -c pnpm install" did not complete'); process.exit(7); }
 if (mode === 'other-429') { console.error('ERROR: failed to build: failed to solve: pnpm registry: 429 Too Many Requests'); process.exit(8); }
 if (mode === 'wrong-manifest') { console.error(process.env.OTHER_ERROR); process.exit(9); }
@@ -165,6 +174,29 @@ test('a failed alternate remains failed and publishes no selected Dockerfile', t
   assert.equal(result.status, 17);
   assert.equal(calls.length, 2);
   assert.equal(output, '');
+});
+
+test('keeps both registry errors on stderr when Docker Hub refuses the retry', t => {
+  const { result, calls, output } = run(t, { mode: 'hub-refused' });
+  assert.equal(result.status, 17);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].source, source.replaceAll(primary, alternate));
+  assert.equal(output, '');
+  assert.deepEqual(result.stderr.trimEnd().split('\n'), [
+    rateLimit,
+    'ERROR: failed to build: Docker Hub returned 401 Unauthorized',
+  ]);
+  assert.doesNotMatch(result.stdout, /ERROR: failed to build/);
+});
+
+test('forwards an unterminated layer 429 on stderr and skips the retry', t => {
+  const error = rateLimit.replace('/manifests/', '/blobs/');
+  const { result, calls, output } = run(t, { mode: 'layer-429', error });
+  assert.equal(result.status, 8);
+  assert.equal(calls.length, 1);
+  assert.equal(output, '');
+  assert.equal(result.stdout, 'downloading a layer\n');
+  assert.equal(result.stderr, error + '\n');
 });
 
 const videoStage = 'FROM runtime\nWORKDIR /checks/apps/api\nCOPY --from=build /app/node_modules /checks/node_modules\nUSER node\n';

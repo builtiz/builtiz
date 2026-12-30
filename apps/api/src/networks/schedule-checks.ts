@@ -19,7 +19,8 @@ export type CheckPlace = (
     imageCount?: number;
     publishAt: Date;
     draftId: string;
-    lock: boolean;
+    /** `only`: takes the locks this check would take, and counts nothing. Multi-account presses take them in destination order. Post now takes them before reading its time. */
+    lock: boolean | 'only';
     /**
      * The other places of the same press already let through, not written yet: a plan's count of posts a month
      * (Free's 15) counts them, so one press to three networks cannot pass the last post three times.
@@ -53,6 +54,11 @@ export function placeChecker(networks: Networks): CheckPlace {
   return (tx, input) => checkWithPlan(networks, tx, input);
 }
 
+/** A social account's own lock for its count. After the plan's (`lockPlan`); held to the end of the transaction. */
+async function lockScheduleCheck(tx: TxDatabase, socialAccountId: string): Promise<void> {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`schedule-check:${socialAccountId}`}))`);
+}
+
 async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, imageCount = 0, publishAt, draftId, lock, earlier = [], postId, keeps: kept = false, textBefore, imageCountBefore, publishAtBefore }: Parameters<CheckPlace>[1]): Promise<ScheduleCheck> {
   {
     const connector = networks.connectors[place.network];
@@ -63,6 +69,10 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     if (plan && lock) {
       await lockPlan(tx, place.accountId);
       plan = await networks.billing!.planOf(tx, place.accountId);
+    }
+    if (lock === 'only') {
+      if (connector.beforeSchedule) await lockScheduleCheck(tx, place.id);
+      return { kind: 'fits' };
     }
     // A new time inside the post's plan month adds nothing to the plan's counts.
     const keeps = kept || (plan !== null && publishAtBefore !== undefined && planMonth(plan, publishAtBefore).start.getTime() === planMonth(plan, publishAt).start.getTime());
@@ -87,7 +97,7 @@ async function checkWithPlan(networks: Networks, tx: TxDatabase, { place, text, 
     // Two drafts scheduled at once on one account take turns here, so both cannot take the last post of an
     // allowance. A lock of its own, not the account's row: Schedule already holds that row shared, and two
     // presses each turning a shared lock into a stronger one would wait on each other.
-    if (lock) await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`schedule-check:${place.id}`}))`);
+    if (lock) await lockScheduleCheck(tx, place.id);
     // Every count by the month is the person's own: the plan's month, or without a plan the months from the sign-up
     // (Register 11 Dec 2026, 8 and 12). The connector counts in it and never in a month of its own.
     const months = plan ?? (await signUpMonths(tx, place.accountId));

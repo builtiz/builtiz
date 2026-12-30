@@ -1,5 +1,6 @@
-// CI only. Retry this exact official Node image on Docker Hub if ECR throttles
-// its pinned manifest. An app build error must stay red.
+// CI only. Retry once on Docker Hub when the sole final BuildKit error reports
+// a metadata lookup failure for the pinned Node base and a 429 on the ECR
+// manifest HEAD or GET for that digest. Layer downloads and app errors stay red.
 import { spawn } from 'node:child_process';
 import { appendFileSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';

@@ -9,6 +9,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
 import { recordCheckoutStage, stageForPaddleEvent } from '@/lib/checkout-stage';
+import { watchCheckoutStatus } from '@/lib/checkout-status-watch';
 import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 import { CheckoutUnconfirmed, fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
@@ -20,7 +21,6 @@ import { useTimeZone } from '@/lib/time-zone';
 const PLAN_LABELS: Record<PlanName, string> = { free: 'Free', builder: 'Builder', pro: 'Pro' };
 const CYCLES = [{ value: 'month', label: 'Monthly' }, { value: 'year', label: 'Yearly' }] as const;
 type CheckoutState = 'idle' | 'opening' | 'open' | 'delayed' | 'closed';
-const RECHECK_DELAYS = [2_000, 4_000, 8_000, 16_000];
 
 function selectionLabel(selection: CheckoutSelection) {
   return `${PLAN_LABELS[selection.plan]} ${selection.billingInterval === 'month' ? 'monthly' : 'yearly'}`;
@@ -72,18 +72,27 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const active = useRef(false);
   const firstRead = useRef(true);
   const reading = useRef(false);
+  const refreshQueued = useRef(false);
   const stopCheckout = useRef<(() => void) | null>(null);
   const opening = useRef(false);
   const checkoutCompletions = useRef(0);
   const checkoutButton = useRef<HTMLButtonElement>(null);
 
-  const readPlan = useCallback(async ({ quiet = false, clearProblem = true } = {}) => {
+  const readPlan = useCallback(async function read({ quiet = false, clearProblem = true, refresh = false } = {}): Promise<void | 'busy'> {
     // An existing payer can still get invoices when new checkouts are disabled.
     if (!account) {
       setLoading(false);
       return;
     }
-    if (reading.current) return;
+    if (reading.current) {
+      // A click or completion needs a snapshot taken after it, even during the last poll.
+      // Coalesce these requests. Automatic polls keep their own bounded retry budget.
+      if (refresh) {
+        refreshQueued.current = true;
+        setLoading(true);
+      }
+      return 'busy';
+    }
     reading.current = true;
     const completionsAtRead = checkoutCompletions.current;
     if (!quiet) setLoading(true);
@@ -92,7 +101,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       const latest = await fetchCheckoutPlan(account);
       if (!active.current || currentAccount() !== account) return;
       // An older status check must not clear a completion that arrived while it was in flight.
-      if (completionsAtRead !== checkoutCompletions.current) return;
+      if (refreshQueued.current || completionsAtRead !== checkoutCompletions.current) return;
       setStatus(latest);
       // After a successful read, use only the reference supplied for the current checkout.
       setCheckoutErrorReference(null);
@@ -116,13 +125,16 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         setCompletedTransaction((seen) => (seen ?? saved) === openId ? openId : null);
       }
     } catch (failure) {
-      if (active.current && completionsAtRead === checkoutCompletions.current) {
+      if (active.current && !refreshQueued.current && completionsAtRead === checkoutCompletions.current) {
         setNeedsCheck(true);
         setProblem(sentenceOf(failure, 'Builtiz could not load your plan. Try again.'));
       }
     } finally {
       reading.current = false;
-      if (active.current) setLoading(false);
+      const again = refreshQueued.current;
+      refreshQueued.current = false;
+      if (again && active.current && currentAccount() === account) await read();
+      else if (active.current) setLoading(false);
     }
   }, [account, mode, fromPricing]);
 
@@ -148,28 +160,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const waiting = pending || uncertain;
   useEffect(() => {
     if (!waiting) return;
-    let stopped = false;
-    let index = 0;
-    let timer: ReturnType<typeof setTimeout>;
-    const check = async () => {
-      if (stopped) return;
-      if (document.hidden) {
-        document.addEventListener('visibilitychange', check);
-        return;
-      }
-      document.removeEventListener('visibilitychange', check);
-      await readPlan({ quiet: true });
-      if (stopped) return;
-      const delay = RECHECK_DELAYS[++index];
-      if (delay === undefined) setChecksFinished(true);
-      else timer = setTimeout(check, delay);
-    };
-    timer = setTimeout(check, RECHECK_DELAYS[0]);
-    return () => {
-      stopped = true;
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', check);
-    };
+    return watchCheckoutStatus(() => readPlan({ quiet: true }), () => setChecksFinished(true));
   }, [waiting, readPlan]);
 
   const pastDue = subscription?.status === 'past_due';
@@ -238,7 +229,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
           setCompletedTransaction(transactionId);
           opening.current = false;
           setCheckout('idle');
-          void readPlan();
+          void readPlan({ refresh: true });
         } else if (event.name === 'checkout.loaded') {
           setCheckout('open');
         } else if (event.name === 'checkout.closed' || event.name === 'checkout.error') {
@@ -338,7 +329,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
             {pastDue ? (
               <Button type="button" variant="outline" className="min-h-11 aria-disabled:opacity-50" aria-disabled={loading}
-                onClick={() => { if (!loading) void readPlan(); }}>
+                onClick={() => { if (!loading) void readPlan({ refresh: true }); }}>
                 Check plan status
               </Button>
             ) : null}
@@ -349,7 +340,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             <span className="block font-semibold">The payment form is taking longer than expected.</span>
             If you already paid, don’t pay again. If the form never opened, reload this page to review your order.
             <span className="mt-2 block">
-              <Button type="button" variant="outline" aria-disabled={loading} className="min-h-11 aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan(); }}>
+              <Button type="button" variant="outline" aria-disabled={loading} className="min-h-11 aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan({ refresh: true }); }}>
                 Check plan status
               </Button>
             </span>
@@ -359,7 +350,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
           <Notice tone={checksFinished ? 'needs-you' : 'note'} role="status" actions={
             <>
               {/* Keep focus on the status check so Tab still leads to support after a refresh. */}
-              <Button type="button" variant="outline" size="sm" aria-disabled={loading} className="aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan(); }}>
+              <Button type="button" variant="outline" size="sm" aria-disabled={loading} className="aria-disabled:opacity-50" onClick={() => { if (!loading) void readPlan({ refresh: true }); }}>
                 Check plan status
               </Button>
               <Button asChild variant="outline" size="sm"><a href={supportHref}>Contact Builtiz support</a></Button>

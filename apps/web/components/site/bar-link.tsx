@@ -9,7 +9,12 @@ import { currentPlace } from '@/lib/site-bar';
 export function BarLink({ href, label, className, directory = false, children }: {
   href: string; label: string; className: string; directory?: boolean; children?: ReactNode;
 }) {
-  const current = currentPlace(usePathname() ?? '', href);
+  const path = usePathname() ?? '';
+  const current = currentPlace(path, href);
+  // Same-document navigation must notify the home editor without remounting it.
+  if (href === '/#write' && currentPlace(path, '/') === 'page') {
+    return <a href="#write" className={className}>{children}{label}</a>;
+  }
 
   return (
     <Link

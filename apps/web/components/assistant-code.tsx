@@ -31,7 +31,7 @@ export function AssistantCodeScreen() {
   const [typed, setTyped] = useState('');
   const codeErrorId = useId();
   const [message, setMessage] = useState<string | null>(null);
-  const [choice, setChoice] = useState<Choice>({ canPost: true, socialAccountIds: [] });
+  const [choice, setChoice] = useState<Choice>(() => startingChoice(null, null));
   const [emails, setEmails] = useState<EmailBox>({ read: null, ticked: null });
   const [waiting, setWaiting] = useState<'continue' | 'allow' | 'deny' | null>(null);
   const [loadingAccounts, setLoadingAccounts] = useState(false);

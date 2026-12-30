@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { SHORT_TEXT_LIMIT } from '@builtiz/contracts';
-import { accounts, drafts, posts, type DbHandle } from '@builtiz/db';
+import { accounts, drafts, posts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
@@ -272,6 +272,75 @@ describe('Schedule again, after a post failed', () => {
     const live = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(live.filter((row) => row.status !== 'canceled')).toHaveLength(1);
     expect(await queuedJobs(handle, 'publish-post', again.body.id)).toHaveLength(1);
+  });
+
+  async function reviewedRetry() {
+    const draft = await newDraft(me);
+    const first = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }).expect(201)).body.posts[0];
+    await handle.db.update(posts).set({ status: 'failed', problem: 'refused' }).where(eq(posts.id, first.id));
+    const retryReview = { postId: first.id, network: 'test', socialAccountId: null, state: 'failed', problem: 'refused', publishAt: first.publishAt };
+    return { draft, first, body: { revision: draft.revision, socialAccountId: null, now: true, retryReview } };
+  }
+
+  it('requires a reviewed delivery on the reviewed retry route', async () => {
+    const { draft, first, body } = await reviewedRetry();
+    await me.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send({ ...body, retryReview: undefined }).expect(400);
+    expect((await postRow(first.id)).status).toBe('failed');
+  });
+
+  it.each(['removed', 'replaced'] as const)('refuses a retry when a second tab has %s the reviewed attempt', async change => {
+    const { draft, first, body } = await reviewedRetry();
+    await me.agent.post(`/api/posts/${first.id}/cancel`).expect(200);
+    if (change === 'replaced') {
+      const replacement = (await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true, socialAccountId: null }).expect(201)).body.posts[0];
+      await handle.db.update(posts).set({ status: 'failed', problem: 'not_on_network' }).where(eq(posts.id, replacement.id));
+    }
+    const before = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
+    const answer = await me.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send(body).expect(409);
+    expect(answer.body.message).toBe('This post changed. Nothing new was posted. Check the post before trying again.');
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toEqual(before);
+  });
+
+  it.each([
+    { status: 'on_hold' as const }, { problem: 'not_on_network' }, { publishAt: inMinutes(10) },
+  ])('refuses when the reviewed attempt changes (%o)', async change => {
+    const { draft, first, body } = await reviewedRetry();
+    await handle.db.update(posts).set(change).where(eq(posts.id, first.id));
+    await me.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send(body).expect(409);
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(1);
+    expect(await postRow(first.id)).toMatchObject(change);
+  });
+
+  it('requires the reviewed delivery on the same connected destination', async () => {
+    const person = await api.person();
+    const places = await handle.db.insert(socialAccounts).values(['one', 'two'].map(handle => ({
+      accountId: person.accountId, network: 'bluesky' as const, networkAccountId: `did:plc:${handle}`, handle,
+    }))).returning();
+    const [firstPlace, secondPlace] = places;
+    const draft = await newDraft(person);
+    const first = (await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({
+      revision: draft.revision, publishAt: inMinutes(30).toISOString(), socialAccountIds: [firstPlace!.id],
+    }).expect(201)).body.posts[0];
+    await handle.db.update(posts).set({ status: 'failed', problem: 'refused' }).where(eq(posts.id, first.id));
+    const retryReview = { postId: first.id, network: 'bluesky', socialAccountId: firstPlace!.id, state: 'failed', problem: 'refused', publishAt: first.publishAt };
+    const request = { revision: draft.revision, now: true, socialAccountIds: [firstPlace!.id], retryReview };
+    await person.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send({ ...request, socialAccountIds: [secondPlace!.id] }).expect(409);
+    expect((await postRow(first.id)).status).toBe('failed');
+    const answer = await person.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send(request).expect(201);
+    expect(answer.body.posts).toHaveLength(1);
+    expect(answer.body.posts[0]).toMatchObject({ network: 'bluesky', socialAccount: { id: firstPlace!.id } });
+    expect(answer.body.posts[0].id).not.toBe(first.id);
+  });
+
+  it('replaces the reviewed attempt once when two tabs retry together', async () => {
+    const { draft, first, body } = await reviewedRetry();
+    const answers = await Promise.all([1, 2].map(() => me.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).send(body)));
+    expect(answers.map(answer => answer.status).sort()).toEqual([201, 409]);
+    const created = answers.find(answer => answer.status === 201)!.body.posts[0];
+    expect(created.id).not.toBe(first.id);
+    expect(await queuedJobs(handle, 'publish-post', created.id)).toHaveLength(1);
+    expect((await postRow(first.id)).status).toBe('canceled');
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(2);
   });
 
   it('waits while a failed post could still turn out posted, and changes nothing', async () => {

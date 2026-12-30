@@ -15,10 +15,11 @@ import { linksOver, overLimit, RULES, tagsOver, tiktokDetailsProblem, tiktokDeta
 import { imageLeftSentence, imageProblemOn, imagesOn, type Pictured } from './draft-images';
 import type { DraftSaver, Snapshot } from './draft-saver';
 import { refuseTime, waitsForPlanAhead, whenWithCity } from './schedule-times';
-import type { NetworkDetails, SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { NetworkDetails, RetryReview, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { CHOOSE_NOTHING_POSTED, CHOOSE_NOTHING_SCHEDULED, CHOOSE_WHERE, formattedFor, wordsFor } from './network-words';
 import { leftOutSentence } from './schedule-checks';
 import { shownName } from './shown-name';
+import { sameDelivery } from './delivery-row';
 import { cannotPostWords, FAILED_LINE, NO_SOCIAL_ACCOUNT, planEnd, POSTS_IF_COVERED, TEST_NETWORK_LINE } from './social-accounts';
 
 export { FAILED_LINE, NO_SOCIAL_ACCOUNT, TEST_NETWORK_LINE };
@@ -33,6 +34,8 @@ export type ScheduleInput = ({ revision: number; publishAt: string } | { revisio
   consent?: SocialNetwork[];
   /** Reviews of the restore pauses on the posts being replaced. */
   restoreReviews?: string[];
+  /** The delivery the person reviewed before trying again. */
+  retryReview?: RetryReview;
 };
 
 /** The answer to Schedule: every live post of the draft after the press. `existed`: every account sent already had one. */
@@ -568,6 +571,8 @@ export async function scheduleWhatFits(
     consent?: SocialNetwork[];
     /** Rendered rows at the press, before the composer waits for account and time zone checks. */
     shownPosts?: readonly Post[];
+    /** The delivery row whose Try again button was pressed. */
+    retry?: Post;
     /** Only accounts listed under Goes to at confirmation may be sent to the API for Schedule or Post now. */
     shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
     /** How many files are still uploading or being checked, asked at the press and again once the draft is saved. */
@@ -599,7 +604,18 @@ export async function scheduleWhatFits(
     const first = plan.left[0]?.account ?? input.chosen[0]!;
     return `${refuseText(wordsFor(first.network, draft), first.network, imagesOn(first.network, draft).length, formattedFor(first.network, draft)) ?? plan.left[0]?.reason ?? 'Write something first.'} ${nothing}`;
   };
+  const retry = input.retry;
+  const retryChanged = (snapshot: Snapshot): boolean => !!retry && !sameDelivery(
+    retry, snapshot.posts.find((post) => post.socialAccount?.id === retry.socialAccount?.id),
+  );
+  const retryRefused = (): MutationFailure => ({
+    ok: false,
+    message: now
+      ? 'This post changed. Nothing new was posted. Check the post before trying again.'
+      : 'This post changed. Nothing was scheduled. Check the post before trying again.',
+  });
   const before = saver.snapshot();
+  if (retryChanged(before)) return retryRefused();
   const early = refusal(before, before.posts);
   if (early) return { ok: false, message: early };
   const reviewAgain = (): MutationFailure => ({
@@ -623,6 +639,7 @@ export async function scheduleWhatFits(
   if (saved.saveState !== 'saved' || saved.revision === null || !saved.exists || !saved.id) {
     return { ok: false, message: now ? `Builtiz couldn't save this draft, so nothing was posted. Try again.` : `Builtiz couldn't save this draft, so nothing was scheduled. Try again.` };
   }
+  if (retryChanged(saved)) return retryRefused();
   // Asked again: the saved words are what is approved, and the clock moved while it saved.
   const uploadingLate = waited();
   if (uploadingLate) return { ok: false, message: uploadingLate };
@@ -646,6 +663,8 @@ export async function scheduleWhatFits(
       revision: saved.revision, ...when, ...where,
       ...(consent && consent.length > 0 ? { consent } : {}),
       ...(reviewed.size > 0 ? { restoreReviews: [...reviewed.values()] } : {}),
+      ...(retry ? { retryReview: { postId: retry.id, socialAccountId: retry.socialAccount?.id ?? null,
+        network: retry.network, state: retry.state, problem: retry.problem, publishAt: retry.publishAt } } : {}),
     });
     if (saver.snapshot().id === saved.id) saver.setPosts(answer.posts);
     return { ok: true, value: { ...answer, ...leftByApi(plan, answer.leftOut, now, input.zone ? { zone: input.zone, now: deps.now() } : undefined) } };

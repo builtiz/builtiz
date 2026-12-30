@@ -1,14 +1,14 @@
 import { PLANS } from '@builtiz/contracts';
 import { startXStandIn, type XStandIn } from '@builtiz/connectors/testing';
-import { connectStarts, drafts, inTransaction, media, postMedia, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
+import { accounts, assistants, authOauthClients, connectStarts, createDb, draftMedia, drafts, inTransaction, media, postMedia, posts, publishAttempts, socialAccounts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addMonths, CHECKOUT_READY, lockPlan, planHold, readBilling } from '../src/billing/plans.js';
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { ProviderError } from '../src/billing/provider.js';
-import { leftOutReason, placeChecker } from '../src/networks/schedule-checks.js';
-import { updateDraftPosts } from '../src/posts.js';
+import { leftOutReason, placeChecker, type CheckPlace } from '../src/networks/schedule-checks.js';
+import { schedule, updateDraftPosts, type ScheduledBy } from '../src/posts.js';
 import { planHoldRefusal } from '../src/posts.controller.js';
 import { cityTime, dayTime } from '../src/city-time.js';
 import { FakeNetwork } from '../src/fake-network.js';
@@ -1032,6 +1032,531 @@ describe('plans through the API and the worker', () => {
       vi.useRealTimers();
     }
     expect(await handle.db.select().from(posts).where(eq(posts.draftId, made.id))).toHaveLength(0);
+  });
+
+  describe('Post now while it waits for its turn, at the edge of a month or a day', { timeout: 60_000 }, () => {
+    /** Post now's wait before it posts (`POST_NOW_SECONDS`), in the database's time. */
+    const WAIT_MS = 15_000;
+    /**
+     * How long before the edge a crossing press starts. It must be waiting within this, and the lock is held for this and
+     * a little more: well under the 5 seconds a press waits for one (`DEFAULT_LIMITS`). So posts are seeded before the
+     * edge is set (`aroundEdge`), never between it and the press.
+     */
+    const CROSSES_IN_MS = 2_000;
+    const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+    /** The database's clock now: the one Post now reads. */
+    const clockOf = (of: DbHandle) => async () => new Date((await of.pool.query<{ at: Date }>('select clock_timestamp() as at')).rows[0]!.at);
+    const dbNow = () => clockOf(handle)();
+    /** A time `days` from the edge `monthTurnsIn` is about to set, give or take seconds: for posts seeded first. */
+    const aroundEdge = async (days: number, waitMs = WAIT_MS) => new Date((await dbNow()).getTime() + waitMs + days * DAY);
+
+    /**
+     * The instant a post pressed `ms` from now would be written at: the month's edge for a test. The person signed up at
+     * that instant four years before (so 29 February has one too), and their months turn at it.
+     */
+    async function monthTurnsIn(person: TestPerson, ms: number, waitMs = WAIT_MS) {
+      const edge = new Date((await dbNow()).getTime() + waitMs + ms);
+      await signedUpAt(person, addMonths(edge, -48).toISOString());
+      return edge;
+    }
+
+    const pressNow = (person: TestPerson, made: { id: string; revision: number }, socialAccountId: string) =>
+      person.agent.post(`/api/drafts/${made.id}/schedule`).send({ revision: made.revision, now: true, socialAccountIds: [socialAccountId] }).then((response) => response);
+
+    /** Presses Post now while other transactions hold these locks. Each is let go, in turn, once its step is done. */
+    async function pressBehindLocks<T>(press: () => Promise<T>, waits: Array<[lock: string, whileWaiting: () => Promise<unknown>]>, now = dbNow) {
+      const holders = await Promise.all(waits.map(() => handle.pool.connect()));
+      let pressing: Promise<T> | undefined;
+      try {
+        for (const [index, [lock]] of waits.entries()) {
+          await holders[index]!.query('begin');
+          await holders[index]!.query('select pg_advisory_xact_lock(hashtext($1))', [lock]);
+        }
+        pressing = press();
+        // A press that fails while the test still waits is reported by the test, not as an unhandled error.
+        pressing.catch(() => undefined);
+        let releasedAt = await now();
+        for (const [index, [lock, whileWaiting]] of waits.entries()) {
+          await vi.waitFor(async () => {
+            const waiting = await handle.pool.query(
+              `select 1 from pg_locks where locktype = 'advisory' and not granted
+                and database = (select oid from pg_database where datname = current_database())
+                and classid::bigint = ((hashtext($1)::bigint >> 32) & 4294967295)
+                and objid::bigint = (hashtext($1)::bigint & 4294967295)`,
+              [lock],
+            );
+            expect(waiting.rowCount, 'the press must wait for this lock before it is released').toBe(1);
+          }, { timeout: 4_000, interval: 25 });
+          await whileWaiting();
+          releasedAt = await now();
+          await holders[index]!.query('commit');
+        }
+        return { answer: await pressing, releasedAt };
+      } finally {
+        for (const holder of holders) {
+          await holder.query('rollback').catch(() => undefined);
+          holder.release();
+        }
+        // After a failed step the press still runs: it ends here, never in the next test.
+        await pressing?.catch(() => undefined);
+      }
+    }
+    const pressBehindLock = <T>(lock: string, press: () => Promise<T>, whileWaiting: () => Promise<unknown>, now = dbNow) => pressBehindLocks(press, [[lock, whileWaiting]], now);
+
+    /** Holds until a post stamped now would be past `edge`. Fails if the press was not already waiting before it. */
+    const pastEdge = (edge: Date, waitMs = WAIT_MS, now = dbNow) => async () => {
+      expect((await now()).getTime() + waitMs, 'the press must be waiting before the edge').toBeLessThan(edge.getTime());
+      while ((await now()).getTime() + waitMs <= edge.getTime() + 200) await sleep(50);
+    };
+
+    const postOf = async (draftId: string) => (await handle.db.select().from(posts).where(eq(posts.draftId, draftId)))[0];
+    /** The person's live posts in the month that starts at `edge`. */
+    const inNewMonth = async (person: TestPerson, edge: Date) =>
+      (await handle.db.select({ id: posts.id }).from(posts).where(and(eq(posts.accountId, person.accountId), sql`${posts.publishAt} >= ${edge.toISOString()}::timestamptz`, sql`${posts.publishAt} < ${addMonths(edge, 1).toISOString()}::timestamptz`))).length;
+
+    /** The check the app uses, with each time it counted at. */
+    function watchedCheck() {
+      const countedAt: number[] = [];
+      const real = placeChecker(networks);
+      const check: CheckPlace = async (tx, input) => {
+        if (input.lock !== 'only') countedAt.push(input.publishAt.getTime());
+        return real(tx, input);
+      };
+      return { countedAt, check };
+    }
+
+    /** `schedule` as Post now calls it, on accounts and with a check of the test's own. */
+    const pressOn = (person: TestPerson, made: { id: string; revision: number }, socialAccountIds: string[], { check = placeChecker(networks), db = handle.db, by }: { check?: CheckPlace; db?: DbHandle['db']; by?: ScheduledBy } = {}) =>
+      schedule(db, queue, person.accountId, made.id, { revision: made.revision, publishAt: 'now', socialAccountIds }, check, by);
+
+    /** An Instagram account, written straight to the table: with X, the network that counts posts without a plan. */
+    async function instagram(person: TestPerson, name: string) {
+      expect(networks.connectors.instagram.beforeSchedule, 'Instagram counts its posts before Schedule').toBeDefined();
+      const [row] = await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'instagram', networkAccountId: `instagram-${name}`, handle: name, status: 'connected' }).returning();
+      return row!.id;
+    }
+
+    /** A draft with a photo, as Instagram needs. X counts it as a post with a link. */
+    async function photoDraft(person: TestPerson, text: string) {
+      const made = await draft(person, text);
+      const file = await picture(person);
+      await handle.db.update(media).set({ contentType: 'image/jpeg', width: 1080, height: 1080 }).where(eq(media.id, file));
+      await handle.db.insert(draftMedia).values({ draftId: made.id, mediaId: file, position: 0 });
+      return made;
+    }
+
+    /** An assistant that may post, and `by` as the post_now tool passes it: 5 minutes, the account's row locked first. */
+    async function byAssistant(person: TestPerson, postNowSeconds = 300): Promise<ScheduledBy> {
+      const clientId = `edge-${crypto.randomUUID()}`;
+      await handle.db.insert(authOauthClients).values({ clientId, redirectUris: ['https://example.test/callback'] });
+      const [assistant] = await handle.db.insert(assistants).values({ accountId: person.accountId, userId: person.userId, clientId, name: 'Claude', clientAddress: 'assistant.test', canPost: true }).returning();
+      return {
+        assistantId: assistant!.id,
+        postNowSeconds,
+        async beforeWrite(tx) {
+          await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, person.accountId)).for('no key update');
+          return undefined;
+        },
+        afterWrite: async () => undefined,
+      };
+    }
+
+    // ---- The month: counted in the one the post goes out in -----------------------------------------------------
+
+    it('a wait for the plan lock that crosses into a full new month is refused, and writes nothing', async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const made = await draft(maya, 'pressed just before my month turns');
+      // The new month is full already: 15 posts approved for it, a day apart.
+      await seed(maya, sky, 'bluesky', 15, await aroundEdge(20), { status: 'scheduled', stepMs: DAY });
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      const { answer } = await pressBehindLock(`plan:${maya.accountId}`, () => pressNow(maya, made, sky), pastEdge(edge));
+      expect.soft(answer.status, JSON.stringify(answer.body)).toBe(400);
+      expect.soft(answer.body.message).toContain('Your plan does not cover more posts');
+      expect.soft(await postOf(made.id)).toBeUndefined();
+      expect.soft(await inNewMonth(maya, edge), "the new month's posts, of 15").toBe(15);
+      // Once the others went, the last of the 15 approved posts still has its place at the claim.
+      const later = await handle.db.select().from(posts).where(and(eq(posts.accountId, maya.accountId), eq(posts.status, 'scheduled'))).orderBy(sql`${posts.publishAt} desc`);
+      await handle.db.update(posts).set({ status: 'posted' }).where(and(eq(posts.accountId, maya.accountId), sql`${posts.id} <> ${later[0]!.id}`));
+      expect.soft(await handle.db.transaction((tx) => deps.holdFor!(tx, later[0]!)), 'an approved post held for the plan').toBeUndefined();
+    });
+
+    it("the same wait at the end of a paid period never puts a 151st X post in the next one", async () => {
+      const maya = await api.person();
+      await onPlans([[maya, undefined]]);
+      const x = await account(maya, 'x', 'maya_builds');
+      const made = await draft(maya, 'pressed just before my period ends');
+      await seed(maya, x, 'x', 150, await aroundEdge(20), { status: 'scheduled', stepMs: 2 * 3_600_000 });
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      await subscribe(maya, { startsAt: addMonths(edge, -1), endsAt: edge });
+      const { answer } = await pressBehindLock(`plan:${maya.accountId}`, () => pressNow(maya, made, x), pastEdge(edge));
+      expect.soft(answer.status, JSON.stringify(answer.body)).toBe(400);
+      expect.soft(await postOf(made.id)).toBeUndefined();
+      expect.soft(answer.body.message).toContain(`Your plan does not cover more X posts from ${dayTime(edge, null)} to `);
+      expect.soft(await inNewMonth(maya, edge)).toBe(150);
+    });
+
+    it("the same wait with no plan, on the X account's own lock, never makes a 26th X post with a link", async () => {
+      const maya = await api.person();
+      const x = await account(maya, 'x', 'maya_builds');
+      const made = await draft(maya, 'pressed just before my month turns https://builtiz.com');
+      await seed(maya, x, 'x', 25, await aroundEdge(26), { status: 'scheduled', stepMs: DAY, text: (i) => `link ${i} https://builtiz.com` });
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      const { answer } = await pressBehindLock(`schedule-check:${x}`, () => pressNow(maya, made, x), pastEdge(edge));
+      expect.soft(answer.status, JSON.stringify(answer.body)).toBe(400);
+      expect.soft(await postOf(made.id)).toBeUndefined();
+      expect.soft(answer.body.message).toContain(`You have no X posts with links or images left from ${dayTime(edge, null)} to `);
+      expect.soft(await inNewMonth(maya, edge)).toBe(25);
+    });
+
+    // `schedule` as the post_now tool calls it, with the assistant's own wait. The tool itself: assistant-posting.test.ts.
+    it("the same wait with an assistant's 5 minutes, on two accounts, puts neither post in a full new month", async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const places = [await account(maya, 'bluesky', 'maya'), await account(maya, 'mastodon', 'maya')];
+      const by = await byAssistant(maya);
+      const made = await draft(maya, 'posted by an assistant just before my month turns');
+      await seed(maya, places[0]!, 'bluesky', 15, await aroundEdge(20, 300_000), { status: 'scheduled', stepMs: DAY });
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS, 300_000);
+      const { answer } = await pressBehindLock(`plan:${maya.accountId}`, () => pressOn(maya, made, places, { by }), pastEdge(edge, 300_000));
+      expect.soft(answer).toMatchObject({ kind: 'refused', reason: expect.stringContaining(`Your plan does not cover more posts from ${dayTime(edge, null)} to `) });
+      expect.soft(await postOf(made.id)).toBeUndefined();
+      expect.soft(await inNewMonth(maya, edge)).toBe(15);
+    });
+
+    it("an assistant's wait into a month with room writes both posts at one time, with the whole 5 minutes to undo", async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const places = [await account(maya, 'bluesky', 'maya'), await account(maya, 'mastodon', 'maya')];
+      const by = await byAssistant(maya);
+      const made = await draft(maya, 'room on both sides, from an assistant');
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS, 300_000);
+      const { answer, releasedAt } = await pressBehindLock(`plan:${maya.accountId}`, () => pressOn(maya, made, places, { by }), pastEdge(edge, 300_000));
+      expect(answer.kind).toBe('created');
+      const written = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
+      expect(written).toHaveLength(2);
+      expect(new Set(written.map((post) => post.publishAt.getTime())).size).toBe(1);
+      expect(written[0]!.publishAt.getTime() - releasedAt.getTime()).toBeGreaterThanOrEqual(300_000);
+    });
+
+    it('a wait that crosses the edge with room in both months writes one post and one job, in the new month, with the whole Undo window', async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const made = await draft(maya, 'room on both sides');
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      const { answer, releasedAt } = await pressBehindLock(`plan:${maya.accountId}`, () => pressNow(maya, made, sky), pastEdge(edge));
+      expectStatus(answer, 201);
+      expect(answer.body.posts).toHaveLength(1);
+      const at = (await postOf(made.id))!.publishAt;
+      const jobs = await queuedJobs(handle, 'publish-post', answer.body.posts[0].id);
+      expect(jobs).toHaveLength(1);
+      expect(jobs[0]!.startAfter.getTime()).toBe(at.getTime());
+      expect(at.getTime()).toBeGreaterThan(edge.getTime());
+      expect(at.getTime() - releasedAt.getTime()).toBeGreaterThanOrEqual(WAIT_MS);
+    });
+
+    it('a wait that crosses from a full month into an empty one goes, in the new month, with the whole Undo window', async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const made = await draft(maya, 'the old month is full');
+      await seed(maya, sky, 'bluesky', 15, await aroundEdge(-1), { stepMs: 3_600_000 });
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      const { answer, releasedAt } = await pressBehindLock(`plan:${maya.accountId}`, () => pressNow(maya, made, sky), pastEdge(edge));
+      expectStatus(answer, 201);
+      const at = (await postOf(made.id))!.publishAt.getTime();
+      expect(at).toBeGreaterThan(edge.getTime());
+      expect(at - releasedAt.getTime()).toBeGreaterThanOrEqual(WAIT_MS);
+    });
+
+    for (const { what, network, plan } of [
+      { what: 'a post off X on Builder', network: 'bluesky', plan: 'builder' },
+      { what: 'an X post without a link, with no plan', network: 'x', plan: undefined },
+    ] as const) {
+      it(`a wait that crosses the edge keeps the whole Undo window where no count goes by the month: ${what}`, async () => {
+        const maya = await api.person();
+        if (plan) await onPlans([[maya, plan]]);
+        const place = await account(maya, network, 'maya');
+        const made = await draft(maya, 'nothing counts me by the month');
+        const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+        const { answer, releasedAt } = await pressBehindLock(plan ? `plan:${maya.accountId}` : `schedule-check:${place}`, () => pressNow(maya, made, place), pastEdge(edge));
+        expectStatus(answer, 201);
+        const at = (await postOf(made.id))!.publishAt.getTime();
+        expect(at).toBeGreaterThanOrEqual(releasedAt.getTime() + WAIT_MS);
+        expect(at).toBeGreaterThan(edge.getTime());
+      });
+    }
+
+    it('a wait inside one month still gives the whole Undo window, counted from the end of the wait', async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const made = await draft(maya, 'no edge near');
+      await monthTurnsIn(maya, 10 * DAY);
+      const { answer, releasedAt } = await pressBehindLock(`plan:${maya.accountId}`, () => pressNow(maya, made, sky), () => sleep(1_000));
+      expectStatus(answer, 201);
+      expect((await postOf(made.id))!.publishAt.getTime()).toBeGreaterThanOrEqual(releasedAt.getTime() + WAIT_MS);
+    });
+
+    it('with no wait, each side of the edge is counted in its own month', async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      // Before the edge: the new month is full, and the post goes in the one that is ending.
+      const before = await draft(maya, 'before the edge');
+      const ahead = await monthTurnsIn(maya, 30_000);
+      await seed(maya, sky, 'bluesky', 15, new Date(ahead.getTime() + 20 * DAY), { status: 'scheduled', stepMs: DAY });
+      expectStatus(await pressNow(maya, before, sky), 201);
+      expect((await postOf(before.id))!.publishAt.getTime()).toBeLessThan(ahead.getTime());
+      // Past the edge: the same full month refuses it, and nothing is written.
+      const after = await draft(maya, 'past the edge');
+      await monthTurnsIn(maya, -5_000);
+      const refused = expectStatus(await pressNow(maya, after, sky), 400);
+      expect(refused.body.message).toContain('Your plan does not cover more posts');
+      expect(await postOf(after.id)).toBeUndefined();
+    });
+
+    // ---- The day: midnight UTC, by a database clock that runs ahead ----------------------------------------------
+
+    /**
+     * Runs `press` just before midnight UTC. The handle it gets reads a `clock_timestamp()` that runs ahead: its
+     * connections look in the test's schema before Postgres's own. No other connection sees it.
+     */
+    async function justBeforeMidnight<T>(prepare: (midnight: Date) => Promise<void>, run: (late: DbHandle, midnight: Date) => Promise<T>) {
+      const now = await dbNow();
+      const midnight = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1));
+      await handle.pool.query('drop schema if exists clock_ahead cascade');
+      await handle.pool.query('create schema clock_ahead');
+      const url = new URL(testDatabaseUrl());
+      url.searchParams.set('options', '-c search_path=clock_ahead,pg_catalog,public');
+      const late = createDb(url.toString(), 3);
+      try {
+        await prepare(midnight);
+        const ahead = Math.round(midnight.getTime() - WAIT_MS - CROSSES_IN_MS - (await dbNow()).getTime());
+        await handle.pool.query(`create function clock_ahead.clock_timestamp() returns timestamptz language sql volatile as $$ select pg_catalog.clock_timestamp() + interval '${ahead} milliseconds' $$`);
+        return await run(late, midnight);
+      } finally {
+        await late.pool.end();
+        await handle.pool.query('drop schema clock_ahead cascade');
+      }
+    }
+
+    it("a wait that crosses midnight UTC into a full day never passes X's daily cap, and writes nothing", async () => {
+      const maya = await api.person();
+      await signedUpAt(maya, new Date(Date.now() - 10 * DAY).toISOString());
+      const x = await account(maya, 'x', 'maya_builds');
+      const made = await draft(maya, 'pressed just before midnight');
+      await justBeforeMidnight(async (midnight) => {
+        // A new X account posts at most 10 times a day: the day that starts is full already.
+        await seed(maya, x, 'x', 10, new Date(midnight.getTime() + 12 * 3_600_000), { status: 'scheduled', stepMs: 3_600_000 });
+      }, async (late, midnight) => {
+        const { answer } = await pressBehindLock(`schedule-check:${x}`, () => pressOn(maya, made, [x], { db: late.db }), pastEdge(midnight, WAIT_MS, clockOf(late)), clockOf(late));
+        expect(answer).toMatchObject({ kind: 'refused', reason: expect.stringContaining('no posts left today') });
+        expect(await postOf(made.id)).toBeUndefined();
+      });
+    });
+
+    it('a wait that crosses midnight UTC from a full day into an empty one goes, with the whole Undo window', async () => {
+      const maya = await api.person();
+      await signedUpAt(maya, new Date(Date.now() - 10 * DAY).toISOString());
+      const x = await account(maya, 'x', 'maya_builds');
+      const made = await draft(maya, 'the old day is full');
+      await justBeforeMidnight(async (midnight) => {
+        await seed(maya, x, 'x', 10, new Date(midnight.getTime() - 3_600_000), { stepMs: 60_000 });
+      }, async (late, midnight) => {
+        const { answer, releasedAt } = await pressBehindLock(`schedule-check:${x}`, () => pressOn(maya, made, [x], { db: late.db }), pastEdge(midnight, WAIT_MS, clockOf(late)), clockOf(late));
+        expect(answer.kind).toBe('created');
+        const at = (await postOf(made.id))!.publishAt.getTime();
+        expect(at).toBeGreaterThan(midnight.getTime());
+        expect(at - releasedAt.getTime()).toBeGreaterThanOrEqual(WAIT_MS);
+      });
+    });
+
+    // ---- No plan: each counted account has a lock of its own ------------------------------------------------------
+
+    it('with no plan, waits for three accounts in turn across the edge: one time, the one counted, and the whole Undo window', async () => {
+      const maya = await api.person();
+      const places = [await account(maya, 'x', 'maya_builds'), await instagram(maya, 'maya'), await instagram(maya, 'maya.builds')];
+      const made = await photoDraft(maya, 'three accounts, three locks');
+      const { countedAt, check } = watchedCheck();
+      const edge = await monthTurnsIn(maya, CROSSES_IN_MS);
+      const ordered = [...places].sort();
+      const { answer, releasedAt } = await pressBehindLocks(() => pressOn(maya, made, places, { check }), [
+        [`schedule-check:${ordered[0]!}`, pastEdge(edge)],
+        [`schedule-check:${ordered[1]!}`, () => sleep(1_000)],
+        [`schedule-check:${ordered[2]!}`, () => sleep(1_000)],
+      ]);
+      expect(answer.kind).toBe('created');
+      const written = (await handle.db.select().from(posts).where(eq(posts.draftId, made.id))).map((post) => post.publishAt.getTime());
+      expect(written).toHaveLength(3);
+      expect.soft(countedAt, 'every post is written at the time its account was counted at').toEqual(written);
+      expect.soft(new Set(written).size).toBe(1);
+      expect.soft(written[0]! - releasedAt.getTime(), 'ms to undo after the last wait').toBeGreaterThanOrEqual(WAIT_MS);
+    });
+
+    it("Instagram counts the rolling window at the time Post now would be written after the wait", async () => {
+      const maya = await api.person();
+      const insta = await instagram(maya, 'maya');
+      const made = await photoDraft(maya, 'the fifty-first');
+      // Fifty posts, 10 minutes apart. The first goes out after the press starts to wait, and before the wait ends.
+      const seedFirst = await dbNow();
+      await seed(maya, insta, 'instagram', 50, new Date(seedFirst.getTime() + 49 * 600_000), { status: 'scheduled', stepMs: 600_000 });
+      const first = new Date((await dbNow()).getTime() + WAIT_MS + CROSSES_IN_MS);
+      await handle.db.update(posts).set({
+        publishAt: sql`${posts.publishAt} + (${first.getTime() - seedFirst.getTime()} * interval '1 millisecond')`,
+      }).where(eq(posts.socialAccountId, insta));
+      const { answer } = await pressBehindLock(`schedule-check:${insta}`, () => pressOn(maya, made, [insta]), pastEdge(first));
+      expect.soft(answer).toMatchObject({ kind: 'refused', reason: expect.stringContaining('This Instagram account has no posts left today') });
+      expect.soft(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.socialAccountId, insta))).toHaveLength(50);
+      expect.soft(await postOf(made.id)).toBeUndefined();
+    });
+
+    // ---- The locks: their order, and a wait that ends in nothing --------------------------------------------------
+
+    /** Which of these locks the transaction that waits for one already holds. */
+    async function heldWhileWaiting(names: string[]) {
+      const result = await handle.pool.query<{ name: string }>(
+        `select name from unnest($1::text[]) with ordinality as t(name, position)
+          where exists (
+            select 1 from pg_locks held
+             where held.locktype = 'advisory' and held.granted
+               and held.database = (select oid from pg_database where datname = current_database())
+               and held.classid::bigint = ((hashtext(name)::bigint >> 32) & 4294967295)
+               and held.objid::bigint = (hashtext(name)::bigint & 4294967295)
+               and held.pid in (select pid from pg_locks where locktype = 'advisory' and not granted and database = held.database))
+          order by position`,
+        [names],
+      );
+      return result.rows.map((row) => row.name);
+    }
+
+    for (const mode of ['Schedule', 'Post now'] as const) {
+      it(`${mode} on two drafts with opposite destination orders takes the same locks first, and keeps the chosen order`, async () => {
+        const maya = await api.person();
+        const ascending = [await instagram(maya, 'maya'), await instagram(maya, 'maya.builds')].sort();
+        const descending = [...ascending].reverse();
+        const first = await photoDraft(maya, 'first draft');
+        const second = await photoDraft(maya, 'second draft');
+        const publishAt = mode === 'Post now' ? 'now' : new Date(Date.now() + 3_600_000);
+        const keys = ascending.map(id => `schedule-check:${id}`);
+        const press = (made: typeof first, socialAccountIds: string[]) =>
+          schedule(handle.db, queue, maya.accountId, made.id, { revision: made.revision, publishAt, socialAccountIds }, placeChecker(networks));
+        const blocker = await handle.pool.connect();
+        let pressing: Array<ReturnType<typeof press>> = [];
+        try {
+          await blocker.query('begin');
+          await blocker.query('select pg_advisory_xact_lock(hashtext($1))', [keys[0]]);
+          pressing = [press(first, ascending), press(second, descending)];
+          pressing.forEach(pending => pending.catch(() => undefined));
+          // Both presses must queue for the first key. Neither may claim the second key while waiting:
+          // the first press would need it after the blocking transaction releases the first key.
+          await vi.waitFor(async () => {
+            const { rows } = await handle.pool.query<{ waiting: number }>(
+              `select count(*)::int as waiting from pg_locks where locktype = 'advisory' and not granted
+                and database = (select oid from pg_database where datname = current_database())
+                and classid::bigint = ((hashtext($1)::bigint >> 32) & 4294967295)
+                and objid::bigint = (hashtext($1)::bigint & 4294967295)`,
+              [keys[0]],
+            );
+            expect(rows[0]!.waiting).toBe(2);
+          }, { timeout: 4_000, interval: 25 });
+          expect(await heldWhileWaiting(keys)).toEqual([]);
+          await blocker.query('commit');
+          const answers = await Promise.all(pressing);
+          for (const [index, answer] of answers.entries()) {
+            expect(answer.kind).toBe('created');
+            if (answer.kind !== 'created') throw new Error('The press did not schedule.');
+            expect(answer.leftOut).toEqual([]);
+            const destinations = answer.written.map(id => answer.posts.find(post => post.id === id)?.socialAccount?.id);
+            expect(destinations).toEqual(index === 0 ? ascending : descending);
+          }
+        } finally {
+          await blocker.query('rollback').catch(() => undefined);
+          blocker.release();
+          await Promise.allSettled(pressing);
+        }
+      });
+
+      it(`${mode} allocates the last plan post in the caller's order regardless of lock order`, async () => {
+        const maya = await api.person();
+        const now = await dbNow();
+        await onPlans([[maya, 'free']], new Date(now.getTime() - 2 * DAY).toISOString());
+        const sky = await account(maya, 'bluesky', 'maya');
+        const chosen = [sky, await account(maya, 'mastodon', 'maya')].sort().reverse();
+        const at = new Date(now.getTime() + (mode === 'Post now' ? WAIT_MS : 3_600_000));
+        await seed(maya, sky, 'bluesky', 14, at);
+        const made = await draft(maya, 'the final plan post');
+        const answer = await schedule(handle.db, queue, maya.accountId, made.id, {
+          revision: made.revision, publishAt: mode === 'Post now' ? 'now' : at, socialAccountIds: chosen,
+        }, placeChecker(networks));
+        expect(answer).toMatchObject({
+          kind: 'created',
+          posts: [{ socialAccount: { id: chosen[0] } }],
+          leftOut: [{ socialAccountId: chosen[1], problem: 'plan_used' }],
+        });
+      });
+    }
+
+    it("takes the plan's lock, then the account's: never the other way round", async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'builder']]);
+      const x = await account(maya, 'x', 'maya_builds');
+      const made = await draft(maya, 'one order');
+      const plan = `plan:${maya.accountId}`;
+      const own = `schedule-check:${x}`;
+      const held: string[][] = [];
+      const look = async () => void held.push(await heldWhileWaiting([plan, own]));
+      const { answer } = await pressBehindLocks(() => pressNow(maya, made, x), [[plan, look], [own, look]]);
+      expectStatus(answer, 201);
+      expect(held).toEqual([[], [plan]]);
+    });
+
+    it("an assistant's press holds no lock on the plan while it waits for the account's row, so it never crosses a deletion of the account", async () => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const by = await byAssistant(maya);
+      const made = await draft(maya, 'pressed while the account is being deleted');
+      // As delete-account.ts: the account's row, then the plan's lock.
+      const client = await handle.pool.connect();
+      let pressing: ReturnType<typeof pressOn> | undefined;
+      try {
+        await client.query('begin');
+        await client.query("set local lock_timeout = '500ms'");
+        await client.query('select id from accounts where id = $1 for update', [maya.accountId]);
+        pressing = pressOn(maya, made, [sky], { by });
+        pressing.catch(() => undefined);
+        await vi.waitFor(async () => {
+          const { rows } = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+          expect(rows[0]!.waiting).toBe(1);
+        }, { timeout: 4_000, interval: 25 });
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+        await client.query('commit');
+        expect((await pressing).kind).toBe('created');
+      } finally {
+        await client.query('rollback').catch(() => undefined);
+        client.release();
+        await pressing?.catch(() => undefined);
+      }
+    });
+
+    it('a press that waits too long for its second account writes nothing, and goes when pressed again', async () => {
+      const maya = await api.person();
+      const places = [await instagram(maya, 'maya'), await instagram(maya, 'maya.builds')].sort();
+      const made = await photoDraft(maya, 'too long a wait');
+      const impatient = createDb(testDatabaseUrl(), 2, undefined, { lockTimeoutMs: 300 });
+      try {
+        const { answer } = await pressBehindLock(`schedule-check:${places[1]!}`, () => pressOn(maya, made, places, { db: impatient.db }).catch((error: { cause?: { code?: string } }) => error.cause?.code), () => sleep(800));
+        expect(answer, "Postgres's code for a lock held too long").toBe('55P03');
+      } finally {
+        await impatient.pool.end();
+      }
+      expect(await postOf(made.id)).toBeUndefined();
+      expect((await handle.pool.query("select 1 from pgboss.job where name = 'publish-post'")).rowCount).toBe(0);
+      expect((await pressOn(maya, made, places)).kind).toBe('created');
+    });
   });
 
   it("a failed post a late success could still post counts on Free, so a late success never makes a 16th", async () => {
