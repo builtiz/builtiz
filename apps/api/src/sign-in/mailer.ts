@@ -109,14 +109,16 @@ export function addressRefused(error: unknown): boolean {
 export const MAIL_SERVICE_ROUTE = 'mail-service';
 
 /**
- * An email that did not go out, as the error report carries it: a code of ours, never the service's answer, which can
- * hold an address. `FOR_NOW` is a 4xx answer; `ADDRESS` is one address the service would not take, not the service.
+ * An email the mail service did not confirm, as the error report carries it: a code of ours, never the service's
+ * answer, which can hold an address. `FOR_NOW` is a 4xx answer; `ADDRESS` is one address the service would not take,
+ * not the service. `NO_ANSWER` does not say the email was lost: the service may have taken it, and only its answer was.
+ * Look at the email's state at the service before sending it again.
  */
 export class MailNotSent extends Error {
   constructor(
     readonly code: 'MAIL_ADDRESS_REFUSED' | 'MAIL_REFUSED_FOR_NOW' | 'MAIL_REFUSED' | 'MAIL_SIGN_IN_REFUSED' | 'MAIL_NO_ANSWER' | 'MAIL_NOT_SENT' | 'MAIL_DAILY_QUOTA' | 'MAIL_FAILED',
   ) {
-    super('The mail service did not send an email.');
+    super('The mail service did not confirm an email.');
     this.name = 'MailNotSent';
   }
 }

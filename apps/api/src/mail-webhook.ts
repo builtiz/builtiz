@@ -4,7 +4,8 @@ import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { raw, type Request, type Response } from 'express';
 import { reportError } from './error-reports.js';
 import type { SignInConfig } from './sign-in/config.js';
-import { MAIL_SERVICE_ROUTE, MailNotSent } from './sign-in/mailer.js';
+import { MailNotSent } from './sign-in/mailer.js';
+import type { MailFailureReporter } from './sign-in/service-mailer.js';
 
 /** Where Resend tells Builtiz what became of its emails: the API's own address, never the web app's proxy. */
 export const RESEND_WEBHOOK_PATH = '/api/email/webhook/resend';
@@ -19,10 +20,12 @@ export interface MailWebhookDeps {
   /** The domain this copy sends from. A Resend account can send for other products too; theirs are left alone. */
   domain: string;
   now?: () => number;
+  /** Reports an email Resend could not send. The mailer's own, so repeats of either count against one limit. */
+  reportFailure: MailFailureReporter;
 }
 
 /** The webhook's settings: on only with email settings and `RESEND_WEBHOOK_SECRET`. A secret in another shape stops the start. */
-export function readMailWebhook(env: Record<string, string | undefined>, mail: SignInConfig['mail']): Omit<MailWebhookDeps, 'db'> | undefined {
+export function readMailWebhook(env: Record<string, string | undefined>, mail: SignInConfig['mail']): Omit<MailWebhookDeps, 'db' | 'reportFailure'> | undefined {
   const secret = env.RESEND_WEBHOOK_SECRET?.trim();
   if (!secret) return undefined;
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
@@ -95,7 +98,7 @@ export const emailRefused = sql<boolean>`coalesce(${authUsers.emailRefusedAt} > 
  * send an event twice, or two in the wrong order: each time is kept only when it is newer, by the event's own clock, so
  * neither changes the answer. An address with no account is not kept, and no line of the log names one.
  *
- * An email Resend took and then could not send is reported (error-reports.ts) and kept nowhere.
+ * An email Resend took and then could not send is reported (`mailFailureReporter`) and kept nowhere.
  */
 export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Request, response: Response) => void {
   const readRaw = raw({ type: () => true, limit: '100kb' });
@@ -119,7 +122,7 @@ export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Reques
       // Signed, and nothing to keep: taken, so Resend does not send it again.
       if (!event) return answer(response, 200, 'Received.');
       if (event instanceof MailNotSent) {
-        reportError(event, { where: 'api', route: MAIL_SERVICE_ROUTE, each: true });
+        deps.reportFailure(event);
         return answer(response, 200, 'Received.');
       }
       const last = event.arrives ? authUsers.emailArrivedAt : authUsers.emailRefusedAt;

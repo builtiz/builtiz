@@ -160,6 +160,8 @@ Step 9. Sentry's alert on billing's alarms. Done 29 and 30 Dec 2026, in three ru
   The older rule (a new issue, or one that comes back) stays, so an alarm's first event sends two emails.
   A new alarm's route needs a line in one of these rules, or only its first event is emailed.
   Still to do: e, once a billing alarm has reached Sentry, and the same question for MailNotSent's codes.
+  An alert with the code MAIL_NO_ANSWER may be about an email that did go out, with only the answer lost.
+  Look at the email's state at the mail service before sending it again.
   Each billing alarm reaches Sentry as an error of type BillingAlarm with a tag "route" that starts with
   "billing-": billing-key, billing-second, billing-unmatched, billing-stuck, billing-abandoned,
   billing-unreadable, billing-set-aside, billing-unsold-price, billing-missed, billing-not-read,

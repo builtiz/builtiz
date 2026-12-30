@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { callLimits } from '../src/call-limit.js';
 import { reportError } from '../src/error-reports.js';
 import { EmailCapReached, type MailNotSent } from '../src/sign-in/mailer.js';
-import { serviceMailer } from '../src/sign-in/service-mailer.js';
+import { mailFailureReporter, serviceMailer } from '../src/sign-in/service-mailer.js';
 import { freshDb } from './helpers.js';
 
 vi.mock('../src/error-reports.js', async (original) => ({ ...(await original<typeof import('../src/error-reports.js')>()), reportError: vi.fn() }));
@@ -22,7 +22,7 @@ it.each(['api', 'worker'] as const)('from the %s: a failure is reported as the m
   vi.mocked(reportError).mockClear();
   await handle.pool.query('truncate table call_limits');
   const down = new Error('down');
-  const mailer = serviceMailer({ send: async () => Promise.reject(down) }, callLimits(handle.db), { perHour: 1, perDay: 5, signInPerHour: 5, signInPerDay: 5 }, where);
+  const mailer = serviceMailer({ send: async () => Promise.reject(down) }, callLimits(handle.db), { perHour: 1, perDay: 5, signInPerHour: 5, signInPerDay: 5 }, where, mailFailureReporter(where));
   const email = { to: 'ada@builtiz.test', subject: 'Your post was not posted', text: 'x' };
   await expect(mailer.send(email)).rejects.toBe(down);
   await expect(mailer.send(email)).rejects.toBeInstanceOf(EmailCapReached);
@@ -39,7 +39,7 @@ it('reports each kind of failure once in ten minutes, and again when a report wa
   let now = 1_000_000;
   let failure: Error = new Error('down');
   const caps = { perHour: 50, perDay: 50, signInPerHour: 50, signInPerDay: 50 };
-  const mailer = serviceMailer({ send: async () => Promise.reject(failure) }, callLimits(handle.db), caps, 'api', undefined, () => now);
+  const mailer = serviceMailer({ send: async () => Promise.reject(failure) }, callLimits(handle.db), caps, 'api', mailFailureReporter('api', () => now));
   const fail = () => expect(mailer.send({ to: 'ada@builtiz.test', subject: 'Your post was not posted', text: 'x' })).rejects.toBe(failure);
   const codes = () => vi.mocked(reportError).mock.calls.map(([error]) => (error as MailNotSent).code);
   vi.mocked(reportError).mockReturnValueOnce('dropped');
