@@ -88,13 +88,17 @@ export async function readSnapshot(db: Database): Promise<Snapshot> {
       (select coalesce(json_agg(name order by last_run_at), '[]'::json) from job_runs
          where name like 'billing-mode:%' and last_run_at > now() - make_interval(hours => ${MODE_HOURS})) as billing_modes,
       (select extract(epoch from now() - min(greatest(publish_at, coalesce(not_before, publish_at))))::float8
-         from posts
-         where status = 'scheduled' and publish_at <= now() and (not_before is null or not_before <= now())) as oldest_due_late,
-      (select count(*)::int from posts where status = 'scheduled' and publish_at <= now() - make_interval(secs => ${POST_LATE_SECONDS}) and not_before > now()) as waiting_late,
+         from posts p join accounts a on a.id = p.account_id
+         where a.deletion_requested_at is null and p.status = 'scheduled' and publish_at <= now()
+           and (not_before is null or not_before <= now())) as oldest_due_late,
+      (select count(*)::int from posts p join accounts a on a.id = p.account_id
+         where a.deletion_requested_at is null and p.status = 'scheduled'
+           and publish_at <= now() - make_interval(secs => ${POST_LATE_SECONDS}) and not_before > now()) as waiting_late,
       (select count(*)::int from posts where status = 'publishing') as publishing,
       (select count(*)::int from posts where status = 'unconfirmed') as unconfirmed,
       (select coalesce(json_agg(json_build_object('network', h.network, 'waiting',
-         (select count(*)::int from posts p where p.network = h.network and p.status = 'scheduled' and p.problem = 'held_by_builtiz'))
+         (select count(*)::int from posts p join accounts a on a.id = p.account_id
+            where a.deletion_requested_at is null and p.network = h.network and p.status = 'scheduled' and p.problem = 'held_by_builtiz'))
          order by h.network), '[]'::json) from held_networks h) as held`);
   const row = result.rows[0] as Record<string, number | null> & { publishing_mode: PublishingMode; held: Snapshot['held'] | string; billing_modes: string[] | string | null };
   return {

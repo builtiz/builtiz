@@ -34,6 +34,7 @@
     "youtube-live-check": "node --env-file-if-exists=../../.env dist/youtube-live-check.js",
     "address-network-stand-in": "node dist/dev-address-network.js",
     "rekey": "node --env-file-if-exists=../../.env dist/rekey.js",
+    "private-signup": "node --env-file-if-exists=../../.env dist/private-signup-command.js",
     "delete-account": "node --env-file-if-exists=../../.env dist/delete-account-command.js",
     "fill-plan-months": "node --env-file-if-exists=../../.env dist/plan-months-command.js",
     "terms-change": "node --env-file-if-exists=../../.env dist/terms-change-command.js",

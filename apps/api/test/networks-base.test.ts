@@ -846,6 +846,37 @@ describe('the engine, for what the three networks need', () => {
       expect(await renewal).toEqual({ pass: 'fake-pass-2' });
     });
 
+    it.each(['refusal', 'renewal'] as const)('does not send again when deletion is confirmed during the %s', async (when) => {
+      const row = await connected(new FakeConnector('exact'));
+      const confirm = async () => {
+        await handle.db.transaction(async (tx) => {
+          await tx.select({ id: accounts.id }).from(accounts).where(eq(accounts.id, row.accountId)).for('update');
+          await tx.update(accounts).set({ deletionRequestedAt: sql`clock_timestamp()` }).where(eq(accounts.id, row.accountId));
+        });
+      };
+      fake.next('expired', 'ok');
+      if (when === 'refusal') {
+        const publish = fake.publish.bind(fake);
+        fake.publish = async (...args) => {
+          const result = await publish(...args);
+          await confirm();
+          return result;
+        };
+      } else {
+        const refresh = fake.refresh.bind(fake);
+        fake.refresh = async () => {
+          await confirm();
+          return refresh();
+        };
+      }
+      const id = await newPost(row);
+      expect(await publishPost(deps, id)).toBe('not_sent');
+      expect(fake.creates).toBe(1);
+      expect(fake.refreshes).toBe(when === 'refusal' ? 0 : 1);
+      expect(fake.posts).toHaveLength(0);
+      expect(await read(id)).toMatchObject({ status: 'scheduled' });
+    });
+
     it('a post sent after such a renewal goes out with the renewed pass', async () => {
       const row = await connected(new FakeConnector('exact'));
       fake.renewalEndsAt = ends;

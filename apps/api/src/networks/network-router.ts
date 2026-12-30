@@ -4,6 +4,7 @@ import { heldNetworks, inTransaction, postMedia, posts, publishAttempts, socialA
 import { and, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import { MEDIA_PULL_WINDOW_MS } from '../media/media-host.js';
 import { reportError } from '../error-reports.js';
+import { mayPublish } from '../deletion-hold.js';
 import { SendError } from '../http-client.js';
 import { countPostImages, forgetUploads, ImagesRefused, imagesToSend, readPostVideo, saveUploads, videoToSend } from '../media/send-media.js';
 import type { NetworkAdapter } from '../publisher.js';
@@ -642,7 +643,12 @@ export function networkRouter(db: Database, networks: Networks, fallback: Networ
       // The pass ended between the renewal check and the send. The network says so before it writes anything,
       // so renewing and sending once more cannot post twice (decided 19 Nov, case 1).
       if (outcome.kind === 'auth' && outcome.expired) {
+        // The network has proven the first create sent nothing. A renewed create would be a new send, so
+        // use the same account-lock boundary as arming. Check again after the renewal, which may take a while.
+        const canRetry = () => inTransaction(db, ({ db: tx }) => mayPublish(tx, post.accountId));
+        if (!(await canRetry())) throw new SendError('not_sent', 'Account deletion was requested.');
         used = await signIn(ready.account, ready.secrets);
+        if (!(await canRetry())) throw new SendError('not_sent', 'Account deletion was requested.');
         outcome = await ready.connector.publish({ ...ctx, secrets: used }, ready.prepared, ready.postKey, signal);
         if (outcome.kind === 'auth' && outcome.expired) outcome = { ...outcome, expired: false };
       }

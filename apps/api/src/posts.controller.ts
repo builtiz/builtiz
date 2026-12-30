@@ -33,6 +33,7 @@ import { reportError } from './error-reports.js';
 import { planMonth, type PlanInForce } from './billing/plans.js';
 import { cityTime, dayTime } from './city-time.js';
 import type { Networks } from './networks/social-accounts.js';
+import { deletionRefusal } from './deletion-hold.js';
 import { MOVE_TO_DRAFTS_UNCERTAIN, cancel, cancelDraft, changeSocialAccount, changeTime, checkPlaces, checkingPostRefusal, countPosts, decodeCursor, listDeliveries, listPosts, listPostsBetween, postAsPlanned, readPost, restore, withPlanUntil, schedule, scheduleRefusal, settle, updateDraftPosts, updateText } from './posts.js';
 import { TOO_MANY_REQUESTS } from './request-limit.js';
 import { DB, NETWORKS, QUEUE } from './tokens.js';
@@ -717,6 +718,7 @@ export class PostsController {
     const result = await restore(this.db, this.queue, currentAccount(request), id, this.check);
     if (result.kind === 'done') return this.settled(request, result.post);
     if (result.kind === 'not_found') throw postNotFound();
+    if (result === deletionRefusal) throw new BadRequestException(refusalSentence(result, 'The post was not scheduled again.'));
     if (result.kind === 'refused') throw new BadRequestException(`${result.reason} The post was not scheduled again. Open its draft and schedule it.`);
     throw new ConflictException("Builtiz couldn't undo this. Nothing was changed. Open the draft to check its posts.");
   }

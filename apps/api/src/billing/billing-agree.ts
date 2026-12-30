@@ -1,4 +1,4 @@
-import { jobRuns, type Database } from '@builtiz/db';
+import { jobRuns, type Database, type TxDatabase } from '@builtiz/db';
 import { and, like, ne, sql } from 'drizzle-orm';
 import { isHosted } from '../hosted.js';
 import { recordRun, startHeartbeat } from '../job-runs.js';
@@ -106,7 +106,7 @@ export function billingDisagreement(seen: Partial<Record<BillingService, string>
 }
 
 /** New hosted signups need a publishing worker that recently reported the same plan policy. */
-export async function hostedSignupsHavePlan(db: Database, appUrl: string, mode: BillingMode): Promise<boolean> {
+export async function hostedSignupsHavePlan(db: Database | TxDatabase, appUrl: string, mode: BillingMode): Promise<boolean> {
   try {
     // The plan gate follows the hosted DNS name even if the configured scheme or port changes.
     if (!isHosted(appUrl)) return true;

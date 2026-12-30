@@ -3,18 +3,21 @@ import { startPostHogStandIn, type PostHogStandIn } from '@builtiz/analytics/tes
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
 import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import type { MediaUpload } from '@builtiz/contracts';
-import { createQueue, type Queue } from '@builtiz/queue';
+import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { paddleProvider } from '../src/billing/paddle.js';
 import { standInSubscription } from './paddle-stand-in.js';
+import { FakeNetwork } from '../src/fake-network.js';
+import { checkPost, claimPost, publishPost, sendClaimed } from '../src/publisher.js';
+import { sweep } from '../src/sweeper.js';
 import { deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion } from '../src/delete-account.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
-import { forgetEveryone, freshDb, schedulePost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, queuedJobs, schedulePost, seedPost, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * How each table in the database holds a person's rows, as one count for an account ($1), its people ($2, their
@@ -286,6 +289,113 @@ function draftCheckout(person: TestPerson, transactionId: string): Response {
 }
 
 describe('delete-account', () => {
+  const pendingAt = async (id: string) =>
+    (await handle.db.select({ at: accounts.deletionRequestedAt }).from(accounts).where(eq(accounts.id, id)))[0]?.at;
+
+  it('persists a pause before an unsettled payment is read and refuses both old claims and fresh jobs', async () => {
+    const person = await api.person();
+    const other = await api.person();
+    const due = { publishAt: new Date(Date.now() - 1000), text: 'hello' };
+    const preparing = await seedPost(handle, { accountId: person.accountId, ...due });
+    const later = await seedPost(handle, { accountId: person.accountId, ...due, publishAt: new Date() });
+    const different = await seedPost(handle, { accountId: other.accountId, ...due });
+    const network = new FakeNetwork();
+    const deps = { db: handle.db, network, queue };
+    const claim = await claimPost(deps, preparing.id);
+    if (typeof claim === 'string') throw new Error('Expected a preparing attempt');
+    const transactionId = 'txn_' + 'a'.repeat(26);
+    await seedPendingCheckout(person, transactionId);
+    // A read-only preview does not pause, even if it finds a blocker.
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: false })).kind).toBe('busy');
+    expect(await pendingAt(person.accountId)).toBeNull();
+    // The first confirmed request pauses publishing even though the claim may still be in preparation.
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true })).kind).toBe('busy');
+    const first = await pendingAt(person.accountId);
+    expect(first).toBeInstanceOf(Date);
+    expect(await sendClaimed(deps, claim)).toBe('paused');
+    const providerFetch = vi.fn<typeof fetch>().mockImplementationOnce(async () => {
+      expect(await pendingAt(person.accountId)).toEqual(first);
+      expect(await publishPost(deps, later.id)).toBe('paused');
+      return paidCheckout(transactionId);
+    });
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true, billing: deletionBilling(providerFetch) })).kind).toBe('plan_not_ended');
+    expect(await pendingAt(person.accountId)).toEqual(first);
+    expect(network.calls).toBe(0);
+    await handle.pool.query("update posts set publish_at = now() - interval '25 hours' where account_id = $1", [person.accountId]);
+    await sweep(deps);
+    expect(await publishPost(deps, preparing.id)).toBe('paused');
+    expect(await publishPost(deps, later.id)).toBe('paused');
+    expect(await publishPost(deps, different.id)).toBe('posted');
+    expect(network.calls).toBe(1);
+  });
+
+  it('blocks a worker claim while the confirmation transaction holds the account and observes its committed hold', async () => {
+    const person = await api.person();
+    const due = await seedPost(handle, { accountId: person.accountId, publishAt: new Date(Date.now() - 1000), text: 'hello' });
+    const network = new FakeNetwork();
+    const writer = await handle.pool.connect();
+    const pid = Number((await writer.query('select pg_backend_pid() as pid')).rows[0].pid);
+    await writer.query('begin');
+    try {
+      await writer.query('select id from accounts where id = $1 for update', [person.accountId]);
+      await writer.query('update accounts set deletion_requested_at = clock_timestamp() where id = $1', [person.accountId]);
+      const publishing = publishPost({ db: handle.db, network, queue }, due.id);
+      await someoneWaitsOnALock(pid);
+      await writer.query('commit');
+      expect(await publishing).toBe('paused');
+    } finally {
+      await writer.query('rollback');
+      writer.release();
+    }
+    expect(network.calls).toBe(0);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, due.id)).toHaveLength(0);
+  });
+
+  it('keeps the hold when a send already in flight proves that it was not sent, without scheduling a retry', async () => {
+    const person = await api.person();
+    const due = await seedPost(handle, { accountId: person.accountId, publishAt: new Date(Date.now() - 1000), text: 'hello' });
+    const network = new FakeNetwork().next('not_sent');
+    let started!: () => void;
+    const isStarted = new Promise<void>((resolve) => { started = resolve; });
+    let release!: () => void;
+    const canFinish = new Promise<void>((resolve) => { release = resolve; });
+    const publish = network.publish.bind(network);
+    network.publish = async (post) => {
+      started();
+      await canFinish;
+      return publish(post);
+    };
+    const deps = { db: handle.db, network, queue };
+    const sending = publishPost(deps, due.id);
+    await isStarted;
+    try {
+      expect((await deleteAccount(handle.db, networks, person.email, { confirm: true })).kind).toBe('busy');
+      expect(await pendingAt(person.accountId)).toBeInstanceOf(Date);
+    } finally {
+      release();
+    }
+    expect(await sending).toBe('not_sent');
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, due.id)).toHaveLength(0);
+    await handle.pool.query("update posts set publish_at = now() - interval '25 hours', not_before = null where id = $1", [due.id]);
+    await sweep(deps);
+    expect(await queuedJobs(handle, PUBLISH_QUEUE, due.id)).toHaveLength(0);
+    expect(await publishPost(deps, due.id)).toBe('paused');
+    expect(network.calls).toBe(1);
+  });
+
+  it('waits for an uncertain already-started send, then deletes only after its read-back', async () => {
+    const person = await api.person();
+    const due = await seedPost(handle, { accountId: person.accountId, publishAt: new Date(Date.now() - 1000), text: 'hello' });
+    const network = new FakeNetwork().next('lost_reply');
+    const deps = { db: handle.db, network, queue };
+    expect(await publishPost(deps, due.id)).toBe('unconfirmed');
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true })).kind).toBe('busy');
+    expect(await pendingAt(person.accountId)).toBeInstanceOf(Date);
+    expect(await checkPost(deps, due.id)).toBe('posted');
+    expect((await deleteAccount(handle.db, networks, person.email, { confirm: true })).kind).toBe('deleted');
+    expect(network.calls).toBe(1);
+  });
+
   it('preserves a paid checkout whose subscription has not been recorded yet', async () => {
     const person = await api.person();
     const transactionId = 'txn_' + 'a'.repeat(26);
@@ -661,6 +771,7 @@ describe('delete-account', () => {
     expect((await deleteAccount(handle.db, { ...networks, keys: undefined }, ada.email, { confirm: false })).kind).toBe('no_keys');
     const report = await deleteAccount(handle.db, { ...networks, keys: undefined }, ada.email, { confirm: true });
     expect(report.kind).toBe('no_keys');
+    expect(await pendingAt(ada.accountId)).toBeInstanceOf(Date);
     expect(await rowsOf(ownerOf(ada))).toEqual(before);
   });
 
@@ -670,6 +781,7 @@ describe('delete-account', () => {
     await handle.db.insert(memberships).values({ userId: other!.id, accountId: ada.accountId });
     const report = await deleteAccount(handle.db, networks, ada.email, { confirm: true });
     expect(report).toEqual({ kind: 'shared', accountId: ada.accountId });
+    expect(await pendingAt(ada.accountId)).toBeNull();
     expect(await handle.db.select().from(accounts).where(eq(accounts.id, ada.accountId))).toHaveLength(1);
   });
 
@@ -719,6 +831,23 @@ describe('delete-account', () => {
     const report = await deleteAccount(handle.db, networks, 'half@builtiz.test', { confirm: true });
     expect(report.kind).toBe('deleted');
     expect(await handle.db.select().from(authUsers).where(eq(authUsers.id, user!.id))).toHaveLength(0);
+  });
+
+  it('replays a completed deletion over an older uncertain delivery without reopening it', async () => {
+    const older = await api.person();
+    const newer = await api.person();
+    const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000);
+    for (const [person, sentAt] of [[older, at(60)], [newer, at(5)]] as const) {
+      const post = await seedPost(handle, { accountId: person.accountId, text: 'restore copy', status: 'unconfirmed', createdAt: at(90), publishAt: at(90) });
+      await handle.pool.query("insert into publish_attempts (post_id, phase, outcome, claimed_at, armed_at, finished_at) values ($1, 'done', 'unknown', $2, $2, $2)", [post.id, sentAt]);
+      await handle.db.insert(deletedAccounts).values({ accountId: person.accountId, deletedAt: at(30) });
+    }
+    // Normal deletion still waits for resolution. Only completed-deletion replay can disregard an older copy.
+    expect((await deleteAccount(handle.db, networks, older.email, { confirm: true })).kind).toBe('busy');
+    expect(await deleteAgain(handle.db, networks, { confirm: false })).toMatchObject({ found: 2, deleted: 0, busy: 1 });
+    expect(await deleteAgain(handle.db, networks, { confirm: true })).toMatchObject({ found: 2, deleted: 1, busy: 1 });
+    expect(await handle.db.select().from(accounts).where(eq(accounts.id, older.accountId))).toHaveLength(0);
+    expect(await pendingAt(newer.accountId)).toBeInstanceOf(Date);
   });
 
   it('after a restore, deletes again every logged account the backup brought back, and only those', async () => {

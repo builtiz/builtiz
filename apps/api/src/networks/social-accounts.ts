@@ -1,3 +1,4 @@
+import { deletionRefusal, mayPublish } from '../deletion-hold.js';
 import { MISSED_HOLD_PROBLEMS, SOCIAL_VERIFIED_CAPABILITIES } from '@builtiz/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterCommit, refreshNetworksConnected, seedTime } from '../analytics-events.js';
@@ -243,6 +244,8 @@ export async function saveConnection(
     .from(socialAccounts)
     .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network), inArray(socialAccounts.networkAccountId, [account.networkAccountId, ...[connection.movedFrom ?? forgottenBefore].filter((id): id is string => id !== undefined)])));
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
+    // A reconnect can still help settle an earlier send, but cannot resume a paused queue.
+    const resume = await mayPublish(tx, accountId);
     // Take the owner's Telegram lock before any moved chat or plan locks, including on a reconnect.
     if (network === 'telegram') {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('telegram-connect'), hashtext(${accountId}))`);
@@ -351,7 +354,7 @@ export async function saveConnection(
       .onConflictDoUpdate({ target: socialAccountSecrets.socialAccountId, set: { secrets: encrypted, renewedAt: sql`now()` } });
     // Posts on hold whose time is still ahead post at their time. Those whose time passed wait for the person:
     // Builtiz never posts at a moment the person did not choose.
-    const again = await tx
+    const again = !resume ? [] : await tx
       .update(posts)
       .set({ status: 'scheduled', problem: null, notBefore: null })
       // A post held because the plan did not cover it waits for the person (Schedule again) or, held ahead of its time,
@@ -553,7 +556,10 @@ export async function planRefusesConnect(
  * read and the writes; then the posts' rows. The order a reconnect takes (`planRefusesConnect`): accounts, then posts.
  */
 export async function releasePlanHolds(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string): Promise<number> {
-  return inTransaction(db, ({ db: tx, executor }) => releasePlanHoldsIn(tx, executor, queue, accountId));
+  return inTransaction(db, async ({ db: tx, executor }) => {
+    if (!(await mayPublish(tx, accountId))) return 0;
+    return releasePlanHoldsIn(tx, executor, queue, accountId);
+  });
 }
 
 /**
@@ -1334,6 +1340,7 @@ export async function adoptTestPosts(
   let reason: Refusal = { reason: '' };
   try {
     return await inTransaction(db, async ({ db: tx, executor }) => {
+      if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     const moved = await tx
       .update(posts)
       .set({ socialAccountId: account.id, network: account.network })

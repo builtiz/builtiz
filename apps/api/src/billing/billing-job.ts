@@ -1,3 +1,4 @@
+import { mayPublish } from '../deletion-hold.js';
 import { xCountsAsLinkPost } from '@builtiz/connectors';
 import { accounts, billingEvents, checkoutTransactions, inTransaction, posts, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import type { Queue, SqlExecutor } from '@builtiz/queue';
@@ -1130,6 +1131,7 @@ async function settleChanges(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>
 
 function settleIn(deps: Pick<BillingDeps, 'db' | 'queue' | 'billing'>, accountId: string): Promise<{ released: number; held: number; changed: string[] }> {
   return inTransaction(deps.db, async ({ db: tx, executor }) => {
+    if (!(await mayPublish(tx, accountId))) return { released: 0, held: 0, changed: [] };
     await lockPlan(tx, accountId);
     // The plan's lock first, then the posts' rows without waiting: a claim or an edit holds a post's row and then asks
     // for the plan's lock, and Schedule again or a reconnect hold the plan's lock and then write a post's row. The

@@ -138,6 +138,37 @@ describe('GET /api/status', () => {
     expect(response.body).toMatchObject({ status: 'ok', posts: { waitingForALaterTry: 2, oldestWaitingSecondsLate: 0 } });
   });
 
+  it('excludes deletion-paused schedules from runnable metrics while counting their in-flight deliveries', async () => {
+    await ran('worker', 10, 3_600);
+    await ran('sweep', 100);
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
+    const [paused] = await handle.db.insert(accounts).values({ deletionRequestedAt: ago(100) }).returning();
+    const [healthy] = await handle.db.insert(accounts).values({}).returning();
+    for (const owner of [paused!, healthy!]) {
+      const held = owner.id === paused!.id;
+      const [social] = await handle.db.insert(socialAccounts).values({ accountId: owner.id, network: 'bluesky', networkAccountId: randomUUID(), handle: 'status.test' }).returning();
+      const source = { accountId: owner.id, socialAccountId: social!.id, network: 'bluesky' as const, text: 'status test' };
+      await seedPost(handle, { ...source, publishAt: ago(held ? 7_200 : 20) });
+      await seedPost(handle, { ...source, publishAt: ago(3_600), notBefore: ago(-900), problem: 'held_by_builtiz' });
+      if (held) {
+        await seedPost(handle, { ...source, publishAt: ago(10), status: 'publishing' });
+        await seedPost(handle, { ...source, publishAt: ago(90), status: 'unconfirmed' });
+      }
+    }
+    const response = await status().expect(200);
+    expect(response.body.posts).toMatchObject({ waitingForALaterTry: 1, postingNow: 1, checking: 1 });
+    expect(response.body.posts.oldestWaitingSecondsLate).toBeGreaterThanOrEqual(20);
+    expect(response.body.posts.oldestWaitingSecondsLate).toBeLessThan(60);
+    // A real provider-wide hold remains an alert, but only runnable posts count toward its waiting total.
+    await handle.pool.query("insert into held_networks (network, retry_at) values ('bluesky', now() + interval '15 minutes')");
+    try {
+      const holding = await status().expect(503);
+      expect(holding.body.problems.join(' ')).toContain('1 post waits');
+    } finally {
+      await handle.pool.query("delete from held_networks where network = 'bluesky'");
+    }
+  });
+
   it('fails when the posting service has never reported', async () => {
     const response = await status().expect(503);
     expect(response.body.status).toBe('failing');

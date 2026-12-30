@@ -1,5 +1,5 @@
 import { analyticsOn, sendEvent, setPerson, SIGN_IN_METHODS, type SignInMethod } from '@builtiz/analytics';
-import { accounts, authSignInMethods, authUsers, inTransaction, memberships, type Database } from '@builtiz/db';
+import { accounts, authSignInMethods, authUsers, inTransaction, memberships, type Database, type TxDatabase } from '@builtiz/db';
 import { asc, eq, sql } from 'drizzle-orm';
 
 /** The account a person works in, or nothing if they have none yet. */
@@ -17,29 +17,32 @@ export async function accountOf(db: Database, userId: string): Promise<string | 
  * code), never on a copy where anyone may create an account.
  */
 export async function ensureAccountFor(db: Database, userId: string, { takeEarlierDrafts = false, freePlanEnrolled = false } = {}): Promise<string> {
-  return inTransaction(db, async ({ db: tx }) => {
-    // One at a time, so two people created at the same moment never share the earlier drafts.
-    await tx.execute(sql`select pg_advisory_xact_lock(hashtext('builtiz.ensure-account'))`);
-    const [mine] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
-    if (mine) return mine.accountId;
-    const [people] = await tx.select({ count: sql<number>`count(*)::int` }).from(authUsers);
-    let accountId: string | undefined;
-    if (takeEarlierDrafts && (people?.count ?? 0) <= 1) {
-      const [ownerless] = await tx
-        .select({ id: accounts.id })
-        .from(accounts)
-        .where(sql`not exists (select 1 from ${memberships} where ${memberships.accountId} = ${accounts.id})`)
-        .orderBy(accounts.createdAt)
-        .limit(1);
-      accountId = ownerless?.id;
-    }
-    if (!accountId) {
-      const [made] = await tx.insert(accounts).values({ freePlanEnrolled }).returning({ id: accounts.id });
-      accountId = made!.id;
-    }
-    await tx.insert(memberships).values({ userId, accountId, role: 'owner' });
-    return accountId;
-  });
+  return inTransaction(db, ({ db: tx }) => ensureAccountIn(tx, userId, { takeEarlierDrafts, freePlanEnrolled }));
+}
+
+/** Provisions the membership within the caller's account creation transaction. */
+export async function ensureAccountIn(tx: TxDatabase, userId: string, { takeEarlierDrafts = false, freePlanEnrolled = false } = {}): Promise<string> {
+  // One at a time, so two people created at the same moment never share the earlier drafts.
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext('builtiz.ensure-account'))`);
+  const [mine] = await tx.select({ accountId: memberships.accountId }).from(memberships).where(eq(memberships.userId, userId));
+  if (mine) return mine.accountId;
+  const [people] = await tx.select({ count: sql<number>`count(*)::int` }).from(authUsers);
+  let accountId: string | undefined;
+  if (takeEarlierDrafts && (people?.count ?? 0) <= 1) {
+    const [ownerless] = await tx
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(sql`not exists (select 1 from ${memberships} where ${memberships.accountId} = ${accounts.id})`)
+      .orderBy(accounts.createdAt)
+      .limit(1);
+    accountId = ownerless?.id;
+  }
+  if (!accountId) {
+    const [made] = await tx.insert(accounts).values({ freePlanEnrolled }).returning({ id: accounts.id });
+    accountId = made!.id;
+  }
+  await tx.insert(memberships).values({ userId, accountId, role: 'owner' });
+  return accountId;
 }
 
 /**

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { checkoutTransactions, sandboxCheckouts, subscriptions, type DbHandle } from '@builtiz/db';
+import { accounts, checkoutTransactions, sandboxCheckouts, subscriptions, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq } from 'drizzle-orm';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -89,6 +89,38 @@ describe('sandbox checkout', () => {
   afterAll(async () => {
     await queue?.stop();
     await handle?.pool.end();
+  });
+
+  it('keeps plan status available without offering checkout during account deletion', async () => {
+    await handle.db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, person.accountId));
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: false });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(409);
+    expect(fixtureFetch).not.toHaveBeenCalled();
+    expect(await handle.db.select().from(sandboxCheckouts)).toHaveLength(0);
+  });
+
+  it('keeps checkout closed if deletion starts during the provider status read', async () => {
+    await handle.db.insert(sandboxCheckouts).values({
+      accountId: person.accountId, ...MONTHLY_BUILDER, providerTransactionId: TRANSACTION_ID,
+    });
+    fixtureFetch.mockImplementationOnce(async () => {
+      await handle.db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, person.accountId));
+      return transaction(person.accountId);
+    });
+    await person.agent.get('/api/plan').expect(200, { plan: 'free', checkoutAvailable: false });
+    expect(fixtureFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('records an in-flight checkout for reconciliation without returning it to a deleting account', async () => {
+    fixtureFetch.mockResolvedValueOnce(json(price(BUILDER_PRICE, '2900', 'month')))
+      .mockImplementationOnce(async () => {
+        await handle.db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, person.accountId));
+        return transaction(person.accountId);
+      });
+    await person.agent.post(BILLING_TEST_PATH).send(MONTHLY_BUILDER).expect(404);
+    expect(await handle.db.select().from(checkoutTransactions)).toMatchObject([{
+      accountId: person.accountId, providerTransactionId: TRANSACTION_ID,
+    }]);
   });
 
   it('serves only the signed-in allowlisted account and guards stale browser tabs', async () => {

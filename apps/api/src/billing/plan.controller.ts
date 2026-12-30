@@ -1,6 +1,7 @@
+import { mayPublish } from '../deletion-hold.js';
 import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Post, Req, ServiceUnavailableException } from '@nestjs/common';
 import type { CheckoutPlanStatus, PlanName, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
-import { checkoutTransactions, inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
+import { accounts, checkoutTransactions, inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
 import { attachCheckoutReference } from '../error-filter.js';
@@ -111,6 +112,8 @@ export class PlanController {
     if (subscription) return subscribedPlan(plan.name, subscription);
     const checkout = this.checkout;
     if (checkout?.env !== env || plan.name !== 'free') return { plan: plan.name, checkoutAvailable: false };
+    const [owner] = await this.db.select({ deleting: accounts.deletionRequestedAt }).from(accounts).where(eq(accounts.id, accountId));
+    if (owner?.deleting !== null) return { plan: plan.name, checkoutAvailable: false };
     const checkoutAvailable = !billing.checkoutPaused;
     const [pending] = await this.db.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
     if (!pending) return { plan: plan.name, checkoutAvailable };
@@ -131,9 +134,11 @@ export class PlanController {
       : 'uncertain';
     // A start or webhook may have changed local state while Paddle was answering. Reads never retire checkouts.
     return inTransaction(this.db, async ({ db: tx }): Promise<CheckoutPlanStatus> => {
+      const available = await mayPublish(tx, accountId);
       await lockPlan(tx, accountId);
       const current = await currentSubscription(tx, accountId, env);
       if (current) return subscribedPlan(plan.name, current);
+      if (!available) return { plan: plan.name, checkoutAvailable: false };
       const [latest] = await tx.select().from(sandboxCheckouts).where(pendingFor(accountId, env));
       if (!latest) return { plan: plan.name, checkoutAvailable };
       const support = latest.reference ? { reference: latest.reference } : {};
@@ -175,6 +180,7 @@ export class PlanController {
 
     // Commit the reservation first. Local failures or ambiguous remote replies cannot trigger a duplicate create.
     const mayStart = async (tx: TxDatabase) => {
+      if (!(await mayPublish(tx, accountId))) throw new ConflictException('Checkout is unavailable while Builtiz deletes your account. Contact support if you need help with this request.');
       await lockPlan(tx, accountId);
       if (await currentSubscription(tx, accountId, env)) throw alreadySubscribed();
       if ((await billing.planOf(tx, accountId))?.name !== 'free') throw notAvailable();
@@ -215,6 +221,7 @@ export class PlanController {
       if (status === 'restart') throw staleCheckout();
       if (status === 'open') {
         if (pending.plan !== input.plan || pending.billingInterval !== input.billingInterval) throw existingCheckout();
+        await inTransaction(this.db, ({ db: tx }) => mayStart(tx));
         return { transactionId };
       }
       if (status === 'processing') throw waitingForPayment();
@@ -252,7 +259,9 @@ export class PlanController {
           : 'No checkout was opened. Try again later or contact support.',
       });
     }
-    await inTransaction(this.db, async ({ db: tx }) => {
+    const canOpen = await inTransaction(this.db, async ({ db: tx }) => {
+      // Save an in-flight response for reconciliation even if deletion began during the provider call.
+      const available = await mayPublish(tx, accountId);
       await lockPlan(tx, accountId);
       const saved = await tx.update(sandboxCheckouts).set({ providerTransactionId: transactionId })
         .where(reserved)
@@ -261,7 +270,9 @@ export class PlanController {
       await tx.insert(checkoutTransactions).values({
         reference, accountId, provider: 'paddle', providerEnv: env, providerTransactionId: transactionId, ...input,
       });
+      return available;
     });
+    if (!canOpen) throw notAvailable();
     return { transactionId };
   }
 }

@@ -9,6 +9,7 @@ import { inTransaction, posts, publishAttempts, type AttemptOutcome, type Databa
 import type { Queue } from '@builtiz/queue';
 import { and, eq, inArray, isNull, lte, ne, not, or, sql } from 'drizzle-orm';
 import { reportError } from './error-reports.js';
+import { mayPublish } from './deletion-hold.js';
 import { SendError } from './http-client.js';
 
 export interface NetworkAdapter {
@@ -159,8 +160,12 @@ export function publishRecordRetryLine(waitSeconds: number): string {
 export async function claimPost(deps: PublisherDeps, postId: string): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> {
   if (deps.paused?.()) return 'paused';
   let held: { accountId: string; network: string; at: Date } | undefined;
-  const result = await inTransaction(deps.db, async ({ db, executor }): Promise<Claimed | 'skipped' | 'on_hold'> => {
+  const result = await inTransaction(deps.db, async ({ db, executor }): Promise<Claimed | 'skipped' | 'paused' | 'on_hold'> => {
     held = undefined;
+    // Take the account lock before the post and plan locks. Concurrent claims share this lock.
+    const [owner] = await db.select({ accountId: posts.accountId }).from(posts).where(claimable(postId));
+    if (!owner) return 'skipped';
+    if (!(await mayPublish(db, owner.accountId))) return 'paused';
     // Keep the post → plan lock order of every change to a waiting post.
     const [due] = await db.select().from(posts).where(claimable(postId)).for('update');
     if (!due) return 'skipped';
@@ -236,13 +241,26 @@ export async function sendClaimed(deps: PublisherDeps, claimed: Claimed, signal?
     return recordWithRetry(() => record(deps, claimed, outcome, null, error, e instanceof SendError ? e.more : {}, 'preparing'));
   }
 
-  // Arm: only an attempt still preparing may send. One the sweeper abandoned cannot.
-  const armed = await deps.db
-    .update(publishAttempts)
-    .set({ phase: 'sending', armedAt: sql`now()` })
-    .where(and(eq(publishAttempts.id, claimed.attemptId), eq(publishAttempts.phase, 'preparing')))
-    .returning({ id: publishAttempts.id });
-  if (armed.length === 0) return 'abandoned';
+  // Arm: only an attempt still preparing may send. A deletion confirmed during preparation must stop here.
+  // The arm and hold serialize on the account row, defining the boundary for a send already started.
+  const armed = await inTransaction(deps.db, async ({ db }) => {
+    if (!(await mayPublish(db, claimed.post.accountId))) {
+      const abandoned = await db.update(publishAttempts).set({ phase: 'abandoned', finishedAt: sql`now()` })
+        .where(and(eq(publishAttempts.id, claimed.attemptId), eq(publishAttempts.phase, 'preparing')))
+        .returning({ id: publishAttempts.id });
+      if (abandoned.length > 0) {
+        await db.update(posts).set({ status: 'scheduled' })
+          .where(and(eq(posts.id, claimed.post.id), eq(posts.status, 'publishing')));
+      }
+      return 'paused' as const;
+    }
+    const sending = await db.update(publishAttempts)
+      .set({ phase: 'sending', armedAt: sql`now()` })
+      .where(and(eq(publishAttempts.id, claimed.attemptId), eq(publishAttempts.phase, 'preparing')))
+      .returning({ id: publishAttempts.id });
+    return sending.length > 0 ? 'armed' as const : 'abandoned' as const;
+  });
+  if (armed !== 'armed') return armed;
 
   let outcome: AttemptOutcome;
   let externalId: string | null = null;
@@ -297,6 +315,7 @@ async function record(
   // failure in it can never change the outcome (packages/analytics).
   let report: (() => void) | undefined;
   const result = await inTransaction(deps.db, async ({ db, executor }): Promise<PublishResult> => {
+    const canRetry = await mayPublish(db, claimed.post.accountId);
     const closed = await db
       .update(publishAttempts)
       .set({ phase: 'done', outcome, error, finishedAt: sql`now()` })
@@ -327,7 +346,7 @@ async function record(
           .set({ status: 'scheduled', notBefore: sql`now() + make_interval(mins => ${minutes})`, lastError: error })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ notBefore: posts.notBefore, lane: publishLane });
-        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
+        if (canRetry && back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'not_sent';
       }
       case 'rejected': {
@@ -365,7 +384,7 @@ async function record(
           .set({ status: 'scheduled', notBefore: retryAt, problem: 'limited', lastError: error })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ notBefore: posts.notBefore, lane: publishLane });
-        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
+        if (canRetry && back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'limited';
       }
       case 'held_by_builtiz': {
@@ -379,7 +398,7 @@ async function record(
           .set({ status: 'scheduled', notBefore: retryAt, problem: 'held_by_builtiz', lastError: error })
           .where(and(eq(posts.id, postId), eq(posts.status, 'publishing')))
           .returning({ notBefore: posts.notBefore, lane: publishLane });
-        if (back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
+        if (canRetry && back?.notBefore) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
         return 'held';
       }
       case 'unknown': {
@@ -497,6 +516,7 @@ export async function checkPost(
       return failed.length > 0 ? 'failed' : 'skipped';
     }
     return inTransaction(deps.db, async ({ db, executor }) => {
+      const canRetry = await mayPublish(db, post.accountId);
       const [back] = await db.update(posts).set({ status: 'scheduled', notBefore: sql`now()` }).where(unsettled).returning({ notBefore: posts.notBefore, lane: publishLane });
       if (!back?.notBefore) return 'skipped' as const;
       // The upload says it still waits for bytes, so no earlier try made a video: one upload per post, opened before
@@ -506,7 +526,7 @@ export async function checkPost(
         .update(publishAttempts)
         .set({ outcome: 'not_sent' })
         .where(and(eq(publishAttempts.postId, postId), sql`${publishAttempts.armedAt} is not null`, or(isNull(publishAttempts.outcome), eq(publishAttempts.outcome, 'unknown'))));
-      await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
+      if (canRetry) await deps.queue.schedulePublish(postId, back.lane, back.notBefore, executor);
       return 'resumed' as const;
     });
   }

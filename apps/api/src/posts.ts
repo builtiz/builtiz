@@ -1,3 +1,4 @@
+import { deletionRefusal, mayPublish } from './deletion-hold.js';
 import { verifiedIfRestored } from './restore-evidence.js';
 import { ordinaryMomentReached, ordinaryOrderCandidate, ordinaryLatePredecessor } from './late-drain-order.js';
 import { destinationDisplayName } from './networks/destination-name.js';
@@ -511,6 +512,7 @@ export async function schedule(
   let scheduled: ScheduledPost[] = [];
   const result = await undoneAs(() =>
     inTransaction(db, async ({ db: tx, executor }): Promise<ScheduleResult> => {
+      if (!(await mayPublish(tx, accountId))) return deletionRefusal;
       scheduled = [];
       const [draft] = await tx
         .select({ id: drafts.id, revision: drafts.revision })
@@ -593,8 +595,8 @@ export async function schedule(
       });
       if (due.length === 0) return retryReview ? retryChanged : { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
-      // An assistant's rules (the account's daily limit) lock the account's row before any post is written, so the
-      // locks are always taken in one order: the draft, then the account.
+      // After the shared deletion check and the draft lock, an assistant locks the account for its daily limit.
+      // This second lock (FOR NO KEY UPDATE) is compatible with other shared deletion checks.
       if (by) {
         const refusal = await by.beforeWrite(tx);
         if (refusal) return { kind: 'refused', ...refusal };
@@ -739,7 +741,7 @@ export async function schedule(
 
 /**
  * Schedule by an AI assistant: the same approval, with the assistant's rules inside the same transaction. The
- * draft's row is locked first, then `beforeWrite` (which may lock the account's row and refuse), then the posts are
+ * account's deletion check comes before the draft lock, then `beforeWrite` checks the daily limit, then the posts are
  * written with `assistant_id`, then `afterWrite` gets only the posts this call wrote. Post now waits
  * `postNowSeconds` instead of `POST_NOW_SECONDS`.
  */
@@ -843,6 +845,7 @@ export async function changeTime(
   const reason = refuseTime(publishAt);
   if (reason) return (await readPost(db, accountId, id)) ? { kind: 'refused', reason } : { kind: 'not_found' };
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<TimeChangeResult> => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     const still = ifPublishAt ? eq(posts.publishAt, ifPublishAt) : undefined;
     // A waiting post, or one held ahead of its time for the plan: that hold is only the plan's count, which a new
     // time may change (and the toast's Undo must be able to move back a post its move left held).
@@ -993,6 +996,7 @@ export type PostAsPlannedResult = { kind: 'review_changed' } | { kind: 'done'; p
  */
 export async function postAsPlanned(db: Database, queue: Pick<Queue, 'schedulePublish'>, accountId: string, id: string, review: string | undefined, check?: CheckPlace): Promise<PostAsPlannedResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<PostAsPlannedResult> => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     // The social account first, shared, then the post: the order a reconnect takes them in (social-accounts.ts).
     const [place] = await tx
       .select({ id: socialAccounts.id, status: socialAccounts.status, problem: socialAccounts.problem, restoredAt: posts.restoredAt })
@@ -1043,6 +1047,7 @@ export async function restore(
   check?: CheckPlace,
 ): Promise<RestoreResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<RestoreResult> => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     const [canceled] = await tx
       .select({ draftId: posts.draftId, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, problem: posts.problem, recent: sql<boolean>`${posts.canceledAt} > now() - make_interval(secs => ${UNDO_SECONDS * 2})`, ahead: sql<boolean>`${posts.publishAt} > now() + interval '1 second'` })
       .from(posts)
@@ -1112,6 +1117,7 @@ function reviewedPosts(rows: readonly { id: string; socialAccountId: string | nu
  */
 export async function updateText(db: Database, accountId: string, id: string, revision: number, reviewed: readonly ReviewedDestination[], check?: CheckPlace): Promise<UpdateResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx }): Promise<UpdateResult> => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
@@ -1164,6 +1170,7 @@ export async function changeSocialAccount(
   check?: CheckPlace,
 ): Promise<ChangeResult> {
   return inTransaction(db, async ({ db: tx, executor }) => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     const draft = await lockDraftOf(tx, accountId, id);
     if (!draft) return { kind: 'not_found' };
     const [row] = await tx
@@ -1433,6 +1440,7 @@ export async function updateDraftPosts(db: Database, accountId: string, draftId:
   queue: Pick<Queue, 'schedulePublish'>;
 }): Promise<UpdateDraftResult> {
   return undoneAs(() => inTransaction(db, async ({ db: tx, executor }): Promise<UpdateDraftResult> => {
+    if (!(await mayPublish(tx, accountId))) return deletionRefusal;
     // Locked first, as Schedule does: a save of newer words waits until the words of this revision are copied.
     const [draft] = await tx
       .select({ revision: drafts.revision })

@@ -1,6 +1,6 @@
 # Backups and restore
 
-As of 27 Dec 2026. What protects the data, how to reduce the risk of duplicate posting during recovery, and what the drills check. The design is the v1 architecture's Operations section (approved 19 Nov). This file holds the steps.
+As of 29 Dec 2026. What protects the data, how to reduce the risk of duplicate posting during recovery, and what the drills check. The design is the v1 architecture's Operations section (approved 19 Nov). This file holds the steps.
 
 ## What protects the data
 
@@ -56,6 +56,10 @@ Keep the migrated database in place. A successful startup against the current sc
 - **Before resuming posting**, check the running API and worker versions. A publishing pause still permits billing work. A completed queue job can leave its post scheduled during a pause. Check the post and delivery attempts before deciding whether any action is needed. Wait for the publishing monitor to report active after old heartbeats expire. A missing monitor, mixed worker reports or an unknown mode leave recovery unverified.
 
 ## Before reopening a restored copy
+
+Keep the API and all workers stopped while matching the independent request log to completed deletions and pending holds. After applying migrations, compare the account IDs and confirmation times with `accounts.deletion_requested_at`. For a verified pending request missing from the backup, restore the original confirmation timestamp on that exact account before any worker runs. Never clear an existing hold or choose an account by email alone. Verify each restored hold and stop if the records disagree. Keep a separate record of completion for `--again`. That command can replay a completed deletion over an older uncertain post only when the deletion record covers the post and all its attempts. A newer attempt or active publisher still needs investigation.
+
+Leave `PRIVATE_SIGNUP` off and withdraw any restored pending link before enabling the API. A backup may predate consumption or withdrawal. Verify the spent record against the independent enrollment history before considering private enrollment again.
 
 Keep the API and both kinds of workers stopped while you reconcile deletions and check files. Even without traffic the API can send analytics deletion requests after startup. Check both database settings before running any command. The deletion and settlement commands prefer `DIRECT_DATABASE_URL` when set.
 

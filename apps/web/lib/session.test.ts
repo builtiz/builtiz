@@ -109,6 +109,17 @@ describe('who is signed in', () => {
     expect(session.account()).toBe('acct-sam');
   });
 
+  it('learns a deletion request on a fresh check without forgetting the current account work', async () => {
+    const b = browser();
+    b.signIn(sam);
+    const { session, forgotten } = b.tab();
+    await session.check();
+    b.signIn({ ...sam, deletionPending: true });
+    await session.check();
+    expect(session.state()).toEqual({ status: 'signed_in', me: { ...sam, deletionPending: true } });
+    expect(forgotten()).toBe(0);
+  });
+
   it('remembers the account in the browser, so kept text is found before the API has answered', async () => {
     const b = browser();
     b.signIn(sam);

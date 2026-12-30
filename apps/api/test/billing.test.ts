@@ -923,32 +923,49 @@ describe('plans through the API and the worker', () => {
     ]).returning({ postId: posts.id, socialAccountId: posts.socialAccountId });
     const saved = expectStatus(await maya.agent.patch(`/api/drafts/${made.id}`).send({ title: '', text: 'new words', revision: made.revision }), 200).body as { revision: number };
     const connection = { account: { networkAccountId: 'mastodon-maya', handle: 'maya', name: '', serverUrl: 'https://mastodon.example' }, secrets: { token: 'x' }, signInEndsAt: null };
-    const waitingForPlan = async (n: number) => {
-      for (let i = 0; i < 100; i += 1) {
-        const [row] = (await handle.db.execute(sql`select count(*)::int as n from pg_locks where locktype = 'advisory' and not granted`)).rows as Array<{ n: number }>;
-        if (row!.n >= n) return;
-        await new Promise((resolve) => setTimeout(resolve, 20));
-      }
-      throw new Error('nobody waited for the plan');
-    };
-    // The plan's lock is held, so the reconnect queues for it first (with its account's row, and now its posts on
-    // hold), then Update post locks the draft's posts and queues behind it. Once the lock is let go the reconnect
-    // takes it first: in the old order it then waited for the on-hold post's row Update post held, while Update post
-    // waited for the plan, and Postgres killed one of them.
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const blocker = inTransaction(handle.db, async ({ db: tx }) => {
-      await lockPlan(tx, maya.accountId);
-      await held;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 50));
-    const reconnect = saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', connection);
-    await waitingForPlan(1);
-    const update = updateDraftPosts(handle.db, maya.accountId, made.id, saved.revision, reviewed, placeChecker(networks));
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    release();
-    await blocker;
-    const [connected, updated] = await Promise.all([reconnect, update]);
+    // The plan's lock is held, so the reconnect queues for it first, holding its account and posts on hold or to
+    // check. Update post then waits for the reconnect. In the old lock order the reconnect would wait for the post
+    // held by Update post, which itself waited for the plan.
+    const blocker = await handle.pool.connect();
+    let reconnect: ReturnType<typeof saveConnection> | undefined;
+    let update: ReturnType<typeof updateDraftPosts> | undefined;
+    try {
+      await blocker.query('begin');
+      const { rows: [owner] } = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+      const plan = `plan:${maya.accountId}`;
+      await blocker.query('select pg_advisory_xact_lock(hashtext($1))', [plan]);
+      reconnect = saveConnection(handle.db, queue, networks, maya.accountId, 'mastodon', connection);
+      reconnect.catch(() => undefined);
+      let reconnectPid: number | undefined;
+      await vi.waitFor(async () => {
+        const { rows } = await handle.pool.query<{ pid: number }>(
+          `select pid from pg_locks where locktype = 'advisory' and not granted and objsubid = 1
+            and database = (select oid from pg_database where datname = current_database())
+            and classid::bigint = ((hashtext($1)::bigint >> 32) & 4294967295)
+            and objid::bigint = (hashtext($1)::bigint & 4294967295)
+            and $2 = any(pg_blocking_pids(pid))`,
+          [plan, owner!.pid],
+        );
+        expect(rows).toHaveLength(1);
+        reconnectPid = rows[0]!.pid;
+      }, { timeout: 4_000, interval: 25 });
+      update = updateDraftPosts(handle.db, maya.accountId, made.id, saved.revision, reviewed, placeChecker(networks));
+      update.catch(() => undefined);
+      await vi.waitFor(async () => {
+        const { rows } = await handle.pool.query<{ pid: number }>(
+          `select pid from pg_stat_activity where datname = current_database()
+            and $1 = any(pg_blocking_pids(pid))`,
+          [reconnectPid],
+        );
+        expect(rows).toHaveLength(1);
+      }, { timeout: 4_000, interval: 25 });
+      await blocker.query('commit');
+    } finally {
+      await blocker.query('rollback').catch(() => undefined);
+      blocker.release();
+      await Promise.allSettled([reconnect, update]);
+    }
+    const [connected, updated] = await Promise.all([reconnect!, update!]);
     expect(connected.kind).toBe('connected');
     expect(updated.kind).toBe('done');
     const after = await handle.db.select().from(posts).where(eq(posts.draftId, made.id));
@@ -1535,6 +1552,38 @@ describe('plans through the API and the worker', () => {
         await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
         await client.query('commit');
         expect((await pressing).kind).toBe('created');
+      } finally {
+        await client.query('rollback').catch(() => undefined);
+        client.release();
+        await pressing?.catch(() => undefined);
+      }
+    });
+
+    it.each(['person', 'assistant'] as const)("%s's press takes the account lock before the draft and plan and refuses a confirmed deletion", async (mode) => {
+      const maya = await api.person();
+      await onPlans([[maya, 'free']]);
+      const sky = await account(maya, 'bluesky', 'maya');
+      const by = mode === 'assistant' ? await byAssistant(maya) : undefined;
+      const made = await draft(maya, 'pressed while the account is being deleted');
+      const client = await handle.pool.connect();
+      let pressing: ReturnType<typeof pressOn> | undefined;
+      try {
+        await client.query('begin');
+        await client.query("set local lock_timeout = '500ms'");
+        await client.query('select id from accounts where id = $1 for update', [maya.accountId]);
+        pressing = pressOn(maya, made, [sky], { by });
+        pressing.catch(() => undefined);
+        await vi.waitFor(async () => {
+          const { rows } = await handle.pool.query<{ waiting: number }>("select count(*)::int as waiting from pg_stat_activity where datname = current_database() and wait_event_type = 'Lock'");
+          expect(rows[0]!.waiting).toBe(1);
+        }, { timeout: 4_000, interval: 25 });
+        // A cascade must be able to lock the draft as well as the plan while a press waits for the account.
+        await client.query('select id from drafts where id = $1 for update', [made.id]);
+        await client.query('select pg_advisory_xact_lock(hashtext($1))', [`plan:${maya.accountId}`]);
+        await client.query('update accounts set deletion_requested_at = clock_timestamp() where id = $1', [maya.accountId]);
+        await client.query('commit');
+        expect(await pressing).toMatchObject({ kind: 'refused', reason: 'Posting is paused because you asked to delete your account.' });
+        expect(await postOf(made.id)).toBeUndefined();
       } finally {
         await client.query('rollback').catch(() => undefined);
         client.release();

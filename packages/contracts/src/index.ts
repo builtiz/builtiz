@@ -1024,6 +1024,8 @@ export interface Me {
   assistantPostEmails?: boolean;
   /** Builtiz's emails to this person's address do not arrive. Missing from an API older than 27 Dec 2026: not known. */
   emailRefused?: boolean;
+  /** A confirmed deletion request pauses all future publishing for this account. Missing from an older API. */
+  deletionPending?: boolean;
 }
 
 /** The account's own settings, as `PATCH /api/account` answers them. */
@@ -1071,7 +1073,7 @@ export interface SignInOptions {
 }
 
 export function isMe(value: unknown): value is Me {
-  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone)) && (value.assistantPostEmails === undefined || typeof value.assistantPostEmails === 'boolean') && (value.emailRefused === undefined || typeof value.emailRefused === 'boolean');
+  return isRecord(value) && isRecord(value.user) && isText(value.user.id) && isText(value.user.email) && isText(value.user.name) && isText(value.accountId) && (value.timeZone === null || isText(value.timeZone)) && (value.assistantPostEmails === undefined || typeof value.assistantPostEmails === 'boolean') && (value.emailRefused === undefined || typeof value.emailRefused === 'boolean') && (value.deletionPending === undefined || typeof value.deletionPending === 'boolean');
 }
 
 export function isSignInOptions(value: unknown): value is SignInOptions {

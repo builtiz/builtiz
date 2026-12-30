@@ -189,6 +189,7 @@ export function createSignIn({ db, config, mailer, billingMode = 'off', log = co
               db,
               appUrl,
               mayStart,
+              privateSignup: { config, billingMode },
               sendLink: (email, link) => send(emails.finishSignUp(email, link)),
               sendAlreadyHave: (email) => send(emails.alreadyHaveAccount(email, appUrl)),
               sendTakenOver: (email, takenOver) => send(emails.passwordChanged(email, appUrl, takenOver.assistants, takenOver)),

@@ -17,6 +17,13 @@ it('keeps to a banner\'s two sentences, and says posts are not affected', () => 
   expect(words).toContain('Your posts are not affected');
 });
 
+it('does not promise that posting is unaffected while deletion is pending', () => {
+  const notice = emailRefusedNotice({ ...me, deletionPending: true, emailRefused: true }, '/');
+  expect(notice?.words).not.toContain('Your posts are not affected');
+  expect(notice?.words).toContain('address that works');
+  expect(notice?.href).toBe('/settings/support');
+});
+
 it('asks for an address that works on the form that writes to Builtiz, only while emails do not arrive', () => {
   expect(refusedReplyWords({ ...me, emailRefused: true })).toBe('Emails from Builtiz to ada@builtiz.test do not arrive. Put an address that works in your message, so we can reply.');
   for (const one of [{ ...me, emailRefused: false }, me, null, undefined]) expect(refusedReplyWords(one)).toBeNull();

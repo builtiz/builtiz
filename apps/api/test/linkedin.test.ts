@@ -11,7 +11,7 @@ import { networkRouter } from '../src/networks/network-router.js';
 import { createNetworks } from '../src/networks/networks.js';
 import type { Networks } from '../src/networks/social-accounts.js';
 import { checkPost, publishPost, type PublisherDeps } from '../src/publisher.js';
-import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 let handle: DbHandle;
 let queue: Queue;
@@ -489,6 +489,51 @@ describe('before a LinkedIn sign-in ends', () => {
     expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 3))).toBe(1);
     expect(mailer.sent.at(-1)!.text).toContain('1 scheduled post is due after that.');
     expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', at(5 * 24 + 4))).toBe(0);
+  });
+
+  it('does not claim or email reconnect reminders for an account pending deletion', async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const noon = new Date('2027-01-15T12:00:00Z');
+    const pending = await api.person();
+    const active = await api.person();
+    await handle.db.update(accounts).set({ deletionRequestedAt: noon }).where(eq(accounts.id, pending.accountId));
+    for (const person of [pending, active]) {
+      await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'linkedin', networkAccountId: person.accountId, handle: '', name: 'Example', signInEndsAt: new Date(noon.getTime() + 6 * 86_400_000) });
+    }
+    const mailer = memoryMailer();
+    expect(await remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', noon)).toBe(1);
+    expect(mailer.sent.map((email) => email.to)).toEqual([active.email]);
+    expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, pending.accountId)))[0]?.signInReminder).toBeNull();
+  });
+
+  it('skips a reminder if deletion is confirmed after selection but before the claim', async () => {
+    const { memoryMailer } = await import('../src/sign-in/mailer.js');
+    const { remindSignInsEnding } = await import('../src/networks/sign-in-reminders.js');
+    const noon = new Date('2027-01-15T12:00:00Z');
+    const person = await api.person();
+    await handle.db.insert(socialAccounts).values({ accountId: person.accountId, network: 'linkedin', networkAccountId: person.accountId, handle: '', name: 'Example', signInEndsAt: new Date(noon.getTime() + 6 * 86_400_000) });
+    const mailer = memoryMailer();
+    const holder = await handle.pool.connect();
+    await holder.query('begin');
+    let sweep: Promise<number> | undefined;
+    try {
+      await holder.query('select id from accounts where id = $1 for update', [person.accountId]);
+      await holder.query('update accounts set deletion_requested_at = $2 where id = $1', [person.accountId, noon]);
+      sweep = remindSignInsEnding(handle.db, mailer, 'https://app.builtiz.test', noon);
+      await waitFor(async () => {
+        const { rows } = await handle.pool.query("select count(*)::int as n from pg_stat_activity where datname = current_database() and cardinality(pg_blocking_pids(pid)) > 0");
+        return rows[0].n ? true : undefined;
+      }, 5000);
+      await holder.query('commit');
+      expect(await sweep).toBe(0);
+      expect(mailer.sent).toHaveLength(0);
+      expect((await handle.db.select().from(socialAccounts).where(eq(socialAccounts.accountId, person.accountId)))[0]?.signInReminder).toBeNull();
+    } finally {
+      await holder.query('rollback');
+      holder.release();
+      await sweep;
+    }
   });
 
   it('reminds an account whose time zone this runtime does not know in universal time, and still reminds the others', async () => {
