@@ -143,6 +143,23 @@ describe('what each Instagram answer means', () => {
     for (const part of ['EAAFAKEFAKEnotARealToken', 'abcdefghijklmnopqrstuvwx', '0123456789abcdef0123456789abcdef', 'https://', 'post-images']) expect(scrubbed).not.toContain(part);
     expect(classifyInstagramAnswer(answer(400, { error: { code: 190, message: words } }), 'publish', now).detail).not.toContain('EAAFAKEFAKEnotARealToken');
   });
+
+  it('tells a token from a name in capitals', () => {
+    const name = 'IG-'.repeat(60_000);
+    const started = performance.now();
+    expect(scrubInstagram(name)).toBe(name);
+    expect(scrubInstagram(`${name}a`)).toBe('[token]');
+    expect(scrubInstagram('IG_API__MEDIA_NOT_READY EAA_IG-ABCDEFGHIJKLMNOPQRS IGshort1 at IG_ABCDEFGHIJKLMNO1.')).toBe('IG_API__MEDIA_NOT_READY EAA_IG-ABCDEFGHIJKLMNOPQRS IGshort1 at [token].');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('cuts the whole word that holds an address', () => {
+    const long = 'a'.repeat(60_000);
+    const started = performance.now();
+    expect(scrubInstagram(long)).toBe(long);
+    expect(scrubInstagram(`see ${long}/m/0123abcd-0123-0123-0123-0123456789ab/${long} or ${long}post-images/1 now`)).toBe('see [address] or [address] now');
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe('the Instagram sign-in address', () => {

@@ -45,9 +45,12 @@ export function threadsCount(text: string, by: Intl.Segmenter | null = segmenter
   return total;
 }
 
+/** The marks that end a sentence, not a link. */
+const LINK_TAIL = /(?<![).,!?;:'"\]])[).,!?;:'"\]]+$/;
+
 /** The different links in a text, as Threads counts them: "All unique URLs found in the text field". */
 export function threadsLinks(text: string): number {
-  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(/[).,!?;:'"\]]+$/, '')) ?? []).size;
+  return new Set(text.match(/\bhttps?:\/\/[^\s<>"]+/gi)?.map((link) => link.replace(LINK_TAIL, '')) ?? []).size;
 }
 
 export const THREADS_RULES: NetworkRules = {

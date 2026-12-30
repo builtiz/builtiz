@@ -58,7 +58,14 @@ describe('Threads rules', () => {
     expect(threadsLinks('no links')).toBe(0);
     expect(threadsLinks('https://a.dev and https://a.dev again')).toBe(1);
     expect(threadsLinks('see https://a.dev, then https://b.dev.')).toBe(2);
+    expect(threadsLinks('see https://a.dev, https://a.dev?!) and "https://a.dev".')).toBe(1);
     expect(threadsLinks('1 https://a.dev 2 https://b.dev 3 https://c.dev 4 https://d.dev 5 https://e.dev 6 https://f.dev')).toBe(6);
+  });
+
+  it('tells marks inside a link from marks after it', () => {
+    const started = performance.now();
+    expect(threadsLinks(`https://a.dev/${'!'.repeat(60_000)}x https://a.dev/x${'!'.repeat(60_000)} https://a.dev/x`)).toBe(2);
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 
@@ -94,6 +101,16 @@ describe('what each Threads answer means', () => {
     expect(classifyThreadsAnswer(answer(404, ''), 'publish', now)).toMatchObject({ kind: 'rejected' });
     expect(classifyThreadsAnswer(answer(503), 'publish', now)).toMatchObject({ kind: 'unknown' });
     expect(classifyThreadsAnswer(graph(400, 1, { is_transient: true }), 'publish', now)).toMatchObject({ kind: 'unknown' });
+  });
+
+  it('keeps the words of a refusal but not a token or an address', () => {
+    const detail = (message: string) => classifyThreadsAnswer(graph(400, 100, { message }), 'container', now).detail;
+    const started = performance.now();
+    expect(detail('a'.repeat(60_000))).toHaveLength(500);
+    expect(detail('TH-'.repeat(60_000))).toContain('TH-TH-');
+    expect(detail(`${'TH-'.repeat(60_000)}a`)).toMatch(/ \[token\]/);
+    expect(detail('THREADS_API__MEDIA_NOT_READY for THAAabcdefghijklmnop1 at post-images/1')).toContain('THREADS_API__MEDIA_NOT_READY for [token] at [address]');
+    expect(performance.now() - started).toBeLessThan(500);
   });
 
   it('a container that is not ready is not sent; anything else is refused', () => {
