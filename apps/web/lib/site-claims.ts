@@ -209,7 +209,7 @@ export const HOME_WORDS = {
   headline: 'Write once, shaped for each network.',
   marketingHeadline: 'One update. A different post for each network.',
   subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
-  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026), until the bar links them at 3. */
+  /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026); the bar's Free tools menu lists them too. */
   freeTool: 'Free tool:',
   closed: 'New accounts aren’t open yet.',
   destinations: 'Where can I post?',
@@ -224,6 +224,7 @@ export const HOME_WORDS = {
   disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',
   weekTitle: 'See your whole week.',
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
+  weekEnlarge: 'Enlarge the Calendar screenshot',
   deliveryTitle: 'What happened to my post?',
   promisesTitle: 'You choose who can post',
   questionsTitle: 'Questions',

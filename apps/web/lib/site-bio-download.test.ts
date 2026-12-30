@@ -5,7 +5,7 @@ import { profileLimits } from './profile-length';
 import { BIO_DESTINATIONS } from './site-bio-destinations';
 import { hostPlan } from './site-host';
 
-it.each(['builtiz-bios', 'builtiz-repurpose'])('serves %s as a static text-only skill download on the site host', (name) => {
+it.each(['builtiz-bios', 'builtiz-repurpose', 'builtiz-launch-posts'])('serves %s as a static text-only skill download on the site host', (name) => {
   const plan = hostPlan({
     siteHost: 'builtiz.com', appUrl: 'https://app.builtiz.com',
     host: 'builtiz.com', pathname: `/downloads/${name}.zip`, search: '',

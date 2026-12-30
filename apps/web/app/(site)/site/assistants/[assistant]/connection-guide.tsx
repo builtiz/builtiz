@@ -136,6 +136,11 @@ export function ConnectionGuide({ assistant, page, connect, heading, account, ad
           {steps[0]?.kind === 'command' && !faq.some((item) => item.lines) ? (
             <HelpRow title="What is the Builtiz MCP address?"><CopyText kind="address" text={address} what="the Builtiz MCP address" /></HelpRow>
           ) : null}
+          {id === 'claude' ? (
+            <HelpRow title={`Can ${name} write launch posts without Builtiz?`}>
+              <p>Yes. Add the free <TextLink href="/tools/claude-launch-post-skill">launch post skill</TextLink> to {name} and copy the posts from your chat.</p>
+            </HelpRow>
+          ) : null}
           <HelpRow title={`How do I disconnect ${name}?`}>
             <p>{DISCONNECT_IN_BUILTIZ}</p>
             <p className="mt-3">

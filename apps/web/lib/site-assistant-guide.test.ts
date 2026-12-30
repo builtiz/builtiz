@@ -12,7 +12,7 @@ vi.mock('../app/(site)/site/assistants/[assistant]/pictures', () => {
   const allowPictures = Object.fromEntries(Object.entries(pictures).map(([id, picture]) => [
     id, { ...picture, src: '/allow-' + id + '.webp' },
   ]));
-  return { ASSISTANT_PICTURES: pictures, APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: allowPictures, FORM_PICTURES: pictures };
+  return { APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: allowPictures, FORM_PICTURES: pictures };
 });
 
 beforeEach(() => {
