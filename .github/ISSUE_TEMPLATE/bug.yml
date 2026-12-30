@@ -1,0 +1,48 @@
+name: Something is broken
+description: Builtiz did something wrong, or did nothing when it should have.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Issues are public. Leave out passwords, keys, setup codes and other people's details.
+        For a security problem, use the private form linked on the previous page.
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - A copy I run myself
+        - app.builtiz.com
+        - builtiz.com (the public pages)
+        - Through an AI assistant
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What did you do?
+      description: The steps in order, so someone else can repeat them.
+      placeholder: |
+        1. Open Write
+        2. …
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what did you expect?
+      description: If it is about a post, say whether it appeared on the network, and how many times.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: For your own copy, the commit (`git rev-parse --short HEAD`), your system and your Node version.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines
+      description: Read them first and remove anything private.
+      render: text
