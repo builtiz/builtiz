@@ -6,7 +6,7 @@ import { createApp } from './app.module.js';
 import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
-import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, startErrorReports } from './error-reports.js';
 import { sayBillingMode } from './billing/billing-agree.js';
 import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
@@ -20,7 +20,8 @@ import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
 import { readSignInConfig } from './sign-in/config.js';
 import { callLimitsOf } from './call-limit.js';
 import { readMailWebhook } from './mail-webhook.js';
-import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { serviceMailer } from './sign-in/service-mailer.js';
 import { storageFromEnv } from './media/storage.js';
 
 async function main(): Promise<void> {
@@ -49,7 +50,7 @@ async function main(): Promise<void> {
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   // At most so many emails an hour and a day, the worker's included; one over is logged and reported, never lost in silence.
   const mailer = signInConfig.mail
-    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from, signInConfig.appUrl), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
+    ? serviceMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from, signInConfig.appUrl), callLimitsOf(db), emailCapsFromEnv(process.env), 'api', (to, kind) => recipientKey(to, signInConfig.secret, kind))
     : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer, billingMode: networks.billing?.mode ?? 'off' });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.

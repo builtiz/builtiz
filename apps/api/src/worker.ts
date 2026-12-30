@@ -16,7 +16,8 @@ import { emailNeedsReconnecting } from './networks/reconnect-email.js';
 import { remindSignInsEnding } from './networks/sign-in-reminders.js';
 import { endLapsedSignIns, recordUnreadableByKey, forgetOldProfiles, renewQuietSignIns } from './networks/social-accounts.js';
 import { callLimitsOf } from './call-limit.js';
-import { cappedMailer, emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
+import { emailCapsFromEnv, smtpMailer } from './sign-in/mailer.js';
+import { serviceMailer } from './sign-in/service-mailer.js';
 import { forgetEndedUndoLinks, forgetOldAssistantActions } from './assistant-posting.js';
 import { forgetSpentTokens, forgetUnallowedClients, forgetUnfinishedSignIns } from './assistants.js';
 import { HEARTBEAT_SECONDS, recordRun, recordWorkerHeartbeat, startHeartbeat, startRun, SWEEP_SECONDS } from './job-runs.js';
@@ -98,7 +99,7 @@ async function main(): Promise<void> {
   else if (smtpUrl && mailFrom && appUrl) {
     // The same caps as the API's emails, on the same count (mailer.ts).
     const limits = callLimitsOf(db);
-    const mailer = cappedMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), limits, emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'worker', route: 'email-cap', each: true }));
+    const mailer = serviceMailer(smtpMailer(smtpUrl, mailFrom, new URL(appUrl).origin), limits, emailCapsFromEnv(process.env), 'worker');
     remind = () => remindSignInsEnding(db, mailer, new URL(appUrl).origin);
     tellLate = (late) => emailLatePosts(db, mailer, new URL(appUrl).origin, late);
     tellFailed = () => emailFailedPosts({ db, limits, mailer }, new URL(appUrl).origin);

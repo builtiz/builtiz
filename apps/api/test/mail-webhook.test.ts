@@ -5,7 +5,11 @@ import { eq, sql } from 'drizzle-orm';
 import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { readMailWebhook, RESEND_WEBHOOK_PATH } from '../src/mail-webhook.js';
+import { reportError } from '../src/error-reports.js';
+import { MailNotSent } from '../src/sign-in/mailer.js';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, type TestApp, type TestPerson } from './helpers.js';
+
+vi.mock('../src/error-reports.js', async (original) => ({ ...(await original<typeof import('../src/error-reports.js')>()), reportError: vi.fn() }));
 
 /** What the mail service says of an address: kept for the person it belongs to, from a signed event only. */
 let handle: DbHandle;
@@ -24,6 +28,7 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
+  vi.mocked(reportError).mockClear();
   await forgetEveryone(handle);
   api = await testApp(handle, queue, { proxySecrets: ['a-proxy-secret-for-tests-0123456789'], mailWebhook: { db: handle.db, ...readMailWebhook({ RESEND_WEBHOOK_SECRET: SECRET }, MAIL)!, now: () => NOW.getTime() } });
   ada = await api.person('ada@builtiz.test');
@@ -43,9 +48,10 @@ interface Sent {
   from?: string;
   createdAt?: string;
   bounce?: string;
+  failed?: unknown;
 }
-const event = ({ type, to = ['ada@builtiz.test'], from = 'Builtiz <hello@builtiz.test>', createdAt = at(0), bounce }: Sent) =>
-  JSON.stringify({ type, created_at: createdAt, data: { email_id: 'an-id', from, to, subject: 'x', ...(bounce ? { bounce: { type: bounce, subType: 'General', message: 'no such mailbox' } } : {}) } });
+const event = ({ type, to = ['ada@builtiz.test'], from = 'Builtiz <hello@builtiz.test>', createdAt = at(0), bounce, failed }: Sent) =>
+  JSON.stringify({ type, created_at: createdAt, data: { email_id: 'an-id', from, to, subject: 'x', ...(bounce ? { bounce: { type: bounce, subType: 'General', message: 'no such mailbox' } } : {}), ...(failed === undefined ? {} : { failed }) } });
 const sign = (body: string, seconds: number, secret = SECRET, id = 'msg_1') =>
   `v1,${createHmac('sha256', Buffer.from(secret.slice(6), 'base64')).update(`${id}.${seconds}.${body}`).digest('base64')}`;
 /** As Resend calls: the API's own address, with no proxy secret, no origin and no cookie. */
@@ -78,6 +84,28 @@ describe("the mail service's webhook", () => {
     await send(event({ type: 'email.suppressed', createdAt: 'yesterday' })).expect(200);
     for (const odd of ['null', '5', '[]', '{}', 'not json', '{"type":"email.suppressed","data":null}']) await send(odd).expect(200);
     expect(await refusedAt()).toBeNull();
+  });
+
+  it.each([
+    [{ reason: 'reached_daily_quota' }, 'MAIL_DAILY_QUOTA'],
+    [{ reason: 'ada@builtiz.test: something new' }, 'MAIL_FAILED'],
+    [{ reason: 5 }, 'MAIL_FAILED'],
+    [null, 'MAIL_FAILED'],
+  ])('reports an email the service could not send (%j) by a code of ours, and says nothing to the person', async (failed, code) => {
+    await send(event({ type: 'email.failed', failed })).expect(200);
+    const reported = vi.mocked(reportError).mock.calls;
+    expect(reported.map(([error, place]) => [(error as MailNotSent).code, place])).toEqual([[code, { where: 'api', route: 'mail-service', each: true }]]);
+    expect(String((reported[0]![0] as Error).stack)).not.toContain('ada@');
+    expect(await refusedAt()).toBeNull();
+    expect(vi.mocked(console.log).mock.calls.flat().join(' ')).not.toContain('ada@');
+  });
+
+  it("reports no failed email of another product's, and none from a call that was not signed", async () => {
+    const failed = { reason: 'reached_daily_quota' };
+    await send(event({ type: 'email.failed', failed, from: 'Another product <hi@other.test>' })).expect(200);
+    await send(event({ type: 'email.failed', failed }), { signature: 'v1,' }).expect(400);
+    await send(event({ type: 'email.bounced', bounce: 'Permanent' })).expect(200);
+    expect(reportError).not.toHaveBeenCalled();
   });
 
   it('takes an event about an address with no account, and names it nowhere', async () => {

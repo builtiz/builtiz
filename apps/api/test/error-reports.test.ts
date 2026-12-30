@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { reportBillingAlarm } from '../src/billing/billing-job.js';
 import { billingFor, liveNeedsErrorReports } from '../src/billing/plans.js';
-import { EmailCapReached } from '../src/sign-in/mailer.js';
+import { EmailCapReached, MAIL_SERVICE_ROUTE, MailNotSent } from '../src/sign-in/mailer.js';
 import { closeErrorReports, errorLabel, errorReportsOn, framesOf, isStopAbort, reportedJob, reportError, scrubEvent, startErrorReports } from '../src/error-reports.js';
 import { FakeNetwork } from '../src/fake-network.js';
 import { networkRouter } from '../src/networks/network-router.js';
@@ -131,6 +131,17 @@ describe('error reports', () => {
     expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
       ['EmailCapReached', 'code EMAIL_CAP_HOUR', { where: 'api', route: 'email-cap' }],
       ['EmailCapReached', 'code EMAIL_CAP_DAY', { where: 'worker', route: 'email-cap' }],
+    ]);
+  });
+
+  it('reports an email the mail service did not take by its code and its own route, the same one twice in a row too', async () => {
+    sentry.envelopes.length = 0;
+    for (const where of ['api', 'worker', 'worker'] as const) reportError(new MailNotSent('MAIL_REFUSED'), { where, route: MAIL_SERVICE_ROUTE, each: true });
+    const events = expectClean(await sentry.waitFor(3));
+    expect(events.map((event) => [event.exception!.values!.at(-1)!.type, event.exception!.values!.at(-1)!.value, event.tags])).toEqual([
+      ['MailNotSent', 'code MAIL_REFUSED', { where: 'api', route: 'mail-service' }],
+      ['MailNotSent', 'code MAIL_REFUSED', { where: 'worker', route: 'mail-service' }],
+      ['MailNotSent', 'code MAIL_REFUSED', { where: 'worker', route: 'mail-service' }],
     ]);
   });
 
