@@ -1,6 +1,6 @@
 # Measurement: turning on the keys
 
-As of 13 Dec 2026. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
+As of 13 Dec 2026; steps 4 and 9 as of 30 Dec. The code for analytics (PostHog) and error reports (Sentry) is merged, and its keys are set on the hosted copy: PostHog counts from the API, the worker and the site, and Sentry reports errors from the API and the worker; the web app's reports (`NEXT_PUBLIC_SENTRY_DSN`, step 3) wait 30 days after the notice email. Without the keys below nothing is counted or reported (`docs/architecture.md`, "Analytics" and "Error reports"). This file is for the person who runs the hosted copy. It holds:
 
 1. One prompt for Claude in Chrome, which drives the browser through the nine steps. Each step can also be followed by hand.
 2. The notice email to people who already have an account, as a draft. Nobody sends it but the owner.
@@ -74,8 +74,9 @@ Step 4. Verify publishing alerts.
   a. After deployment, check GET https://<api host>/api/status/publishing directly. Require HTTP 200
      and postingService.mode active. Use the API host. The web app does not proxy this path.
      Keep /api/status for deployment checks and /api/readyz for host readiness.
-  b. Check current Sentry uptime coverage and recipients first. If needed, prepare a monitor
-     on the publishing path and an email alert. Ask for approval before saving.
+  b. Done 29 Dec 2026: Sentry's uptime monitor watches the publishing path every minute and emails after
+     three failed checks in a row. A planned pause of posting fails it too. To check it again, read the
+     monitor and its recipients; ask for approval before saving a change.
   c. Use an isolated test target to verify failure, delivery to the responder, acknowledgement
      and recovery. Never pause live publishing to test an alert. During planned maintenance
      track the expected pause and the deadline to resume. Continue checking other failures.
@@ -150,10 +151,21 @@ Step 8. PostHog's backup copies.
   pull request #72 in the Builtiz repository. Open privacy@builtiz.com's mail and start a new email to
   PostHog's privacy contact with that text. Do not send it: I read it and press Send myself.
 
-Step 9. Sentry's alert on billing's alarms. Before BILLING=live, and worth having on the sandbox.
+Step 9. Sentry's alert on billing's alarms. Done 29 and 30 Dec 2026, in three rules; kept here to check them again.
+  - "Email limits and billing alarms (every time)": the server project, every event, route is email-cap or
+    starts with billing-, no wait between emails.
+  - "Posting and worker errors (repeats, at most hourly)": the server project, every event from the worker
+    but the two above, or route is analytics-sweep, token-keys or mail-service, once an hour for each issue.
+  - "Same error over 25 times in an hour (at most twice a day)": the server and the web project.
+  The older rule (a new issue, or one that comes back) stays, so an alarm's first event sends two emails.
+  A new alarm's route needs a line in one of these rules, or only its first event is emailed.
+  Still to do: e, once a billing alarm has reached Sentry, and the same question for MailNotSent's codes.
+  An alert with the code MAIL_NO_ANSWER may be about an email that did go out, with only the answer lost.
+  Look at the email's state at the mail service before sending it again.
   Each billing alarm reaches Sentry as an error of type BillingAlarm with a tag "route" that starts with
   "billing-": billing-key, billing-second, billing-unmatched, billing-stuck, billing-abandoned,
   billing-unreadable, billing-set-aside, billing-unsold-price, billing-missed, billing-not-read,
+  billing-event-environment, billing-checkout-unbound, billing-checkout-not-read,
   billing-refund-missed, billing-refunds-not-read, billing-clock. Most come from the worker, billing-unreadable and billing-clock from the API, so filter on the route tag, never on where.
   a. In Sentry, open the server project, Alerts > Create Alert > Issues.
   b. Condition: every event, not only a new issue. An alarm's second event may be another person, so

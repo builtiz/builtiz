@@ -6,7 +6,7 @@ import { createApp } from './app.module.js';
 import { markDeletionReady } from './analytics-ready.js';
 import { sweepAnalyticsDeletions } from './analytics-switch.js';
 import { port, requireEnv } from './config.js';
-import { closeErrorReports, errorReportsOn, reportError, startErrorReports } from './error-reports.js';
+import { closeErrorReports, errorReportsOn, startErrorReports } from './error-reports.js';
 import { sayBillingMode } from './billing/billing-agree.js';
 import { checkKeysAtStart } from './networks/keys-held.js';
 import { loadNetworks } from './networks/networks.js';
@@ -20,7 +20,8 @@ import { forgetEndedSignUps } from './sign-in/sign-up-by-link.js';
 import { readSignInConfig } from './sign-in/config.js';
 import { callLimitsOf } from './call-limit.js';
 import { readMailWebhook } from './mail-webhook.js';
-import { cappedMailer, emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { emailCapsFromEnv, memoryMailer, recipientKey, smtpMailer } from './sign-in/mailer.js';
+import { mailFailureReporter, serviceMailer } from './sign-in/service-mailer.js';
 import { storageFromEnv } from './media/storage.js';
 
 async function main(): Promise<void> {
@@ -48,8 +49,10 @@ async function main(): Promise<void> {
   const queue = await createQueue(connectionString, { role: 'api', applicationName: 'builtiz-api-queue', ...(ssl ? { ssl } : {}) });
   // With no mail settings nothing asks for an email to be sent, so the mailer that only keeps them is never used.
   // At most so many emails an hour and a day, the worker's included; one over is logged and reported, never lost in silence.
+  // One for the mailer and the mail service's webhook: they share its limit on repeats.
+  const reportMailFailure = mailFailureReporter('api');
   const mailer = signInConfig.mail
-    ? cappedMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from, signInConfig.appUrl), callLimitsOf(db), emailCapsFromEnv(process.env), (reached) => reportError(reached, { where: 'api', route: 'email-cap', each: true }), console.error, (to, kind) => recipientKey(to, signInConfig.secret, kind))
+    ? serviceMailer(smtpMailer(signInConfig.mail.smtpUrl, signInConfig.mail.from, signInConfig.appUrl), callLimitsOf(db), emailCapsFromEnv(process.env), 'api', reportMailFailure, (to, kind) => recipientKey(to, signInConfig.secret, kind))
     : memoryMailer();
   const signIn = createSignIn({ db, config: signInConfig, mailer, billingMode: networks.billing?.mode ?? 'off' });
   // With POSTHOG_KEY but a key that deletes missing, `analyticsFromEnv` counted nothing and said why.
@@ -64,7 +67,7 @@ async function main(): Promise<void> {
     || (paddle?.provider.env === 'sandbox' && process.env.BILLING_SANDBOX_CHECKOUT?.trim() === 'on')
     ? paddle.provider
     : undefined;
-  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, supportEnabled: process.env.SUPPORT_IN_APP === 'on', networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(mailEvents ? { mailWebhook: { db, ...mailEvents } } : {}), ...(sandboxCheckout ? { sandboxCheckout } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
+  const app = await createApp({ db, queue, proxySecrets, statusKeptMs: 10_000, signIn, signInConfig, mailer, supportEnabled: process.env.SUPPORT_IN_APP === 'on', networks, analytics: { deleter }, ...(billingWebhook ? { billingWebhook } : {}), ...(mailEvents ? { mailWebhook: { db, ...mailEvents, reportFailure: reportMailFailure } } : {}), ...(sandboxCheckout ? { sandboxCheckout } : {}), ...(storage ? { storage } : {}), ...(mediaHost ? { mediaHost } : {}) });
   // Deletions at PostHog not yet accepted, or accepted this week (accounts turned off in Settings > Privacy, and
   // deleted accounts): asked again until PostHog says yes, then for 7 days. Once soon after start, so deploys an
   // hour apart cannot skip it, then hourly.

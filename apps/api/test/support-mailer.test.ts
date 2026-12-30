@@ -1,5 +1,5 @@
-import { beforeEach, expect, it, vi } from 'vitest';
-import { emails, smtpMailer } from '../src/sign-in/mailer.js';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { emails, MailNotSent, reportingMailer, smtpMailer } from '../src/sign-in/mailer.js';
 
 const sendMail = vi.hoisted(() => vi.fn());
 vi.mock('nodemailer', () => ({ createTransport: () => ({ sendMail }) }));
@@ -53,4 +53,49 @@ it.each([
   sendMail.mockRejectedValueOnce(error);
   await expect(mailer.send({ to: 'help@builtiz.test', subject: 'Help', text: 'Question', verifiedReplyTo: 'owner@builtiz.test' }))
     .rejects.toBe(error);
+});
+
+describe('an email the mail service did not take is reported', () => {
+  const message = { to: 'ada@builtiz.test', subject: 'Your post was not posted', text: 'private words' };
+  const mailer = () => {
+    const reported: MailNotSent[] = [];
+    return { reported, send: reportingMailer(smtpMailer('smtp://unused.invalid', 'sender@builtiz.test', 'https://app.builtiz.test'), (error) => reported.push(error)).send };
+  };
+
+  it.each([
+    ['one address refused', { code: 'EENVELOPE', command: 'RCPT TO', responseCode: 550 }, 'MAIL_ADDRESS_REFUSED'],
+    ['a refusal for now', { code: 'EENVELOPE', command: 'MAIL FROM', responseCode: 450 }, 'MAIL_REFUSED_FOR_NOW'],
+    ['a service closing on everyone', { code: 'EPROTOCOL', command: 'CONN', responseCode: 421 }, 'MAIL_REFUSED_FOR_NOW'],
+    ['a refusal for good', { code: 'EMESSAGE', command: 'DATA', responseCode: 550 }, 'MAIL_REFUSED'],
+    ['a refused sign-in', { code: 'EAUTH', command: 'AUTH PLAIN', responseCode: 535 }, 'MAIL_SIGN_IN_REFUSED'],
+    ['no answer', { code: 'ETIMEDOUT', command: 'CONN' }, 'MAIL_NO_ANSWER'],
+    ['a closed connection', { code: 'ECONNREFUSED' }, 'MAIL_NO_ANSWER'],
+    ['anything else', {}, 'MAIL_NOT_SENT'],
+  ])('%s, by a code of ours, and the caller still gets the error itself', async (_, details, code) => {
+    const error = Object.assign(new Error('550 ada@builtiz.test private server response'), details);
+    sendMail.mockRejectedValueOnce(error);
+    const { reported, send } = mailer();
+    await expect(send(message)).rejects.toBe(error);
+    expect(reported.map((one) => one.code)).toEqual([code]);
+    expect(reported[0]).toBeInstanceOf(MailNotSent);
+    // Nothing of the service's answer or of the email goes along, as a message or as a cause.
+    expect(`${reported[0]!.message} ${reported[0]!.stack}`).not.toMatch(/ada@|private/);
+    expect(reported[0]!.cause).toBeUndefined();
+  });
+
+  it.each([[450, 'MAIL_REFUSED_FOR_NOW'], [550, 'MAIL_REFUSED']])('a refused support message (%i) too, and support still hears it was refused', async (responseCode, code) => {
+    sendMail.mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'EMESSAGE', command: 'DATA', responseCode }));
+    const { reported, send } = mailer();
+    await expect(send({ ...message, verifiedReplyTo: 'owner@builtiz.test' })).rejects.toMatchObject({ name: 'SupportMailRefused' });
+    expect(reported.map((one) => one.code)).toEqual([code]);
+  });
+
+  it('nothing is reported for an email it took, and a report that fails changes nothing', async () => {
+    const { reported, send } = mailer();
+    await send(message);
+    expect(reported).toEqual([]);
+    const error = new Error('x');
+    const broken = reportingMailer({ send: async () => Promise.reject(error) }, () => { throw new Error('reports are down'); });
+    await expect(broken.send(message)).rejects.toBe(error);
+  });
 });

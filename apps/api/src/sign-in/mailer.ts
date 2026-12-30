@@ -105,6 +105,55 @@ export function addressRefused(error: unknown): boolean {
   return (error.command === 'RCPT TO' || error.command === 'DATA') && typeof error.responseCode === 'number' && error.responseCode !== 421;
 }
 
+/** The error reports' route for an email the mail service did not take. Sentry's alert rule filters on it. */
+export const MAIL_SERVICE_ROUTE = 'mail-service';
+
+/**
+ * An email the mail service did not confirm, as the error report carries it: a code of ours, never the service's
+ * answer, which can hold an address. `FOR_NOW` is a 4xx answer; `ADDRESS` is one address the service would not take,
+ * not the service. `NO_ANSWER` does not say the email was lost: the service may have taken it, and only its answer was.
+ * Look at the email's state at the service before sending it again.
+ */
+export class MailNotSent extends Error {
+  constructor(
+    readonly code: 'MAIL_ADDRESS_REFUSED' | 'MAIL_REFUSED_FOR_NOW' | 'MAIL_REFUSED' | 'MAIL_SIGN_IN_REFUSED' | 'MAIL_NO_ANSWER' | 'MAIL_NOT_SENT' | 'MAIL_DAILY_QUOTA' | 'MAIL_FAILED',
+  ) {
+    super('The mail service did not confirm an email.');
+    this.name = 'MailNotSent';
+  }
+}
+
+function mailNotSent(error: unknown): MailNotSent {
+  if (error instanceof SupportMailRefused) return new MailNotSent(error.temporary ? 'MAIL_REFUSED_FOR_NOW' : 'MAIL_REFUSED');
+  const { code, command, responseCode } = (error ?? {}) as { code?: unknown; command?: unknown; responseCode?: unknown };
+  if (code === 'EAUTH') return new MailNotSent('MAIL_SIGN_IN_REFUSED');
+  if (command === 'RCPT TO' && addressRefused(error)) return new MailNotSent('MAIL_ADDRESS_REFUSED');
+  if (typeof responseCode === 'number' && responseCode >= 400) return new MailNotSent(responseCode < 500 ? 'MAIL_REFUSED_FOR_NOW' : 'MAIL_REFUSED');
+  return new MailNotSent(typeof code === 'string' ? 'MAIL_NO_ANSWER' : 'MAIL_NOT_SENT');
+}
+
+/**
+ * Reports each email the mail service did not take, then fails as before: most callers go on without the email, so
+ * nobody would hear that a used-up allowance or a changed password stopped them all. Goes inside `cappedMailer`, so an
+ * email held by a cap is not reported here too.
+ */
+export function reportingMailer(inner: Mailer, report: (failed: MailNotSent) => void): Mailer {
+  return {
+    async send(email) {
+      try {
+        await inner.send(email);
+      } catch (error) {
+        try {
+          report(mailNotSent(error));
+        } catch {
+          // A report is never a reason for the caller to get another error.
+        }
+        throw error;
+      }
+    },
+  };
+}
+
 /**
  * How long one email waits for the mail service, in milliseconds. The library's own (2 minutes to connect, 10 of
  * silence) would hold the worker's sweep, and every post it looks after, behind a service that hangs. A value in

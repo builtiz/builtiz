@@ -4,6 +4,8 @@ import { and, eq, isNull, lt, or, sql } from 'drizzle-orm';
 import { raw, type Request, type Response } from 'express';
 import { reportError } from './error-reports.js';
 import type { SignInConfig } from './sign-in/config.js';
+import { MailNotSent } from './sign-in/mailer.js';
+import type { MailFailureReporter } from './sign-in/service-mailer.js';
 
 /** Where Resend tells Builtiz what became of its emails: the API's own address, never the web app's proxy. */
 export const RESEND_WEBHOOK_PATH = '/api/email/webhook/resend';
@@ -18,10 +20,12 @@ export interface MailWebhookDeps {
   /** The domain this copy sends from. A Resend account can send for other products too; theirs are left alone. */
   domain: string;
   now?: () => number;
+  /** Reports an email Resend could not send. The mailer's own, so repeats of either count against one limit. */
+  reportFailure: MailFailureReporter;
 }
 
 /** The webhook's settings: on only with email settings and `RESEND_WEBHOOK_SECRET`. A secret in another shape stops the start. */
-export function readMailWebhook(env: Record<string, string | undefined>, mail: SignInConfig['mail']): Omit<MailWebhookDeps, 'db'> | undefined {
+export function readMailWebhook(env: Record<string, string | undefined>, mail: SignInConfig['mail']): Omit<MailWebhookDeps, 'db' | 'reportFailure'> | undefined {
   const secret = env.RESEND_WEBHOOK_SECRET?.trim();
   if (!secret) return undefined;
   const key = Buffer.from(secret.replace(/^whsec_/, ''), 'base64');
@@ -54,15 +58,23 @@ function signedByResend(rawBody: Buffer, headers: Request['headers'], key: Buffe
   });
 }
 
-/** What an event says of one address: its mail does not arrive, or it does. Nothing: an event that says neither. */
-function readEvent(body: Buffer, domain: string): { to: string; at: Date; arrives: boolean } | undefined {
-  let event: { type?: unknown; created_at?: unknown; data?: { from?: unknown; to?: unknown; bounce?: { type?: unknown } } } | null;
+/**
+ * What an event says of one address: its mail does not arrive, or it does. Or that Resend took an email and then could
+ * not send it (`email.failed`), which is about the service and not the person. Nothing: an event that says none of these.
+ */
+function readEvent(body: Buffer, domain: string): { to: string; at: Date; arrives: boolean } | MailNotSent | undefined {
+  let event: { type?: unknown; created_at?: unknown; data?: { from?: unknown; to?: unknown; bounce?: { type?: unknown }; failed?: { reason?: unknown } | null } } | null;
   try {
     event = JSON.parse(body.toString('utf8'));
   } catch {
     return undefined;
   }
   const { type, created_at: createdAt, data } = event ?? {};
+  if (type === 'email.failed') {
+    if (typeof data?.from !== 'string' || domainOf(data.from) !== domain) return undefined;
+    // The one reason Resend names in its docs (read 30 Dec 2026). Any other goes by a code of ours, never its words.
+    return new MailNotSent(data.failed?.reason === 'reached_daily_quota' ? 'MAIL_DAILY_QUOTA' : 'MAIL_FAILED');
+  }
   // `Permanent` alone: a full mailbox or a slow server (`Transient`) is no reason to tell a person anything.
   const refused = (type === 'email.bounced' && data?.bounce?.type === 'Permanent') || type === 'email.complained' || type === 'email.suppressed';
   if (!refused && type !== 'email.delivered') return undefined;
@@ -85,6 +97,8 @@ export const emailRefused = sql<boolean>`coalesce(${authUsers.emailRefusedAt} > 
  * Refused: the address bounced for good, its owner marked an email as spam, or Resend no longer sends to it. Resend may
  * send an event twice, or two in the wrong order: each time is kept only when it is newer, by the event's own clock, so
  * neither changes the answer. An address with no account is not kept, and no line of the log names one.
+ *
+ * An email Resend took and then could not send is reported (`mailFailureReporter`) and kept nowhere.
  */
 export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Request, response: Response) => void {
   const readRaw = raw({ type: () => true, limit: '100kb' });
@@ -107,6 +121,10 @@ export function mailWebhook(deps: MailWebhookDeps | undefined): (request: Reques
       const event = readEvent(rawBody, deps.domain);
       // Signed, and nothing to keep: taken, so Resend does not send it again.
       if (!event) return answer(response, 200, 'Received.');
+      if (event instanceof MailNotSent) {
+        deps.reportFailure(event);
+        return answer(response, 200, 'Received.');
+      }
       const last = event.arrives ? authUsers.emailArrivedAt : authUsers.emailRefusedAt;
       deps.db
         .update(authUsers)
