@@ -106,11 +106,17 @@ TRUSTED_PROXY_HOPS=1
 docker compose -f compose.self-host.yml ps
 ```
 
-`api`, `postgres` and `web` should say `healthy`, and `worker` should be up. `secrets` and `migrate` do their work at each start and then stop, so they are not listed. To see whether posting works, ask the API. It answers `"status":"ok"` when it does:
+`api`, `postgres` and `web` should say `healthy`, and `worker` should be up. `secrets` and `migrate` do their work at each start and then stop, so they are not listed. That says the parts are running, not that posts can go out. For that, ask the publishing check:
 
 ```bash
-docker compose -f compose.self-host.yml exec api node -e "fetch('http://127.0.0.1:3000/api/status').then((r) => r.text()).then(console.log)"
+docker compose -f compose.self-host.yml exec api node -e "fetch('http://127.0.0.1:3000/api/status/publishing').then(async (r) => console.log(r.status, await r.text()))"
 ```
+
+- **200** means the worker is reporting, posting is on and nothing is overdue. Right after a start, give it a minute.
+- **503** means something needs a look, and `problems` in the answer says what.
+- **503 with `"mode":"paused"`** means posting is paused, because `PUBLISHING_PAUSED=on` is in `.env`. Posts wait and none is sent. If you paused it on purpose, this is right. To post again, remove that line and run the start command. For about two minutes after a change it can say `mixed`, while the earlier report expires.
+
+A 200 does not say that any one post arrived. Only the post itself does: see [what became of a post](#what-became-of-a-post). `/api/status` is a wider check that stays 200 while posting is paused, so do not use it for this.
 
 If something did not start, the reason is in the last lines of its log:
 
@@ -118,38 +124,72 @@ If something did not start, the reason is in the last lines of its log:
 docker compose -f compose.self-host.yml logs --tail 50
 ```
 
+## What became of a post
+
+| Builtiz says | What it means | What to do |
+| --- | --- | --- |
+| Posted | The network has it | Nothing |
+| Failed | The network refused it, or Builtiz could not send it or find it there | Read the reason, then schedule it again. If it says the post may still appear, look on the network first |
+| Checking | It was sent, but no clear answer came back. It may be there | Wait: Builtiz asks the network |
+| Checking, and it asks you | The network could not tell Builtiz | Look on the network yourself, then answer whether it is there |
+
+**Never post it again while it says Checking, or that it may still appear.** Look first, or it may appear twice.
+
 ## Back up
 
-A backup is two files, and you need both. The first is the database:
+A backup has two parts, and you need both: the database, and the keys that open the accounts you connected. Anyone who has both can post as you, so keep them apart, and keep both out of the `builtiz` folder. Make a private folder for each, once:
 
 ```bash
-docker compose -f compose.self-host.yml exec -T postgres pg_dump -U postgres -Fc builtiz > builtiz.dump
+mkdir -p ~/builtiz-backups ~/builtiz-keys && chmod 700 ~/builtiz-backups ~/builtiz-keys
 ```
 
-The second is the keys. Without them, a restored database cannot read the accounts you connected:
+Save the database. The file's name holds the time in UTC, which a restore asks for:
 
 ```bash
-docker compose -f compose.self-host.yml exec -T api cat /secrets/keys.env > builtiz-keys.env
+(umask 077 && docker compose -f compose.self-host.yml exec -T postgres pg_dump -U postgres -Fc builtiz > ~/builtiz-backups/builtiz-$(date -u +%Y-%m-%dT%H-%M-%SZ).dump)
 ```
 
-Note the time you made them: a restore asks for it. Keep the keys file as you would a password, and not beside the database file. Anyone with both can post as you. If your `.env` has its own `TOKEN_KEYS` or `BETTER_AUTH_SECRET`, those are the keys in use, so back up `.env` in place of the keys file. Images and videos are in your own storage, not in this backup.
+Save the keys. They can be in two places, so save both. First, the file made on the first start. This copies it and shows nothing on the screen:
+
+```bash
+docker compose -f compose.self-host.yml cp api:/secrets/keys.env ~/builtiz-keys/generated-keys.env && chmod 600 ~/builtiz-keys/generated-keys.env
+```
+
+Second, your `.env`, if you have one:
+
+```bash
+(umask 077 && cp .env ~/builtiz-keys/settings.env && chmod 600 ~/builtiz-keys/settings.env)
+```
+
+Builtiz uses two keys, `BETTER_AUTH_SECRET` and `TOKEN_KEYS`. For each one, a value in `.env` is the one in use, and the made one fills in when `.env` has none. So if you set only one of them, you need both files. If you give Builtiz either key in another way, save that value too. Save both again after you change a key or restore a backup. These commands write over the earlier files, so rename those first, and keep them as long as you keep a database backup from their time.
+
+Never print these files, paste them into a message or add them to Git.
+
+If a command shows an error, delete the file it made: it is not a backup. Then move the keys and the database to different places, such as the keys to a password manager and the database to another disk. Two folders on one disk are lost together.
+
+Images and videos are in your own storage, not in this backup.
 
 ## Restore
 
-A backup is a moment in the past: a post that went out after it is waiting again in the restored copy, and would go out twice. These steps hold every waiting post for you to look at first.
+A backup is a moment in the past: a post that went out after it is waiting again in the restored copy, and would go out twice. These steps keep posting paused until you have looked at every waiting post.
 
 1. Start with a copy that has no data, on this machine or another one. On this machine, `docker compose -f compose.self-host.yml down --volumes` removes the old data and its keys **for good**: make a last backup first if it still runs.
-2. Add the two lines of `builtiz-keys.env` to `.env`. They must stay there from now on.
+2. Prepare `.env` in a text editor, where the keys stay off your terminal:
+   - Start from your saved `settings.env`, or from an empty file if you had none.
+   - Look at `BETTER_AUTH_SECRET` and at `TOKEN_KEYS`, one at a time. If the line has a value, keep it: it was the one in use. If the line is missing or empty, put in that line from `generated-keys.env`. Each name must be there once, with a value.
+   - Add the line `PUBLISHING_PAUSED=on`.
+
+   Save it in the `builtiz` folder and run `chmod 600 .env`. Both keys must stay there from now on. Git ignores that file: never add it to a commit.
 3. Start Postgres alone:
 
    ```bash
    docker compose -f compose.self-host.yml up -d --build --wait postgres
    ```
 
-4. Put the database back:
+4. Put the database back, with your database file's name in place of `DATABASE_FILE`:
 
    ```bash
-   docker compose -f compose.self-host.yml exec -T postgres pg_restore -U postgres -d builtiz --exit-on-error < builtiz.dump
+   docker compose -f compose.self-host.yml exec -T postgres pg_restore -U postgres -d builtiz --exit-on-error < ~/builtiz-backups/DATABASE_FILE
    ```
 
 5. Bring its tables up to this version:
@@ -158,18 +198,21 @@ A backup is a moment in the past: a post that went out after it is waiting again
    docker compose -f compose.self-host.yml run --rm migrate
    ```
 
-6. Hold every post that was waiting. Put in the time of your backup, with its time zone. As written, this only says what it would do:
+6. Hold every post that was waiting. Put in the time from your database file's name, with `:` between the hours, minutes and seconds. As written, this only says what it would do:
 
    ```bash
    docker compose -f compose.self-host.yml run --rm --no-deps worker node apps/api/dist/restore-settle-command.js --backup-at 2027-01-31T09:00:00Z
    ```
 
-   If that looks right, run it again with `--confirm` at the end. This last step needs email set up (`SMTP_URL`, `MAIL_FROM`). Without it, add `PUBLISHING_PAUSED=on` to `.env`, and after step 7 move each waiting post back to drafts in the app. Then remove that line and start again.
-7. Start everything:
+   If that looks right, run it again with `--confirm` at the end. That needs email set up (`SMTP_URL`, `MAIL_FROM`). If it says the worker is running, wait two minutes and try again. Without email, skip `--confirm`: the pause holds the posts, and step 8 is then what stops a second copy of each.
+7. Start everything. Posting is still paused, so the publishing check answers 503 with `"mode":"paused"`:
 
    ```bash
    docker compose -f compose.self-host.yml up -d
    ```
+
+8. Look at every post that waits, says Checking, or was due after the backup was made. Check on the network whether it already went out. If it did, do not schedule it again. If you skipped `--confirm`, move every waiting post back to drafts.
+9. Only then remove the `PUBLISHING_PAUSED=on` line from `.env` and run step 7's command again. After about two minutes the [publishing check](#is-it-working) should answer 200.
 
 What the hosted copy does, and why, is in [Backups and restore](backup-and-restore.md).
 
