@@ -317,7 +317,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 The page's signature piece. Four moment chips (a release, a fix, launch day, a milestone) over a box to type in, each filling the box with a sample post; then one large sentence on how many networks the post is too long for ("Too long for {n} of {total} networks.", or "Fits on all {total} networks.", counted from the demo's networks, never typed), a note pill for each network it is too long for (the first 3, then "{n} more"), and a white line "See all {n} networks" that opens every network as a row, with a field to find one past 12. Pressing a pill or a row shows that network's card: the app's own `PreviewCard`, drawn larger, with its note pill. A phone shows one card; from 1024px up to three, the chosen one first, and a dashed line runs from the box to each. The dashes move toward the cards for one second on arrival and after each change. With reduced motion they do not move.
 
 ### The product, shown as itself
-The Calendar is a real capture in a 20px panel with no window frame. The sample list of posts uses the app's own badges and marks. Both are out of the tab order. Each has one sentence for screen readers and a visible caption that says the posts are samples.
+The Calendar is a real capture in a 20px panel with no window frame. The sample list of posts uses the app's own badges and marks. The Calendar opens larger, so it is one stop in the tab order; the list is out of it. Each has one sentence for screen readers and a visible caption that says the posts are samples.
 
 ## Do's and Don'ts
 

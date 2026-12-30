@@ -268,16 +268,6 @@ describe('what every assistant needs before it can be shown', () => {
     }
   });
 
-  it('has its own picture: Approvals with a draft "From {its name}", taken by the capture job and imported for its page', () => {
-    const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
-    for (const assistant of ASSISTANTS) {
-      const capture = (captureList.captures as { id: string; assistant?: string; alt: string }[]).find((one) => one.id === `approvals-${assistant.id}`);
-      expect(capture?.assistant, assistant.id).toBe(assistant.name);
-      expect(capture?.alt, assistant.id).toContain(`From ${assistant.name}`);
-      expect(pictures, assistant.id).toContain(`'${assistant.id}':`);
-    }
-  });
-
   it('promises only what Builtiz does: it cannot see the chat, so no page guarantees the yes there', () => {
     // Builtiz tells every assistant to wait for the yes in the chat, but cannot see the chat (the terms; PRODUCT.md).
     // A page names what Builtiz enforces itself: allowed accounts, 10 a day, Unschedule, the emailed Undo.
@@ -441,10 +431,11 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
     }
   });
 
-  it('gives each page with these steps a phone capture of Approvals, so its words can be read at 390 px (the 13 Dec site audit)', () => {
+  it('gives each tested assistant, and each page with these steps, a phone capture of Approvals, so its words can be read at 390 px (the 13 Dec site audit)', () => {
     const pictures = readFileSync(join(__dirname, '..', 'app/(site)/site/assistants/[assistant]/pictures.ts'), 'utf8');
-    const withSteps = ASSISTANTS.filter((one) => ASSISTANT_PAGES[one.id]!.connect);
-    for (const assistant of withSteps) {
+    const pictured = ASSISTANTS.filter((one) => one.lastTested || ASSISTANT_PAGES[one.id]!.connect);
+    expect(pictured.length).toBeGreaterThan(0);
+    for (const assistant of pictured) {
       const capture = (captureList.captures as { id: string; assistant?: string; phone?: boolean; alt: string; file: string }[]).find((one) => one.id === `approvals-${assistant.id}-phone`);
       expect(capture?.assistant, assistant.id).toBe(assistant.name);
       expect(capture?.phone, assistant.id).toBe(true);
@@ -454,7 +445,7 @@ describe('the steps you copy and see (Register 10 Dec, 9)', () => {
       expect(capture?.file, assistant.id).not.toMatch(/\/public\//);
       expect(existsSync(join(__dirname, '..', '..', '..', capture!.file)), capture!.file).toBe(true);
       expect(pictures, assistant.id).toContain(`approvals-${assistant.id}-phone.webp`);
-      // Keyed to the phone capture itself, not the wide one: the page would draw the wide one at half size in silence.
+      // Keyed to its own capture: another assistant's would name the wrong one in silence.
       expect(mapIn(pictures, 'APPROVALS_PHONE_PICTURES'), assistant.id).toMatch(new RegExp(`['"]${assistant.id}['"]: ${importName(pictures, `approvals-${assistant.id}-phone.webp`)},`));
     }
   });

@@ -165,6 +165,8 @@ As of 19 Dec 2026. Built one thin slice at a time, end to end (decided 20 Nov): 
 
 ## Done
 
+- **28 Dec · Making the public pages' pictures readable.** Enlarge now shows a screenshot at least as large as in the app and 1.4 times its size on the page, and it moves under a finger or the arrow keys while Close stays in view. The home page's Calendar opens larger too, and from 640 to 1023 px it shows the seven days alone. Captures end in the card itself, with no line of shadow. Thirteen Approvals pictures no page had drawn since 17 Dec are gone, and a test fails on a listed picture that no page draws.
+
 - **25 Dec · Keeping public analytics out of page-load work.** Public pages now wait for the browser's first idle window after load before fetching analytics, with a two-second bound and a next-task fallback where idle callbacks are unavailable. The measured signed-out production build defers six PostHog chunks (189 KB compressed) until idle or the next task, outside page-load work. Sanitized page views and early conversions retain the public route and allowed campaign labels from when they happened; a queued conversion starts the pending client immediately, even if it was queued before the layout effect registered its scheduler. Privacy gates and the event and field allowlists stay unchanged.
 
 - **23 Dec · Matching Profile Kit editors to the text direction.** Description and network-version editors now follow Arabic right-to-left text and return to left-to-right for Portuguese, Hindi and Japanese. The preview already followed the text; browser checks cover phone and desktop widths and preserve a custom Arabic version across network changes.
