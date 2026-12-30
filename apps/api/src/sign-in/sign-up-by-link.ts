@@ -6,6 +6,9 @@ import { setSessionCookie } from 'better-auth/cookies';
 import { and, eq, gt, inArray, like, lt, ne, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { endEveryAssistantIn, reportEnded } from '../assistants.js';
+import { reportAccountCreated } from './accounts.js';
+import { isPrivateSignupToken, peekPrivateSignup, finishPrivateSignup, type PrivateSignupPolicy } from './private-signup.js';
+import { SIGNUP_EMAIL } from './sign-up-address.js';
 
 /**
  * Create account with email (Register, 16 Dec, "1c"). The form asks only for the email. The emailed link opens a
@@ -39,6 +42,7 @@ interface Waiting {
 export interface SignUpByLinkDeps {
   db: Database;
   appUrl: string;
+  privateSignup?: PrivateSignupPolicy;
   /** Who may start a sign-up: `send` mails a link, `closed` sends nothing, `needs_code` refuses (a new copy without its code). */
   mayStart: (headers: Headers | undefined) => Promise<'send' | 'closed' | 'needs_code'>;
   sendLink: (email: string, link: string) => void;
@@ -69,14 +73,6 @@ function emailOf(value: string): string | undefined {
 }
 
 const hashOf = (token: string) => createHash('sha256').update(token).digest('hex');
-/**
- * One plain address, lower-cased before it is checked, so the per-address email cap counts one inbox once: ASCII
- * letters, digits and `. _ + -` before the @, and dot-separated names after it. Nothing a mail library would read as
- * a list or a name, and no control, invisible or fullwidth character (an international domain is written in its
- * xn-- form).
- */
-const EMAIL = /^[a-z0-9._+-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
-
 /**
  * Ends every way into an account never confirmed and confirms it, for its email's owner: the account may have been
  * made by a stranger with that email. One transaction, the person's row locked: its sessions, its other ways to sign
@@ -121,7 +117,7 @@ export async function takeOver(db: Database, userId: string, password?: string):
   return { tookOver: true, assistants: reportEnded(db, done.ended), endedWaysIn: done.endedWaysIn, socialAccounts: done.social, posts: done.posts };
 }
 
-export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, sendTakenOver, sendWelcome, report }: SignUpByLinkDeps): BetterAuthPlugin {
+export function signUpByLink({ db, appUrl, mayStart, privateSignup, sendLink, sendAlreadyHave, sendTakenOver, sendWelcome, report }: SignUpByLinkDeps): BetterAuthPlugin {
   /** The waiting sign-up a token names, while its link lasts. */
   const waitingFor = async (token: string): Promise<Waiting | undefined> => {
     const [row] = await db
@@ -142,7 +138,7 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
        */
       signUpStart: createAuthEndpoint('/sign-up/start', { method: 'POST', body: z.object({ email: z.string() }) }, async (ctx) => {
         const email = ctx.body.email.trim().toLowerCase();
-        if (!EMAIL.test(email) || email.length > 254) {
+        if (!SIGNUP_EMAIL.test(email) || email.length > 254) {
           // Shaped like an address, refused only for characters Builtiz does not take (an apostrophe, an &, a letter
           // beyond a to z): said, so the person uses another address rather than retyping this one.
           const others = email.replace(/[a-z0-9._+@-]/g, '');
@@ -170,7 +166,9 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
 
       /** Whose link this is, for the screen to name. Reads only: a mail scanner that opens the link changes nothing. */
       signUpPeek: createAuthEndpoint('/sign-up/peek', { method: 'POST', body: z.object({ token: z.string() }) }, async (ctx) => {
-        const waiting = await waitingFor(ctx.body.token);
+        const waiting = isPrivateSignupToken(ctx.body.token)
+          ? privateSignup && await peekPrivateSignup(db, privateSignup, ctx.body.token)
+          : await waitingFor(ctx.body.token);
         if (!waiting) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.dead, code: 'link_dead' });
         return ctx.json({ email: waiting.email });
       }),
@@ -185,6 +183,20 @@ export function signUpByLink({ db, appUrl, mayStart, sendLink, sendAlreadyHave, 
         const { token, password } = ctx.body;
         if (password.length < 10) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.tooShort });
         if (password.length > 128) throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.tooLong });
+        if (isPrivateSignupToken(token)) {
+          const result = privateSignup
+            ? await finishPrivateSignup(db, privateSignup, token, () => ctx.context.password.hash(password))
+            : { kind: 'dead' as const };
+          if (result.kind === 'dead') throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.dead, code: 'link_dead' });
+          if (result.kind === 'taken') throw new APIError('BAD_REQUEST', { message: SIGN_UP_WORDS.taken, code: 'account_exists' });
+          if (result.kind === 'closed') throw new APIError('FORBIDDEN', { message: SIGN_UP_WORDS.closed, code: 'sign_ups_closed' });
+          void reportAccountCreated(db, result.user.id, { id: result.methodId, providerId: 'credential' });
+          sendWelcome(result.user.email);
+          // The account and its password are already committed. If session creation fails, ordinary sign-in still works.
+          const session = await ctx.context.internalAdapter.createSession(result.user.id);
+          await setSessionCookie(ctx, { session, user: result.user });
+          return ctx.json({ email: result.user.email });
+        }
         const identifier = PREFIX + hashOf(token);
         const [used] = await db
           .delete(authOneTimeCodes)

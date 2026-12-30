@@ -839,3 +839,25 @@ describe('end to end', () => {
     }
   });
 });
+
+describe('an account waiting for deletion', () => {
+  it('blocks new schedules, time changes and Undo of a cancellation while keeping cancellation available', async () => {
+    const person = await api.person();
+    const post = await schedulePost(person, { text: 'Waiting', publishAt: inMinutes(25) });
+    const draft = await newDraft(person);
+    await handle.db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, person.accountId));
+    for (const when of [{ now: true }, { publishAt: inMinutes(30).toISOString() }]) {
+      const response = await person.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, ...when }).expect(400);
+      expect(response.body.message).toContain('Posting is paused');
+    }
+    await person.agent.patch(`/api/posts/${post.id}`).send({ ifSocialAccountId: null, publishAt: inMinutes(90).toISOString() }).expect(400);
+    expect(await queuedJobs(handle, 'publish-post', post.id)).toHaveLength(1);
+    await person.agent.post(`/api/posts/${post.id}/cancel`).expect(200);
+    const undo = await person.agent.post(`/api/posts/${post.id}/restore`).expect(400);
+    expect(undo.body.message).toContain('Posting is paused');
+    expect(undo.body.message).not.toContain('Open its draft');
+    expect((await postRow(post.id)).status).toBe('canceled');
+    expect(await handle.db.select().from(posts).where(eq(posts.draftId, draft.id))).toHaveLength(0);
+    await schedulePost(other, { text: 'Independent', publishAt: inMinutes(25) });
+  });
+});

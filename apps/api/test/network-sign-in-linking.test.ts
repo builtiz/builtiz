@@ -2,6 +2,7 @@ import { authSessions, authSignInMethods, authUsers, type DbHandle } from '@buil
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq } from 'drizzle-orm';
 import { markBillingMode } from '../src/billing/billing-agree.js';
+import { issuePrivateSignup } from '../src/sign-in/private-signup.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { forgetEveryone, freshDb, testApp, testDatabaseUrl, TEST_PASSWORD, type TestApp } from './helpers.js';
@@ -201,4 +202,21 @@ it('checks worker agreement again when a hosted network signup returns, then enr
   const session = cookieOf(recovery);
   await api.browser().get('/api/me').set('cookie', session).expect(200);
   expect((await api.browser().get('/api/plan').set('cookie', session).expect(200)).body).toEqual({ plan: 'free', checkoutAvailable: false });
+});
+
+it('an invited email must finish its email link even when a sign-in network confirmed that address', async () => {
+  await api.close();
+  api = await testApp(handle, queue, {
+    signIn: { signUps: 'closed', privateSignup: true, networks: { github: { clientId: 'stand-in-id', clientSecret: 'stand-in-secret' } } },
+    networks: createNetworks({ X_POST_CAPS: 'on', BILLING: 'free' }),
+  });
+  expect(await issuePrivateSignup({ db: handle.db, config: api.config, billingMode: 'free', mailer: api.mailer, email: VICTIM })).toBe('sent');
+  const token = new URL(api.linkSentTo(VICTIM), api.config.appUrl).searchParams.get('token');
+  standInGitHub(VICTIM, true);
+  const refused = await signInWithGitHub();
+  expect(refused.landed).toContain('error=sign_ups_closed');
+  await refused.browser.get('/api/me').expect(401);
+  expect(await userId(VICTIM)).toBeUndefined();
+  await api.browser().post('/api/auth/sign-up/finish').send({ token, password: TEST_PASSWORD }).expect(200);
+  expect(await userId(VICTIM)).toBeDefined();
 });

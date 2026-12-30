@@ -3,6 +3,7 @@ import { checkoutTransactions, inTransaction, sandboxCheckouts, socialAccounts, 
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { endedCheckout, lockPlan } from './billing/plans.js';
 import { ProviderError, type BillingProvider, type ProviderEnv, type SandboxCheckoutProvider } from './billing/provider.js';
+import { LATE_SUCCESS_MINUTES } from './late-success.js';
 import { uploadKey } from './media/media.js';
 import { readStorageConfig, createStorage, type Storage } from './media/storage.js';
 import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
@@ -12,10 +13,14 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  * from a network within 24 hours, the rest within 7 days). Until in-app delete exists, `pnpm delete-account` runs
  * this by hand on each emailed request (docs/account-deletion.md).
  *
- * One transaction, in this order:
+ * A confirmed solo account is marked with deletion_requested_at in its own committed transaction before any
+ * billing or other deletion blockers. Claims and arms take a conflicting account row lock. No worker may start
+ * a new send after the mark. Already armed sends can finish and be reconciled before deletion.
+ *
+ * Then the deletion transaction, in this order:
  * 0. The person's row, then the account's row, are locked: a post, draft or social account added now waits, then
  *    goes too. An address two people share in different capitals, or an account two people share, is refused.
- * 1. The account's posts are locked. A post the worker is sending (`publishing`) stops it: nothing is deleted and
+ * 1. The account's posts are locked. A post the worker is sending or whose outcome is uncertain stops it: nothing is deleted and
  *    the command says to run it again, so a post is never deleted under a send. A claim the worker starts later
  *    waits on the lock, then finds no row, so nothing posts after the command says it is done.
  * 2. The stored network sign-ins are read and locked (a refresh in progress is waited for). Without
@@ -249,10 +254,10 @@ export const BILLING_SETTINGS = (world?: string) =>
 /** Why a paying account was not deleted, and what to do: deletion has a legal deadline, so the line names each setting. */
 export const planNotEnded = (report: Extract<DeletionReport, { kind: 'plan_not_ended' }>) =>
   report.reason === 'checkout_pending'
-    ? `[delete-account] Account ${report.accountId} has a checkout on Paddle's ${report.world} that could not be closed safely. Nothing was deleted. Match the transaction to the account and checkout record in the same environment. If the payment is unresolved, keep the reservation and reconcile it before retrying. Run the command where ${BILLING_SETTINGS(report.world)} are set.`
+    ? `[delete-account] Account ${report.accountId} has a checkout on Paddle's ${report.world} that could not be closed safely. Nothing was deleted. Publishing remains paused. Match the transaction to the account and checkout record in the same environment. If the payment is unresolved, keep the reservation and reconcile it before retrying. Run the command where ${BILLING_SETTINGS(report.world)} are set.`
     : report.reason === 'billing_off'
-    ? `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and billing is not set up here, so the plan could not be ended first. Nothing was deleted. Run it on the API's host, or set ${BILLING_SETTINGS(report.world)} here as they are there.`
-    : `[delete-account] Builtiz could not confirm that the plan for account ${report.accountId} ended in Paddle's ${report.world} environment. Nothing was deleted. Verify that the subscription and customer match the Builtiz billing record. If either is missing or differs, stop and reconcile the records. If both match, check the current status before retrying.`;
+    ? `[delete-account] Account ${report.accountId} pays for a plan on Paddle's ${report.world}, and billing is not set up here, so the plan could not be ended first. Nothing was deleted. Publishing remains paused. Run it on the API's host, or set ${BILLING_SETTINGS(report.world)} here as they are there.`
+    : `[delete-account] Builtiz could not confirm that the plan for account ${report.accountId} ended in Paddle's ${report.world} environment. Nothing was deleted. Publishing remains paused. Verify that the subscription and customer match the Builtiz billing record. If either is missing or differs, stop and reconcile the records. If both match, check the current status before retrying.`;
 
 /** The address as the sign-in library and the launch list store it. */
 export function storedEmail(email: string): string {
@@ -265,22 +270,76 @@ class DryRun extends Error {
   }
 }
 
+type DeletionPerson = {
+  id: string;
+  account_id: string | null;
+  members: number;
+};
+
+type DeletionTarget = { kind: 'target'; person: DeletionPerson | undefined };
+type SelectionRefusal = Extract<DeletionReport, { kind: 'busy' | 'shared' | 'ambiguous' }>;
+type DeletionSelection = DeletionTarget | SelectionRefusal;
+
+async function lockedDeletionTarget(tx: TxDatabase, address: string): Promise<DeletionSelection> {
+  const lookup = () => tx.execute<DeletionPerson>(sql`
+    select u.id, m.account_id, (select count(*)::int from memberships o where o.account_id = m.account_id) as members
+    from auth_users u left join memberships m on m.user_id = u.id where lower(u.email) = ${address} for update of u
+  `);
+  let people = (await lookup()).rows;
+  if (people.length > 1) return { kind: 'ambiguous' };
+  const first = people[0];
+  if (first?.account_id) {
+    // The lock also stops a concurrent membership insertion through its foreign key. Re-read after the wait.
+    await tx.execute(sql`select id from accounts where id = ${first.account_id} for update`);
+    people = (await lookup()).rows;
+    if (people.length > 1) return { kind: 'ambiguous' };
+    const now = people[0];
+    if (first.id !== now?.id || first.account_id !== now.account_id) return { kind: 'busy', accountId: null };
+  }
+  const person = people[0];
+  if (person?.account_id && person.members > 1) return { kind: 'shared', accountId: person.account_id };
+  return { kind: 'target', person };
+}
+
+/** Commits the publishing hold separately so a later rollback or provider error cannot remove it. */
+export async function confirmDeletionRequest(db: Database, email: string): Promise<DeletionSelection> {
+  try {
+    return await inTransaction(db, async ({ db: tx }) => {
+      const target = await lockedDeletionTarget(tx, storedEmail(email));
+      if (target.kind === 'target' && target.person?.account_id) {
+        // The explicit FOR UPDATE lock above also conflicts with workers' FOR KEY SHARE claim/arm locks.
+        await tx.execute(sql`
+          update accounts set deletion_requested_at = coalesce(deletion_requested_at, clock_timestamp())
+          where id = ${target.person.account_id}
+        `);
+      }
+      return target;
+    });
+  } catch (error) {
+    if (['55P03', '40P01'].includes(codeOf(error) ?? '')) return { kind: 'busy', accountId: null };
+    throw error;
+  }
+}
+
 /** Deletes the account a person signs in with by this address, or, with `confirm: false`, says what it would delete. */
-export async function deleteAccount(db: Database, networks: Networks, email: string, options: DeletionOptions): Promise<DeletionReport> {
-  if (options.analytics?.kind === 'missing') return { kind: 'no_analytics_keys', names: options.analytics.names };
+export async function deleteAccount(db: Database, networks: Networks, email: string, options: DeletionOptions, request?: DeletionSelection): Promise<DeletionReport> {
   const address = storedEmail(email);
+  const confirmed = options.confirm ? request ?? await confirmDeletionRequest(db, address) : undefined;
+  if (confirmed && confirmed.kind !== 'target') return confirmed;
+  if (options.analytics?.kind === 'missing') return { kind: 'no_analytics_keys', names: options.analytics.names };
   return run(db, networks, options.confirm, async (tx, guard) => {
-    const people = await tx.execute<{ id: string; account_id: string | null; members: number }>(
-      sql`select u.id, m.account_id, (select count(*)::int from memberships o where o.account_id = m.account_id) as members
-          from auth_users u left join memberships m on m.user_id = u.id where lower(u.email) = ${address} for update of u`,
-    );
-    if (people.rows.length > 1) return { kind: 'ambiguous' };
-    const person = people.rows[0];
-    if (person?.account_id && person.members > 1) return { kind: 'shared', accountId: person.account_id };
+    const selected = await lockedDeletionTarget(tx, address);
+    if (selected.kind !== 'target') return selected;
+    const person = selected.person;
     if (!person) {
       const removed: Removed = {};
       count(removed, 'early_access_signups', await tx.execute(sql`delete from early_access_signups where email = ${address}`));
       return { kind: 'no_account', removed };
+    }
+    // The address must still belong to the same person and account confirmed before provider I/O.
+    if (confirmed && (confirmed.person?.id !== person.id || confirmed.person.account_id !== person.account_id ||
+      (person.account_id && (await tx.execute(sql`select id from accounts where id = ${person.account_id} and deletion_requested_at is not null`)).rows.length === 0))) {
+      return { kind: 'busy', accountId: null };
     }
     return deleteRows(tx, person.account_id, [person.id], address, guard);
   }, options, async () => {
@@ -323,6 +382,17 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
   // Without the key that deletes at PostHog, what the restored accounts sent since the backup could not be deleted there.
   if (options.analytics?.kind === 'missing') return { ...tally, noAnalyticsKeys: tally.found };
   for (const { account_id: accountId } of back.rows) {
+    if (options.confirm) {
+      try {
+        await inTransaction(db, async ({ db: tx }) => {
+          await tx.execute(sql`select id from accounts where id = ${accountId} for update`);
+          await tx.execute(sql`update accounts set deletion_requested_at = coalesce(deletion_requested_at, clock_timestamp()) where id = ${accountId}`);
+        });
+      } catch {
+        tally.failed += 1;
+        continue;
+      }
+    }
     // One account at a time, each in its own transaction: a failure on one never hides what was done to the others.
     const report = await run(db, networks, options.confirm, async (tx, guard) => {
       const members = await tx.execute<{ user_id: string; email: string }>(
@@ -334,6 +404,7 @@ export async function deleteAgain(db: Database, networks: Networks, options: Del
         members.rows.map((row) => row.user_id),
         members.rows.map((row) => row.email),
         guard,
+        true,
       );
     }, options, async () => (await db.execute(sql`select 1 where
       exists (select 1 from subscriptions where account_id = ${accountId} and status <> 'canceled')
@@ -442,7 +513,7 @@ async function run(
 }
 
 /** Every row of one account (when there is one), its people and their addresses, in the transaction `tx`. */
-async function deleteRows(tx: TxDatabase, account: string | null, userIds: string[], emails: string | string[], guard?: BillingGuard): Promise<DeletionReport | Plan> {
+async function deleteRows(tx: TxDatabase, account: string | null, userIds: string[], emails: string | string[], guard?: BillingGuard, replayCompleted = false): Promise<DeletionReport | Plan> {
   const addresses = Array.isArray(emails) ? emails : [emails];
   let accountId = account;
   const removed: Removed = {};
@@ -459,8 +530,22 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
   if (accountId) {
     // 1. Lock the account's posts. A claim the worker has made but not committed holds its post's row, so this
     // waits for it and then reads the post as the claim left it.
-    const locked = await tx.execute<{ status: string }>(sql`select status from posts where account_id = ${accountId} for update`);
-    if (locked.rows.some((row) => row.status === 'publishing')) return { kind: 'busy', accountId };
+    // A completed deletion proved the original uncertainty was settled. On the isolated restore, disregard
+    // only those older copies, never an attempt newer than the deletion record. Live publishing remains busy.
+    const locked = await tx.execute<{ status: string; unsettled: boolean; completed_replay: boolean }>(sql`
+      select p.status, exists (
+        select 1 from publish_attempts a where a.post_id = p.id and a.armed_at > now() - make_interval(mins => ${LATE_SUCCESS_MINUTES})
+        and (a.phase = 'sending' or a.outcome = 'unknown')
+      ) as unsettled, ${replayCompleted} and exists (
+        select 1 from deleted_accounts d where d.account_id = p.account_id and d.deleted_at >= p.created_at
+        and not exists (select 1 from publish_attempts a where a.post_id = p.id
+          and greatest(a.claimed_at, a.armed_at, a.finished_at) > d.deleted_at)
+      ) as completed_replay
+      from posts p where p.account_id = ${accountId} for update of p
+    `);
+    if (locked.rows.some((row) => row.status === 'publishing' || (!row.completed_replay && (row.status === 'unconfirmed' || (row.status !== 'posted' && row.unsettled))))) {
+      return { kind: 'busy', accountId };
+    }
 
     // 2. The stored sign-ins, to end at each network after the commit.
     const stored = await tx

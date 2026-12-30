@@ -43,11 +43,11 @@ export class SignInController {
   async me(@Req() request: object): Promise<Me> {
     const who = signedIn(request);
     const [account] = await this.db
-      .select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails, emailRefused })
+      .select({ timeZone: accounts.timeZone, assistantPostEmails: accounts.assistantPostEmails, deletionRequestedAt: accounts.deletionRequestedAt, emailRefused })
       .from(accounts)
       .leftJoin(authUsers, eq(authUsers.id, who.userId))
       .where(eq(accounts.id, who.accountId));
-    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null, assistantPostEmails: account?.assistantPostEmails ?? true, emailRefused: account?.emailRefused ?? false };
+    return { user: { id: who.userId, email: who.email, name: who.name }, accountId: who.accountId, timeZone: account?.timeZone ?? null, assistantPostEmails: account?.assistantPostEmails ?? true, emailRefused: account?.emailRefused ?? false, deletionPending: Boolean(account?.deletionRequestedAt) };
   }
 
   /** The browsers this person is signed in on. */

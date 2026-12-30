@@ -2,7 +2,7 @@ import { deleterFromEnv } from '@builtiz/analytics';
 import { createDb } from '@builtiz/db';
 import { emailAccountDeleted } from './account-deleted-email.js';
 import { requireEnv } from './config.js';
-import { BILLING_SETTINGS, codeOf, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion, storedEmail, type AnalyticsDeletion, type Removed } from './delete-account.js';
+import { BILLING_SETTINGS, codeOf, confirmDeletionRequest, deleteAccount, deleteAgain, deleteAnalytics, planNotEnded, storageForDeletion, storedEmail, type AnalyticsDeletion, type Removed } from './delete-account.js';
 import { loadBillingProvider } from './billing/paddle.js';
 import { isHosted } from './hosted.js';
 import { loadNetworks } from './networks/networks.js';
@@ -47,20 +47,6 @@ const show = (removed: Removed) => {
 };
 
 const analytics = deleterFromEnv(process.env);
-if (analytics.kind === 'missing') {
-  console.error(
-    `[delete-account] POSTHOG_KEY is set here, but ${analytics.names.join(' and ')} ${analytics.names.length > 1 ? 'are' : 'is'} not, so what PostHog holds could not be deleted. Nothing was deleted. Run it on the API's host, where they are set.`,
-  );
-  process.exit(1);
-}
-
-// The storage that stops an account's open video uploads. Half set up, it names what is missing, never a value.
-const storage = analyticsOnly ? null : storageForDeletion(process.env);
-if (storage && 'missing' in storage) {
-  console.error(`[delete-account] Storage is half set up here: ${storage.missing.join(', ')} ${storage.missing.length > 1 ? 'are' : 'is'} not set. Nothing was deleted. Run it on the API's host, or set ${storage.missing.length > 1 ? 'them' : 'it'}.`);
-  process.exit(1);
-}
-
 /** Says what happened at PostHog, and sets the exit code when it did not accept a deletion. */
 const showAnalytics = (result: AnalyticsDeletion) => {
   if (result.kind === 'off') {
@@ -86,7 +72,32 @@ const showAnalytics = (result: AnalyticsDeletion) => {
 };
 
 const { db, pool } = createDb(process.env.DIRECT_DATABASE_URL || requireEnv('DATABASE_URL'), 2, 'builtiz-delete-account');
-try {
+async function runCommand() {
+  const request = email && confirm ? await confirmDeletionRequest(db, email) : undefined;
+  if (request?.kind === 'target' && request.person?.account_id) {
+    console.log('[delete-account] Publishing is paused for this account. Any send already started must be settled before deletion.');
+  }
+  if (request && request.kind !== 'target') {
+    if (request.kind === 'busy') console.log('[delete-account] The account is busy. The deletion request could not be recorded. Run again in 1 minute.');
+    else if (request.kind === 'shared') console.log('[delete-account] More than one person shares this account. Ask the founder what to do.');
+    else console.log('[delete-account] More than one person signs in with this address in different capitals. Find the right one with the founder.');
+    process.exitCode = request.kind === 'busy' ? 2 : 1;
+    return;
+  }
+  if (analytics.kind === 'missing') {
+    console.error(
+      `[delete-account] POSTHOG_KEY is set here, but ${analytics.names.join(' and ')} ${analytics.names.length > 1 ? 'are' : 'is'} not, so what PostHog holds could not be deleted. Nothing was deleted. Run it on the API's host, where they are set.`,
+    );
+    process.exitCode = 1;
+    return;
+  }
+  // Read storage configuration only after the named confirmed request is recorded.
+  const storage = analyticsOnly ? null : storageForDeletion(process.env);
+  if (storage && 'missing' in storage) {
+    console.error(`[delete-account] Storage is half set up here: ${storage.missing.join(', ')} ${storage.missing.length > 1 ? 'are' : 'is'} not set. Nothing was deleted. Run it on the API's host, or set ${storage.missing.length > 1 ? 'them' : 'it'}.`);
+    process.exitCode = 1;
+    return;
+  }
   if (analyticsOnly) {
     const result = await deleteAnalytics(db, analytics, { confirm });
     showAnalytics(result);
@@ -115,9 +126,9 @@ try {
     // BILLING on: the account's plan is ended at the provider before anything is deleted (PADDLE_API_KEY needed here).
     const billing = loadBillingProvider(process.env, networks.billing?.mode)?.provider;
     // Storage set up: the account's video uploads still open in storage are stopped before anything is deleted.
-    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing, storage });
+    const report = await deleteAccount(db, networks, email!, { confirm, analytics, billing, storage }, request);
     if (report.kind === 'busy') {
-      console.log('[delete-account] A post of this account is being sent, or another change holds its rows. Nothing was deleted. Run this again in 1 minute.');
+      console.log('[delete-account] A post of this account is still being sent or checked, or another change holds its rows. Nothing was deleted. Verify any uncertain delivery and run this again.');
       process.exitCode = 2;
     } else if (report.kind === 'ambiguous') {
       console.log('[delete-account] More than one person signs in with this address in different capitals. Nothing was deleted. Find the right one with the founder.');
@@ -174,6 +185,10 @@ try {
       }
     }
   }
+}
+
+try {
+  await runCommand();
 } catch (error) {
   // Only the error's kind and code: a failed query's message and detail can carry its values, and an address must
   // never be printed.

@@ -7,6 +7,7 @@ import { bannerFor, bannerShownAt, openConnectForm } from '../lib/connect-form';
 import { endsSoonBanner, leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { useSocialAccounts } from '../lib/social-accounts-store';
+import { useSession } from '../lib/session-store';
 import { useTimeZone } from '../lib/time-zone';
 import { Notice } from './notice';
 
@@ -21,10 +22,11 @@ import { Notice } from './notice';
  */
 export function ReconnectBanner() {
   const path = usePathname();
+  const { me } = useSession();
   const { accounts } = useSocialAccounts();
   const zone = useTimeZone().shown;
   const leaving = useLeaving();
-  if (!bannerShownAt(path)) return null;
+  if (me?.deletionPending || !bannerShownAt(path)) return null;
   const banner = bannerFor(accounts);
   const soon = banner ? null : endsSoonBanner(accounts, zone, Date.now());
   if (!banner && !soon) return null;

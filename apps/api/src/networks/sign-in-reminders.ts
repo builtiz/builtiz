@@ -1,7 +1,8 @@
 import { RULES } from '@builtiz/connectors/rules';
-import { accounts, authUsers, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
-import { and, eq, gte, inArray, isNotNull, sql } from 'drizzle-orm';
+import { accounts, authUsers, inTransaction, memberships, posts, socialAccounts, type Database, type SignInReminder } from '@builtiz/db';
+import { and, eq, gte, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import { cityName, knownZone } from '../city-time.js';
+import { mayPublish } from '../deletion-hold.js';
 import { button, say, writeEmail } from '../email-template.js';
 import { privateMailResult, type Email, type Mailer } from '../sign-in/mailer.js';
 import { sameYear } from './email-name.js';
@@ -76,6 +77,7 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
     .where(
       and(
         eq(socialAccounts.status, 'connected'),
+        isNull(accounts.deletionRequestedAt),
         isNotNull(socialAccounts.signInEndsAt),
         sql`${socialAccounts.signInEndsAt} > ${now.toISOString()}::timestamptz`,
         sql`${socialAccounts.signInEndsAt} <= ${new Date(now.getTime() + 7 * DAY_MS).toISOString()}::timestamptz`,
@@ -97,17 +99,23 @@ async function remind(db: Database, mailer: Mailer, appUrl: string, now: Date, c
     else if (!lastDay && row.signInReminder === null) due = 'week';
     if (!due) continue;
     // Claimed before it is sent, by a conditional update: two sweeps can never both send it.
-    const [claimed] = await db
-      .update(socialAccounts)
-      .set({ signInReminder: due })
-      .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.status, 'connected'), eq(socialAccounts.signInEndsAt, endsAt), sql`${socialAccounts.signInReminder} is distinct from ${due}`))
-      .returning({ id: socialAccounts.id });
+    const claimed = await inTransaction(db, async ({ db: tx }) => {
+      // Deletion may have been confirmed since the sweep read this account. Lock it before claiming the email.
+      if (!(await mayPublish(tx, row.accountId))) return false;
+      const [reminder] = await tx
+        .update(socialAccounts)
+        .set({ signInReminder: due })
+        .where(and(eq(socialAccounts.id, row.id), eq(socialAccounts.status, 'connected'), eq(socialAccounts.signInEndsAt, endsAt), sql`${socialAccounts.signInReminder} is distinct from ${due}`))
+        .returning({ id: socialAccounts.id });
+      return Boolean(reminder);
+    });
     if (!claimed) continue;
     const owners = await db
       .select({ email: authUsers.email })
       .from(memberships)
       .innerJoin(authUsers, eq(authUsers.id, memberships.userId))
-      .where(and(eq(memberships.accountId, row.accountId), inArray(memberships.role, ['owner'])));
+      .innerJoin(accounts, eq(accounts.id, memberships.accountId))
+      .where(and(eq(memberships.accountId, row.accountId), isNull(accounts.deletionRequestedAt), inArray(memberships.role, ['owner'])));
     // Each owner on their own: one address that fails never stops the others. Sent to nobody: the reminder is
     // given back, so the next sweep tries again. Sent to someone: it stays claimed, so no one gets it twice.
     let sentHere = 0;

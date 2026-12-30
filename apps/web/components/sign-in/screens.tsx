@@ -431,17 +431,85 @@ export function ForgotPasswordScreen() {
   );
 }
 
+/** A link that cannot be completed still offers a real way forward. */
+export function ChoosePasswordLinkRecovery({ kind, privateLink, canSignUp }: {
+  kind: 'dead' | 'taken' | 'closed' | 'unreachable' | 'made' | 'uncertain';
+  privateLink: boolean;
+  canSignUp: boolean;
+}) {
+  if (kind === 'unreachable') {
+    return (
+      <SignInCard title="Choose your password">
+        <CardMessage tone="problem">Builtiz didn't answer. Reload this page to check the link again.</CardMessage>
+        <Button type="button" size="lg" className="min-h-11 w-full" data-first-field onClick={() => window.location.reload()}>
+          Reload this page
+        </Button>
+        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
+      </SignInCard>
+    );
+  }
+  if (kind === 'taken' || kind === 'made' || kind === 'uncertain') {
+    const title = kind === 'uncertain' ? 'Check your account' : kind === 'made' ? 'Your account is made' : 'You already have an account';
+    const words = kind === 'uncertain'
+      ? "Builtiz didn't confirm your account was created. Try signing in with your new password. If you can't sign in, check the link again."
+      : kind === 'made'
+        ? 'Sign in with the password you chose. Make sure this browser allows cookies for this site.'
+        : 'Sign in with your email, or choose "Forgot password?" on the sign-in page.';
+    return (
+      <SignInCard title={title}>
+        <CardMessage tone="problem">{words}</CardMessage>
+        <Button asChild size="lg" className="min-h-11 w-full font-semibold">
+          <Link href="/sign-in" data-first-field>Sign in</Link>
+        </Button>
+        {kind === 'uncertain' ? (
+          <Button type="button" variant="secondary" size="lg" className="min-h-11 w-full" onClick={() => window.location.reload()}>
+            Reload this page
+          </Button>
+        ) : null}
+      </SignInCard>
+    );
+  }
+  const anotherAccount = kind === 'dead' && canSignUp && !privateLink;
+  const words = privateLink
+    ? kind === 'closed'
+      ? 'This invitation cannot be completed right now. Ask the person who invited you for help.'
+      : 'This invitation may have expired or been canceled. It may already have been used. If you chose a password, sign in. Otherwise, ask the person who invited you for help.'
+    : anotherAccount
+      ? SIGN_UP_LINK_DEAD
+      : 'If you already chose your password, sign in. If you need a new link, contact the person who runs Builtiz.';
+  return (
+    <SignInCard title={kind === 'closed' ? 'This invitation is unavailable' : 'This link no longer works'}>
+      <CardMessage tone="problem">{words}</CardMessage>
+      <Button asChild size="lg" className="min-h-11 w-full font-semibold">
+        {anotherAccount ? <Link href="/create-account" data-first-field>Create account</Link> : <Link href="/sign-in" data-first-field>Sign in</Link>}
+      </Button>
+      {anotherAccount ? (
+        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
+      ) : null}
+    </SignInCard>
+  );
+}
+
 /**
  * The screen Create account's emailed link opens: the inbox's owner chooses the password, typed once, and that makes
  * the account and signs in. The email shown is the one the link was sent to, read from Builtiz, never from this
  * browser. Opening the link changes nothing: only Create account here does.
  */
 export function ChoosePasswordScreen() {
-  const router = useRouter();
   const token = useSearchParams().get('token');
+  return <ChoosePasswordLink key={token} token={token} />;
+}
+
+function ChoosePasswordLink({ token }: { token: string | null }) {
+  const router = useRouter();
+  const privateLink = token?.startsWith('private.') === true;
   const options = useSignInOptions();
   const { status, me } = useSession();
-  const [link, setLink] = useState<{ kind: 'reading' } | { kind: 'ok'; email: string } | { kind: 'dead' } | { kind: 'unreachable' }>(token ? { kind: 'reading' } : { kind: 'dead' });
+  const [link, setLink] = useState<{ kind: 'reading' } | { kind: 'ok'; email: string } | { kind: 'dead' } | { kind: 'unreachable' } | { kind: 'taken' } | { kind: 'closed' } | { kind: 'made' } | { kind: 'uncertain' }>(token ? { kind: 'reading' } : { kind: 'dead' });
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [made, setMade] = useState(false);
@@ -489,13 +557,17 @@ export function ChoosePasswordScreen() {
       if (learned === 'signed_in') return router.replace(placeAfterSignIn(browserStorage(), link.email, '/', { fromLink: true }, Date.now()));
       setWaiting(false);
       setMade(false);
+      if (privateLink) return setLink({ kind: 'made' });
       return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
     }
     setWaiting(false);
+    if (privateLink && (outcome.kind === 'taken' || outcome.kind === 'closed')) return setLink({ kind: outcome.kind });
+    if (privateLink && outcome.kind === 'unreachable') return setLink({ kind: 'uncertain' });
     if (outcome.kind === 'dead') return setLink({ kind: 'dead' });
     if (outcome.kind === 'taken') return setProblem('You already have an account with this email. Sign in, or choose "Forgot password?" there.');
     if (outcome.kind === 'closed') return setProblem('This copy of Builtiz is not taking new accounts. Nothing was created.');
     if (outcome.kind === 'needs_code') {
+      if (privateLink) return setLink({ kind: 'closed' });
       if (!askCode) return setAskCode(true);
       return setProblem(SETUP_CODE_GONE);
     }
@@ -507,7 +579,7 @@ export function ChoosePasswordScreen() {
       <SignInCard title="This link is for another account">
         <p className="text-body text-ink-secondary">
           You are signed in as <strong className="font-semibold break-all text-foreground">{me?.user.email}</strong>. This link is for{' '}
-          <strong className="font-semibold break-all text-foreground">{link.email}</strong>. Sign out, then open the link again. It still works.
+          <strong className="font-semibold break-all text-foreground">{link.email}</strong>. Sign out, then open the link again.
         </p>
         <Button asChild size="lg" className="h-10 w-full font-semibold">
           <Link href="/">Go to Builtiz</Link>
@@ -516,39 +588,25 @@ export function ChoosePasswordScreen() {
     );
   }
   // A person signed in already is on their way out (above): no link to read or dead link to show them.
-  if (status === 'signed_in' || link.kind === 'reading' || options === undefined) {
+  if (status === 'signed_in' || link.kind === 'reading' || (privateLink ? status === 'checking' : options === undefined)) {
     return (
       <SignInCard title="Choose your password">
         <CardLoading />
       </SignInCard>
     );
   }
-  if (link.kind === 'dead') {
-    return (
-      <SignInCard title="This link no longer works">
-        <p className="text-body text-ink-secondary">{SIGN_UP_LINK_DEAD}</p>
-        <Button asChild size="lg" className="h-10 w-full font-semibold">
-          <Link href="/create-account">Create account</Link>
-        </Button>
-        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
-          Back to sign in
-        </Link>
-      </SignInCard>
-    );
+  if (privateLink && link.kind === 'ok' && status === 'unreachable') {
+    return <ChoosePasswordLinkRecovery kind="unreachable" privateLink canSignUp={false} />;
   }
-  if (link.kind === 'unreachable') {
-    return (
-      <SignInCard title="Choose your password">
-        <CardMessage tone="problem">{UNREACHABLE}</CardMessage>
-      </SignInCard>
-    );
+  if (link.kind !== 'ok') {
+    return <ChoosePasswordLinkRecovery kind={link.kind} privateLink={privateLink} canSignUp={options?.signUps === 'open' || options?.signUps === 'set_up'} />;
   }
   return (
     <SignInCard title="Choose your password">
       <p className="text-body text-ink-secondary">
         For <strong className="font-semibold break-all text-foreground">{link.email}</strong>. This finishes creating your account and signs you in.
       </p>
-      {options ? <NetworkButtons networks={options.networks} comeBackTo={networkComeBack('/', true)} onProblem={setProblem} /> : null}
+      {!privateLink && options ? <NetworkButtons networks={options.networks} comeBackTo={networkComeBack('/', true)} onProblem={setProblem} /> : null}
       <form className="flex flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
         {/* For password managers: the account this password is saved under. */}
         <input type="email" name="email" autoComplete="username" value={link.email} readOnly hidden />
@@ -566,6 +624,11 @@ export function ChoosePasswordScreen() {
         </MainButton>
       </form>
       <LegalLine />
+      {privateLink ? (
+        <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
+          Back to sign in
+        </Link>
+      ) : null}
     </SignInCard>
   );
 }

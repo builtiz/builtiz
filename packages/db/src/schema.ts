@@ -205,6 +205,8 @@ export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey().defaultRandom(),
   /** The account's time zone, as a city name such as `America/Los_Angeles`. Empty until the first post is scheduled, when the browser's zone is taken. */
   timeZone: text('time_zone'),
+  /** When the operator confirmed this person's request to delete the account. Publishing cannot resume automatically. */
+  deletionRequestedAt: timestamp('deletion_requested_at', { withTimezone: true, precision: 3 }),
   /** Enrolled at creation when new accounts receive Free without a payment provider. */
   freePlanEnrolled: boolean('free_plan_enrolled').notNull().default(false),
   /**

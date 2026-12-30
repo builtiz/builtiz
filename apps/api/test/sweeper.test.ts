@@ -1,6 +1,6 @@
-import { posts, publishAttempts, type DbHandle } from '@builtiz/db';
+import { accounts, posts, publishAttempts, socialAccounts, type DbHandle } from '@builtiz/db';
 import { CHECK_QUEUE, createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeNetwork } from '../src/fake-network.js';
 import { claimPost, type PublisherDeps } from '../src/publisher.js';
@@ -117,6 +117,29 @@ describe('the sweeper', () => {
     await sweep(deps());
     expect((await queuedJobs(handle, PUBLISH_QUEUE, released)).map((job) => job.lane)).toEqual([releasedLane]);
     expect((await queuedJobs(handle, PUBLISH_QUEUE, late)).map((job) => job.lane)).toEqual([lateLane]);
+  });
+
+  it('does not replenish a paused account’s publish queue, but still gives an uncertain delivery a check', async () => {
+    const { id: preparing, attemptId } = await claimed();
+    const [owner] = await handle.db.select({ id: posts.accountId }).from(posts).where(eq(posts.id, preparing));
+    const [social] = await handle.db.insert(socialAccounts).values({
+      accountId: owner!.id, network: 'bluesky', networkAccountId: 'did:plc:paused', handle: 'pause.test',
+    }).returning();
+    const old = await seedPost(handle, { accountId: owner!.id, socialAccountId: social!.id, network: 'bluesky', text: 'old', publishAt: new Date(Date.now() - 25 * 3600_000) });
+    const late = await seedPost(handle, { accountId: owner!.id, socialAccountId: social!.id, network: 'bluesky', text: 'late', publishAt: new Date(Date.now() - 11 * 60_000) });
+    const unsure = await seedPost(handle, { accountId: owner!.id, socialAccountId: social!.id, network: 'bluesky', text: 'checking', publishAt: new Date(Date.now() - 60_000), status: 'unconfirmed' });
+    await handle.db.update(accounts).set({ deletionRequestedAt: sql`clock_timestamp()` }).where(eq(accounts.id, owner!.id));
+    // A fresh preparing attempt may still be doing work. It must age normally before the sweep abandons it.
+    await sweep(deps());
+    expect(await status(preparing)).toBe('publishing');
+    await handle.pool.query(`update publish_attempts set claimed_at = ${ago(11)} where id = $1`, [attemptId]);
+    await sweep(deps());
+    expect(await status(preparing)).toBe('scheduled');
+    for (const postId of [preparing, old.id, late.id]) {
+      expect(await status(postId)).toBe('scheduled');
+      expect(await queuedJobs(handle, PUBLISH_QUEUE, postId)).toHaveLength(0);
+    }
+    expect(await queuedJobs(handle, CHECK_QUEUE, unsure.id)).toHaveLength(1);
   });
 
   it('queues a check for an unconfirmed post that has none recently', async () => {

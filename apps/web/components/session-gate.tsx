@@ -93,9 +93,10 @@ export function SessionGate({ children }: { children: ReactNode }) {
     const again = (event: PageTransitionEvent) => {
       if (event.persisted) void theSession().check();
     };
-    // Coming back to a tab whose sign-in ended: the person may have signed in again elsewhere meanwhile.
+    // Returning to a tab: sign-in may have ended or the person may have confirmed account deletion elsewhere.
     const back = () => {
-      if (document.visibilityState === 'visible' && theSession().state().status === 'ended') void theSession().check();
+      const status = theSession().state().status;
+      if (document.visibilityState === 'visible' && (status === 'signed_in' || status === 'ended')) void theSession().check();
     };
     window.addEventListener('pageshow', again);
     document.addEventListener('visibilitychange', back);

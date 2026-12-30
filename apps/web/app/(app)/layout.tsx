@@ -1,6 +1,7 @@
 import { Fredoka, Schibsted_Grotesk } from 'next/font/google';
 import { Suspense, type ReactNode } from 'react';
 import { ConnectDialogHost } from '@/components/connect-dialog-host';
+import { DeletionPendingBanner } from '@/components/deletion-pending-banner';
 import { EmailRefusedBanner } from '@/components/email-refused-banner';
 import { LeavingAnnouncer } from '@/components/leaving-announcer';
 import { NameDialogHost } from '@/components/name-dialog-host';
@@ -31,6 +32,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           </Suspense>
           <main id="main" className="flex min-w-0 flex-1 flex-col gap-3 p-3 md:py-3.5 md:pr-4 md:pl-1">
             {/* Seen from every place: a social account that needs reconnecting holds its posts until the person acts. */}
+            <DeletionPendingBanner />
             <ReconnectBanner />
             <EmailRefusedBanner />
             {children}

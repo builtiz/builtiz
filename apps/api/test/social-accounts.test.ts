@@ -1,6 +1,6 @@
 import { connectors, ConnectRefused, SignInEnded } from '@builtiz/connectors';
 import { startBlueskyStandIn, type BlueskyStandIn, type StandInAccount } from '@builtiz/connectors/testing';
-import { connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, connectStarts, posts, serverApps, socialAccountSecrets, socialAccounts, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -551,6 +551,18 @@ describe('disconnecting and reconnecting', () => {
 });
 
 describe('scheduling while the account needs reconnecting', () => {
+  it('keeps posts on hold after a reconnect during account deletion', async () => {
+    const person = await api.person();
+    await connect(person).expect(200);
+    const made = expectStatus(await schedule(person, 'waiting for this account'), 201);
+    await handle.db.update(posts).set({ status: 'on_hold', problem: 'needs_reconnecting' }).where(eq(posts.id, made.body.id));
+    await handle.db.update(accounts).set({ deletionRequestedAt: new Date() }).where(eq(accounts.id, person.accountId));
+    const back = await connect(person).expect(200);
+    expect(back.body.scheduledAgain).toBe(0);
+    const [row] = await handle.db.select().from(posts).where(eq(posts.id, made.body.id));
+    expect(row?.status).toBe('on_hold');
+  });
+
   it('puts the new post on hold for that account, never on the test network, and a reconnect schedules it', async () => {
     const person = await api.person();
     await connect(person).expect(200);

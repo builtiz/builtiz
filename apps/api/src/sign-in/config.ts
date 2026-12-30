@@ -28,6 +28,8 @@ export interface SignInConfig {
   /** Signs the cookie and the links in emails. 32 characters or more. */
   secret: string;
   signUps: SignUpMode;
+  /** One operator-issued email invitation, only while public registration is closed. Off unless explicitly enabled. */
+  privateSignup?: boolean;
   /** Only networks with both values set are offered. */
   networks: Partial<Record<Network, NetworkKeys>>;
   /** Where email is sent through. Without it nobody is asked to confirm an email, and passwords are reset by a command. */
@@ -72,6 +74,13 @@ export function readSignInConfig(env: Record<string, string | undefined>): SignI
   if (Boolean(smtpUrl) !== Boolean(from)) {
     throw new Error('Set both SMTP_URL and MAIL_FROM, or neither.');
   }
+  if (env.PRIVATE_SIGNUP !== undefined && !['true', 'false'].includes(env.PRIVATE_SIGNUP)) {
+    throw new Error('PRIVATE_SIGNUP must be true or false.');
+  }
+  const privateSignup = env.PRIVATE_SIGNUP === 'true';
+  if (privateSignup && (signUps !== 'closed' || !smtpUrl || !from)) {
+    throw new Error('PRIVATE_SIGNUP needs SIGNUPS=closed and email settings.');
+  }
   const mcpUrl = env.MCP_URL ?? `${origin}/mcp`;
   if (!isMcpUrl(mcpUrl)) {
     throw new Error('MCP_URL must be an https address ending in /mcp (http only on this computer), such as https://mcp.example.com/mcp.');
@@ -81,6 +90,7 @@ export function readSignInConfig(env: Record<string, string | undefined>): SignI
     mcpUrl,
     secret,
     signUps,
+    ...(privateSignup ? { privateSignup } : {}),
     networks,
     ...(smtpUrl && from ? { mail: { smtpUrl, from } } : {}),
     rateLimit: true,

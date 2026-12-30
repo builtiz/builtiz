@@ -4,6 +4,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **One private invitation.** While registration is closed, an operator can opt in to one email invitation for a Free account. The feature is off by default. A pending link can be withdrawn and expires after 24 hours. A completed invitation cannot be used again. See [the operator steps](private-signup.md).
+- **Account deletion.** Migration 0052 adds a durable pause. Confirming a verified single-owner request stops new schedules and sends before billing or other checks can delay deletion. The app explains what is paused and links to support. An earlier send can still arrive and must be checked. Read [the rollout and recovery steps](account-deletion.md) before using the command.
+
 - **Emails to people.** Every email a person gets has one look, on a computer and a phone, with one button and the same words as plain text. "Your password changed" now links to the page that resets it. The copy check reads all of them; before, it never read the sign-in and restore emails. Click and open tracking must stay off for the sending domain (seen off on 28 Dec, with one real email), since the links hold secrets (`docs/architecture.md`). Not sent by any code yet: launch day (the people who left their email on builtiz.com).
 
 - **Emails at five more moments.** A person is now emailed when their account is ready, when it was deleted, when a post failed (a network refused it, or Builtiz could not find it there), when a payment failed or their plan is about to stop covering posts, and before the terms or the privacy policy change. Migration 0050 adds one table and three columns, and marks the posts that had already failed as told, so nobody hears about old ones. Plan emails wait for `BILLING=live`. No change of the terms is written yet: `docs/terms-changes.md` says how to write and send one. Not checked: how any of them looks in Gmail, Outlook or Apple Mail.
@@ -281,6 +284,8 @@ As of 19 Dec 2026; a line added later carries its own date. Built one thin slice
 | Earlier | Everything through 8 Dec is in `docs/history.md`, newest first. | |
 
 ## Next
+
+- Verify a private invitation on a hosted copy only after checking that updated workers are serving and the approved inbox is ready. Test revocation before completion, then verify the welcome email, first sign-in and account limits. Keep checkout and public registration closed.
 
 - Verify the wait and recovery experience when the person must resolve a delivery. Show why later posts are waiting and confirm the late-post policy before release. Repeat order and timing checks under hosted load and during a worker transition.
 

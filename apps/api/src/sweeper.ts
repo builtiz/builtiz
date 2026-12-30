@@ -56,10 +56,11 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          returning a.post_id)
        update posts set status = 'scheduled', requeued_at = now()
        where id in (select post_id from stale) and status = 'publishing'
-       returning id, coalesce(social_account_id, account_id) as lane`,
+       returning id, coalesce(social_account_id, account_id) as lane,
+         exists (select 1 from accounts owner where owner.id = posts.account_id and owner.deletion_requested_at is null) as can_send`,
       [STUCK_MINUTES],
     );
-    for (const r of rows as Row[]) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
+    for (const r of rows as Array<Row & { can_send: boolean }>) if (r.can_send) await queue.schedulePublish(r.id, r.lane, new Date(), executor);
     return rows.length;
   });
 
@@ -113,6 +114,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
            (p.problem = 'limited' and p.not_before > now() - make_interval(hours => $3) and (select a.outcome from publish_attempts a where a.post_id = p.id and a.phase = 'done' order by a.claimed_at desc, a.id desc limit 1) = 'limited') as waits
          from posts p
          where p.status = 'scheduled' and p.social_account_id is not null
+           and exists (select 1 from accounts owner where owner.id = p.account_id and owner.deletion_requested_at is null)
            and p.publish_at <= now() - make_interval(hours => $1)
          order by p.publish_at
          limit $2
@@ -196,6 +198,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
           const { rows } = await db.execute(sql`with need as (
                select id, social_account_id, publish_at from posts
                where status = 'scheduled' and social_account_id is not null
+                 and exists (select 1 from accounts owner where owner.id = posts.account_id and owner.deletion_requested_at is null)
                  and greatest(publish_at, coalesce(not_before, publish_at)) <= now() - make_interval(mins => ${LATE_MINUTES})
                  and publish_at > now() - make_interval(hours => ${TOO_LATE_HOURS})
                  -- Allocating moments for untouched ordinary rows while a delivery is unresolved can
@@ -234,6 +237,7 @@ export async function sweep(deps: PublisherDeps): Promise<SweepResult> {
          where id in (
            select id from posts
            where status = 'scheduled' and social_account_id is null and publish_at < now() - make_interval(mins => $1)
+             and exists (select 1 from accounts owner where owner.id = posts.account_id and owner.deletion_requested_at is null)
              and (not_before is null or not_before <= now())
              and (requeued_at is null or requeued_at < now() - make_interval(mins => $1))
            order by publish_at

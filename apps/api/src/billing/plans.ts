@@ -235,17 +235,21 @@ export async function signUpMonths(db: Reader, accountId: string): Promise<Pick<
  * of the plan's lock could be waiting on; rows it writes after the plan's lock are either locked by it already, or
  * new, or guarded by a draft's or social account's row it locked before. The per-account advisory lock of
  * `schedule-checks.ts` comes after the plan's.
- * - Schedule: the draft's row, the social accounts' rows (shared), the plan, the account's schedule check; then it
- *   sets aside the draft's own failed or held posts and writes new ones, all guarded by the draft's row. Post now
- *   takes every plan and schedule-check lock before reading its time and counting.
- * - An assistant's press: as Schedule, with the account's row locked by beforeWrite before the plan.
+ * - A publishing change checks the account's deletion hold under a shared key lock before its draft, post, social
+ *   account or plan locks. Deletion takes a conflicting account lock, so a change that waits for a confirmed
+ *   deletion reads the hold before proceeding.
+ * - Schedule: the account, the draft's row, the social accounts' rows (shared), the plan, the account's schedule
+ *   check; then it sets aside the draft's own failed or held posts and writes new ones, guarded by the draft's row.
+ *   Post now takes every plan and schedule-check lock before reading its time and counting.
+ * - An assistant's press: as Schedule, with beforeWrite also taking a no-key-update lock on the account before the plan.
  * - Deleting an account: the account's row, its posts, social accounts and credentials, then the plan.
- * - Update post, a new time, Undo, a move: the draft's row where it takes one, the post rows, then the plan.
- * - The claim of an X post: the post's row, then the plan.
- * - A reconnect of a disconnected account (`planRefusesConnect`): the social account's row, its posts on hold and to
- *   check (the rows `saveConnection` writes), then the plan.
- * - The billing job's settle (`settlePlanPosts`): the plan, then the posts' rows without waiting, so it is the side
- *   that yields: a row someone holds ends its try at once, and it is tried again.
+ * - Update post, a new time, Undo of cancellation, a move: the account, the draft's row where it takes one, the post
+ *   rows, then the plan.
+ * - The claim of an X post: the account, the post's row, then the plan.
+ * - A reconnect of a disconnected account (`planRefusesConnect`): the account, the social account's row, its posts on
+ *   hold and to check (the rows `saveConnection` writes), then the plan.
+ * - The billing job's settle (`settlePlanPosts`): the account, the plan, then the posts' rows without waiting, so it
+ *   yields: a row someone holds ends its try at once, and it is tried again.
  * A path that took the plan's lock and then waited for a row another path holds while waiting for the plan would
  * deadlock: each crossing found has a test that forces it (`apps/api/test/billing.test.ts`).
  */

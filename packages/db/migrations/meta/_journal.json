@@ -365,6 +365,13 @@
       "when": 1798501549349,
       "tag": "0051_plain_jackal",
       "breakpoints": true
+    },
+    {
+      "idx": 52,
+      "version": "7",
+      "when": 1798599161546,
+      "tag": "0052_goofy_blockbuster",
+      "breakpoints": true
     }
   ]
 }

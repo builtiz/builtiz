@@ -1,6 +1,6 @@
 # Deleting an account on request
 
-As of 27 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once and then emails the person that it is done, so one run meets the whole promise.
+As of 29 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once and then emails the person that it is done, so one run meets the whole promise.
 
 ## Who runs it, and when
 
@@ -13,6 +13,16 @@ As of 27 Dec 2026. Until in-app delete exists (its own slice), a person asks by 
 1. **The request came from the address the account signs in with:** go on.
 2. **It came from another address:** reply to the address the person names as theirs, never to the sender: "Builtiz got a request to delete the account for this address. Reply from this address to confirm, and Builtiz deletes it within 7 days." Delete nothing until that address answers. The clocks start at the answer.
 3. **Nobody answers from the account's address:** delete nothing, and say so to the sender once.
+
+## Before confirming a request
+
+Apply migration 0052 and verify every API instance, publishing worker and video worker has the pause checks. Drain older processes before the first confirmation. If an older worker could still send, stop it before proceeding. Never roll back to a worker that ignores pending holds.
+
+After verifying ownership, check the dry run and record the request and account identifier privately outside the database. Record the confirmation time and operator outcome there too. The pause begins when the command confirms it has recorded the request. An incoming email alone does not pause posting. A blocked or failed deletion after that point does not release the pause.
+
+Tell the requester that scheduled posts stay paused, a send already in progress may still arrive and the account has not yet been deleted. Keep the original deadline. If a send is uncertain, compare the delivery record with the network and settle it before retrying deletion. Never send again as a test. Escalate missing proof, a pending payment or a renewal immediately to the operator responsible for the request. Check the subscription separately, since a blocked deletion may not have canceled it. Keep the person informed and verify the outcome before promising cancellation or completion.
+
+If the person withdraws the request, stop deletion and verify ownership again. There is no automatic resume or command to clear the pause. Leave it in place until an operator has reviewed each pending delivery with the owner. Do not replay past times or clear a hold as a way to retry deletion.
 
 ## Run it
 
@@ -39,7 +49,9 @@ What it prints, and what to do:
 | `The person was NOT emailed (…not all set here)` | The account is deleted, but this shell has no `SMTP_URL`, `MAIL_FROM` and `APP_URL` | Reply to the person by hand (below) |
 | `The person was NOT emailed.` (exit code 1) | The account is deleted, but the mail service did not take the email | Reply to the person by hand (below) |
 | `No account signs in with this address.` | No account. With a launch-list row, `--confirm` removes it | Reply that Builtiz holds nothing else for that address |
-| `A post of this account is being sent, or another change holds its rows. Nothing was deleted.` (exit code 2) | The worker is sending one of their posts, or a schedule or a sign-in refresh held a row past 5 seconds | Run it again in 1 minute |
+| `Publishing is paused for this account.` | The request is recorded, even if a later step fails | Keep the hold until deletion finishes |
+| `The deletion request could not be recorded.` | The account lock was busy and a pause is unconfirmed | Verify the request again and retry promptly |
+| `A post of this account is still being sent or checked…` (exit code 2) | Work is in flight, uncertain or locked | Check the delivery and any upcoming renewal before retrying |
 | `… sign-ins ended at their network: N of M` with N less than M | A network did not answer, or offers no way to end a sign-in (LinkedIn) | On the hosted copy the email links to the steps for each network. When the reply is by hand, say where to remove Builtiz on that network |
 | `… TOKEN_KEYS is not set here …` | The shell lacks the key that reads the stored sign-ins | Run it on the API's host, where `TOKEN_KEYS` is set |
 | `… a video upload still open in storage, and storage is not set up here …` (exit code 1) | The person was sending a video, and this shell has no storage settings to stop the parts already sent (a deletion stops them before it commits, so they never wait for storage's own 7 days) | Nothing was deleted. Run it on the API's host, where `STORAGE_*` is set |
