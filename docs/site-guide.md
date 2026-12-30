@@ -1,6 +1,6 @@
 # Site guide: the public pages, page by page
 
-As of 28 Dec 2026 (pictures that open at a readable size and the home Calendar's three cuts; manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 29 Dec 2026 (the launch post skill’s page, readable pictures and the home Calendar’s three crops, manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
@@ -49,7 +49,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | AI assistants | `/assistants` | One card per assistant tested within 90 days |
 | AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for thirteen assistants (ten on 8 Dec, Muse Code, Grok Bot and Grok on 14 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec, Codex 11 Dec, Claude Code and Claude 12 Dec), the nine others hidden until tested |
 | Assistant x network | `/assistants/{assistant}/{network}` | Not built: replaced by answers on the pages that exist (Register 10 Dec, 17) |
-| Free tool | `/tools/{tool}`: `/tools/mastodon-character-limit` and `/tools/social-media-bio-generator` | Mastodon lookup and Profile Kit |
+| Free tool | `/tools/{tool}` (`/tools/mastodon-character-limit`) | Six: character counter, image checker, link length checker, Profile Kit, Mastodon lookup and the launch post skill. The bar's Free tools menu lists them all |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
 | Pricing | `/pricing` | Built 11 Dec 2026: the plans are shown before they can be paid for |
 | Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
@@ -208,7 +208,15 @@ Preview profile shows the selected name and bio. Choose a picture to preview the
 
 The browser builds suggestions from complete phrases and sentences. Use the optional prompt or download a writing skill to ask your own assistant for rewrites or translations. Copy the finished text and update the profile on the network.
 
-Regenerate the two text-only skill downloads with `python3 apps/web/scripts/build-bio-skill.py` after editing either skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
+Regenerate the three text-only skill downloads (two here, one on the launch post skill's page) with `python3 apps/web/scripts/build-bio-skill.py` after editing a skill. Add `--check` to verify them. Keep each ZIP limited to the matching folder and its SKILL.md.
+
+### Launch post skill (`/tools/claude-launch-post-skill`)
+
+A free skill for Claude that writes a different launch post for Bluesky, X and LinkedIn, and a follow-up for a week later (decided 29 Dec). The page shows what it writes first, then how to add it. The instructions can also be read, or copied into another assistant.
+
+The sample is a real Builtiz launch, and its posts are the skill's own answer, unedited (`apps/web/lib/site-launch-skill.ts`). After changing the skill, run it on the same facts in a fresh chat, replace all four posts, then run the script above: it also writes the text the copy button uses. If a post reads badly, fix the skill, never the post. The skill does not write Show HN posts, because Hacker News asks people not to post generated text.
+
+Check the steps for adding a skill against Claude's own screens before a launch that sends people here. On 29 Dec 2026 the "Plugins" steps were walked in Claude: it took the ZIP and used the skill. The "Customize" steps come from Claude's help pages and are not walked.
 
 ### Free tool (`/tools/{tool}`)
 

@@ -19,6 +19,7 @@ export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'supp
   { href: '/tools/social-link-checker', label: 'Link length checker', group: 'tools' },
   { href: '/tools/social-media-bio-generator', label: 'Social media bio generator', group: 'tools' },
   { href: '/tools/mastodon-character-limit', label: 'Mastodon character limit', group: 'tools' },
+  { href: '/tools/claude-launch-post-skill', label: 'Launch post skill for Claude', group: 'tools' },
   { href: '/privacy', label: 'Privacy policy', group: 'legal' },
   { href: '/data-deletion', label: 'Delete your data', group: 'legal' },
   { href: '/terms', label: 'Terms of service', group: 'legal' },

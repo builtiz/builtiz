@@ -1,8 +1,10 @@
 import type { Metadata } from 'next';
 import { Question, Questions } from '@/components/site/questions';
+import { SkillDownload } from '@/components/site/skill-actions';
 import { TextLink } from '@/components/site/text-link';
 import { ProfileKit } from '@/components/site/profile-kit';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
+import { ASSISTANTS } from '@/lib/site-assistants';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { pageMetadata, siteMap } from '@/lib/site-map';
@@ -11,10 +13,11 @@ import { jsonLd, toolStructuredData } from '@/lib/site-structured-data';
 const href = '/tools/social-media-bio-generator';
 export const metadata: Metadata = pageMetadata(href);
 const { siteHost } = readSiteSettings(process.env);
+const claude = ASSISTANTS.find(({ id }) => id === 'claude')!.name;
 const skills = [
   ['builtiz-bios', 'Write profile bios', 'Adapt your story to each network, in the languages you choose.', 'Write an English LinkedIn headline and a Spanish Instagram bio for my Sunday photo walks.'],
   ['builtiz-repurpose', 'Turn one update into posts', 'Write a short announcement for your feed and a more personal message for your community.', 'Our walk starts at 9 on Sunday. Invite newcomers on Bluesky and remind our Discord group.'],
-];
+] as const;
 
 export default function ProfileKitPage() {
   const pages = siteMap();
@@ -43,10 +46,11 @@ export default function ProfileKitPage() {
               <h3 className="text-step font-semibold">{title}</h3>
               <p className={`mt-2 mb-4 flex-1 ${LEAD}`}>{description}</p>
               <p className="mb-4 rounded-xl bg-background p-4 text-lead">“{example}”</p>
-              <a className={STANDALONE_LINK} href={`/downloads/${id}.zip`} download>Download ZIP<span className="sr-only"> for {title}</span></a>
+              <SkillDownload name={id} className={STANDALONE_LINK}>Download ZIP<span className="sr-only"> for {title}</span></SkillDownload>
             </div>
           ))}
         </div>
+        <p className="mt-4 text-lead text-ink-secondary">Launching something? Get the <TextLink href="/tools/claude-launch-post-skill">launch post skill for {claude}</TextLink>.</p>
         <p className="mt-4 text-lead text-ink-secondary">Use your existing AI plan. Builtiz charges no extra AI fee. Your assistant’s usage limits still apply.</p>
         {pages.some(page => page.href === '/assistants') && (
           <a className={`mt-4 ${STANDALONE_LINK}`} href="/assistants">Use your AI assistant with Builtiz</a>
