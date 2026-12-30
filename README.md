@@ -1,6 +1,11 @@
 # Builtiz
 
+[![CI](https://github.com/builtiz/builtiz/actions/workflows/ci.yml/badge.svg?branch=dev&event=push)](https://github.com/builtiz/builtiz/actions/workflows/ci.yml?query=branch%3Adev)
+[![License: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
+
 Builtiz helps solo builders market what they ship. Write a post once; Builtiz shapes it for each network and publishes it on schedule.
+
+[Website](https://builtiz.com) · [Run your own copy](docs/self-host.md) · [How it works inside](docs/architecture.md) · [Report a bug](https://github.com/builtiz/builtiz/issues/new/choose) · [Report a security problem](SECURITY.md)
 
 **Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and not open yet: Builtiz's own account is connected in Meta's tester mode, and it opens to others after Meta's review. YouTube and Instagram are built and not open yet: Builtiz is getting ready to ask Google and Meta to check how it uses them, and has asked for neither review yet; until they approve, only Builtiz's test accounts can connect them. See `docs/PROGRESS.md`.
 
@@ -86,6 +91,10 @@ The hosted copy also serves Builtiz's own public pages, on its own host (`SITE_H
 
 How it fits together: `docs/architecture.md`.
 
+## Contributing
+
+Bug reports, ideas and self-hosting reports are welcome. Code is by invitation for now: [CONTRIBUTING.md](CONTRIBUTING.md) says why. Security problems go through [a private form](SECURITY.md).
+
 ## Licence
 
-AGPL-3.0-only. If you run a modified copy as a service, you must offer its source to the people who use it. Contributions will be accepted under a contributor agreement, to be added before the first outside contribution.
+AGPL-3.0-only. If you run a modified copy as a service, you must offer its source to the people who use it. Outside code will be accepted under a contributor agreement, to be added before the first outside contribution.

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Files for visitors to the repo.** `CONTRIBUTING.md` (issues welcome, code by invitation), `SECURITY.md` (private reports), `CODE_OF_CONDUCT.md` and two issue forms. The README has a CI badge and a license badge. No release is tagged yet, and the contributor agreement is not written.
+
 - **Payment help.** The hosted app explains where to check a past payment when someone visits Checkout without a transaction. Pricing, terms, privacy, refunds and support are available before sign-in. Opening this page does not start a payment.
 
 - **Scheduling checks.** Instagram counts the 24-hour window beginning at the new post as well as windows starting earlier. The Post now message uses the remaining time before the earliest saved posting time and stops offering Undo when that time arrives.
