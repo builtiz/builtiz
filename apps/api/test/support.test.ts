@@ -72,6 +72,19 @@ describe('sending support from a signed-in account', () => {
     expect(api.mailer.sent).toEqual([]);
   });
 
+  it('says so when emails to the person do not arrive, and no longer once one did', async () => {
+    const person = await api.person();
+    const written = async (message: string) => {
+      await person.agent.post(PATH).send({ topic: 'Help', message }).expect(202, accepted);
+      return api.mailer.sent.filter(({ to }) => to === TO).at(-1)?.text;
+    };
+    const warning = `Reply email: ${person.email}\nEmails to this address do not arrive: look for another one in the message.\n`;
+    await handle.db.update(authUsers).set({ emailRefusedAt: new Date() }).where(eq(authUsers.id, person.userId));
+    expect(await written('one')).toContain(warning);
+    await handle.db.update(authUsers).set({ emailArrivedAt: new Date(Date.now() + 1000) }).where(eq(authUsers.id, person.userId));
+    expect(await written('two')).not.toContain('do not arrive');
+  });
+
   it('sends once to the fixed destination with the current verified email and no user-controlled headers', async () => {
     const person = await api.person();
     const log = vi.spyOn(console, 'info').mockImplementation(() => undefined);
