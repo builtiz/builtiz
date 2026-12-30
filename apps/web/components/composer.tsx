@@ -515,8 +515,14 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const titleField = useRef<HTMLInputElement>(null);
   const dateField = useRef<HTMLButtonElement>(null);
   const focusMain = useCallback(() => (mainButtonRef.current ?? dateField.current ?? titleField.current)?.focus(), []);
-  // A refusal about the words is about the words as they were: new typing clears it.
-  useEffect(() => setActionProblem(null), [text, versions, media, mediaChoices]);
+  // A refusal about the words is about the words as they were: new typing clears it. State is set only when there is
+  // one to clear: set on every keystroke, each commit left React more to draw at once, and past 50 quick ones in a row
+  // it stopped with "Maximum update depth exceeded" (apps/e2e/tests/fast-typing.spec.ts).
+  const shownProblem = useRef(actionProblem);
+  shownProblem.current = actionProblem;
+  useEffect(() => {
+    if (shownProblem.current !== null) setActionProblem(null);
+  }, [text, versions, media, mediaChoices]);
 
   // "Add to this post" at the post's own time, or now (lib/schedule-actions.ts `addToPostWhen`).
   /** What the message after Schedule or Post now offers: "Write another", in Write or in the Calendar's panel. */
