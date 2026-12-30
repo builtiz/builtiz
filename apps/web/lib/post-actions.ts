@@ -20,7 +20,7 @@ import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
 import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
-import { failureToast, say } from './toasts';
+import { expireMessageUndo, failureToast, say } from './toasts';
 import { nextSettleCheck, POLL_MS, visibleWatchDelay } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
 import { planHoldWhy, ALREADY_ON_EVERY_ACCOUNT, alsoHeldSentence, postingSoonAllWords, scheduledAllSentence, nextTimerWait, UNAPPLIED_ON_LEAVING, UNAPPLIED_TIME_ON_LEAVING, movedSentence, moveToDrafts, noneCanMoveWords, NOT_POSTED_IN_DRAFTS, planHoldSentence, scheduledSentence, undoMoveToDrafts, type ActionApi, type ActionDeps, type MutationFailure, type ScheduleInput, type TimeReview } from './schedule-actions';
@@ -293,7 +293,8 @@ function applyWatchRow(
     if (!newerObservation) postChanged(row, false, owner);
     if (row.state !== 'scheduled') {
       toast.dismiss(scheduledToast(known.id));
-      toast.dismiss(postNowToast(known.id));
+      const message = allNowToasts.get(known.id);
+      if (message) expireMessageUndo(message.id);
     }
     if (current && openPost(known.id, known.draftId) === current) {
       // The status, approved words and approved images belong to the same API snapshot. In particular, Posted
@@ -436,8 +437,10 @@ const postNowToast = (postId: string) => `post-now-${postId}`;
 const scheduledToast = (postId: string) => `scheduled-${postId}`;
 
 /** Posts whose Post now message still offers Undo. While it does, the post's own pane offers no second button. */
-const undoInMessage = new Set<string>();
-export const postNowMessageShown = (postId: string): boolean => undoInMessage.has(postId);
+export const postNowMessageShown = (postId: string): boolean => {
+  const message = allNowToasts.get(postId);
+  return message !== undefined && Date.now() < message.deadline;
+};
 
 /**
  * After Change time or Update post: the row and the open draft show the post as the API answered it. `owner` is
@@ -775,7 +778,7 @@ export function scheduledAll(made: readonly Post[], all: readonly Post[], zone: 
   });
 }
 
-/** After Post now on several accounts: one message for exactly as long as Undo works, then each post is watched. */
+/** After Post now on several accounts: one message with a bounded Undo, and each post is watched. */
 export function postingSoonAll(made: readonly Post[], all: readonly Post[], owner: string | null, after: AfterSchedule & { replaced?: readonly string[]; left?: readonly { reason: string }[]; quiet?: boolean } = {}): void {
   allPlaced(all, made, owner, after.replaced ?? []);
   const going = made.filter((post) => post.state !== 'on_hold');
@@ -786,30 +789,47 @@ export function postingSoonAll(made: readonly Post[], all: readonly Post[], owne
     return;
   }
   const id = postNowToast(made.map((post) => post.id).join('-'));
-  for (const post of going) {
-    undoInMessage.add(post.id);
-    window.setTimeout(() => undoInMessage.delete(post.id), POST_NOW_SECONDS * 1000);
-    allNowToasts.set(post.id, id);
+  // The API sets the posting time before answering, and the answer itself may take time.
+  // End the offer at the first saved time (even if the message's reading timer pauses).
+  const now = Date.now();
+  const remaining = Math.max(0, Math.min(POST_NOW_SECONDS * 1000, ...going.map(post => Date.parse(post.publishAt) - now)));
+  const deadline = now + remaining;
+  const canUndo = going.length === 0 || remaining > 0;
+  const message = { id, deadline };
+  const clearBinding = () => {
+    for (const post of going) {
+      if (allNowToasts.get(post.id) === message) allNowToasts.delete(post.id);
+    }
+  };
+  if (going.length > 0 && canUndo) {
+    for (const post of going) allNowToasts.set(post.id, message);
   }
-  say([postingSoonAllWords(made), ...leftWords(after.left)].join(' '), {
+  const words = (seconds: number) => [postingSoonAllWords(made, seconds), ...leftWords(after.left)].join(' ');
+  say(words(Math.ceil(remaining / 1000)), {
     id,
     tone: 'done',
-    duration: going.length > 0 ? POST_NOW_SECONDS * 1000 : UNDO_MS,
-    undo: () => void undoMade(made, owner, NOT_POSTED_IN_DRAFTS),
+    ...(canUndo ? { duration: going.length > 0 ? remaining : UNDO_MS } : {}),
+    ...(canUndo ? { undo: () => {
+      if (going.length === 0 || Date.now() < deadline) void undoMade(made, owner, NOT_POSTED_IN_DRAFTS);
+    } } : {}),
+    ...(going.length > 0 && canUndo ? {
+      undoExpiry: { at: deadline, words: words(0), onExpire: clearBinding },
+    } : {}),
     ...(after.writeAnother ? { action: { label: 'Write another', onClick: after.writeAnother } } : {}),
   });
   for (const post of going) watchPost(post, owner);
 }
 
 /** The Post now message each post's countdown is in, so the open post's own "Cancel post" can close it. */
-const allNowToasts = new Map<string, string>();
+const allNowToasts = new Map<string, { id: string; deadline: number }>();
 
 /** "Cancel post" from the pane, for posts about to be posted: every one goes back to drafts, and their message goes. */
 /** Answers true once every post is back in drafts; false when any went out or could not be moved (a message says which). */
 export function undoAllAboutToPost(posts: readonly Post[], owner: string | null, said: string = NOT_POSTED_IN_DRAFTS): Promise<boolean> {
   for (const post of posts) {
-    undoInMessage.delete(post.id);
-    toast.dismiss(allNowToasts.get(post.id) ?? postNowToast(post.id));
+    const message = allNowToasts.get(post.id);
+    allNowToasts.delete(post.id);
+    toast.dismiss(message?.id ?? postNowToast(post.id));
   }
   return undoMade(posts, owner, said);
 }

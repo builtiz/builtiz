@@ -187,7 +187,7 @@ export async function instagramScheduleCheck(input: ScheduleInput): Promise<Sche
   const posts = await input.postsSince(new Date(at - DAY_MS));
   // The day before the post, and each window of 24 hours that holds it: the post fits only where every one has room.
   const times = posts.map((post) => post.publishAt.getTime()).filter((time) => time > at - DAY_MS && time < at + DAY_MS).sort((a, b) => a - b);
-  for (const start of [at - DAY_MS + 1, ...times.filter((time) => time <= at)]) {
+  for (const start of [at - DAY_MS + 1, ...times.filter((time) => time < at), at]) {
     const inside = times.filter((time) => time >= start && time < start + DAY_MS).length;
     if (inside >= INSTAGRAM_POSTS_PER_DAY) {
       // The window frees once its first post is 24 hours old.

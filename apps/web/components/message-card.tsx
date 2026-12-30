@@ -1,7 +1,7 @@
 'use client';
 
 import { Check, CircleAlert, Info, TriangleAlert, Undo2, WifiOff, X } from 'lucide-react';
-import { useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useSyncExternalStore } from 'react';
 import { Button } from './ui/button';
 import type { Tone } from '../lib/toast-time';
 
@@ -29,12 +29,16 @@ function Mark({ tone, offline }: { tone: Tone; offline: boolean }) {
  * bordered button with an arrow) or one other button, and Hide. It keeps its own clock, which stops while the pointer
  * or the keyboard is on it, and while the tab is hidden; sonner's stops only for the pointer.
  */
+const noSubscription = () => () => undefined;
+const notExpired = () => false;
+
 export function MessageCard({
   words,
   tone,
   ms,
   stamp,
   undo,
+  undoExpiry,
   action,
   onHide,
   onTimeUp,
@@ -46,11 +50,21 @@ export function MessageCard({
   /** Changes when the same message is said again, so its clock starts over. */
   stamp: number;
   undo?: () => void;
+  undoExpiry?: { words: string; subscribe: (listener: () => void) => () => void; getSnapshot: () => boolean };
   action?: { label: string; onClick: () => void };
   onHide: () => void;
   onTimeUp: () => void;
 }) {
   const card = useRef<HTMLDivElement>(null);
+  const undoButton = useRef<HTMLButtonElement>(null);
+  const hideButton = useRef<HTMLButtonElement>(null);
+  const subscribe = useCallback((notify: () => void) => (undoExpiry?.subscribe(() => {
+    // A keypress intended for Undo must not activate a different action as the deadline passes.
+    if (document.activeElement === undoButton.current) hideButton.current?.focus();
+    notify();
+  }) ?? noSubscription()), [undoExpiry]);
+  const expired = useSyncExternalStore(subscribe, undoExpiry?.getSnapshot ?? notExpired, notExpired);
+  const activeUndo = expired ? undefined : undo;
   const timeUp = useRef(onTimeUp);
   timeUp.current = onTimeUp;
   const offline = typeof navigator !== 'undefined' && !navigator.onLine;
@@ -104,7 +118,7 @@ export function MessageCard({
 
   const look = LOOK[tone];
   // On a phone, give a recovery action its own row so the explanation stays readable.
-  const layout = action && !undo ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1 sm:flex' : 'flex';
+  const layout = action && !activeUndo ? 'grid grid-cols-[auto_minmax(0,1fr)_auto] gap-y-1 sm:flex' : 'flex';
   return (
     <div
       ref={card}
@@ -114,9 +128,9 @@ export function MessageCard({
       <span className={`flex size-6 flex-none items-center justify-center rounded-full ${look.mark}`}>
         <Mark tone={tone} offline={offline} />
       </span>
-      <span className="min-w-0 flex-1 py-1 font-medium [overflow-wrap:anywhere]">{words}</span>
-      {undo ? (
-        <Button variant="outline" className="h-11 flex-none bg-card px-3.5 font-semibold sm:h-8 sm:px-2.5" onClick={undo}>
+      <span className="min-w-0 flex-1 py-1 font-medium [overflow-wrap:anywhere]">{expired && undoExpiry ? undoExpiry.words : words}</span>
+      {activeUndo ? (
+        <Button ref={undoButton} variant="outline" className="h-11 flex-none bg-card px-3.5 font-semibold sm:h-8 sm:px-2.5" onClick={activeUndo}>
           <Undo2 aria-hidden="true" className="text-ink-secondary" />
           Undo
         </Button>
@@ -126,7 +140,7 @@ export function MessageCard({
           {action.label}
         </Button>
       ) : null}
-      <Button variant="ghost" size="icon" aria-label="Hide" className="col-start-3 row-start-1 size-11 flex-none text-ink-secondary hover:bg-foreground/7 sm:size-8" onClick={onHide}>
+      <Button ref={hideButton} variant="ghost" size="icon" aria-label="Hide" className="col-start-3 row-start-1 size-11 flex-none text-ink-secondary hover:bg-foreground/7 sm:size-8" onClick={onHide}>
         <X aria-hidden="true" />
       </Button>
     </div>

@@ -124,15 +124,20 @@ describe('connect by address', () => {
   });
 
   it('two people from one server connecting at the same moment end with one app there, used by both, and its secret kept encrypted', async () => {
-    // Registering waits a little after the server answers, so every connect registers before any saves: the race
-    // happens each time. A spare app left on the server is harmless; Builtiz keeps and uses one.
+    // Let all three registrations finish before any caller saves its app. A delayed request
+    // would otherwise reuse the first saved app and never exercise concurrent inserts.
+    let registered = 0;
+    let release!: () => void;
+    const allRegistered = new Promise<void>((resolve) => { release = resolve; });
     const slow = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, ADDRESS_NETWORK_DEMO_URL: stand.url }, undefined, addressNetworkConnector);
     const base = slow.connectors.mastodon;
     slow.connectors.mastodon = {
       ...base,
       registerApp: async (...args) => {
         const app = await base.registerApp!(...args);
-        await new Promise((resolve) => setTimeout(resolve, 150));
+        registered += 1;
+        if (registered === 3) release();
+        await allRegistered;
         return app;
       },
     };

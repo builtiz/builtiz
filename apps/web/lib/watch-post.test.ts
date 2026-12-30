@@ -93,9 +93,9 @@ describe('watchPost: a pane open when its post comes due learns the outcome by i
     await vi.advanceTimersByTimeAsync(32_000);
     expect(read).toHaveBeenCalledTimes(1);
     expect(setOpen).toHaveBeenCalledWith('d1', expect.objectContaining({ state: 'posted', url: 'https://www.linkedin.com/feed/update/urn:li:share:1' }));
-    // The messages that still offered Undo go away with the outcome.
+    // The scheduled message goes away. A Post now card keeps its other actions after Undo expires.
     expect(dismissed).toHaveBeenCalledWith('scheduled-p1');
-    expect(dismissed).toHaveBeenCalledWith('post-now-p1');
+    expect(dismissed).not.toHaveBeenCalledWith('post-now-p1');
     // Settled: it is not read again.
     await vi.advanceTimersByTimeAsync(60_000);
     expect(read).toHaveBeenCalledTimes(1);

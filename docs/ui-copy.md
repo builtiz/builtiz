@@ -228,7 +228,7 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | Post pane, a chosen account with no post yet | While a post waits: Not scheduled on this account [Schedule on LinkedIn] · Scheduling… · Otherwise (it posts at once): Not posted on this account [Post now on LinkedIn] · Posting… |
 | Post pane, a waiting account with edits not in its post | Edited · post not updated (the one Update post is the main button) |
 | After Schedule on several accounts, with Undo (from a list, the Calendar or Add to this post; the open post's own press settles its bar instead, unless a post went on hold) | Scheduled for Tue, Nov 24, 5:00 PM (Los Angeles time) on Bluesky and LinkedIn. · The LinkedIn post is on hold until you reconnect LinkedIn. It then posts on … · then each account left out, as its line said |
-| After Post now on several accounts, with Undo (as above) | Posting on Bluesky and LinkedIn in 15 seconds. · The LinkedIn post is on hold until you reconnect. |
+| After Post now on several accounts, with Undo (as above) | Posting on Bluesky and LinkedIn in {seconds} seconds. · Checking whether each update was posted. · The LinkedIn post is on hold until you reconnect. |
 | Over posts about to be posted | The settled bar's count: Posting on Bluesky and LinkedIn in 12 seconds. [Cancel post] ("Don't post" until 25 Nov) |
 | Drop dialog on the Calendar | This will post on Bluesky. · LinkedIn needs reconnecting, so its post will wait on hold until you reconnect. |
 | Drop dialog, a network with its own words | LinkedIn posts its own words: (then those words) |

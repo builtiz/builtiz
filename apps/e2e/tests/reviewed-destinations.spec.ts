@@ -73,8 +73,15 @@ test('scheduled edits and time changes stop when another tab moves the post', as
         }
         await route.continue();
       });
+      // Wait for the rich editor to replace the temporary text box after reopening the draft.
+      await expect(edit).toHaveAttribute('contenteditable', 'true');
+      await expect(edit).toHaveText(flushOnUpdate ? 'Words saved automatically.' : 'A new announcement.');
+      const replacement = flushOnUpdate ? 'Words saved on update.' : 'Words saved automatically.';
+      await edit.click();
+      await expect(edit).toBeFocused();
       const saved = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}`) && r.request().method() === 'PATCH');
-      await edit.fill(flushOnUpdate ? 'Words saved on update.' : 'Words saved automatically.');
+      await edit.fill(replacement);
+      await expect(edit).toHaveText(replacement);
       if (flushOnUpdate) await update.click();
       releaseSave();
       expect((await saved).ok()).toBe(true);
