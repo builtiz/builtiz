@@ -4,6 +4,7 @@
  * main database later (or to another library) without touching callers.
  * Settings and why: docs/architecture.md, "How a post goes out".
  */
+import { setTimeout as delay } from 'node:timers/promises';
 import { PgBoss, type ConstructorOptions, type Job } from 'pg-boss';
 
 export const PUBLISH_QUEUE = 'publish-post';
@@ -192,7 +193,7 @@ function logErrors(boss: PgBoss): void {
  */
 export async function installQueue(connectionString: string, options: { ssl?: QueueSsl } = {}): Promise<void> {
   const boss = new PgBoss(
-    bossOptions(connectionString, 'builtiz-migrate', options.ssl, { supervise: false, schedule: false, migrate: true }),
+    bossOptions(connectionString, 'builtiz-migrate', options.ssl, { supervise: false, schedule: false, migrate: true, bamIntervalSeconds: 10 }),
   );
   logErrors(boss);
   await boss.start();
@@ -221,6 +222,32 @@ export async function installQueue(connectionString: string, options: { ssl?: Qu
       }
     }
     await boss.schedule(SWEEP_QUEUE, SWEEP_CRON);
+    // pg-boss only runs background migration commands while migrate is enabled. The
+    // ordinary API and workers disable it, so stay connected until those commands finish.
+    const deadline = performance.now() + 90_000;
+    while ((await boss.getBamStatus()).some((row) => row.status !== 'completed')) {
+      if (performance.now() >= deadline) throw new Error('Queue background migrations did not finish. If an index build was interrupted, retry after five minutes and confirm no build is still running.');
+      await delay(500);
+    }
+    // A completed migration record is not proof that the index is still usable.
+    const { rows } = await boss.getDb().executeSql(`
+      SELECT NOT EXISTS (
+        SELECT 1 FROM (
+          SELECT 'job_common' AS table_name
+          UNION SELECT table_name FROM pgboss.queue WHERE partition = true
+        ) expected
+        WHERE NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_index ix
+          JOIN pg_catalog.pg_class tbl ON tbl.oid = ix.indrelid
+          JOIN pg_catalog.pg_namespace ns ON ns.oid = tbl.relnamespace
+          JOIN pg_catalog.pg_class idx ON idx.oid = ix.indexrelid
+          WHERE ns.nspname = 'pgboss' AND tbl.relname = expected.table_name
+            AND idx.relname = expected.table_name || '_i18'
+            AND ix.indisvalid AND ix.indisready
+        )
+      ) AS ready
+    `);
+    if (rows[0]?.ready !== true) throw new Error('Queue migration index is missing or invalid; repair it before deploying.');
   } finally {
     await boss.stop({ graceful: false });
   }

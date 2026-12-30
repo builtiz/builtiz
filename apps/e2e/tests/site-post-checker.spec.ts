@@ -1,10 +1,11 @@
 import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
 
-test('post checks are discoverable from Networks without expanding the shared home menu', async ({ page }) => {
+test('post checks are discoverable from Networks and listed in the shared menu', async ({ page }) => {
   await page.goto(E2E.siteUrl);
   const bar = page.locator('[data-site-bar]');
-  await expect(bar.locator('a[href^="/tools/social-"][href$="-checker"]')).toHaveCount(0);
+  // Three checkers, once in the desktop menu and once in the phone's (every free tool is listed since 29 Dec 2026).
+  await expect(bar.locator('a[href^="/tools/social-"][href$="-checker"]')).toHaveCount(6);
   await page.goto(`${E2E.siteUrl}/networks`);
   await page.getByRole('link', { name: 'Compare character limits' }).click();
   await expect(page).toHaveURL(`${E2E.siteUrl}/tools/social-post-checker`);
