@@ -90,7 +90,7 @@ export function AssistantChoices({
             usable.map((account) => (
               <label
                 key={account.id}
-                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-3 rounded-md pointer-coarse:min-h-11"
+                className="flex min-h-9 min-w-0 cursor-pointer items-center gap-3 rounded-md py-1 pointer-coarse:min-h-11"
               >
                 <input
                   type="checkbox"
@@ -99,15 +99,13 @@ export function AssistantChoices({
                   onChange={(event) => toggle(account.id, event.target.checked)}
                 />
                 <NetworkIcon network={account.network} className="size-4 shrink-0" />
-                <span className={`min-w-0 text-body ${account.network === 'telegram' && !account.handle ? '[overflow-wrap:anywhere]' : 'truncate'}`}>
-                  <span className="sr-only">{RULES[account.network].name} · </span>
-                  {shownName(account)}
+                <span className="flex min-w-0 flex-col items-start gap-0.5 text-body [overflow-wrap:anywhere]">
+                  <span>{shownName(account)}</span>
+                  <span className="text-sm text-muted-foreground">{RULES[account.network].name}</span>
+                  {account.state === 'needs_reconnecting' ? (
+                    <Badge variant="needs-you">Needs reconnecting</Badge>
+                  ) : null}
                 </span>
-                {account.state === 'needs_reconnecting' ? (
-                  <Badge variant="needs-you" className="shrink-0">
-                    Needs reconnecting
-                  </Badge>
-                ) : null}
               </label>
             ))
           )}

@@ -317,6 +317,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
         </div>
         <p data-editor-only="" id="demo-kept" className="mt-2 text-sm text-ink-secondary sm:text-body">
           Simulation only. {canSchedule ? 'Edit each version without AI. ' : null}Nothing is saved, scheduled or posted.
+          {example && canSchedule ? ' Typing here replaces both samples.' : null}
         </p>
       </div>
 
@@ -369,6 +370,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
           {cardStates.map((one, index) => {
             const note = one.note;
             const version = previewText(one.network, text, posts);
+            const audience = posts.find((post) => post.network === one.network)?.audience;
             return (
               <li
                 key={one.network}
@@ -414,6 +416,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   ) : null}
                 </div>
                 <p className="mb-2 text-body text-ink-secondary sm:hidden">{note.detail}</p>
+                {audience ? <p className="mt-2 text-body text-ink-secondary">Sample audience: {audience}</p> : null}
                 {one.network === 'discord' && (
                   <p className="mt-2 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
                 )}

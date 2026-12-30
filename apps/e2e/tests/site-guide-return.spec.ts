@@ -78,3 +78,32 @@ test.describe('guide links on touch screens', () => {
     await expect(page).toHaveURL(`${E2E.siteUrl}/assistants/claude#first-draft-title`);
   });
 });
+
+test('the assistant guide opens its actual photo walk pair and Free tools returns to the editor', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 840 });
+  await page.goto(`${E2E.siteUrl}/assistants/chatgpt`);
+  const link = page.getByRole('region', { name: 'One draft, two versions' })
+    .getByRole('link', { name: 'Compare this photo walk example' });
+  await link.focus();
+  await page.keyboard.press('Enter');
+  const example = page.locator('#example');
+  await expect(example.getByRole('button', { name: 'ChatGPT', pressed: true })).toBeVisible();
+  await expect(example.getByRole('article', { name: 'Bluesky sample' })).toContainText('library steps');
+  await expect(example.getByRole('article', { name: 'Discord sample' })).toContainText('spare badges');
+  await expect(example.getByRole('article', { name: 'LinkedIn sample' })).toHaveCount(0);
+
+  const menu = page.getByRole('banner').locator('details').filter({ hasText: 'Menu' });
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Compare two posts' }).click();
+  const field = example.getByRole('textbox', { name: 'Type your own post' });
+  await expect(field).toBeVisible();
+  await expect(example.getByRole('combobox', { name: 'First network' })).toHaveValue('bluesky');
+  await expect(example.getByRole('combobox', { name: 'Second network' })).toHaveValue('discord');
+  await expect(example.getByText('Sample audience: Photo walk crew')).toBeVisible();
+  await field.fill('My own photo walk announcement.');
+  await expect(example.getByText('Sample audience: Photo walk crew')).toHaveCount(0);
+  await example.getByRole('button', { name: 'Use an AI assistant' }).click();
+  await menu.locator('summary').click();
+  await menu.getByRole('link', { name: 'Compare two posts' }).click();
+  await expect(field).toHaveValue('My own photo walk announcement.');
+});

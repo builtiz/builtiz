@@ -11,7 +11,7 @@ import { DemoHeader, DemoDestinations } from './demo-destinations';
 import { demoNetworkFromHash, SAMPLE_POST } from '@/lib/site-demo';
 import { photoWalk, setupTime, walkTime } from '@/lib/site-demo-schedule';
 
-const assistants = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
+import { HOME_ASSISTANTS as assistants, linkedPhotoWalk } from '@/lib/site-comparison';
 const networks = {
   linkedin: 'LinkedIn',
   discord: 'Discord',
@@ -123,6 +123,11 @@ export function HomeExample({
       if (network || hash === '#write') setWriting(true);
       if (hash === '#example') setWriting(false);
     };
+    const fromGuide = linkedPhotoWalk(window.location.search, window.location.hash, available, shown);
+    if (fromGuide) {
+      setLinkedNetwork(null);
+      choose(fromGuide);
+    }
     sync();
     window.addEventListener('pageshow', sync);
     window.addEventListener('hashchange', sync);
@@ -130,7 +135,7 @@ export function HomeExample({
       window.removeEventListener('pageshow', sync);
       window.removeEventListener('hashchange', sync);
     };
-  }, []);
+  }, [available, shown]);
   const options = apps.filter((id) => shown.includes(id));
   const places = nets.filter((id) => available.includes(id));
   const defaultFirst = places.includes(previous.first) ? previous.first : places[0];
@@ -146,6 +151,10 @@ export function HomeExample({
         <h1 id="hero">{headline}</h1>
         <p>{subline}</p>
         {availability}
+        <div className={css.anchor} id="write">
+          <span id="write-mastodon" />
+          <span id="write-threads" />
+        </div>
         {children}
       </>
     );

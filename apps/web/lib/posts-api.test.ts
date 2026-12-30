@@ -3,7 +3,7 @@ import { listPosts, readEngagement } from './posts-api';
 import { refusedForNotSignedIn } from './refused';
 import type { Post } from '@builtiz/contracts';
 import { afterEach, expect, it, vi } from 'vitest';
-import { changePostTime, postAsPlanned, recoverMissedPost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
+import { changePostTime, postAsPlanned, recoverMissedPost, schedulePost, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 
 vi.mock('./refused', () => ({ refusedForNotSignedIn: vi.fn() }));
 
@@ -63,6 +63,20 @@ it('reports an engagement refusal when the same account is still signed in', asy
 
   await expect(readEngagement('post', 'owner')).rejects.toMatchObject({ status: 401 });
   expect(refusedForNotSignedIn).toHaveBeenCalledOnce();
+});
+
+it('uses only the reviewed retry route for a reviewed delivery, even if the server is older', async () => {
+  const retry = {
+    revision: 3, now: true as const, socialAccountIds: ['social'],
+    retryReview: { postId: 'old', socialAccountId: 'social', network: 'bluesky' as const,
+      state: 'failed' as const, problem: 'not_on_network' as const, publishAt: input.heldPublishAt },
+  };
+  const request = reply(404, { message: 'Not found.' });
+  await expect(schedulePost('draft', retry, 'owner')).rejects.toMatchObject({ status: 404 });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/retry-reviewed', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify(retry),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
 });
 
 it('sends the original hold and the proposed time only to guarded recovery for this account', async () => {

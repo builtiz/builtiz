@@ -3,6 +3,8 @@ import { TEXT_LINK } from '@/components/site/text-link';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { networkPage } from '@/lib/site-networks';
+import { photoWalkComparisonHref } from '@/lib/site-comparison';
+import { photoWalk, walkTime, setupTime } from '@/lib/site-demo-schedule';
 
 export function firstDraftNetworks() {
   const bluesky = networkPage('bluesky');
@@ -34,23 +36,26 @@ export function FirstDraftPreview({
     ? assistant ? `${href}?assistant=${encodeURIComponent(assistant)}` : href
     : undefined;
 
+  const comparison = linkToGuides ? photoWalkComparisonHref(assistant) : null;
+
   return (
     <section aria-labelledby="first-draft-title" className="mt-5 grid gap-4 rounded-3xl border border-input-edge/25 bg-card p-4 shadow-card sm:p-6 lg:grid-cols-[0.8fr_1.2fr]">
       <div>
         <h2 id="first-draft-title" className="scroll-mt-24 text-step">{heading}</h2>
         <blockquote className="mt-1 text-lead leading-6 text-ink-secondary">
-          “Save a draft in Builtiz for Saturday’s photo walk. Write a Bluesky invite and a Discord reminder.”
+          “Save a draft in Builtiz for Saturday’s free photo walk. Invite people on Bluesky to meet at the library steps at {walkTime} and bring a phone. Ask the Discord crew to arrive at {setupTime} with spare badges.”
         </blockquote>
         <p className="mt-2 text-body text-ink-secondary">Example only. In Builtiz, find saved drafts in Approvals.</p>
+        {comparison ? <Link href={comparison} className={`mt-2 inline-flex min-h-6 items-center pointer-coarse:min-h-11 ${TEXT_LINK}`}>Compare this photo walk example</Link> : null}
       </div>
-      <div className="grid gap-2 sm:grid-cols-2">
+      <div className="grid self-start gap-2 sm:grid-cols-2">
         <div className="rounded-2xl bg-secondary p-3">
           <NetworkHeading href={guideHref(networks.bluesky.href)} label="Bluesky" mark={<BlueskyMark className="size-4 shrink-0" />} />
-          <p className="mt-1 text-body leading-5">Join our free photo walk on Saturday morning. Meet us at the library steps. A phone is all you need.</p>
+          <p className="mt-1 text-body leading-5">{photoWalk.bluesky}</p>
         </div>
         <div className="rounded-2xl bg-secondary p-3">
           <NetworkHeading href={guideHref(networks.discord.href)} label="Discord" mark={<DiscordMark className="size-4 shrink-0" />} />
-          <p className="mt-1 text-body leading-5">Saturday crew 📷 Meet at the library steps this Saturday morning. Bring your phone and a friend. Who’s in?</p>
+          <p className="mt-1 text-body leading-5">{photoWalk.discord}</p>
         </div>
       </div>
     </section>

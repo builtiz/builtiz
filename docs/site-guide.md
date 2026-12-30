@@ -87,6 +87,10 @@ Each template lists its purpose, its sections in order, its data, its components
 
 **Purpose:** say what Builtiz does and let a person see it work in the first screen.
 
+**Example links.** Compare two posts in Free tools opens the manual editor at `/#write`. Switching back to the editor on the home page keeps what the visitor typed. The ChatGPT, Claude, Claude Code and Codex guides can open the matching Bluesky and Discord photo walk comparison. Only show a sample audience beside the original version. Changing the shared text applies it to both destinations. The schedule is an example in one time zone.
+
+**Assistant access.** A new connection starts with Drafts only. Check the full account name and network before selecting any scheduling destinations. Reconnecting shows the saved choice and still available accounts.
+
 **Sections, in order**
 1. Show availability and a link to networks and limits alongside the headline. Open **Write your own** by default. **Use an AI assistant** shows a sample request and two versions of the same update.
 2. Let visitors compare two destinations, edit each version without AI and review a simulated schedule. Show the preview-only restriction beside destinations that cannot be scheduled. The sample meeting place can be changed and restored. Keep edits when switching modes. Only sample identifiers travel between routes. No account, saved draft or real delivery is involved.

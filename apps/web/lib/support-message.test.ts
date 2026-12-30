@@ -54,3 +54,15 @@ it('links only the unresolved destination, without the text or account', async (
     expect(deliverySupportHref({ id, state })).toBeNull();
   }
 });
+
+it('keeps the post reference while a failed delivery may still appear', async () => {
+  const { deliverySupportHref, deliverySupportReference } = await import('./support-message');
+  const id = '123e4567-e89b-42d3-a456-426614174000';
+  for (const problem of ['not_found_after_check', 'not_on_network'] as const) {
+    const post = { id, state: 'failed', problem } as const;
+    expect(deliverySupportReference(post)).toBe(id);
+    expect(deliverySupportHref(post)).toBe(`/settings/support?topic=publishing&ref=${id}`);
+  }
+  expect(deliverySupportReference({ id, state: 'failed', problem: 'refused' })).toBeNull();
+  expect(deliverySupportReference({ id: 'invalid&topic=billing', state: 'failed', problem: 'not_on_network' })).toBeNull();
+});

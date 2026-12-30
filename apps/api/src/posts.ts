@@ -1,10 +1,10 @@
 import { verifiedIfRestored } from './restore-evidence.js';
 import { ordinaryMomentReached, ordinaryOrderCandidate, ordinaryLatePredecessor } from './late-drain-order.js';
 import { destinationDisplayName } from './networks/destination-name.js';
-import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, ScheduleLeftOut } from '@builtiz/contracts';
+import type { AttachedMedia, PlaceCheck, Post, PostCounts, PostPage, PostRange, PostState, PostSummary, PostView, ReviewedDestination, RetryReview, ScheduleLeftOut } from '@builtiz/contracts';
 import { isMissedHold, type MissedHold, POST_NOW_SECONDS, POST_PROBLEMS, RANGE_LIMIT, SCHEDULE_EARLIEST_SECONDS, SCHEDULE_LATEST_DAYS, SOCIAL_NETWORKS, UNDO_SECONDS, type PostNetwork, type PostProblem } from '@builtiz/contracts';
 import { linksOver, overLimit, RULES, tagsOver } from '@builtiz/connectors/rules';
-import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
+import { accounts, assistants, draftSocialAccounts, draftTexts, draftVersions, drafts, inTransaction, LIVE_POST_STATUSES, postMedia, posts, socialAccounts, type Database, type PostStatus, type SocialAccountRow, type SocialAccountStatus, type SocialNetwork, type TxDatabase } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { reportScheduled, reportSettled, type ScheduledPost } from './analytics-events.js';
 import { planMonth, type Billing } from './billing/plans.js';
@@ -392,7 +392,7 @@ export type ScheduleResult =
    */
   | { kind: 'existing'; posts: Post[]; leftOut?: ScheduleLeftOut[] }
   | { kind: 'not_found' }
-  | { kind: 'changed_elsewhere'; restoreReviewRequired?: true }
+  | { kind: 'changed_elsewhere'; restoreReviewRequired?: true; retryReviewRequired?: true }
   /** A chosen place's post failed, but a send whose reply was lost could still be recorded as posted for a while. */
   | { kind: 'not_yet' }
   /** `more`: what to do, said after "Nothing was scheduled." */
@@ -407,6 +407,7 @@ export function scheduleRefusal(result: Exclude<ScheduleResult, { kind: 'created
     case 'not_found':
       return `Builtiz couldn't find this draft. It may have been deleted. ${nothing}`;
     case 'changed_elsewhere':
+      if (result.retryReviewRequired) return `This post changed. ${nothing === 'Nothing was posted.' ? 'Nothing new was posted.' : nothing} Check the post before trying again.`;
       if (result.restoreReviewRequired) return 'Nothing new was scheduled. Open the restored post and check its social account before approving it again.';
       return `This draft changed somewhere else after you opened it. ${nothing} Read the draft again, then schedule it.`;
     case 'not_yet':
@@ -450,6 +451,8 @@ export async function schedule(
     socialAccountIds?: string[] | null;
     /** Versions of the paused posts the person actually saw for the chosen destinations. */
     restoreReviews?: readonly string[];
+    /** The delivery shown before the person pressed Try again. */
+    retryReview?: RetryReview;
     /** Give a missed post a new time only if this exact connection hold still stands. */
     missed?: { id: string; publishAt: Date; problem: MissedHold };
     /**
@@ -465,7 +468,26 @@ export async function schedule(
   /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
   readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
-  const { missed } = input;
+  const { missed, retryReview } = input;
+  const retryChanged = { kind: 'changed_elsewhere', retryReviewRequired: true } as const;
+  // This guard is for a single, explicit destination. A row retry cannot choose another place.
+  if (retryReview && (missed ||
+    !(retryReview.state === 'failed' || retryReview.state === 'on_hold') ||
+    (retryReview.socialAccountId === null
+      ? input.socialAccountIds !== null || retryReview.network !== 'test'
+      : input.socialAccountIds?.length !== 1 || input.socialAccountIds[0] !== retryReview.socialAccountId || retryReview.network === 'test')
+  )) return retryChanged;
+  const sameRetry = retryReview && and(
+    ownPost(accountId, retryReview.postId),
+    eq(posts.draftId, draftId),
+    retryReview.socialAccountId === null ? isNull(posts.socialAccountId) : eq(posts.socialAccountId, retryReview.socialAccountId),
+    eq(posts.network, retryReview.network === 'test' ? 'fake' : retryReview.network),
+    eq(posts.status, retryReview.state as 'failed' | 'on_hold'),
+    retryReview.problem === null ? isNull(posts.problem) : eq(posts.problem, retryReview.problem),
+    sql`date_trunc('milliseconds', ${posts.publishAt}) = ${retryReview.publishAt}::timestamptz`,
+  );
+  // Refuse stale reviews before asking a provider to check an earlier delivery.
+  if (sameRetry && !(await db.select({ id: posts.id }).from(posts).where(sameRetry))[0]) return retryChanged;
   // A failed-post lookup can change the row. Recovery must never touch a newer failed attempt.
   if (missed && (input.socialAccountIds?.length !== 1 || input.publishAt === 'now' || !isMissedHold(missed.problem))) return { kind: 'changed_elsewhere' };
   // The API permits an omitted destination and then chooses the default account. Resolve that same account before
@@ -497,7 +519,7 @@ export async function schedule(
         .for('update', { of: drafts });
       if (!draft) return { kind: 'not_found' };
       // The places, each a social account, or null for the test network.
-      let places: Array<{ id: string; network: SocialNetwork; status: SocialAccountStatus; problem: string | null; textMax: number | null } | null>;
+      let places: Array<SocialAccountRow | null>;
       if (input.socialAccountIds === undefined) {
         const defaultPlace = (await defaultFor(tx, accountId)) ?? null;
         if (checkedDefaultId !== undefined && (defaultPlace?.id ?? null) !== checkedDefaultId) {
@@ -548,6 +570,12 @@ export async function schedule(
         const [held] = await tx.select({ id: posts.id }).from(posts).where(sameHold);
         if (!held) return { kind: 'changed_elsewhere' };
       }
+      if (retryReview) {
+        if (!sameRetry || place?.network !== (retryReview.network === 'test' ? undefined : retryReview.network) ||
+            postOf(place ?? null)?.id !== retryReview.postId) return retryChanged;
+        const [reviewed] = await tx.select({ id: posts.id }).from(posts).where(sameRetry);
+        if (!reviewed) return retryChanged;
+      }
       const paused = places.flatMap((target) => {
         const post = postOf(target);
         return post?.state === 'on_hold' && post.problem === 'posting_paused' ? [post] : [];
@@ -563,7 +591,7 @@ export async function schedule(
         const post = postOf(place);
         return !post || post.state === 'failed' || (post.state === 'on_hold' && place?.status === 'connected');
       });
-      if (due.length === 0) return { kind: 'existing', posts: live };
+      if (due.length === 0) return retryReview ? retryChanged : { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
       // An assistant's rules (the account's daily limit) lock the account's row before any post is written, so the
       // locks are always taken in one order: the draft, then the account.
@@ -609,21 +637,30 @@ export async function schedule(
       let zone: Promise<string | null> | undefined;
       const zoneOnce = () => (zone ??= zoneOf(tx, accountId));
       const waitSeconds = by?.postNowSeconds ?? POST_NOW_SECONDS;
-      // Post now: 15 seconds by the database clock, the clock the claim reads, so the Undo window is never shorter.
-      // The check counts the UTC day and month of the time the posts are written at, read from that one clock: never
-      // the server's, which could put a press at a month's edge in one month for the count and the next for the post.
+      // Every multi-account press takes count locks in the same destination order, after the plan's lock
+      // (held by the checker), so opposite selections cannot deadlock. Keep the chosen order for counts,
+      // partial success and the writes below. The destination rows are already held shared.
+      // Post now also takes these locks for a single account before reading the clock, so a wait never
+      // changes the day or month counted or shortens the Undo window.
+      if (check && (input.publishAt === 'now' || due.length > 1)) {
+        const lockOrder = due.filter((place) => place !== null).sort((a, b) => a.id.localeCompare(b.id));
+        for (const place of lockOrder) {
+          await check(tx, { place, text: '', publishAt: new Date(), draftId, lock: 'only' });
+        }
+      }
+      // Post now: 15 seconds by the database clock, the clock the claim reads: never the server's, which could put a
+      // press at a month's edge in one month for the count and the next for the post. Every account's post takes this
+      // one time, so one press is one time.
       const postNowAt = async () => new Date(((await tx.execute(sql`select date_trunc('milliseconds', clock_timestamp()) + make_interval(secs => ${waitSeconds}) as at`)).rows as Array<{ at: string | Date }>)[0]!.at);
-      const when = input.publishAt === 'now' ? await postNowAt() : input.publishAt;
+      const publishAt = input.publishAt === 'now' ? await postNowAt() : input.publishAt;
       if (check) {
         // The places this press already let through, not written yet: a plan's monthly count includes them.
         const earlier: SocialNetwork[] = [];
         for (const place of [...due]) {
           if (!place) continue;
-          const row = await readForNewPost(tx, accountId, place.id);
-          if (!row) return { kind: 'refused', reason: notConnected(1) };
           // The images it goes with there, as the press will write them: X counts a post with images as one with a link.
           const pictured = images(place.network, words(place.network));
-          const answer = await check(tx, { place: row, text: words(place.network), imageCount: 'images' in pictured ? pictured.images.length : 0, publishAt: when, draftId, lock: true, earlier });
+          const answer = await check(tx, { place, text: words(place.network), imageCount: 'images' in pictured ? pictured.images.length : 0, publishAt, draftId, lock: true, earlier });
           if (answer.kind !== 'left_out') {
             earlier.push(place.network);
             continue;
@@ -645,16 +682,6 @@ export async function schedule(
           return stands ? { kind: 'existing', posts: live, leftOut } : { kind: 'refused', ...firstRefusal };
         }
       }
-      // Read again after the check, which may have waited for a lock, so the Undo window is not shorter by that wait;
-      // kept only within the UTC day the check counted, else the counted time stands. Every account's post takes
-      // this one time, so one press is one time.
-      let publishAt = when;
-      if (input.publishAt === 'now') {
-        const fresh = await postNowAt();
-        if (fresh.toISOString().slice(0, 10) === when.toISOString().slice(0, 10)) publishAt = fresh;
-        // Rare: the wait crossed midnight UTC, so the Undo window is shorter by the wait. Logged with no personal data.
-        else console.log(`[schedule] post now kept the checked time across midnight UTC: undo window ${Math.round((when.getTime() - (fresh.getTime() - waitSeconds * 1000)) / 1000)} s of ${waitSeconds} s`);
-      }
       const written: string[] = [];
       for (const place of due) {
         const earlier = postOf(place);
@@ -666,10 +693,13 @@ export async function schedule(
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), sameHold, stillReviewed, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
+            .where(and(ownPost(accountId, earlier.id), sameHold, sameRetry, stillReviewed, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
           if (setAside.length === 0 && reviewed) throw new Undone<ScheduleResult>({ kind: 'changed_elsewhere', restoreReviewRequired: true });
+          if (setAside.length === 0 && sameRetry && !(await tx.select({ id: posts.id }).from(posts).where(sameRetry))[0]) {
+            throw new Undone<ScheduleResult>(retryChanged);
+          }
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: missed ? 'changed_elsewhere' : 'not_yet' });
         }
         // A social account that needs reconnecting takes the post on hold: it posts at its time once the person

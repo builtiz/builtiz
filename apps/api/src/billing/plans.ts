@@ -236,7 +236,10 @@ export async function signUpMonths(db: Reader, accountId: string): Promise<Pick<
  * new, or guarded by a draft's or social account's row it locked before. The per-account advisory lock of
  * `schedule-checks.ts` comes after the plan's.
  * - Schedule: the draft's row, the social accounts' rows (shared), the plan, the account's schedule check; then it
- *   sets aside the draft's own failed or held posts and writes new ones, all guarded by the draft's row.
+ *   sets aside the draft's own failed or held posts and writes new ones, all guarded by the draft's row. Post now
+ *   takes every plan and schedule-check lock before reading its time and counting.
+ * - An assistant's press: as Schedule, with the account's row locked by beforeWrite before the plan.
+ * - Deleting an account: the account's row, its posts, social accounts and credentials, then the plan.
  * - Update post, a new time, Undo, a move: the draft's row where it takes one, the post rows, then the plan.
  * - The claim of an X post: the post's row, then the plan.
  * - A reconnect of a disconnected account (`planRefusesConnect`): the social account's row, its posts on hold and to

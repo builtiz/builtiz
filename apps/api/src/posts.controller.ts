@@ -20,7 +20,7 @@ import {
   Res,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { isMissedHold, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type ReviewedDestination, type UpdatedPosts, type PostCounts, type PostEngagement, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
+import { isMissedHold, POST_PROBLEMS, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type ReviewedDestination, type RetryReview, type PostProblem, type PostNetwork, type UpdatedPosts, type PostCounts, type PostEngagement, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
 import { accounts, inTransaction, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
@@ -107,6 +107,23 @@ function readRevision(value: unknown, nothing: string): number {
     throw new BadRequestException(`The request did not say which save of the draft it means. ${nothing} Send \`revision\` as the number from your last read.`);
   }
   return value;
+}
+
+function readRetryReview(value: unknown, nothing: string): RetryReview {
+  const invalid = `Builtiz couldn't read which post you checked. ${nothing} Refresh the page and check the post before trying again.`;
+  const review = fields(value, invalid);
+  const socialAccountId = readSocialAccount(review.socialAccountId, nothing);
+  if (typeof review.postId !== 'string' || !UUID.test(review.postId) || socialAccountId === undefined ||
+      !(review.network === 'test' || SOCIAL_NETWORKS.some(network => network === review.network)) ||
+      !(review.state === 'failed' || review.state === 'on_hold') ||
+      !(review.problem === null || POST_PROBLEMS.some(problem => problem === review.problem))) {
+    throw new BadRequestException(invalid);
+  }
+  return {
+    postId: review.postId.toLowerCase(), socialAccountId, network: review.network as PostNetwork,
+    state: review.state, problem: review.problem as PostProblem | null,
+    publishAt: readTime(review.publishAt, nothing, 'retryReview.publishAt').toISOString(),
+  };
 }
 
 const REVIEW_AGAIN = 'The post was not changed. Refresh the page and check which accounts will get the post before updating it.';
@@ -316,6 +333,20 @@ export class PostsController {
     throw new ConflictException({ code: 'missed_post_changed', message: 'This post changed. Refresh the page and check your posts before choosing a new time.' });
   }
 
+  /** A row retry must name the delivery reviewed. Older servers cannot accept this route. */
+  @Post('drafts/:id/retry-reviewed')
+  async retryReviewed(
+    @Headers('x-builtiz-fetch-mode') browser: string | undefined,
+    @Req() request: object,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: { status(code: number): unknown },
+  ): Promise<Scheduled> {
+    const input = fields(body, 'Nothing was scheduled.');
+    if (input.retryReview === undefined) throw new BadRequestException('Check the post before trying again. Nothing was scheduled.');
+    return this.schedule(browser, request, id, input, response);
+  }
+
   /**
    * Schedule: the approval of a draft, on the social accounts in `socialAccountIds` (or one, `socialAccountId`;
    * `null` names the test network). Answers every live post of the draft: 201 when one was written, 200 when
@@ -347,12 +378,13 @@ export class PostsController {
       throw new ConflictException({ code: 'missed_post_changed', message: 'Refresh the page to give missed posts new times.' });
     }
     const consent = readConsent(input.consent, nothing);
+    const retryReview = input.retryReview === undefined ? undefined : readRetryReview(input.retryReview, nothing);
     const reviews = input.restoreReviews;
     if (reviews !== undefined && (!Array.isArray(reviews) || reviews.length > 50 || !reviews.every(validReview) || new Set(reviews).size !== reviews.length)) {
       throw new BadRequestException(REVIEW_CHANGED);
     }
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(retryReview ? { retryReview } : {}), ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created':
         return this.scheduled(request, result);

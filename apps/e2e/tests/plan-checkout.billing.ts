@@ -275,7 +275,14 @@ test('a status read started before a late completion cannot release the checkout
   });
   let release!: () => void;
   const stalled = new Promise<void>(resolve => { release = resolve; });
+  let readsAfterOpening = 0;
   await page.route('**/api/plan', async route => {
+    if (attempts && ++readsAfterOpening > 1) {
+      // The fresh read after completion still sees this very same order as open.
+      return route.fulfill({ json: { plan: 'free', checkoutAvailable: true,
+        checkout: { plan: 'builder', billingInterval: 'month', state: 'open', transactionId },
+      } });
+    }
     if (attempts) await stalled;
     await route.fulfill({ json: { plan: 'free', checkoutAvailable: true } });
   });
@@ -295,6 +302,7 @@ test('a status read started before a late completion cannot release the checkout
   await expect(page.getByText('Checking your plan…')).toHaveCount(0);
   await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Continue to sandbox checkout' })).toHaveCount(0);
+  expect(readsAfterOpening).toBe(2);
   // The next scheduled read, not a second checkout, resolves the hold.
   await page.route('**/api/plan', route => route.fulfill({ json: {
     plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
@@ -565,6 +573,113 @@ test('a delayed checkout recovers automatically after a failed status read witho
   expect(checkoutCalls).toBe(0);
 });
 
+for (const trigger of ['manual refresh', 'completion'] as const) {
+  test(`a ${trigger} during the final automatic read gets one fresh status without another checkout`, async ({ page }) => {
+    const now = new Date();
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+    await standInForCheckout(page, true);
+    const transactionId = 'txn_00000000000000000000000003';
+    let starts = 0;
+    let reads = 0;
+    let settled = false;
+    let release!: () => void;
+    const stalled = new Promise<void>(resolve => { release = resolve; });
+    const reference = (n: number) => `123e4567-e89b-42d3-a456-${String(n).padStart(12, '0')}`;
+    await page.route('**/api/plan/checkout', route => {
+      starts++;
+      return route.fulfill({ json: { transactionId } });
+    });
+    await page.route('**/api/plan', async route => {
+      if (trigger === 'completion' && !starts) return route.fulfill({ json: { plan: 'free', checkoutAvailable: true } });
+      const n = ++reads;
+      const snapshot = settled ? {
+        plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+        subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+      } : {
+        plan: 'free', checkoutAvailable: false,
+        checkout: { plan: 'builder', billingInterval: 'month', state: 'processing', reference: reference(n) },
+      };
+      if (n === 7) await stalled;
+      await route.fulfill({ json: snapshot });
+    });
+    await page.goto('/settings/plan');
+    if (trigger === 'completion') {
+      await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+      await expect(page.locator('html')).toHaveAttribute('data-fixture-checkout', 'open');
+      await page.clock.fastForward(15_000);
+    }
+    await expect(page.getByText(reference(1), { exact: false })).toBeVisible();
+    for (const [index, delay] of [2, 4, 8, 16, 32].entries()) {
+      await page.clock.fastForward(delay * 1_000);
+      await expect(page.getByText(reference(index + 2), { exact: false })).toBeVisible();
+    }
+    const finalRead = page.waitForRequest(r => new URL(r.url()).pathname === '/api/plan');
+    await page.clock.fastForward(32_000);
+    await finalRead;
+    try {
+      await expect.poll(() => reads).toBe(7);
+      settled = true;
+      if (trigger === 'completion') await emitCheckoutEvent(page, 'checkout.completed', transactionId);
+      else await page.getByRole('button', { name: 'Check plan status' }).click();
+      await expect(page.getByText('Checking your plan…')).toBeVisible();
+      await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+      expect(reads).toBe(7);
+    } finally {
+      release();
+    }
+    await expect(page.getByText('Your sandbox plan is active.')).toBeVisible();
+    await page.clock.fastForward(60_000);
+    expect(reads).toBe(8);
+    expect(starts).toBe(trigger === 'completion' ? 1 : 0);
+    expect(await page.locator('html').getAttribute('data-fixture-checkout')).toBe(trigger === 'completion' ? 'open' : null);
+  });
+}
+
+test('a payment verified after 52 seconds becomes active while the plan page waits', async ({ page }) => {
+  let settled = false;
+  let checkoutCalls = 0;
+  let checks = 0;
+  const referenceFor = (check: number) => `123e4567-e89b-42d3-a456-${String(check).padStart(12, '0')}`;
+  const now = new Date();
+  await page.clock.install({ time: now });
+  await page.clock.pauseAt(new Date(now.getTime() + 1_000));
+  await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
+  await page.route('**/api/plan', route => {
+    checks++;
+    return route.fulfill({ json: settled ? {
+      plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+      subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+    } : {
+      plan: 'free', checkoutAvailable: false,
+      checkout: { plan: 'builder', billingInterval: 'month', state: 'processing', reference: referenceFor(checks) },
+    } });
+  });
+  await page.goto('/settings/plan');
+  await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+  await expect(page.getByText(referenceFor(1), { exact: false })).toBeVisible();
+  for (const delay of [2, 4, 8, 16]) {
+    const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/plan');
+    await page.clock.fastForward(delay * 1_000);
+    await response;
+    await expect(page.getByText(referenceFor(checks), { exact: false })).toBeVisible();
+    await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  }
+  await page.clock.fastForward(22_000);
+  settled = true;
+  await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toBeVisible();
+  const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/plan');
+  await page.clock.fastForward(10_000);
+  await response;
+  await expect(page.getByText('Your sandbox plan is active.')).toBeVisible();
+  await expect(page.getByText('Waiting for payment confirmation.', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  await page.clock.fastForward(60_000);
+  expect(checks).toBe(6);
+  expect(checkoutCalls).toBe(0);
+});
+
 test('a completion callback blocks another checkout across a reload while the provider still reports open', async ({ page }) => {
   const { dialog, transactionId } = await startCheckout(page, 'builder', 'month');
   try {
@@ -681,7 +796,7 @@ test('an uncertain checkout hands off its reference to support without opening o
   await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
   await expect(page.getByText(/checking your checkout status/)).toBeVisible();
   await expect(page.getByText(initialReference, { exact: false })).toBeVisible();
-  for (const delay of [2, 4, 8, 16]) {
+  for (const delay of [2, 4, 8, 16, 32, 32]) {
     const response = page.waitForResponse(r => new URL(r.url()).pathname === '/api/plan');
     await page.clock.fastForward(delay * 1_000);
     await response;
@@ -691,7 +806,7 @@ test('an uncertain checkout hands off its reference to support without opening o
   }
   await expect(page.getByText(/taking longer than usual/)).toBeVisible();
   await page.clock.fastForward(60_000);
-  expect(checks).toBe(4);
+  expect(checks).toBe(6);
   await page.clock.resume();
   await expect(page.getByText(reference, { exact: false })).toBeVisible();
   await expect(page.getByRole('button', { name: /sandbox checkout|try again/i })).toHaveCount(0);

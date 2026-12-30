@@ -433,6 +433,16 @@ export interface Post {
   alsoChanged?: Post[];
 }
 
+/** The delivery shown to a person before they confirmed a row's Try again action. */
+export interface RetryReview {
+  postId: string;
+  socialAccountId: string | null;
+  network: PostNetwork;
+  state: PostState;
+  problem: PostProblem | null;
+  publishAt: string;
+}
+
 /** The networks a social account can be on, and `test`, Builtiz's own test network. */
 export const SOCIAL_NETWORKS = ['bluesky', 'linkedin', 'x', 'mastodon', 'threads', 'telegram', 'discord', 'youtube', 'tiktok', 'instagram'] as const;
 export type SocialNetwork = (typeof SOCIAL_NETWORKS)[number];

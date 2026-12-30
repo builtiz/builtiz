@@ -51,8 +51,24 @@ for (const manual of [true, false]) {
       await expect(support).toBeVisible();
       await expect(support).toHaveAttribute('href', supportPath);
       await expect(support).not.toHaveAttribute('target', '_blank');
-      const isFocused = () => support.evaluate(link => document.activeElement === link);
-      for (let tab = 0; tab < 80 && !await isFocused(); tab++) await page.keyboard.press('Tab');
+      const writes = await page.evaluateHandle((denied) => {
+        const texts: string[] = [];
+        Object.defineProperty(navigator, 'clipboard', {
+          configurable: true,
+          value: {
+            async writeText(text: string) {
+              texts.push(text);
+              if (denied) throw new Error('clipboard denied');
+            },
+          },
+        });
+        return texts;
+      }, !manual);
+      await row.getByRole('button', { name: /Copy reference/ }).click();
+      await expect(row.getByRole('status')).toHaveText(manual ? 'Reference copied.' : 'The support form has the reference.');
+      expect(await writes.jsonValue()).toEqual([post]);
+      await writes.dispose();
+      await page.keyboard.press('Shift+Tab');
       await expect(support).toBeFocused();
       await Promise.all([page.waitForURL(supportPath), page.keyboard.press('Enter')]);
       await expect(page.getByRole('heading', { name: 'Help and feedback' })).toBeVisible();

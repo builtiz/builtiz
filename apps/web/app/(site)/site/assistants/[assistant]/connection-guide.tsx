@@ -44,7 +44,7 @@ function Permissions({ name }: { name: string }) {
           <dd className="text-ink-secondary">{name} can read posts and edit drafts. You schedule or post them yourself.</dd>
         </div>
       </dl>
-      <p className="mb-2 text-lead">New connections start with scheduling enabled. Existing connections use your saved choice.</p>
+      <p className="mb-2 text-lead">New connections start with “Drafts only”. Existing connections use your saved choice.</p>
       <p className="text-lead">Check your choices and press <strong>Allow</strong>.</p>
     </>
   );
