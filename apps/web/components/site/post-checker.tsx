@@ -8,7 +8,6 @@ import { Button } from '@/components/ui/button';
 import { CHECK_NETWORKS, EMPTY_CHECK, checkText, editVersion, exampleCheck, hasCheckWork, isCheckNetwork, restoreVersion, selectNetwork, undoRestore, versionText, type CheckState } from '@/lib/post-checker';
 import { checkerEntryKey, readCheck, rememberCheck } from '@/lib/checker-return';
 import { scenarios } from '@/lib/publishing-scenarios';
-import { countToolUse } from '@/lib/site-analytics';
 import { POST_CHECK_MAX } from '@/lib/site-tools';
 import { TextLink } from './text-link';
 
@@ -180,7 +179,7 @@ export function PostChecker({ paidAvailable }: { paidAvailable: boolean }) {
 
   const hasWork = hasCheckWork(state);
   return (
-    <div className="ph-no-capture mt-8 sm:mt-10" onInput={countToolUse}>
+    <div className="ph-no-capture mt-8 sm:mt-10">
       {scenarios.map((example) => (
         <div key={example.id} id={example.id} className="hidden scroll-mt-24 pb-4 target:block">
           <p className="text-lead font-semibold">{example.title}</p>
@@ -200,7 +199,7 @@ export function PostChecker({ paidAvailable }: { paidAvailable: boolean }) {
         <div className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="post-check-source-heading" className="text-display">Write or paste once</h2>
           {!hasWork ? (
-            <Button type="button" data-main="" size="hero" disabled={!ready} onClick={() => { countToolUse(); loadExample('launch', true); }}>Try an example</Button>
+            <Button type="button" data-main="" size="hero" disabled={!ready} onClick={() => loadExample('launch', true)}>Try an example</Button>
           ) : null}
         </div>
         <label htmlFor="post-check-source" className="mt-5 block text-lead font-semibold">Original post</label>

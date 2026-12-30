@@ -10,7 +10,6 @@ import {
   scheduleAnalyticsStart,
   SENT_FIELDS,
   SITE_EVENTS,
-  countToolUse,
   siteEvent,
   sitePageView,
   startAnalytics,
@@ -105,29 +104,6 @@ describe('analytics is off until the key is set', () => {
     expect(load).not.toHaveBeenCalled();
   });
 
-  it('counts a free tool once per page, however much is typed, and never what', async () => {
-    const at = (href: string) => {
-      vi.stubGlobal('window', { location: { href } });
-      vi.stubGlobal('document', { referrer: '' });
-    };
-    const { client } = fakeClient();
-    await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: async () => client });
-    at('https://builtiz.com/tools/social-post-checker?text=PRIVATE_MARKER#PRIVATE_MARKER');
-    countToolUse();
-    countToolUse();
-    at('https://builtiz.com/tools/social-link-checker');
-    countToolUse();
-    at('https://builtiz.com/tools/social-post-checker');
-    countToolUse();
-    await Promise.resolve();
-    const calls = vi.mocked(client.capture).mock.calls;
-    expect(calls.map(([event, properties]) => [event, properties?.$pathname])).toEqual([
-      ['site_tool_used', '/tools/social-post-checker'],
-      ['site_tool_used', '/tools/social-link-checker'],
-    ]);
-    expect(JSON.stringify(calls)).not.toContain('PRIVATE_MARKER');
-  });
-
   it('a PostHog code that fails to load breaks nothing', async () => {
     expect(await startAnalytics({ pages: [...PAGES], key: PROJECT, browser: BROWSER, load: () => Promise.reject(new Error('blocked')) })).toBeNull();
     expect(() => siteEvent(SITE_EVENTS.launchClicked)).not.toThrow();
@@ -153,8 +129,8 @@ describe('the decided settings', () => {
     expect(POSTHOG_HOST).toMatch(/^https:\/\/eu\./);
   });
 
-  it('names exactly four site events', () => {
-    expect(Object.values(SITE_EVENTS)).toEqual(['site_demo_typed', 'site_launch_clicked', 'site_launch_joined', 'site_tool_used']);
+  it('names exactly three site events', () => {
+    expect(Object.values(SITE_EVENTS)).toEqual(['site_demo_typed', 'site_launch_clicked', 'site_launch_joined']);
   });
 });
 

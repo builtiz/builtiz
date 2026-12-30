@@ -222,7 +222,6 @@ export default function PrivacyPage() {
             <li>The time of the visit, and a number that stops it being counted twice.</li>
             <li>The project code Builtiz has at PostHog, and the version of the PostHog code on the page.</li>
             <li>Whether you typed in the demo, pressed Email me at launch, or joined the launch list.</li>
-            <li>Whether you used a free tool, and on which page.</li>
           </List>
           <P>
             They never include what you type, your email address, or anything from the app. Counting keeps nothing in your browser, and PostHog makes
@@ -543,7 +542,7 @@ export default function PrivacyPage() {
   return (
     <LegalPage
       title="Privacy policy"
-      effective="2026-12-29"
+      effective="2026-12-28"
       summary={{
         title: 'In short',
         body: (

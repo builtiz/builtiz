@@ -126,7 +126,7 @@ export const SITE_SEO = {
   },
   '/tools/claude-launch-post-skill': {
     title: `${CLAUDE} skill for launch posts, free`,
-    description: `Tell ${CLAUDE} what you shipped and get different launch posts for Bluesky, X and LinkedIn, plus a follow-up. Free download. No account needed.`,
+    description: `Tell ${CLAUDE} what you shipped and get different launch posts for Bluesky, X and LinkedIn, plus a follow-up. Free download. No Builtiz account needed.`,
   },
   '/tools/mastodon-character-limit': {
     title: 'Mastodon character limit by server, free',

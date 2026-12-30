@@ -3,15 +3,14 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { countToolUse } from '@/lib/site-analytics';
 
 const subscribe = () => () => {};
 const ready = () => true;
 const pending = () => false;
 
-/** A link to a skill's ZIP. It works without JavaScript; with it, the download counts as the tool's use. */
+/** A link to a skill's ZIP. It works without JavaScript. */
 export function SkillDownload({ name, className, children, ...props }: { name: string; className?: string; children: ReactNode; 'data-main'?: string }) {
-  return <a {...props} className={className} href={`/downloads/${name}.zip`} download onClick={countToolUse}>{children}</a>;
+  return <a {...props} className={className} href={`/downloads/${name}.zip`} download>{children}</a>;
 }
 
 /**
@@ -26,7 +25,6 @@ export function SkillInstructions({ text }: { text: string }) {
   useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
 
   async function copy() {
-    countToolUse();
     clearTimeout(timer.current ?? undefined);
     try {
       await navigator.clipboard.writeText(text);

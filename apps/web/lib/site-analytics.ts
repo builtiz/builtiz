@@ -7,7 +7,7 @@
  * Off until PostHog's project key is set at build (`NEXT_PUBLIC_POSTHOG_KEY`): with no key, the PostHog code is never
  * fetched and no request leaves the page. A browser that sends Do Not Track or Global Privacy Control sends nothing.
  *
- * What is sent is an allowlist (`keepOnly`): the page view and the four site events below, each with only the fields
+ * What is sent is an allowlist (`keepOnly`): the page view and the three site events below, each with only the fields
  * in `SENT_FIELDS`. Anything else PostHog's code would add is dropped before sending, so what a person types (the
  * demo's post, an email address) can never ride along.
  */
@@ -23,8 +23,8 @@ export const POSTHOG_HOST = 'https://eu.i.posthog.com';
  */
 
 /**
- * The four things the site counts besides page views: three decided 2 Dec (the acquisition dashboard: visit, demo,
- * launch list) and the use of a free tool (29 Dec). None carries a property of its own.
+ * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
+ * launch list). None carries a property of its own.
  */
 export const SITE_EVENTS = {
   /** The first key typed in the demo on a page load. Never what was typed. */
@@ -33,13 +33,11 @@ export const SITE_EVENTS = {
   launchClicked: 'site_launch_clicked',
   /** The launch form reported success, including a repeat submission. Never the address. */
   launchJoined: 'site_launch_joined',
-  /** A free tool used, once per page (`countToolUse`). The page's address says which. Never what was typed or chosen. */
-  toolUsed: 'site_tool_used',
 } as const;
 
 export type SiteEvent = (typeof SITE_EVENTS)[keyof typeof SITE_EVENTS];
 
-/** The events that may leave the page: the page view and the four above. */
+/** The events that may leave the page: the page view and the three above. */
 export const SENT_EVENTS: ReadonlySet<string> = new Set(['$pageview', ...Object.values(SITE_EVENTS)]);
 
 // Campaign tags come from arbitrary links. Keep only public labels, never a visitor-specific value.
@@ -100,7 +98,7 @@ export const POSTHOG_SETTINGS = {
   cookieless_mode: 'always',
   persistence: 'memory',
   person_profiles: 'never',
-  // Only the page view and the four site events: no clicks, no copied text, no form fields.
+  // Only the page view and the three site events: no clicks, no copied text, no form fields.
   autocapture: false,
   rageclick: false,
   capture_dead_clicks: false,
@@ -111,7 +109,7 @@ export const POSTHOG_SETTINGS = {
   // import resolves; SiteAnalytics follows later history changes with usePathname.
   capture_pageview: false,
   capture_pageleave: false,
-  // Each event goes at once: a page view and a few events a visit, and none lost when the visitor leaves.
+  // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
   request_batching: false,
   // Nothing else is asked of PostHog or loaded from it: no replay, surveys, flags, tours, chats or extra scripts.
   disable_session_recording: true,
@@ -388,25 +386,9 @@ export function siteEvent(event: SiteEvent, properties: SiteEventContext = readS
   void started.then((client) => { if (client) captureSiteEvent(client, event, properties); }).catch(() => undefined);
 }
 
-/** The tool pages counted since the page loaded. The site moves between pages without loading again, so by address. */
-const toolsCounted = new Set<string>();
-
-/**
- * Counts that the free tool on this page was used, once per page however much a person types. Call it only from what a
- * person does (types, picks a file, presses the tool's button), never when the page fills a field by itself.
- */
-export function countToolUse(): void {
-  const properties = readSiteEventContext();
-  const path = properties.$pathname ?? '';
-  if (toolsCounted.has(path)) return;
-  toolsCounted.add(path);
-  siteEvent(SITE_EVENTS.toolUsed, properties);
-}
-
 /** For tests only: forget the started client. */
 export function resetAnalyticsForTests(): void {
   started = null;
   waiting = [];
   finishDeferredStart = null;
-  toolsCounted.clear();
 }

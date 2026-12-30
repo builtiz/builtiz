@@ -13,7 +13,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Worker rollout.** Hosted signup and the publishing monitor require one current matching worker policy. Each worker renews its own mode. Mixed modes and legacy reports block readiness through the ten-minute recovery window. Keep registration closed until the old processes have drained.
 
-- **Launch post skill.** `/tools/claude-launch-post-skill` offers a free skill for Claude that writes launch posts for Bluesky, X and LinkedIn, and a follow-up. The bar's Free tools menu lists every free tool. The site counts that a tool was used and on which page, never what was typed, and the privacy page says so. The "Plugins" steps were walked in Claude on 29 Dec.
+- **Launch post skill.** `/tools/claude-launch-post-skill` offers a free skill for Claude that writes launch posts for Bluesky, X and LinkedIn, and a follow-up. The bar's Free tools menu lists every free tool. The "Plugins" steps were walked in Claude on 29 Dec.
 
 - **Local recovery checks.** Restored pauses require a current review to release or replace. A subsequent restore rechecks verified overdue pauses. Later posts wait for possible late confirmations on paused sends. Ambiguous settlement records stop the command. The local drill compares large-object identifiers in addition to table counts. Hosted recovery and real delivery outcomes remain unverified.
 
@@ -166,6 +166,8 @@ As of 19 Dec 2026; a line added later carries its own date. Built one thin slice
 - **Hosting:** API, worker and video worker on Render, web on Vercel, Postgres 17 on Supabase. `main` stays at the skeleton until v1.
 
 ## Done
+
+- **28 Dec · Making the public pages' pictures readable.** Enlarge now shows a screenshot at least as large as in the app and 1.4 times its size on the page, and it moves under a finger or the arrow keys while Close stays in view. The home page's Calendar opens larger too, and from 640 to 1023 px it shows the seven days alone. Captures end in the card itself, with no line of shadow. Thirteen Approvals pictures no page had drawn since 17 Dec are gone, and a test fails on a listed picture that no page draws.
 
 - **25 Dec · Keeping public analytics out of page-load work.** Public pages now wait for the browser's first idle window after load before fetching analytics, with a two-second bound and a next-task fallback where idle callbacks are unavailable. The measured signed-out production build defers six PostHog chunks (189 KB compressed) until idle or the next task, outside page-load work. Sanitized page views and early conversions retain the public route and allowed campaign labels from when they happened; a queued conversion starts the pending client immediately, even if it was queued before the layout effect registered its scheduler. Privacy gates and the event and field allowlists stay unchanged.
 

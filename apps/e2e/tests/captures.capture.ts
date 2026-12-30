@@ -62,8 +62,10 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     return box;
   },
   // The home page's Calendar: the sample week of 6 Dec 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
-  // 720, as on its Thursday morning; the phone's picture is Wednesday to Saturday, cut from the same window.
+  // 720, as on its Thursday morning. The tablet's picture is the seven days alone and the phone's is Wednesday to
+  // Saturday, both cut from the same window, so their words stay large enough to read.
   'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
+  'calendar-week-tablet': async (page) => calendarWeek(page, { x: 221, y: 145, width: 818, height: 350 }),
   'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
 
@@ -227,13 +229,39 @@ test.describe('with the sample assistant', () => {
   for (const capture of list.captures.filter((one) => Boolean(one.assistant) || Boolean(one.allow))) take(capture, () => {});
 });
 
-/** The top of a card, down to 16 px below `until`, with clear corners: measured once the fonts have loaded. */
-async function cropped(page: Page, shot: { card: Locator; until: Locator }): Promise<Buffer> {
-  const card = await shot.card.boundingBox();
-  const until = await shot.until.boundingBox();
-  if (!card || !until) throw new Error('The card to crop is not on the screen.');
-  const height = Math.ceil(until.y + until.height + 16 - card.y);
-  return page.screenshot({ animations: 'disabled', omitBackground: true, clip: { x: card.x, y: card.y, width: card.width, height } });
+/**
+ * One element alone, or the top of a card down to 16 px below `until`. Only the image pixels the element fills whole
+ * are taken: Playwright's own element screenshot rounds outward, which left a line under a card that ends part way
+ * through a pixel. Measured once the fonts have loaded.
+ */
+async function cut(page: Page, card: Locator, until?: Locator): Promise<Buffer> {
+  await card.scrollIntoViewIfNeeded();
+  const box = await card.boundingBox();
+  const end = until ? await until.boundingBox() : null;
+  if (!box || (until && !end)) throw new Error('The card to cut out is not on the screen.');
+  // Two image pixels to one on the screen (`deviceScaleFactor`).
+  const x = Math.ceil(box.x * 2) / 2;
+  const y = Math.ceil(box.y * 2) / 2;
+  const right = Math.floor((box.x + box.width) * 2) / 2;
+  const bottom = Math.floor((end ? end.y + end.height + 16 : box.y + box.height) * 2) / 2;
+  const view = page.viewportSize()!;
+  if (x < 0 || y < 0 || right > view.width || bottom > view.height) throw new Error('The card to cut out does not fit in the window, so its picture would miss a part.');
+  return page.screenshot({ animations: 'disabled', omitBackground: true, clip: { x, y, width: right - x, height: bottom - y } });
+}
+
+/** How solid a picture is half way along each side (top, right, bottom, left): 255, or it holds something beside the card. */
+function edges(page: Page, png: Buffer): Promise<number[]> {
+  return page.evaluate(async (base64) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${base64}`;
+    await image.decode();
+    const { naturalWidth: width, naturalHeight: height } = image;
+    const canvas = Object.assign(document.createElement('canvas'), { width, height });
+    const context = canvas.getContext('2d')!;
+    context.drawImage(image, 0, 0);
+    const middle = [[width >> 1, 0], [width - 1, height >> 1], [width >> 1, height - 1], [0, height >> 1]] as const;
+    return middle.map(([x, y]) => context.getImageData(x, y, 1, 1).data[3]!);
+  }, png.toString('base64'));
 }
 
 function take(capture: Capture, guard: () => void): void {
@@ -246,13 +274,15 @@ function take(capture: Capture, guard: () => void): void {
     // Still, with no cursor blinking in a field and nothing moving.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     if (!form) await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
-    // Only the form: the page and the dimmed layer behind it are hidden, so its round corners stay clear.
+    // Only the form: the page, the dimmed layer behind it and its own shadow are hidden, so its round corners stay clear.
+    // A dialog is centred by half its own size, which can end part way through a pixel: here it stands on whole ones.
     else await page.addStyleTag({
       content:
-        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
+        '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible;box-shadow:none!important} [role=dialog]{top:16px!important;left:16px!important;translate:none!important} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
-    const png = 'card' in shot ? await cropped(page, shot) : form ? await form.screenshot({ animations: 'disabled', omitBackground: true }) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
+    const png = form ? await cut(page, form, 'card' in shot ? shot.until : undefined) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
+    expect(await edges(page, png), 'The picture ends in the card itself on all four sides, with no shadow or part of a pixel').toEqual([255, 255, 255, 255]);
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
     const taken = existsSync(sidecar) ? (JSON.parse(readFileSync(sidecar, 'utf8')) as { pixels?: string; webp?: string }) : {};
