@@ -173,6 +173,15 @@ describe('the day\'s count before Schedule', () => {
     // Fifty a day earlier are out of the window.
     expect(await instagramScheduleCheck({ publishAt: at, postsSince: async () => posts(50, at.getTime() - 86_400_000 - 3_600_000) } as never)).toEqual({ kind: 'fits' });
   });
+  it('counts posts in the 24 hours starting at the new post as well', async () => {
+    const later = at.getTime() + 60_000;
+    expect(await instagramScheduleCheck({ publishAt: at, postsSince: async () => posts(49, later) } as never)).toEqual({ kind: 'fits' });
+    const full = await instagramScheduleCheck({ publishAt: at, postsSince: async () => posts(50, later) } as never);
+    expect(full).toMatchObject({ kind: 'left_out', problem: 'daily_cap', until: new Date(later + 86_400_000) });
+    // A post exactly a day later cannot share a 24-hour window with the new post.
+    expect(await instagramScheduleCheck({ publishAt: at, postsSince: async () => [...posts(49, later), { publishAt: new Date(at.getTime() + 86_400_000) }] } as never)).toEqual({ kind: 'fits' });
+  });
+
 });
 
 /** An Http for a stand-in on this machine, that records every call and sends streamed bodies whole. */

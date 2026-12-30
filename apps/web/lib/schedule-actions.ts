@@ -126,8 +126,11 @@ export function postOn<T extends Pick<Post, 'socialAccount'>>(posts: readonly T[
 
 /** The message after Post now, for as long as Undo works. It names the network when the post has a social account. */
 export const POSTING_SOON = `Posting in ${POST_NOW_SECONDS} seconds.`;
-export function postingSoonWords(post: Pick<Post, 'network'>): string {
-  return post.network === 'test' ? POSTING_SOON : `Posting on ${RULES[post.network].name} in ${POST_NOW_SECONDS} seconds.`;
+export function postingSoonWords(post: Pick<Post, 'network'>, seconds = POST_NOW_SECONDS): string {
+  if (seconds === 0) return 'Checking whether it posted.';
+  const wait = seconds === 1 ? '1 second' : `${seconds} seconds`;
+  const where = post.network === 'test' ? '' : ` on ${RULES[post.network].name}`;
+  return `Posting${where} in ${wait}.`;
 }
 
 /** A scheduled post this close to its time is about to be posted: the pane says so and offers Undo, not a time to change. */
@@ -738,16 +741,18 @@ export function scheduledAllSentence(posts: readonly SaidPost[], zone: string, n
 }
 
 /** The message after one press of Post now on several accounts, for as long as Undo works. One post: as before. */
-export function postingSoonAllWords(posts: readonly (Pick<Post, 'network'> & Partial<Pick<Post, 'state' | 'problem'>>)[]): string {
+export function postingSoonAllWords(posts: readonly (Pick<Post, 'network'> & Partial<Pick<Post, 'state' | 'problem'>>)[], seconds = POST_NOW_SECONDS): string {
   if (posts.length === 1) {
     const post = posts[0]!;
-    return post.state === 'on_hold' ? heldInsteadOfPosting(post) : postingSoonWords(post);
+    return post.state === 'on_hold' ? heldInsteadOfPosting(post) : postingSoonWords(post, seconds);
   }
   const held = posts.filter((post) => post.state === 'on_hold');
   const going = posts.filter((post) => post.state !== 'on_hold' && post.network !== 'test');
   const parts: string[] = [];
-  if (going.length > 0) parts.push(`Posting on ${networksOf(going)} in ${POST_NOW_SECONDS} seconds.`);
-  else if (posts.some((post) => post.state !== 'on_hold')) parts.push(POSTING_SOON);
+  if (going.length > 0) {
+    const wait = seconds === 1 ? '1 second' : `${seconds} seconds`;
+    parts.push(seconds === 0 ? 'Checking whether each update was posted.' : `Posting on ${networksOf(going)} in ${wait}.`);
+  } else if (posts.some((post) => post.state !== 'on_hold')) parts.push(postingSoonWords({ network: 'test' }, seconds));
   if (held.length > 0) parts.push(held.length === 1 ? `The ${networksOf(held)} post is on hold until you reconnect.` : `The ${networksOf(held)} posts are on hold until you reconnect.`);
   return parts.join(' ');
 }

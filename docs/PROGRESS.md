@@ -4,6 +4,10 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Payment help.** The hosted app explains where to check a past payment when someone visits Checkout without a transaction. Pricing, terms, privacy, refunds and support are available before sign-in. Opening this page does not start a payment.
+
+- **Scheduling checks.** Instagram counts the 24-hour window beginning at the new post as well as windows starting earlier. The Post now message uses the remaining time before the earliest saved posting time and stops offering Undo when that time arrives.
+
 - **One private invitation.** While registration is closed, an operator can opt in to one email invitation for a Free account. The feature is off by default. A pending link can be withdrawn and expires after 24 hours. A completed invitation cannot be used again. See [the operator steps](private-signup.md).
 - **Account deletion.** Migration 0052 adds a durable pause. Confirming a verified single-owner request stops new schedules and sends before billing or other checks can delay deletion. The app explains what is paused and links to support. An earlier send can still arrive and must be checked. Read [the rollout and recovery steps](account-deletion.md) before using the command.
 

@@ -16,7 +16,7 @@ export function SitePages({ supportHref }: { supportHref?: string } = {}) {
             <a
               href={page.href}
               target="_blank"
-              rel="noopener"
+              rel="noopener noreferrer"
               className="inline-flex h-11 items-center rounded-sm px-2 text-body text-ink-secondary underline-offset-2 hover:text-foreground hover:underline"
             >
               {page.label}

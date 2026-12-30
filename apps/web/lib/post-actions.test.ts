@@ -83,6 +83,7 @@ vi.mock('./toasts', () => ({
     return say(words, options);
   },
   failureToast: (...args: unknown[]) => failureToast(...args),
+  expireMessageUndo: vi.fn(),
 }));
 /** The ids of the messages on screen that stay until closed (the "now on hold" message): said with an id and no end, gone once dismissed. */
 const staying = new Set<string>();
@@ -131,7 +132,7 @@ const answered = async () => {
 };
 
 /** The options of the last message said, so its Undo and its buttons can be pressed. */
-const lastSaid = () => say.mock.calls.at(-1) as [string, { undo?: () => void; action?: { label: string; onClick: () => void }; id?: string; tone?: string; onDismiss?: () => void }];
+const lastSaid = () => say.mock.calls.at(-1) as [string, { undo?: () => void; action?: { label: string; onClick: () => void }; id?: string; tone?: string; onDismiss?: () => void; undoExpiry?: { at: number; words: string; onExpire?: () => void } }];
 
 /** A promise the test answers when it chooses. */
 function later<T>() {
@@ -1005,6 +1006,68 @@ describe('"Cancel post" while posts are about to be posted', () => {
     expect(cancelPost).toHaveBeenCalledTimes(2);
     expect(draftReturned).toHaveBeenCalledTimes(1);
     expect(say).toHaveBeenLastCalledWith('Canceled. Nothing was posted.', { tone: 'worked' });
+  });
+
+  it('uses only the time remaining before the earliest saved posting time', async () => {
+    const { postingSoonAll, postNowMessageShown } = await import('./post-actions');
+    const first = postOf({ publishAt: new Date(NOW + 12_000).toISOString() });
+    const second = postOf({ draftId: first.draftId, publishAt: new Date(NOW + 13_000).toISOString() });
+    postingSoonAll([first, second], [first, second], 'owner');
+    expect(lastSaid()[0]).toContain('in 12 seconds.');
+    expect(lastSaid()[1]).toMatchObject({ duration: 12_000 });
+    const { id, undo, undoExpiry } = lastSaid()[1];
+    expect(undoExpiry).toMatchObject({ at: NOW + 12_000, words: 'Checking whether each update was posted.' });
+    await vi.advanceTimersByTimeAsync(11_999);
+    expect(postNowMessageShown(first.id)).toBe(true);
+    expect(dismissed).not.toHaveBeenCalledWith(id);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(postNowMessageShown(first.id)).toBe(false);
+    expect(postNowMessageShown(second.id)).toBe(false);
+    undoExpiry?.onExpire?.();
+    expect(dismissed).not.toHaveBeenCalledWith(id);
+    undo?.();
+    expect(cancelPost).not.toHaveBeenCalled();
+  });
+
+  it('keeps Write another and both held and left-out guidance with less than a second to post', async () => {
+    const { postingSoonAll, postNowMessageShown } = await import('./post-actions');
+    const going = postOf({ publishAt: new Date(NOW + 100).toISOString() });
+    const held = postOf({ draftId: going.draftId, network: 'linkedin', state: 'on_hold', problem: 'needs_reconnecting' });
+    const writeAnother = vi.fn();
+    postingSoonAll([going, held], [going, held], 'owner', { writeAnother, left: [{ reason: 'X is full today.' }] });
+    const [words, options] = lastSaid();
+    expect(words).toContain('1 second.');
+    expect(options.undoExpiry?.words).toBe('Checking whether each update was posted. The LinkedIn post is on hold until you reconnect. X is full today.');
+    expect(options.action?.onClick).toBe(writeAnother);
+    await vi.advanceTimersByTimeAsync(100);
+    options.undoExpiry?.onExpire?.();
+    expect(postNowMessageShown(going.id)).toBe(false);
+    expect(dismissed).not.toHaveBeenCalledWith(options.id);
+    options.action?.onClick();
+    expect(writeAnother).toHaveBeenCalledOnce();
+  });
+
+  it('does not let an older expiry remove the binding for a newer message about the same post', async () => {
+    const { postingSoonAll, postNowMessageShown } = await import('./post-actions');
+    const post = postOf({ publishAt: new Date(NOW + 100).toISOString() });
+    postingSoonAll([post], [post], 'owner');
+    const older = lastSaid()[1];
+    const newer = { ...post, publishAt: new Date(NOW + 15_000).toISOString() };
+    postingSoonAll([newer], [newer], 'owner');
+    expect(postNowMessageShown(post.id)).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    older.undoExpiry?.onExpire?.();
+    expect(postNowMessageShown(post.id)).toBe(true);
+    expect(dismissed).not.toHaveBeenCalledWith(older.id);
+  });
+
+  it('checks the result without offering Undo when the saved posting time has passed', async () => {
+    const { postingSoonAll, postNowMessageShown } = await import('./post-actions');
+    const first = postOf({ publishAt: new Date(NOW - 1_000).toISOString() });
+    postingSoonAll([first], [first], 'owner');
+    expect(lastSaid()[0]).toContain('Checking');
+    expect(lastSaid()[1].undo).toBeUndefined();
+    expect(postNowMessageShown(first.id)).toBe(false);
   });
 
   it('pressed twice, sends each cancel once', async () => {
