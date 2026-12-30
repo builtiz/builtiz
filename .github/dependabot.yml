@@ -49,7 +49,7 @@ updates:
         applies-to: security-updates
         patterns: ["*"]
 
-  # The image's base (Dockerfile): a newer digest for the same tag, so the pinned base never grows old.
+  # The images' base (Dockerfile and Dockerfile.web): a newer digest for the same tag, so the pinned base never grows old.
   - package-ecosystem: docker
     directory: /
     schedule:
@@ -71,7 +71,8 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # The local database (docker-compose.yml).
+  # Postgres, for development (docker-compose.yml) and for a self-hosted copy (compose.self-host.yml). Both files
+  # name the same digest: scripts/self-host.test.mjs fails when they differ.
   - package-ecosystem: docker-compose
     directory: /
     schedule:

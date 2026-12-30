@@ -17,7 +17,7 @@ You are free to fork Builtiz and change your copy, under the [AGPL-3.0](LICENSE)
 
 ## If you were invited
 
-1. Follow "Run it locally" in the [README](README.md).
+1. Follow "Develop" in the [README](README.md).
 2. Branch from `dev`. Commit with your own GitHub noreply address, because every commit here is public. GitHub shows yours under [Settings > Emails](https://github.com/settings/emails). Set it for this repository only:
 
    ```bash

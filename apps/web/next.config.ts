@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import type { NextConfig } from 'next';
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { phaseFrom, phaseMismatch } from './lib/site-phase';
@@ -14,6 +15,8 @@ const config: NextConfig = {
   env: { BUILTIZ_SITE_URL: siteAddress(process.env) ?? '' },
   // No framing, no type guessing, a short referrer: on every address of both hosts (lib/security-headers.ts).
   headers: async () => [{ source: '/:path*', headers: SECURITY_HEADERS }],
+  // Dockerfile.web alone sets this: the build then also writes a folder that runs without node_modules.
+  ...(process.env.BUILTIZ_STANDALONE === '1' ? { output: 'standalone' as const, outputFileTracingRoot: join(import.meta.dirname, '../..') } : {}),
 };
 
 /**

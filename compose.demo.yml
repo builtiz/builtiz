@@ -1,0 +1,53 @@
+# Try Builtiz with no real social account: the same copy as compose.self-host.yml, with a made-up Bluesky beside it.
+#
+#   docker compose -f compose.demo.yml up -d --build
+#
+# It is a copy of its own (its own name, port and data), and it never reads .env, so no real key reaches it. Never put
+# it on a network: outside production mode Builtiz may call addresses inside your own network.
+name: builtiz-demo
+
+x-demo-settings: &demo-settings
+  APP_URL: http://localhost:${BUILTIZ_DEMO_PORT:-3002}
+  # The API and the worker refuse the simulator's address in production mode.
+  NODE_ENV: development
+  BLUESKY_DEV_URL: http://127.0.0.1:4010
+
+services:
+  secrets:
+    extends: { file: compose.self-host.yml, service: secrets }
+
+  postgres:
+    extends: { file: compose.self-host.yml, service: postgres }
+
+  migrate:
+    extends: { file: compose.self-host.yml, service: migrate }
+    env_file: !reset []
+
+  api:
+    extends: { file: compose.self-host.yml, service: api }
+    env_file: !reset []
+    environment: *demo-settings
+
+  # The simulator answers only on 127.0.0.1, so it and the worker share the API's network, where that is the same place.
+  worker:
+    extends: { file: compose.self-host.yml, service: worker }
+    env_file: !reset []
+    environment: *demo-settings
+    network_mode: "service:api"
+
+  simulator:
+    build: .
+    command: ["node", "apps/api/dist/dev-bluesky.js"]
+    environment:
+      NODE_ENV: development
+    network_mode: "service:api"
+    restart: unless-stopped
+
+  web:
+    extends: { file: compose.self-host.yml, service: web }
+    ports: !override
+      - "127.0.0.1:${BUILTIZ_DEMO_PORT:-3002}:3001"
+
+volumes:
+  database:
+  secrets:

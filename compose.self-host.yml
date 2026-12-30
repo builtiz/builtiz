@@ -1,0 +1,114 @@
+# Builtiz on your own machine: the web app, the API, the worker and Postgres. The guide is docs/self-host.md.
+#
+#   docker compose -f compose.self-host.yml up -d --build
+#
+# Only the web app can be reached, and only from this machine (127.0.0.1). The keys are made on the first start and
+# kept in the `secrets` volume (self-host/secrets.mjs). Optional settings come from a .env file beside this one.
+# docker-compose.yml is something else: the empty Postgres that development uses.
+# The name is not "builtiz": Compose names docker-compose.yml's containers after the folder, which may be that.
+name: builtiz-self-host
+
+x-app: &app
+  build: .
+  env_file:
+    - path: .env
+      required: false
+  volumes:
+    - secrets:/secrets:ro
+    - ./self-host:/self-host:ro
+  restart: unless-stopped
+
+x-app-settings: &app-settings
+  NODE_OPTIONS: --import=/self-host/env.mjs
+  APP_URL: ${APP_URL:-http://localhost:${BUILTIZ_PORT:-3001}}
+  PORT: "3000"
+
+services:
+  secrets:
+    build: .
+    command: ["node", "/self-host/secrets.mjs"]
+    user: "0:0"
+    network_mode: none
+    volumes:
+      - secrets:/secrets
+      - database:/database:ro
+      - ./self-host:/self-host:ro
+
+  postgres:
+    image: postgres:17@sha256:2c8b5bd9fc09bfde001dd6a6f7cd19294a20be098d555b64c945a1de8a233a49
+    environment:
+      POSTGRES_PASSWORD_FILE: /secrets/postgres-password
+      POSTGRES_DB: builtiz
+    volumes:
+      - database:/var/lib/postgresql/data
+      - secrets:/secrets:ro
+    depends_on:
+      secrets:
+        condition: service_completed_successfully
+    # Over TCP: while Postgres sets itself up for the first time it answers only on its socket.
+    healthcheck:
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres", "-d", "builtiz"]
+      interval: 3s
+      timeout: 5s
+      retries: 40
+    stop_grace_period: 60s
+    restart: unless-stopped
+
+  migrate:
+    <<: *app
+    command: ["node", "apps/api/dist/migrate.js"]
+    environment: *app-settings
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    <<: *app
+    environment: *app-settings
+    depends_on: &after-migrations
+      migrate:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/readyz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    stop_grace_period: 30s
+
+  worker:
+    <<: *app
+    command: ["node", "apps/api/dist/worker.js"]
+    environment: *app-settings
+    depends_on: *after-migrations
+    # A stopping worker finishes the posts it is sending. Stopped sooner, a post may be left unconfirmed.
+    stop_grace_period: 90s
+
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.web
+    command: ["node", "--env-file=/secrets/web.env", "apps/web/server.js"]
+    environment:
+      API_URL: http://api:3000
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-0}
+    ports:
+      - "127.0.0.1:${BUILTIZ_PORT:-3001}:3001"
+    volumes:
+      - secrets:/secrets:ro
+    depends_on:
+      api:
+        condition: service_healthy
+    # Through to the API, as a browser's calls go.
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+    restart: unless-stopped
+
+volumes:
+  database:
+  secrets:
