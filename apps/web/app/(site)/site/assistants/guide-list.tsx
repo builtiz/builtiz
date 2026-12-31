@@ -15,6 +15,7 @@ function normalized(text: string) {
 
 export function matchingGuides(guides: Guide[], query: string) {
   const term = normalized(query);
+  if (term === 'geminicli') return guides.filter(({ id }) => id === 'antigravity');
   return term ? guides.filter(({ name }) => normalized(name).includes(term)) : guides;
 }
 

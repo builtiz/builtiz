@@ -150,7 +150,7 @@ const examples: Record<string, AssistantStorySample> = {
       x: 'First time working with clay? Join our free pottery class at Cedar Studio on Sunday afternoon. Bring an apron. Clay provided.',
     },
   },
-  'gemini-cli': {
+  antigravity: {
     description: 'Turn a quick start guide into posts for new users.',
     title: 'Bring a short guide to more readers',
     lead: 'Use a help page or project note from your terminal. Draft one practical tip for each network.',

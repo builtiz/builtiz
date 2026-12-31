@@ -1,11 +1,15 @@
+import { readFileSync } from 'node:fs';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { AssistantLogo } from '../components/assistant-logo';
+import { assistantSample } from './site-assistant-stories';
 import { describe, expect, it } from 'vitest';
 import { ASSISTANT_LOGOS, CLAUDE_COLOR } from './assistant-logos';
 import { ASSISTANTS } from './site-assistants';
 
-// Register 10 Dec, 7: each shown assistant carries its maker's logo on builtiz.com, unaltered.
 describe('the AI assistants\' logos', () => {
-  it('has one for every tested assistant, so the day an assistant is shown its logo is there', () => {
-    for (const assistant of ASSISTANTS.filter((one) => one.lastTested)) {
+  it('covers every verified guide and every proposed guide with an example', () => {
+    for (const assistant of ASSISTANTS.filter((one) => one.lastTested || assistantSample(one.id))) {
       expect(ASSISTANT_LOGOS[assistant.id], assistant.id).toBeDefined();
     }
   });
@@ -15,16 +19,48 @@ describe('the AI assistants\' logos', () => {
     for (const id of Object.keys(ASSISTANT_LOGOS)) expect(ids.has(id), id).toBe(true);
   });
 
-  it("draws Anthropic's marks in Claude's colour and OpenAI's blossom in black, never another colour", () => {
+  it('uses distinct product artwork and the expected brand colors', () => {
     expect(CLAUDE_COLOR).toBe('#D97757');
-    expect(ASSISTANT_LOGOS.claude!.color).toBe('claude');
-    expect(ASSISTANT_LOGOS['claude-code']!.color).toBe('claude');
-    expect(ASSISTANT_LOGOS.chatgpt!.color).toBe('black');
-    expect(ASSISTANT_LOGOS.codex).toBe(ASSISTANT_LOGOS.chatgpt);
+    for (const id of ['claude', 'claude-code']) expect(ASSISTANT_LOGOS[id]).toMatchObject({ color: CLAUDE_COLOR });
+    expect(ASSISTANT_LOGOS.chatgpt).toMatchObject({ color: '#000' });
+    expect(ASSISTANT_LOGOS.zed).toMatchObject({ color: '#1348DC' });
+    expect(ASSISTANT_LOGOS.perplexity).toMatchObject({ color: '#20808D' });
+    const drawings = Object.values(ASSISTANT_LOGOS).map(logo => 'src' in logo ? logo.src : logo.path);
+    expect(new Set(drawings).size).toBe(drawings.length);
+  });
+
+  it('shows decorative artwork beside the visible label and a neutral fallback for other clients', () => {
+    for (const id of [...Object.keys(ASSISTANT_LOGOS), 'another', 'constructor']) {
+      for (const size of ['footer', 'home', 'row', 'page', 'directory', 'picker'] as const) {
+        const html = renderToStaticMarkup(createElement(AssistantLogo, { id, size }));
+        expect(html, id).toMatch(/<(img|svg) [^>]*aria-hidden="true"/);
+        if (!Object.hasOwn(ASSISTANT_LOGOS, id)) expect(html).toContain('lucide-messages-square');
+      }
+    }
+  });
+
+  it('ships each local product file without external references or active content', () => {
+    for (const [id, logo] of Object.entries(ASSISTANT_LOGOS)) {
+      if (!('src' in logo)) continue;
+      expect(logo.src).toMatch(/^\/brand\/assistant-[a-z-]+\.(svg|png)$/);
+      const file = readFileSync(`public${logo.src}`);
+      if (logo.src.endsWith('.png')) {
+        expect(file.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+        continue;
+      }
+      const svg = file.toString();
+      expect(svg, id).toMatch(/<svg [^>]*viewBox=/);
+      expect(svg, id).toContain('<path');
+      expect(svg, id).not.toMatch(/<(script|foreignObject|image|iframe)|\bon\w+\s*=|href\s*=\s*["'][^#]|url\((?!#)/i);
+      if (['gemini', 'antigravity', 'vs-code'].includes(id)) {
+        expect(new Set(svg.match(/#[A-Fa-f0-9]{6}/g)).size, id).toBeGreaterThanOrEqual(3);
+      }
+    }
   });
 
   it('holds only path drawing commands, so a drawing cannot carry anything else into the page', () => {
     for (const [id, logo] of Object.entries(ASSISTANT_LOGOS)) {
+      if ('src' in logo) continue;
       expect(logo.path, id).toMatch(/^[MmCcLlVvHhZzAaSsQqTt0-9.,\- ]+$/);
       if (logo.viewBox) expect(logo.viewBox, id).toMatch(/^[0-9. ]+$/);
     }
@@ -32,7 +68,7 @@ describe('the AI assistants\' logos', () => {
 
   it('crops a drawing with its own grid around the whole of it, so no edge is cut off', () => {
     for (const [id, logo] of Object.entries(ASSISTANT_LOGOS)) {
-      if (!logo.viewBox) continue;
+      if ('src' in logo || !logo.viewBox) continue;
       const [x, y, width, height] = logo.viewBox.split(' ').map(Number) as [number, number, number, number];
       const points = absolutePoints(logo.path);
       expect(points.length, `${id} has points`).toBeGreaterThan(50);

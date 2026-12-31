@@ -38,9 +38,12 @@ describe('assistant setup in Settings', () => {
     expect(words).toContain('Which assistant do you use?');
     expect(words).toContain('Another assistant');
     expect(html).not.toContain('<select');
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     for (const choice of choices) {
-      expect(html).toContain(`>${choice.name}</button>`);
+      const button = buttons.find(item => renderedText(item) === choice.name);
+      expect(button, choice.id).toMatch(/<(svg|img) [^>]*aria-hidden="true"/);
     }
+    expect(buttons.find(item => renderedText(item) === 'Another assistant')).toContain('lucide-messages-square');
     expect(words).not.toContain(MCP_CHECK);
     expect(html).not.toContain('Grok Bot');
   });

@@ -58,6 +58,9 @@ describe('finding a setup guide', () => {
     expect(matchingGuides(guides, '  CLAUDE ')).toEqual(guides.slice(1, 3));
     expect(matchingGuides(guides, 'chat gpt')).toEqual([guides[0]]);
     expect(matchingGuides(guides, 'VS-Code')).toEqual([guides[3]]);
+    const successor = { id: 'antigravity', name: 'Google Antigravity', link: null };
+    expect(matchingGuides([...guides, successor], 'Gemini CLI')).toEqual([successor]);
+    expect(matchingGuides(guides, 'Gemini CLI')).toEqual([]);
     expect(matchingGuides(guides, 'unknown')).toEqual([]);
     expect(matchingGuides(guides, '')).toEqual(guides);
   });

@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, MessagesSquare } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
 import { AssistantTasks } from '@/components/site/assistant-tasks';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { CopyText } from '@/components/site/copy-text';
 import { DraftExample } from '@/components/site/draft-example';

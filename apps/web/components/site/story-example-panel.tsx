@@ -8,7 +8,7 @@ import { preferred, type ExampleNetwork } from '@/lib/site-story-drafts';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import type { liveNetworks } from '@/lib/site-claims';
-import { AssistantLogo } from './assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import styles from './story-example.module.css';
 
 export type StoryNetwork = ReturnType<typeof liveNetworks>[number];

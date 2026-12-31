@@ -133,26 +133,20 @@ export const ASSISTANTS: readonly Assistant[] = [
   },
   {
     id: 'antigravity',
-    method: 'lines',
-    name: 'Antigravity',
-    // UNTESTED. Re-read 14 Dec 2026 (antigravity.google/docs/mcp; Register 14 Dec, assistants 3: the page walks the
-    // Antigravity app, 2.0). The app, the editor and the agy command line share ~/.gemini/config/mcp_config.json (the
-    // 8 Dec steps named the editor's "View raw config" and an older file), and each signs in on its own. It signs in by
-    // itself to a server with dynamic registration or a client metadata document, returning to
-    // https://antigravity.google/oauth-callback, and the person pastes the code back. WAITS FOR THE WALK (read 14 Dec
-    // 2026 through a summary of the page, not word for word): "Customizations", "Installed", "MCP Servers",
-    // "Authenticate", "Copy to Clipboard", "Enter authorization code", "Submit".
+    name: 'Google Antigravity',
+    // https://antigravity.google/docs/cli/gcli-migration/
     lastTested: null,
+    method: 'command',
     step: {
-      words: 'In ~/.gemini/config/mcp_config.json, the file that lists your servers for Antigravity, add "builtiz" to "mcpServers" as below. Save the file.',
-      copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }`,
+      words: 'Run this command in your terminal to add Builtiz to Antigravity for all projects.',
+      copy: `agy mcp add --type http builtiz ${ADDRESS}`,
     },
     steps: [
-      { words: 'In the Antigravity app, open "Customizations", then "Installed". Under "MCP Servers", press "Authenticate" beside builtiz.', copy: null },
-      { words: 'Builtiz opens in your browser. Sign in, choose what Antigravity may do, and press Allow.', copy: null },
-      { words: 'Copy the code your browser shows next. Paste it into "Enter authorization code" in Antigravity, and press "Submit".', copy: null },
+      { words: 'Open Antigravity CLI with agy. Type /mcp, select Builtiz and choose "Authenticate".', copy: null },
+      { words: 'Sign in to Builtiz in your browser and choose what to allow. Paste the code from the browser into the Antigravity prompt.', copy: null },
     ],
-    source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-14' },
+    recovery: 'In the Antigravity app, open Plugins, then Installed. Under MCP Servers, choose Authenticate next to Builtiz. If MCP Servers is hidden, switch to the Software Engineering layout.',
+    source: { url: 'https://antigravity.google/docs/mcp/', readOn: '2026-12-31' },
   },
   // Added on 8 Dec 2026.
   {
@@ -193,20 +187,6 @@ export const ASSISTANTS: readonly Assistant[] = [
     steps: [{ words: 'If you already added an app, choose "Add a custom app" first. Look under "Personal Intelligence" if you can’t find "Connected Apps".', copy: null }],
     checkHint: 'After setup on the web, try the question in Gemini on your computer or phone.',
     source: { url: 'https://support.google.com/gemini/answer/17209137', readOn: '2026-12-31' },
-  },
-  {
-    id: 'gemini-cli',
-    method: 'command',
-    name: 'Gemini CLI',
-    // Gemini CLI 0.74.0 accepted a project config in a trusted folder on 16 Dec. Sign-in and drafts remain untested.
-    // Consumer sign-in ended on 18 Jun, including Pro and Ultra. See developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals.
-    lastTested: null,
-    step: { words: 'Check that your organization or plan includes Gemini CLI. Run this command in a project you trust.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
-    steps: [
-      { words: 'In Gemini CLI, type this to sign in to Builtiz in your browser.', copy: '/mcp auth builtiz' },
-      { words: 'Builtiz opens. Sign in, choose what Gemini CLI may do, and press Allow.', copy: null },
-    ],
-    source: { url: 'https://geminicli.com/docs/tools/mcp-server/', readOn: '2026-12-31' },
   },
   {
     id: 'zed',

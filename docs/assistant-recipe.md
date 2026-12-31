@@ -55,6 +55,10 @@ Start with the configured MCP address or the relevant terminal command, a link t
 
 For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.
 
+Check for a product rename before adding a second entry. Recheck the new client’s setup and eligibility independently. Keep a distinct web client if it still exists. Only match a former name in search when its successor is visible.
+
+Keep the original artwork and record its source. Use a product symbol in its published colors, including monochrome where appropriate. Store multi-layer artwork in `apps/web/public/brand/assistant-<id>.svg` or a local PNG. Check the directory, guide, navigation and Settings picker at phone, tablet and desktop widths. Never use a self-reported client name to assign a trusted logo to a grant or consent screen.
+
 For a new client, update its shared record, example in `site-assistant-stories.ts`, original permitted mark in `assistant-logos.ts`, and coverage of each affected surface. Check the homepage, navigation, guide switcher, Settings, FAQ, page metadata and sitemap at both ends of the verification window. The six examples in `remoteSettings` are file formats, independent of named integrations. Match the field in the client's own settings. In particular, `url` and `httpUrl` can select different transports and `mcp` and `mcp.servers` belong to different configuration versions.
 
 A vendor directory listing has its own review process. A custom MCP server can be set up without a listing where the user's plan and workspace permit it. A marketplace listing, local install command or successful tool discovery alone does not establish working OAuth, saved drafts or delivery. Keep the provider's install handler separate from the server address. Use browser approval for the selected account and keep existing server entries intact.

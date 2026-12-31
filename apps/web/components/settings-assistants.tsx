@@ -9,6 +9,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantDraftRequest } from '@/components/assistant-draft-request';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { AssistantMark } from '@/components/assistant-mark';
 import { commandWords } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
@@ -432,7 +433,8 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
               <Button key={id} type="button" variant={chosen === id ? 'secondary' : 'outline'}
                 className="h-auto min-h-11 min-w-0 whitespace-normal px-2 py-2 leading-tight aria-pressed:ring-2 aria-pressed:ring-foreground aria-pressed:font-semibold last:odd:col-span-2"
                 aria-pressed={chosen === id} onClick={() => setChosen(id)}>
-                {name}
+                <AssistantLogo id={id} size="picker" />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
               </Button>
             ))}
           </div>

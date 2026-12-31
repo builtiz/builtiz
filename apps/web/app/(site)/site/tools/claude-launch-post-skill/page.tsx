@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { RelatedTools, ToolIntro, ToolNetworkStrip } from '@/components/site/checker-page';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import styles from '@/components/site/draft-example.module.css';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { Question, Questions } from '@/components/site/questions';

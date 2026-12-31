@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle, ChevronDown } from 'lucide-react';
 import { CopyText } from './copy-text';
 import { hasPreviewWork, readPreview } from '@/lib/site-preview';
-import { AssistantLogo } from './assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
 import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';

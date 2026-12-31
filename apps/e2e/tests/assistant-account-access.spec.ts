@@ -311,6 +311,10 @@ for (const width of [375, 1280]) {
     await expect(page.getByRole('heading', { name: 'Connect an AI assistant', exact: true })).toBeVisible();
     const picker = page.getByRole('group', { name: 'Which assistant do you use?' });
     if (await picker.count()) {
+      await expect.poll(() => picker.getByRole('button').evaluateAll(buttons => buttons.every(button => {
+        const icon = button.querySelector('svg, img');
+        return icon && icon.getBoundingClientRect().width > 0 && (!(icon instanceof HTMLImageElement) || icon.naturalWidth > 0);
+      }))).toBe(true);
       const code = picker.getByRole('button', { name: 'Claude Code', exact: true });
       if (await code.count()) {
         await code.click();

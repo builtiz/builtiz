@@ -16,7 +16,7 @@ it.each([
   ['zed', /labels/i],
   ['vs-code', /CSV/i],
   ['gemini', /pottery/i],
-  ['gemini-cli', /garden|bed/i],
+  ['antigravity', /garden|bed/i],
 ] as const)('matches the %s brief to every network example', (id, topic) => {
   const sample = assistantSample(id)!;
   expect(sample.description.length).toBeLessThan(90);

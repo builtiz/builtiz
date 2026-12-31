@@ -150,6 +150,18 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
 });
 
 describe('what every assistant needs before it can be shown', () => {
+  it('keeps Gemini web separate and combines the former Gemini CLI with Antigravity', () => {
+    const antigravity = ASSISTANTS.find(({ id }) => id === 'antigravity')!;
+    expect(antigravity.name).toBe('Google Antigravity');
+    expect(antigravity.lastTested).toBeNull();
+    expect(ASSISTANTS.some(({ id }) => id === 'gemini-cli')).toBe(false);
+    expect(ASSISTANTS.find(({ id }) => id === 'gemini')?.name).toBe('Gemini');
+    expect(antigravity.method).toBe('command');
+    expect(stepWith(antigravity.step, 'https://app.builtiz.test/mcp').copy)
+      .toBe('agy mcp add --type http builtiz https://app.builtiz.test/mcp');
+    expect(antigravity.steps.map(({ words }) => words).join(' ')).toContain('/mcp');
+  });
+
   it('uses the Grok Build desktop project file with the Builtiz HTTP URL and a restart', () => {
     const grokBuild = ASSISTANTS.find((assistant) => assistant.id === 'grok-build')!;
     const address = 'https://app.builtiz.test/mcp';

@@ -2,7 +2,7 @@ import { IntegrationLinks } from '@/components/site/integration-links';
 import Link from 'next/link';
 import Image from 'next/image';
 import { ArrowRight } from 'lucide-react';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { StoryHeroArt } from '@/components/site/story-art';
 import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/site/story-sections';
 import css from './home.module.css';
