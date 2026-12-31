@@ -85,6 +85,8 @@ async function firstAccount() {
   const code = await until('the set-up code in the log', 30, async () => /enter this code: (\S+)/.exec(read('logs', '--no-log-prefix', 'api'))?.[1]);
   await call('POST', 'setup', { code });
   await call('POST', 'auth/sign-up/email', { email, password, name: '' });
+  // Creating an account never signs in by itself (sign-in/auth.ts, `autoSignIn`): the app's screen does this next too.
+  await call('POST', 'auth/sign-in/email', { email, password });
   account = (await call('GET', 'me')).accountId;
   check(Boolean(account), 'the first account is created and signed in');
   check((await signUps()) === 'closed', 'sign-ups close after the first account');
@@ -120,7 +122,8 @@ async function demo() {
   check((await signUps()) === 'closed', 'after a restart sign-ups stay closed');
 
   const logs = read('logs', '--no-log-prefix');
-  const keys = read('exec', '-T', 'api', 'cat', '/secrets/keys.env', '/secrets/api.json').match(/[0-9a-zA-Z+/=]{40,}/g);
+  // The values alone, without the `NAME=` before them: a leak would not carry it.
+  const keys = read('exec', '-T', 'api', 'cat', '/secrets/keys.env', '/secrets/api.json').match(/[0-9a-zA-Z+/]{40,}/g);
   check(keys.length >= 4 && keys.every((key) => !logs.includes(key)), 'no key is in the logs');
 }
 
