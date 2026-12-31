@@ -1,6 +1,6 @@
 # Licences in the images
 
-Builtiz runs from two images: the API's (`Dockerfile`), which a release publishes as `ghcr.io/builtiz/api`, and the web app's (`Dockerfile.web`), as `ghcr.io/builtiz/web`. Both hold Builtiz and other people's software. This page says what, under which licence, and where the source is. Postgres is not in them: Compose downloads its own image.
+Builtiz runs from two images: the API's (`Dockerfile`), which a release publishes as `ghcr.io/builtiz/api`, and the web app's (`Dockerfile.web`), as `ghcr.io/builtiz/web`. Both hold Builtiz and other people's software. This page says what, under which licence, and where the source is. Postgres is not in them: Compose downloads its own image. The versions published so far are on the [releases page](https://github.com/builtiz/builtiz/releases).
 
 **Builtiz** is AGPL-3.0-only. The text is in each image at `/app/LICENSE`. The source is this repository, at the tag with the image's version. The image also names its exact commit, in the label `org.opencontainers.image.revision`.
 

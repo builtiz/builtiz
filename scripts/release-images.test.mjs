@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSyn
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, FETCH_SOURCE, isOut, isVersion, notGreen, published, sourceDockerfile, unpublished } from './release-images.mjs';
+import { CHECKS, FETCH_SOURCE, isOut, isVersion, notGreen, published, sourceDockerfile, unpublished, versionsIn } from './release-images.mjs';
 
 const file = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -40,16 +40,27 @@ test('a version is three plain numbers', () => {
   for (const bad of ['v0.1.0', '0.1', '01.0.0', '0.1.0-rc1', '', undefined, '0.1.0\n']) assert.equal(isVersion(bad), false, String(bad));
 });
 
+const nothing = () => false;
+
 test('only "no such package" or a list without it means a version is not out', async () => {
   const listed = (tags) => ({ metadata: { container: { tags } } });
   const answering = (...answers) => async () => answers.shift();
-  assert.equal(await isOut('api', '0.1.0', answering({ status: 404, body: {} })), false);
-  assert.equal(await isOut('api', '0.1.0', answering({ status: 200, body: [listed(['0.1.0-amd64'])] })), false);
-  assert.equal(await isOut('api', '0.1.0', answering({ status: 200, body: [listed(['0.1.0'])] })), true);
+  assert.equal(await isOut('api', '0.1.0', answering({ status: 404, body: {} }), nothing), false);
+  assert.equal(await isOut('api', '0.1.0', answering({ status: 200, body: [listed(['0.1.0-amd64'])] }), nothing), false);
+  assert.equal(await isOut('api', '0.1.0', answering({ status: 200, body: [listed(['0.1.0'])] }), nothing), true);
   const full = { status: 200, body: Array.from({ length: 100 }, () => listed([])) };
-  assert.equal(await isOut('api', '0.1.0', answering(full, { status: 200, body: [listed(['0.1.0'])] })), true, 'on the second page');
-  for (const status of [401, 403, 429, 500]) await assert.rejects(isOut('api', '0.1.0', answering({ status, body: {} })), new RegExp(String(status)));
+  assert.equal(await isOut('api', '0.1.0', answering(full, { status: 200, body: [listed(['0.1.0'])] }), nothing), true, 'on the second page');
+  for (const status of [401, 403, 429, 500]) await assert.rejects(isOut('api', '0.1.0', answering({ status, body: {} }), nothing), new RegExp(String(status)));
+  for (const no of [{ status: 404, body: {} }, { status: 200, body: [] }]) {
+    await assert.rejects(isOut('api', '0.1.0', answering(no), (name) => name === 'ghcr.io/builtiz/api:0.1.0'), /the registry has it/, 'the registry has what GitHub does not list');
+  }
 });
+
+test('a Compose file names a version only where it runs one of our images by it', () => {
+  assert.deepEqual(versionsIn('  a:\n    image: ghcr.io/builtiz/api:0.1.0\n  b:\n    image: ghcr.io/builtiz/web:0.2.0\n'), ['0.1.0', '0.2.0']);
+  assert.deepEqual(versionsIn('  a: { build: . }\n    # image: ghcr.io/builtiz/api:0.1.0\n    image: postgres:17\n'), []);
+});
+
 
 test("FFmpeg's source is published before the image that holds FFmpeg", () => {
   assert.deepEqual(published('0.1.0'), [['api', '0.1.0-source'], ['api', '0.1.0'], ['web', '0.1.0']]);

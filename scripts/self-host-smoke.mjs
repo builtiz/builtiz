@@ -220,6 +220,11 @@ async function on(copy, walk) {
   }
 }
 
+const unknown = process.argv.slice(2).filter((flag) => flag !== '--restore');
+if (unknown.length > 0) {
+  console.error(`[smoke] There is no ${unknown.join(' ')}. Nothing was started.`);
+  process.exit(1);
+}
 const withRestore = process.argv.includes('--restore');
 if (withRestore && existsSync('.env')) {
   console.error('[smoke] There is a .env file here, and --restore writes one. Run it in a fresh clone. Nothing was started.');

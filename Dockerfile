@@ -28,7 +28,7 @@ COPY apps/api/package.json apps/api/
 # Install production packages, then remove the package managers and their caches:
 # nothing at run time needs npm, yarn, corepack or pnpm, and less in the image is less to patch.
 # Sentry's command line tool goes too: it is not open source, and only an uploader nobody here runs loads it. Builtiz
-# loads Sentry only where error reports are on, so start it here: a build fails if it ever needs the tool.
+# loads Sentry only where error reports are on, so start it here: a build fails if starting it needs the tool.
 RUN corepack enable \
  && pnpm install --prod --frozen-lockfile --filter @builtiz/api... \
  && rm -rf node_modules/.pnpm/sentry@* \

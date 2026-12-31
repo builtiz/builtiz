@@ -2,6 +2,8 @@
 
 A release is a number, two images and notes. The images come first, then the tag, so a tag never points at images that do not exist.
 
+No version is released yet. The first one's pull request also makes the Compose files run images by version, and teaches the self-host check to try images already built (`--images`). Until then the workflow in step 3 refuses every start.
+
 1. **A pull request into `dev`** sets the new number in `compose.self-host.yml`, `compose.demo.yml`, the guide's and the README's `git clone` lines, and adds the notes in this folder. Merge it only when everything else is ready, and do steps 2 to 4 at once: until step 4, those lines name a version nobody can get.
 2. **Wait for `dev`'s checks** on that merge, `self-host` included. Take the commit's full 40 characters.
 3. **Run the Release images workflow** by hand, on `dev`, with the version and that commit. It refuses a commit that is not on `dev`, whose checks did not all pass, that names another version, or whose version is already published from another commit. It builds both images on an amd64 and an arm64 machine, collects the source of the FFmpeg inside from Debian, runs the whole self-host check on the images there, and only then publishes. The source goes out first, as `api` with the version and `-source`: FFmpeg's licence asks for it, so never delete it while the image is up. Its last job checks that anyone can download them.

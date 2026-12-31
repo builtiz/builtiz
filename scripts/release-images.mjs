@@ -39,16 +39,21 @@ const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
 const docker = (...args) => execFileSync('docker', args, { stdio: 'inherit' });
 
 /**
- * Whether a version is out, from GitHub's answers about the package. Only its own "no such package" (404) means no:
- * the registry itself answers 403 for a package that does not exist yet, as it does for one we may not read.
+ * Whether a version is out, from GitHub's answers about the package. The registry alone cannot say: it answers 403 for
+ * a package that does not exist yet, as it does for one we may not read. GitHub in turn may answer 404 for one we may
+ * not read, so a no counts only when the registry (`holds`) has nothing under the name either.
  */
-export async function isOut(image, version, ask) {
+export async function isOut(image, version, ask, holds) {
+  const no = () => {
+    if (holds(`${nameOf(image)}:${version}`)) throw new Error(`GitHub does not list ${nameOf(image)}:${version}, but the registry has it. Nothing is published over it.`);
+    return false;
+  };
   for (let page = 1; ; page++) {
     const { status, body } = await ask(`https://api.github.com/orgs/builtiz/packages/container/${image}/versions?per_page=100&page=${page}`);
-    if (status === 404) return false;
+    if (status === 404) return no();
     if (status !== 200) throw new Error(`GitHub answered ${status} when asked which versions of ${nameOf(image)} are published.`);
     if (body.some((one) => one.metadata?.container?.tags?.includes(version))) return true;
-    if (body.length < 100) return false;
+    if (body.length < 100) return no();
   }
 }
 
@@ -56,6 +61,9 @@ async function ask(url) {
   const response = await fetch(url, { headers: { authorization: `Bearer ${process.env.GITHUB_TOKEN}`, accept: 'application/vnd.github+json' } });
   return { status: response.status, body: await response.json() };
 }
+
+/** Whether the registry gives this image to the token we are signed in with. */
+const inRegistry = (name) => spawnSync('docker', ['buildx', 'imagetools', 'inspect', name], { stdio: 'ignore' }).status === 0;
 
 /** The commits a published version was built from, one for each processor. */
 function builtFrom(image, version) {
@@ -67,7 +75,7 @@ function builtFrom(image, version) {
 
 /** A published version never changes: someone may be running it. Answers whether this image is already out. */
 async function alreadyOut(image, version, commit) {
-  if (!(await isOut(image, version, ask))) return false;
+  if (!(await isOut(image, version, ask, inRegistry))) return false;
   const from = builtFrom(image, version);
   if (from.some((one) => one !== commit)) throw new Error(`${nameOf(image)}:${version} is already published from ${from.join(', ')}. Use a new version.`);
   return true;
