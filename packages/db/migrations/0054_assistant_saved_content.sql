@@ -1,0 +1,1 @@
+ALTER TABLE "assistants" ADD COLUMN "can_read_saved_content" boolean DEFAULT false NOT NULL;

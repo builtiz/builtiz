@@ -14,6 +14,10 @@ export const SITE_PAGES: { href: string; label: string; group: 'builtiz' | 'supp
   // Public help for people and directory reviewers, linked in the footer and sitemap.
   { href: '/support', label: 'Support', group: 'support' },
   { href: '/use-cases', label: 'Use cases', group: 'builtiz' },
+  { href: '/tour', label: 'Product tour', group: 'builtiz' },
+  { href: '/compare', label: 'Compare tools', group: 'builtiz' },
+  { href: '/compare/postiz', label: 'Builtiz vs Postiz', group: 'builtiz' },
+  { href: '/compare/buffer', label: 'Builtiz vs Buffer', group: 'builtiz' },
   { href: '/tools/social-post-checker', label: 'Character counter', group: 'tools' },
   { href: '/tools/social-image-checker', label: 'Image checker', group: 'tools' },
   { href: '/tools/social-link-checker', label: 'Link length checker', group: 'tools' },

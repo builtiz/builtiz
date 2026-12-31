@@ -147,6 +147,21 @@ function HandlePlugin({ handle }: { handle: RefObject<EditorHandle | null> }) {
   return null;
 }
 
+// The rich editor can finish loading after the writer has tabbed or clicked away
+// from its temporary text box. Only take initial focus if no other control owns it.
+function InitialDraftFocus() {
+  const [editor] = useLexicalComposerContext();
+  useEffect(() => {
+    const root = editor.getRootElement();
+    if (!root) return;
+    const doc = root.ownerDocument;
+    if (!doc.activeElement || doc.activeElement === doc.body) {
+      editor.focus(undefined, { defaultSelection: 'rootEnd' });
+    }
+  }, [editor]);
+  return null;
+}
+
 export function PostEditor({
   initialText,
   onChange,
@@ -169,7 +184,7 @@ export function PostEditor({
   placeholder: string;
   labelledBy: string;
   describedBy?: string;
-  autoFocus?: boolean;
+  autoFocus?: boolean | 'if-idle';
   /** Where the words' links are, by the network they go to alone (X's count); else links with `https://`. */
   linksOf?: LinkSpans | undefined;
   /** Filled with the ways a tool beside the words reaches them (the emoji button). */
@@ -239,7 +254,7 @@ export function PostEditor({
       {/* Marks the text past the limit. The count itself is shown by the screen. */}
       <CharacterLimitPlugin charset="UTF-16" maxLength={limit} renderer={hidden} />
       {/* The cursor goes after the last character, so typing carries on where the person was. */}
-      {autoFocus ? <AutoFocusPlugin defaultSelection="rootEnd" /> : null}
+      {autoFocus === 'if-idle' ? <InitialDraftFocus /> : autoFocus ? <AutoFocusPlugin defaultSelection="rootEnd" /> : null}
       {handle ? <HandlePlugin handle={handle} /> : null}
       {mentionNetworks.length > 0 ? <MentionsPlugin networks={mentionNetworks} /> : null}
       <MarksPlugin on={marks?.shown ?? false} />

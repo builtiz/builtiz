@@ -104,9 +104,10 @@ test.describe('Approvals', () => {
     await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('No video or images');
     await expect(row(page, NO_PICTURE).locator('[data-row-chips]')).toContainText('Instagram needs a video or images.');
     await expect(row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` })).toBeVisible();
-    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` })).toHaveCount(0);
+    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve & schedule: ${NO_PICTURE}` })).toHaveCount(0);
     await expect(row(page, PLAIN).locator('[data-row-chips]')).toHaveCount(0);
-    await expect(row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })).toBeVisible();
+    await expect(row(page, PLAIN).getByText('@ada.bsky.social', { exact: true })).toBeVisible();
+    await expect(row(page, PLAIN).getByRole('button', { name: `Approve & schedule: ${PLAIN}` })).toBeVisible();
     // Show all says each need in a whole sentence, with what to do.
     await showAll(page, NO_PICTURE).click();
     await expect(row(page, NO_PICTURE).locator('[data-row-needs]')).toHaveText('Instagram needs a video or images.Press Edit to change it.');
@@ -143,7 +144,7 @@ test.describe('Approvals', () => {
 
     // Four of the six can go: the button says so before the press.
     // The whole Ready card goes, so the button says all; the time is heard with the row, as it is seen.
-    await expect(approveAll(page)).toHaveText('Approve all 4');
+    await expect(approveAll(page)).toHaveText('Approve & schedule all 4');
     await expect(row(page, PLAIN).getByRole('button', { name: /^Tomorrow, .+, change time for Plain launch note$/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath('approvals-wide.png'), fullPage: true });
   });
@@ -165,7 +166,7 @@ test.describe('Approvals', () => {
       });
       await page.goto('/approvals');
       const retry = row(page, PLAIN).getByRole('button', { name: `Try again: ${PLAIN}` });
-      const approve = row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` });
+      const approve = row(page, PLAIN).getByRole('button', { name: `Approve & schedule: ${PLAIN}` });
       const reload = page.getByRole('button', { name: 'Try again', exact: true });
       await expect(reload).toBeVisible();
       await expect(retry).toHaveCount(0);
@@ -176,7 +177,7 @@ test.describe('Approvals', () => {
       await page.screenshot({ path: info.outputPath('accounts-unavailable.png'), fullPage: true });
       mode = 'partial';
       await reload.click();
-      await expect(approveAll(page)).toHaveText('Approve all 3');
+      await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
       await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
       await expect(approve).toHaveCount(0);
       await expect(retry).toBeVisible();
@@ -189,7 +190,7 @@ test.describe('Approvals', () => {
       mode = 'complete';
       await retry.press('Enter');
       await expect(approve).toBeFocused();
-      await expect(approveAll(page)).toHaveText('Approve all 4');
+      await expect(approveAll(page)).toHaveText('Approve & schedule all 4');
       expect(postsOf(PLAIN)).toBe(0);
     } finally {
       sql(`delete from draft_social_accounts where draft_id = '${draft}' and social_account_id = '${second}'`);
@@ -209,7 +210,7 @@ test.describe('Approvals', () => {
     await expect(page.getByRole('dialog', { name: 'Change time' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(more).toBeFocused();
-    await row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` }).focus();
+    await row(page, ALONE).getByRole('button', { name: `Approve & schedule: ${ALONE}` }).focus();
     await page.keyboard.press('Enter');
     await expect(message(page)).toContainText('Scheduled 1 post.');
     await expect(row(page, ALONE)).toHaveCount(0);
@@ -219,8 +220,8 @@ test.describe('Approvals', () => {
     // The row the keyboard was in is gone: it is on the next row's button, never lost on the page.
     await expect.poll(() => onARowsButton(page)).toBe(true);
 
-    // A row that cannot go has no Approve: its button is the fix.
-    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve: ${NO_PICTURE}` })).toHaveCount(0);
+    // A row that cannot go has no Approve & schedule: its button is the fix.
+    await expect(row(page, NO_PICTURE).getByRole('button', { name: `Approve & schedule: ${NO_PICTURE}` })).toHaveCount(0);
     expect(postsOf(NO_PICTURE)).toBe(0);
 
     await message(page).getByRole('button', { name: 'Undo' }).click();
@@ -235,7 +236,7 @@ test.describe('Approvals', () => {
   test('a lost Undo reply reloads Approvals without sending a second request', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(6);
-    await row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` }).click();
+    await row(page, ALONE).getByRole('button', { name: `Approve & schedule: ${ALONE}` }).click();
     await expect(message(page)).toContainText('Scheduled 1 post.');
     expect(postsOf(ALONE)).toBe(1);
     let writes = 0;
@@ -280,7 +281,7 @@ test.describe('Approvals', () => {
   test('Approve all leaves out the rows a network still needs something for, names them, and its Undo moves the batch back', async ({ page }, info) => {
     await page.goto('/approvals');
     await expect(rows(page)).toHaveCount(5);
-    await expect(approveAll(page)).toHaveText('Approve all 3');
+    await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
     await approveAll(page).click();
     await expect(message(page)).toContainText(`Scheduled 3 posts. Left out: "${NO_PICTURE}" and "${FOR_YOUTUBE}". What each needs is under it.`);
     // The two left out stay, each with its reason; nothing was scheduled for them.
@@ -318,8 +319,8 @@ test.describe('Approvals', () => {
     await skip(PLAIN, 'Skip');
     await skip(NO_CHANNEL, 'Skip');
     // One row left to send: the card's button is its Approve, so the row has none of its own.
-    await expect(approveAll(page)).toHaveText('Approve 1');
-    await expect(row(page, ALONE).getByRole('button', { name: `Approve: ${ALONE}` })).toHaveCount(0);
+    await expect(approveAll(page)).toHaveText('Approve & schedule 1');
+    await expect(row(page, ALONE).getByRole('button', { name: `Approve & schedule: ${ALONE}` })).toHaveCount(0);
     await skip(ALONE, 'Skip');
     await expect(page.locator('section[data-group="ready"] h2')).toHaveText('Ready · 3, 3 skipped');
     // Counted over the Ready card: the two under Needs a change are not the person's skips.
@@ -327,7 +328,7 @@ test.describe('Approvals', () => {
     await expect(message(page)).toContainText('You skipped every draft. Nothing was scheduled.');
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(0);
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) await skip(title, 'Include');
-    await expect(approveAll(page)).toHaveText('Approve all 3');
+    await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
   });
 
   test('on a phone nothing runs past the edge, and the menu still shows its count', async ({ page }, info) => {
@@ -341,7 +342,7 @@ test.describe('Approvals', () => {
     for (const [title, control] of [
       [NO_PICTURE, row(page, NO_PICTURE).getByRole('link', { name: `Edit: ${NO_PICTURE}` })],
       [NO_PICTURE, row(page, NO_PICTURE).getByRole('button', { name: `More for ${NO_PICTURE}` })],
-      [PLAIN, row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })],
+      [PLAIN, row(page, PLAIN).getByRole('button', { name: `Approve & schedule: ${PLAIN}` })],
       [PLAIN, showAll(page, PLAIN)],
     ] as const) {
       const box = await control.boundingBox();
@@ -388,7 +389,7 @@ test.describe('Approvals', () => {
     // Drawn again under Ready: still open, and the keyboard on its Approve.
     await expect(group(page, 'ready').filter({ hasText: PLAIN })).toHaveCount(1);
     await expect(row(page, PLAIN).getByRole('button', { name: `Show less: ${PLAIN}` })).toBeVisible();
-    await expect(row(page, PLAIN).getByRole('button', { name: `Approve: ${PLAIN}` })).toBeFocused();
+    await expect(row(page, PLAIN).getByRole('button', { name: `Approve & schedule: ${PLAIN}` })).toBeFocused();
   });
 
   test('with nothing waiting and an assistant connected, the empty screen says to ask it, never to connect one', async ({ page }) => {

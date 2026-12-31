@@ -7,9 +7,9 @@ for (const width of [375, 1280]) {
     await page.goto(E2E.siteUrl);
 
     const font = await page.evaluate(() => {
-      const count = document.querySelector<HTMLElement>('#demo-count');
-      if (!count) throw new Error('Number count is missing');
-      const family = getComputedStyle(count)
+      const examples = document.querySelector<HTMLElement>('#examples');
+      if (!examples) throw new Error('Default examples are missing');
+      const family = getComputedStyle(examples)
         .getPropertyValue('--font-plex-mono')
         .trim();
       const primaryFamily = family.split(',')[0]!.trim().replace(/^["']|["']$/g, '');
@@ -34,6 +34,7 @@ for (const width of [375, 1280]) {
       (urls) => performance.getEntriesByType('resource').some(({ name }) => urls.includes(name)),
       font.urls,
     );
+    await expect(page.locator('#demo-count')).toHaveCount(0);
     await expect(page.locator('[data-numbers]:visible')).toHaveCount(0);
     expect(await loaded()).toBe(false);
 
@@ -92,7 +93,7 @@ for (const width of [320, 375, 390, 1280]) {
   test(`Home previews two versions without sending or saving the post at ${width} px`, async ({ page, traffic }) => {
     const errors = watchErrors(page);
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(E2E.siteUrl);
+    await page.goto(`${E2E.siteUrl}/#write`);
     await page.getByRole('button', { name: 'Write your own', exact: true }).click();
     const shared = page.getByLabel('Type your own post');
     const first = 'PrivatePreview517';
@@ -189,11 +190,11 @@ for (const width of [320, 375, 390, 1280]) {
 
 test('Home opens the editor with a photo walk and keeps a separate example for testing limits', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   await page.getByRole('button', { name: 'Write your own', exact: true }).click();
 
   const shared = page.getByLabel('Type your own post');
-  await expect(shared).toHaveValue(/free photo walk this Saturday morning/);
+  await expect(shared).toHaveValue(/Free photo walk this Saturday at the library steps/);
   await expect(page.getByText('Fits 7 of 7 previews', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const pane = page.locator('#demo-schedule');
@@ -212,7 +213,7 @@ test('Home opens the editor with a photo walk and keeps a separate example for t
 });
 
 test('Home keeps full LinkedIn posts with emoji and explains the demo limit in both editors', async ({ page }) => {
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   await page.getByRole('button', { name: 'Write your own', exact: true }).click();
   await page.getByRole('button', { name: 'Try a schedule' }).click();
 
@@ -258,7 +259,7 @@ test('Home keeps full LinkedIn posts with emoji and explains the demo limit in b
 
 test('Test limits keeps the same words when copying, editing and reviewing', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 844 });
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   const copied = await page.evaluateHandle(() => {
     const messages: string[] = [];
     Object.defineProperty(navigator, 'clipboard', {
@@ -283,4 +284,57 @@ test('Test limits keeps the same words when copying, editing and reviewing', asy
   await schedule.getByRole('button', { name: 'Review schedule' }).press('Enter');
   await expect(schedule.getByText('Shorter invitation', { exact: true })).toBeVisible();
   await expect(schedule.getByText(original, { exact: true })).toBeVisible();
+});
+
+test('a main-post change requires reviewing the tailored version before schedule review', async ({ page }) => {
+  await page.goto(`${E2E.siteUrl}/#write`);
+  await page.getByRole('button', { name: 'Write your own', exact: true }).click();
+  const shared = page.getByLabel('Type your own post');
+  await shared.fill('Our workshop starts at 10 am.');
+  await page.getByRole('button', { name: 'Try a schedule' }).click();
+  const schedule = page.locator('#demo-schedule');
+  await schedule.getByRole('button', { name: 'Edit Discord post' }).click();
+  const field = schedule.getByRole('textbox', { name: 'Discord post' });
+  await field.fill('Crew, arrive at 9:30 for the 10 am workshop.');
+  await field.press('Escape');
+  const review = schedule.getByRole('button', { name: 'Review schedule' });
+  await expect(review).toBeEnabled();
+  await shared.fill('Our workshop now starts at noon.');
+  await expect(schedule.getByText('Crew, arrive at 9:30 for the 10 am workshop.')).toBeVisible();
+  await expect(review).toBeDisabled();
+  const warning = schedule.getByText('Your main post changed. Check the details in your Discord version.');
+  await expect(warning).toBeVisible();
+  // The warning on the overview card takes the visitor directly to the affected version's decision.
+  await page.locator('li[data-network="discord"]').getByRole('button', { name: 'Review Discord', exact: true }).click();
+  await expect(warning).toBeFocused();
+  await expect(warning).toBeInViewport();
+  await schedule.getByRole('button', { name: 'Edit Discord post' }).click();
+  await field.fill('Crew, arrive at 11:30 for the noon workshop.');
+  await expect(review).toBeDisabled();
+  await schedule.getByRole('button', { name: 'Keep my version' }).click();
+  await expect(review).toBeEnabled();
+  await review.click();
+  await expect(schedule.getByRole('heading', { name: 'Your posts' })).toBeVisible();
+  await expect(schedule.getByText('Crew, arrive at 11:30 for the noon workshop.')).toBeVisible();
+  await expect(schedule.getByRole('heading', { name: 'Sample delivery results' })).toBeVisible();
+  await expect(schedule.getByText('Posted', { exact: true })).toBeVisible();
+  await expect(schedule.getByText('Check delivery', { exact: true })).toBeVisible();
+  await expect(schedule.getByText('Simulation only. Nothing you wrote was sent.')).toBeVisible();
+  await schedule.getByRole('button', { name: 'Check the sample Discord account', exact: true }).click();
+  await expect(schedule.getByText('Found in the sample account')).toBeFocused();
+  // The original unconfirmed status remains visible after the visitor checks the account.
+  await expect(schedule.getByText('Check delivery', { exact: true })).toBeVisible();
+  await expect(schedule.locator('blockquote')).toHaveText('Crew, arrive at 11:30 for the noon workshop.');
+  await expect(schedule.getByText('The sample post is already there. No need to send it again.')).toBeVisible();
+  await expect(schedule.getByRole('link', { name: 'Check my plan for LinkedIn and Discord' }))
+    .toHaveAttribute('href', '/pricing?first=linkedin&second=discord#plan-fit');
+  await schedule.getByRole('button', { name: 'Back to editing' }).click();
+  await shared.fill('Our workshop now starts at 1 pm.');
+  await expect(review).toBeDisabled();
+  await schedule.getByRole('button', { name: 'Use main post' }).click();
+  await expect(field).toHaveValue('Our workshop now starts at 1 pm.');
+  await expect(review).toBeEnabled();
+  await schedule.getByRole('button', { name: 'Undo reset' }).click();
+  await expect(field).toHaveValue('Crew, arrive at 11:30 for the noon workshop.');
+  await expect(review).toBeDisabled();
 });

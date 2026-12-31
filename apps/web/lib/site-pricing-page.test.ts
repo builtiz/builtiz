@@ -34,7 +34,7 @@ describe('pricing before checkout', () => {
     expect(html).toContain('Paid plans aren’t available yet.');
     expect(html.includes(CLOSED_WORDS)).toBe(prelaunch);
     expect(html).not.toMatch(/upgrade to|plans start at launch/i);
-    expect(html).not.toContain(`href="#${EARLY_ACCESS_ID}"`);
+    expect(html.includes(`href="#${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html.includes(`id="${EARLY_ACCESS_ID}"`)).toBe(notice.email);
     expect(html).not.toMatch(/every feature|checkout|subscribe now|buy now/i);
     expect(html).not.toContain('/settings/plan?');
@@ -84,12 +84,12 @@ describe('assistant request details', () => {
     expect(html).toContain('dateTime="2026-12-15"');
   });
 
-  it('hides the pricing summary and FAQ when no assistant listing is current', async () => {
+  it('keeps the pricing summary and FAQ when no named assistant listing is current', async () => {
     vi.setSystemTime(new Date('2027-05-01T12:00:00Z'));
     const { default: page } = await import('../app/(site)/site/pricing/page');
     const html = renderToStaticMarkup(page());
-    expect(html).not.toContain(dailyAssistantExample());
-    expect(html).not.toContain(ASSISTANT_REQUEST_DETAILS);
+    expect(html).toContain(dailyAssistantExample());
+    expect(html).toContain(ASSISTANT_REQUEST_DETAILS);
   });
 });
 

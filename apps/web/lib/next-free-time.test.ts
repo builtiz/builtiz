@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nextFreeTime } from './next-free-time';
+import { nextFreeTime, nextPreferredTime } from './next-free-time';
 import { fromLocal, toLocal } from './schedule-times';
 
 const LA = 'America/Los_Angeles';
@@ -36,5 +36,24 @@ describe('the time the Schedule button offers', () => {
     const taken: number[] = [];
     for (let i = 0; i < 31 * 24 * 4; i += 1) taken.push(now + i * 15 * 60_000);
     expect(local(nextFreeTime(now, LA, taken))).toEqual({ date: '2026-11-23', time: '09:00' });
+  });
+});
+
+describe('weekly preferred posting slots', () => {
+  it('uses the next non-conflicting local slot, regardless of list order', () => {
+    const slots = [{ weekday: 1, time: '15:00' }, { weekday: 1, time: '10:00' }, { weekday: 3, time: '09:00' }];
+    const now = at('2026-11-23', '07:00');
+    expect(local(nextPreferredTime(now, LA, [], slots)!)).toEqual({ date: '2026-11-23', time: '10:00' });
+    expect(local(nextPreferredTime(now, LA, [at('2026-11-23', '09:45')], slots)!)).toEqual({ date: '2026-11-23', time: '15:00' });
+    expect(local(nextPreferredTime(at('2026-11-23', '14:55'), LA, [], slots)!)).toEqual({ date: '2026-11-25', time: '09:00' });
+  });
+  it('skips nonexistent spring-forward times instead of shifting the slot', () => {
+    const slots = [{ weekday: 0, time: '02:30' }];
+    expect(local(nextPreferredTime(at('2026-03-08', '01:00'), LA, [], slots)!)).toEqual({ date: '2026-03-15', time: '02:30' });
+  });
+  it('leaves the ordinary next-time option when a saved slot is absent or filled', () => {
+    const now = at('2026-11-23', '07:00');
+    expect(nextPreferredTime(now, LA, [], [])).toBeNull();
+    expect(nextPreferredTime(now, LA, ['2026-11-23', '2026-11-30', '2026-12-07', '2026-12-14', '2026-12-21'].map(day => at(day, '09:00')), [{weekday: 1, time: '09:00'}])).toBeNull();
   });
 });

@@ -1,7 +1,7 @@
 import { createAnalytics, posthogDeleter, posthogTransport, sendEvent, useAnalytics, type DeleterSetup } from '@builtiz/analytics';
 import { startPostHogStandIn, type PostHogStandIn } from '@builtiz/analytics/testing';
 import { startBlueskyStandIn, type BlueskyStandIn } from '@builtiz/connectors/testing';
-import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
+import { accounts, assistants, assistantSocialAccounts, authUsers, createDb, connectStarts, deletedAccounts, earlyAccessSignups, memberships, posts, postTemplates, publishingPreferences, savedChoices, serverApps, socialAccounts, type DbHandle } from '@builtiz/db';
 import type { MediaUpload } from '@builtiz/contracts';
 import { createQueue, PUBLISH_QUEUE, type Queue } from '@builtiz/queue';
 import { eq, sql } from 'drizzle-orm';
@@ -50,6 +50,8 @@ const TABLES: Record<string, string | null> = {
   social_account_secrets: 'select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = $1',
   connect_starts: 'select count(*) from connect_starts where account_id = $1',
   saved_choices: 'select count(*) from saved_choices where account_id = $1',
+  publishing_preferences: 'select count(*) from publishing_preferences where account_id = $1',
+  post_templates: 'select count(*) from post_templates where account_id = $1',
   early_access_signups: 'select count(*) from early_access_signups where email = $3',
   // AI assistants: what one may do, and the sign-in library's tokens and yes for it.
   assistants: 'select count(*) from assistants where account_id = $1',
@@ -201,6 +203,11 @@ async function busyPerson(blueskyHandle: string, appPassword: string): Promise<T
   await handle.pool.query(`insert into draft_media_networks (draft_id, network, media_id) values ($1, 'bluesky', $2)`, [draft.body.id, stored.rows[0].id]);
   await handle.pool.query(`insert into post_media (post_id, media_id, position) values ($1, $2, 0)`, [post!.id, stored.rows[0].id]);
   await handle.db.insert(savedChoices).values({ id: randomUUID(), accountId: person.accountId, name: 'Everywhere', socialAccountIds: [socialAccountId] });
+  await handle.db.insert(publishingPreferences).values({ accountId: person.accountId, revision: 1, slots: [{ weekday: 2, time: '15:00' }], setups: [] });
+  await handle.db.insert(postTemplates).values([
+    { id: randomUUID(), accountId: person.accountId, name: 'Event', text: 'Join us for [event]' },
+    { id: randomUUID(), accountId: person.accountId, deletedAt: new Date() },
+  ]);
   await handle.db.insert(connectStarts).values({ accountId: person.accountId, network: 'linkedin', stateHash: randomUUID() });
   await handle.pool.query(
     `insert into subscriptions (account_id, provider, provider_env, provider_subscription_id, provider_customer_id, plan, billing_interval, status, provider_updated_at) values ($1, 'paddle', 'sandbox', $2, 'ctm_x', 'builder', 'month', 'canceled', now())`,

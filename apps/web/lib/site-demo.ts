@@ -12,9 +12,11 @@ import type { DemoVenueChange } from './site-demo-venue';
 import { HOSTED_NETWORKS, SITE_NETWORK_ORDER } from './site-claims';
 
 export const WORKSHOP_TIME = '2:30 pm';
+export const PHOTO_WALK_TIME = '10 am';
+export const PHOTO_WALK_SETUP_TIME = '9:30 am';
 
 /** The first sample fits on every network in the editor. */
-export const SAMPLE_POST = 'Join our free photo walk this Saturday morning. Meet us at the library steps. A phone is all you need.';
+export const SAMPLE_POST = `Free photo walk this Saturday at the library steps. Meet at ${PHOTO_WALK_TIME} and bring your phone.`;
 
 /** The longer example lets visitors see character limits and the LinkedIn fold. */
 export const LIMITS_SAMPLE_POST = `Builtiz now posts to Telegram channels and Discord channels. Write a post once, and see how it looks on each network. Compare both versions before you schedule them for your community.
@@ -261,7 +263,7 @@ export function findNetworks(states: DemoState[], query: string): DemoState[] {
 
 /** An example a visitor can choose in the demo editor. */
 export interface DemoMoment {
-  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone' | 'workshop' | 'map';
+  id: 'event' | 'release' | 'fix' | 'launch' | 'milestone' | 'workshop' | 'map' | 'newsletter';
   pair?: readonly [Network, Network];
   label: string;
   text: string;
@@ -282,6 +284,7 @@ Builtiz also shows an assistant as connected only once it really is. A sign-in t
   {
     id: 'launch',
     label: 'Launch day',
+    pair: ['linkedin', 'discord'],
     // The free tool, out since 9 Dec 2026 (lib/site-tools.ts): a launch that happened, since Builtiz is not open yet.
     text: `Out today: a free tool that shows how many characters a Mastodon post can have on your account. Type your Mastodon address, like @name@mastodon.social, and see the limit there.
 
@@ -301,6 +304,12 @@ Write a post once, and see how it looks on each of them.`,
     text: `Our Saturday printmaking workshop now starts at ${WORKSHOP_TIME}. Please arrive ten minutes early.`,
   },
   {
+    id: 'newsletter',
+    label: 'Newsletter',
+    pair: ['linkedin', 'x'],
+    text: 'This week’s newsletter covers three ways to make project handoffs clearer. End each handoff with the next decision, who owns it and when it is needed. Read the examples: https://example.com/tips',
+  },
+  {
     id: 'map',
     label: 'Map release',
     pair: ['bluesky', 'linkedin'],
@@ -313,13 +322,14 @@ export function isSampleText(text: string): boolean {
   return DEMO_MOMENTS.some((moment) => moment.text === text);
 }
 
-// A venue correction travels with the sample. Typing replaces it with plain text, even if the words match.
-export type DemoVersion = string | { venue: DemoVenueChange };
+// A venue correction travels with the sample. A visitor edit records the main words they last reviewed.
+export type DemoVersion = string | { venue: DemoVenueChange } | { custom: string; basedOn: string };
 /** A reset follows the shared words while keeping the previous version available to undo. */
 export type DemoVersions = Partial<Record<Network, DemoVersion | { previous: DemoVersion }>>;
 export const NO_VERSIONS: DemoVersions = {};
 
 interface DemoDraft {
+  origin?: DemoMoment['id'];
   pair?: readonly [Network, Network];
   text: string;
   versions: DemoVersions;
@@ -359,7 +369,7 @@ function sameWords(first: DemoDraft, second: DemoDraft): boolean {
 
 function holdDraft(box: DemoBox, kept: readonly DemoDraft[], newest: boolean): readonly DemoDraft[] {
   if (!isOwnDraft(box) || kept.some((draft) => sameWords(box, draft))) return kept;
-  const draft = { text: box.text, versions: box.versions, ...(box.pair && { pair: box.pair }) };
+  const draft = { origin: box.moment, text: box.text, versions: box.versions, ...(box.pair && { pair: box.pair }) };
   return newest ? [...kept, draft] : [draft, ...kept];
 }
 
@@ -384,7 +394,11 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
         return { ...chooseSample(box, sample, kept), moment: box.moment };
       }
       if (isSampleText(box.text)) {
-        return { ...box, text: action.text, versions: NO_VERSIONS, sampleVersions: sampleEdits(box) };
+        // Keep manually edited versions for review when the source changes. The prewritten sample stays in history.
+        const versions = Object.fromEntries(Object.entries(box.versions).filter(([, edit]) =>
+          typeof edit === 'object' && 'custom' in edit,
+        ));
+        return { ...box, text: action.text, versions, sampleVersions: sampleEdits(box) };
       }
       // Typing changes the current draft without taking a snapshot out of the history.
       return { ...box, text: action.text };
@@ -401,7 +415,7 @@ export function demoBox(box: DemoBox, action: DemoBoxAction): DemoBox {
       const back = box.kept[at]!;
       const rest = box.kept.filter((_, index) => index !== at);
       // Put the current draft at the start so the next press can reach an older draft.
-      return { ...box, ...back, kept: holdDraft(box, rest, false), sampleVersions: sampleEdits(box) };
+      return { ...box, ...back, moment: back.origin ?? box.moment, kept: holdDraft(box, rest, false), sampleVersions: sampleEdits(box) };
     }
   }
 }

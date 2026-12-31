@@ -1,24 +1,6 @@
-/**
- * The AI assistants Builtiz names, from one list: the public site (docs/site-guide.md, "AI assistants"; the list page
- * picked 7 Dec 2026, Register 7 Dec 5) and the app's Settings, which shows an assistant's one step (Register 7 Dec 6).
- * An assistant is shown only once its steps were tested on the real assistant against the hosted copy, within the
- * last 90 days (decided 2 Dec 2026). Until then nothing names it: `/assistants` and its page answer the site's
- * not-found, and Settings keeps "Paste this address into your AI assistant".
- *
- * To show one: test its steps on the real assistant, fix any step the test showed wrong, and set `lastTested` to that day, in UTC (days are counted in UTC; a day ahead of it hides
- * the assistant). That one line draws its row, its page, its footer link and sitemap lines (lib/site-map.ts) and its step in Settings.
- * The site's pages and sitemap are redrawn on the first visit more than a day after their last drawing (ISR,
- * `revalidate` in app/(site)/layout.tsx and the sitemap), so a lapsed test is hidden from the visit after that redraw;
- * Settings reads the list on the server for each visit, so it hides there at once.
- *
- * Each step is the assistant's own: its labels quoted exactly and its commands as its maker writes them, read from its
- * maker's documentation on the day in `source.readOn`, then corrected by the test on the real assistant: a label or a
- * step the test showed wrong is fixed, and one the test never saw is cut. A step is UNTESTED until `lastTested` is set.
- *
- * Only the server reads this file (Settings gets the shown steps from its page), and it holds only what the step needs; a page's other words are in
- * lib/site-assistant-pages.ts.
+/** Single registry for the public guides and Settings. Only named shortcuts expire.
+ * The general setup works independently of the test dates. See docs/assistant-recipe.md.
  */
-
 import { ADDRESS, type AssistantStep, type PickerChoice } from './assistant-step';
 
 export { ADDRESS, stepWith, type AssistantStep, type PickerChoice } from './assistant-step';
@@ -41,6 +23,10 @@ export interface Assistant {
   /** The steps after the first, in order, as the page shows them. */
   steps: AssistantStep[];
   source: StepSource;
+  /** The input format and any short, verified exception to the shared setup. */
+  method?: 'command' | 'lines';
+  checkHint?: string;
+  recovery?: string;
 }
 
 /** How long a test stays good: past this, the assistant is hidden again until tested again. */
@@ -61,83 +47,44 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'claude',
     name: 'Claude',
-    // Tested 9 and 10 Dec 2026 on claude.ai. Walked again on 12 Dec 2026 (UTC) on claude.ai on the web, on the Ultra
-    // plan (Register 12 Dec, 9): connectors are now added from "Plugins", then "Add" and "Add custom connector";
-    // after "Continue" the form shows "Server URL", the name Builtiz gives, and "Sign-in method" on "No sign-in"
-    // ("Detected"), because Builtiz's free tools answer without an account. Under "No sign-in" there is no "Sign in when
-    // needed" any more. "OAuth" brings claude.ai's warning that Builtiz didn't ask for sign-in and an "Add anyway"
-    // button; with "Sign in when needed" turned on in "Other options", the warning goes and the button says "Add". The
-    // click that turns it on was seen on 13 Dec (UTC), when the founder opened the form again and cancelled it: "…" at
-    // the right of "Other options" opens a "Sign in when needed" tick box. claude.ai's warning says tools that need an
-    // account need it.
-    // Nothing signs in at Add: the first account question fails, and claude.ai shows the card "Authorization required"
-    // with "Reconnect", which opens Builtiz's Allow; Claude does not ask again by itself. It then drafted, scheduled and
-    // unscheduled at once. After "Drafts only" at Allow and scheduling allowed in Settings, claude.ai showed "Allow
-    // additional access to continue", and "Reconnect" on it with a second Allow let it schedule. Still signed in 20
-    // minutes after Allow, so it renews Builtiz's 15-minute key itself. The sign-in choice is in the first step, because
-    // Settings shows only that one unfolded.
     lastTested: '2026-12-12',
-    step: {
-      words:
-        'In Claude, open Plugins, press "Add", then "Add custom connector", and paste this address. Press "Continue". Under "Sign-in method", choose "OAuth". In "Other options", press "…", tick "Sign in when needed", and press "Add".',
-      copy: ADDRESS,
-    },
-    steps: [
-      { words: 'Open a new chat and ask Claude to list your social accounts in Builtiz. Claude shows a card, "Authorization required". Press "Reconnect" on it.', copy: null },
-      { words: 'Builtiz opens. If you\'re signed out, sign in first. Choose what Claude may do, and press Allow. Then ask Claude again.', copy: null },
-    ],
-    source: { url: 'https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-12' },
+    checkHint: 'If Claude asks for authorization, choose “Reconnect”, approve access and ask again.',
+    recovery: 'On a Team or Enterprise plan, ask your owner to enable access first.',
+    step: { words: 'Choose "Add custom connector" and paste this address. Select "OAuth" and "Sign in when needed".', copy: ADDRESS },
+    steps: [],
+    source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-30' },
   },
   {
     id: 'claude-code',
     name: 'Claude Code',
-    // Tested 9 Dec 2026 on Claude Code 2.1.339 and 2.1.340: the command, then /mcp, builtiz and "Authenticate".
-    // Walked again on 11 and 12 Dec 2026 on 2.1.345 and 2.1.346 (Register 12 Dec, 1 to 4): `claude mcp login builtiz`
-    // signs in from the shell, so nobody types inside Claude Code; it prints the link too. Claude Code has no app of its
-    // own in Builtiz: its client id is a metadata document whose name is "Claude Code", so Allow and Settings say
-    // "Claude Code · an app on this computer". With `--scope user`, Builtiz is added for every project: in another
-    // folder Claude Code no longer used the Builtiz from Claude on the web, and its drafts said "From Claude Code".
-    // It drafted, scheduled and unscheduled at once; "Drafts only" refused to schedule; after Drafts only at Allow,
-    // scheduling allowed in Settings took a second sign-in ("needs additional permissions"). Still signed in 20
-    // minutes after Allow, so it renews Builtiz's 15-minute key itself.
     lastTested: '2026-12-12',
-    step: { words: 'In your terminal, outside Claude Code, run this command. It adds Builtiz to Claude Code for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
-    steps: [
-      { words: 'Then run this command to sign in. Builtiz opens in your browser.', copy: 'claude mcp login builtiz' },
-      { words: 'Sign in to Builtiz, choose what Claude Code may do, and press Allow. Then return to your terminal, which says Builtiz\'s tools are available.', copy: null },
-    ],
-    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-12' },
+    method: 'command',
+    checkHint: 'Start Claude Code and send this question.',
+    recovery: 'If you change permissions, sign in again with `claude mcp login builtiz`.',
+    step: { words: 'Run this command in your terminal to add Builtiz for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
+    steps: [{ words: 'Then run this command to sign in.', copy: 'claude mcp login builtiz' }],
+    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-30' },
   },
   {
     id: 'codex',
     name: 'Codex',
-    // Tested 9 Dec 2026 with the settings lines and `codex mcp login builtiz`. Codex 0.144.1 failed after Allow (it
-    // drops the `iss` Builtiz returns, openai/codex#31573, fixed in 0.147.0), and 0.175.0 signed in, so the first step
-    // asks for 0.147 or later. Settings shows only the first step unfolded, and it must hold the address, so the version
-    // check is in its words.
-    // Walked again on 11 Dec 2026 (UTC) on codex-cli 0.175.0 (Register 12 Dec, 1 to 4): `codex mcp add builtiz --url`
-    // writes the same two lines to ~/.codex/config.toml and signs in at once, opening Builtiz in the browser, so one
-    // command does both. Codex signs in with a client metadata document named "Codex" (every Codex is one client to
-    // Builtiz), so Allow and Settings say "Codex · an app on this computer", one row. It drafted, scheduled and
-    // unscheduled at once. "Drafts only" made it save the time on the draft and send the person to Approvals; after
-    // Drafts only at Allow, scheduling allowed in Settings took `codex mcp login builtiz` and a new Allow ("Insufficient
-    // scope" before it). With approval_policy = "never", Codex refused schedule_post rather than ask. Still signed in
-    // 20 minutes after Allow, so it renews Builtiz's 15-minute key itself. On 12 Dec, Codex signed in with the ChatGPT
-    // account that added Builtiz used ChatGPT's Builtiz with no setup, and its draft said "From ChatGPT" (Register 12
-    // Dec, 3).
     lastTested: '2026-12-11',
-    step: { words: 'You need Codex 0.147 or later, so first run `codex --version` and update an older Codex. Then run this command in your terminal. It adds Builtiz to Codex and opens Builtiz in your browser.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
-    steps: [{ words: 'If you\'re signed out of Builtiz, sign in first. Choose what Codex may do, and press Allow. Your terminal then prints "Successfully logged in." under the command.', copy: null }],
-    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-11' },
+    method: 'command',
+    checkHint: 'Open Codex and send this question.',
+    recovery: 'If Builtiz is already listed or permissions changed, run `codex mcp login builtiz` to sign in again.',
+    step: { words: 'Use Codex 0.147 or later. Run this command in your terminal to add Builtiz and sign in.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
+    steps: [],
+    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-30' },
   },
   {
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
+    method: 'lines',
     // On 17 Dec, Grok's Terminal UI 2.0.21 read both .cursor/mcp.json files and preferred the project entry.
     // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
-    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the builtiz entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Open Customize, then "MCPs", and find builtiz. If prompted to sign in to Builtiz, follow the prompt, choose what Grok Build may do, and press Allow.', copy: null }],
     source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-16' },
   },
@@ -155,6 +102,7 @@ export const ASSISTANTS: readonly Assistant[] = [
   },
   {
     id: 'antigravity',
+    method: 'lines',
     name: 'Antigravity',
     // UNTESTED. Re-read 14 Dec 2026 (antigravity.google/docs/mcp; Register 14 Dec, assistants 3: the page walks the
     // Antigravity app, 2.0). The app, the editor and the agy command line share ~/.gemini/config/mcp_config.json (the
@@ -165,7 +113,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // "Authenticate", "Copy to Clipboard", "Enter authorization code", "Submit".
     lastTested: null,
     step: {
-      words: 'In ~/.gemini/config/mcp_config.json, the file that lists your servers for Antigravity, add builtiz to "mcpServers" as below. Save the file.',
+      words: 'In ~/.gemini/config/mcp_config.json, the file that lists your servers for Antigravity, add "builtiz" to "mcpServers" as below. Save the file.',
       copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }`,
     },
     steps: [
@@ -179,39 +127,23 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'chatgpt',
     name: 'ChatGPT',
-    // Tested 9 Dec 2026 on the web, on the founder's Plus plan: it drafted and scheduled. Its help page (read 8 Dec 2026)
-    // says full MCP is for Business and Enterprise/Edu and Pro reads only; the test wins, so the page says only what
-    // passed (Register 9 Dec, 15). The test showed "Add" with a menu (its page says "+"), "OAuth" under
-    // "Authentication" already chosen, then a "Continue to Builtiz" card before Builtiz opens. ChatGPT then shows its
-    // own "Allow ChatGPT to use Builtiz?" box before it schedules (not before it unschedules).
-    // Re-checked 10 Dec 2026, Plus, after the API's sign-in changes (#124): a first add still shows the card, and
-    // Builtiz's Allow with "Allow scheduling" let it draft, schedule and unschedule at once. A
-    // Builtiz plugin removed earlier keeps its name ("An app with this name already exists"; "Install plugin" on the old
-    // one skips the card); a Disconnect in Builtiz, or posting turned on for a Drafts-only connection, gives "Your
-    // Builtiz connection has expired" and Reconnect, then Allow again. Also 10 Dec: ChatGPT takes an app's icon only
-    // when it is added (PNG, at most 10 KB); added without one, a chat shows a broken picture beside Builtiz.
     lastTested: '2026-12-10',
-    step: {
-      words: 'First, download Builtiz\'s icon below. In ChatGPT on the web, open Plugins, press "Add", then "Add custom MCP server". Under "Icon", choose that file. Name it Builtiz, and under "Connection" paste the address below in "Server URL".',
-      copy: ADDRESS,
-      download: '/brand/builtiz-icon.png',
-    },
-    steps: [
-      { words: 'Keep "OAuth" under "Authentication". Tick "I understand and want to continue", and press "Create as a plugin".', copy: null },
-      { words: 'ChatGPT shows a card for Builtiz. Press "Continue to Builtiz".', copy: null },
-      { words: 'Builtiz opens. Sign in, choose what ChatGPT may do, and press Allow.', copy: null },
-    ],
-    source: { url: 'https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-connectors', readOn: '2026-12-08' },
+    checkHint: 'Select @Builtiz in a new chat. If asked, choose “Continue to Builtiz”.',
+    recovery: 'If you can’t add a server, check your plan and workspace permissions. If the sign-in request expired, start again from ChatGPT.',
+    step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth".', copy: ADDRESS },
+    steps: [],
+    source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-30' },
   },
   {
     // Windsurf's new name ("Devin Desktop is the new name for Windsurf", devin.ai/desktop, 8 Dec 2026).
     id: 'devin-desktop',
+    method: 'lines',
     name: 'Devin Desktop',
     // UNTESTED. UNCONFIRMED (read 8 Dec 2026): that a new server shows "Needs authentication"; its page says so of a
     // server whose sign-in expired. Re-read 8 Dec 2026: its Desktop page names ~/.config/devin/mcp_config.json for the user's servers, and
     // its CLI page, which the Desktop page points to for the format, adds a remote server by "url" (not "serverUrl").
     lastTested: null,
-    step: { words: 'In ~/.config/devin/mcp_config.json, the file that lists your servers for Devin Desktop, add builtiz to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    step: { words: 'In ~/.config/devin/mcp_config.json, the file that lists your servers for Devin Desktop, add "builtiz" to "mcpServers" as below.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [
       { words: 'In the Agents window, open Customize, then "MCPs". Builtiz shows "Needs authentication": press "Authenticate".', copy: null },
       { words: 'Builtiz opens. Sign in, choose what Devin Desktop may do, and press Allow.', copy: null },
@@ -220,6 +152,7 @@ export const ASSISTANTS: readonly Assistant[] = [
   },
   {
     id: 'gemini-cli',
+    method: 'command',
     name: 'Gemini CLI',
     // Gemini CLI 0.74.0 accepted a project config in a trusted folder on 16 Dec. Sign-in and drafts remain untested.
     // Consumer sign-in ended on 18 Jun, including Pro and Ultra. See developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals.
@@ -246,6 +179,7 @@ export const ASSISTANTS: readonly Assistant[] = [
   // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2).
   {
     id: 'muse-code',
+    method: 'lines',
     name: 'Muse Code',
     // UNTESTED. Meta's coding agent for the terminal, read 14 Dec 2026 (dev.meta.ai/docs/muse-code, /configuration,
     // /extending and /changelog to 1.4.25): servers in the "mcp_servers" block of ~/.config/muse/settings.json, which
@@ -255,7 +189,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // since 1.4.15, but its flags are not documented, so the step edits the file until the walk reads `--help`.
     lastTested: null,
     step: {
-      words: 'In ~/.config/muse/settings.json, the file that lists your servers for Muse Code, add builtiz to "mcp_servers" as below. A new file needs the "schema_version" line too.',
+      words: 'In ~/.config/muse/settings.json, the file that lists your servers for Muse Code, add "builtiz" to "mcp_servers" as below. A new file needs the "schema_version" line too.',
       copy: `{ "schema_version": 1, "mcp_servers": { "builtiz": { "transport": "streamable_http", "url": "${ADDRESS}" } } }`,
     },
     steps: [
@@ -331,33 +265,12 @@ export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${
   return `${ASSISTANTS_HREF}/${assistant.id}`;
 }
 
-/**
- * What Settings offers under "Which assistant do you use?" (Register 7 Dec 6): the assistants shown on `day`, each
- * with its one step with Copy and the rest under "More steps". Read on the server, by the server's clock in UTC, so
- * the browser gets only these, with `{address}` left for it to fill. Empty while none is tested, and then Settings
- * asks nothing and keeps "Paste this address into your AI assistant". An untested assistant's step is never returned.
- */
+/** Send only current, public records to the Settings client. */
 export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS): PickerChoice[] {
-  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, step: one.step, more: one.steps }));
+  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, sourceUrl: one.source.url, ...(one.checkHint ? { checkHint: one.checkHint } : {}), step: one.step, more: one.steps }));
 }
 
-/**
- * The list page's words, said only once an assistant is shown. The answer says what the terms say: Builtiz tells every
- * assistant to wait for the yes in the chat but cannot see the chat, and explains the difference
- * between the two permission choices.
- */
 export const ASSISTANTS_WORDS = {
-  title: 'Draft and schedule posts with your AI assistant',
-  lead: 'Use your existing AI subscription to tailor one update for each network. No extra AI fees from Builtiz.',
-  example: {
-    signup: 'New here? Choose Create account when you connect.',
-    intro: 'You need a Builtiz account to save drafts. No social account needed.',
-    allow: 'Choose "Drafts only" before you press Allow.',
-    existing: 'Already connected? To turn off scheduling, open Settings, then AI assistants. Choose Change, Drafts only and Save changes.',
-    send: 'Open “See what to ask your assistant” and copy the message into your chat.',
-  },
-  asks: {
-    q: 'Can my assistant post for me?',
-    a: 'With “Drafts only”, it can’t schedule or post. If you turn on scheduling, your assistant can post to the accounts you choose. It should ask first, but Builtiz can’t see your chat.',
-  },
+  title: 'Connect your AI assistant',
+  lead: 'Use your existing AI subscription to draft posts for each network. No extra AI fees from Builtiz.',
 } as const;

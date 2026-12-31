@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button';
 import { NativeSelect } from '@/components/ui/native-select';
 import type { BioDestination } from '@/lib/site-bio-destinations';
 import { NetworkIcon } from './network-icon';
+import styles from './draft-example.module.css';
 import { H2_REFERENCE, STANDALONE_LINK } from './site-pieces';
 import { CENTER, PICTURE_SIZES, cropArea, drawPicture, movePicture, pictureFile, picturePicker, type Frame, type PictureFormat } from '@/lib/profile-images';
 
@@ -70,7 +71,7 @@ export function ProfileImages({ name, text, sample, network, networks, onNetwork
       <p className="mt-1 text-lead text-ink-secondary">See your picture and bio together. Each network’s layout may differ.</p>
       <div className="@container mt-4 min-w-0 rounded-2xl bg-card p-4 shadow-card sm:p-6">
         <div className="grid min-w-0 items-center gap-5 @min-[39rem]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] @min-[39rem]:gap-8">
-          <div className="min-w-0 space-y-3 rounded-2xl bg-secondary p-4 sm:p-5">
+          <div className={`min-w-0 space-y-3 rounded-2xl p-4 sm:p-5 ${styles.paper}`}>
             <div className="flex items-center gap-2">
               <NetworkIcon network={network.id} className="size-6" />
               <NativeSelect aria-label="Preview network" value={network.id} className="max-w-40 min-w-0 font-semibold [&_select]:min-h-11"

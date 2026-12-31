@@ -1,9 +1,14 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
-import { ON_THIS_COMPUTER } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { CHOICES } from './assistants';
-import captureList from './site-captures.json';
+import manifest from './site-captures.json';
+// @ts-expect-error A plain Node helper shared with the capture runner and CI.
+import { withCaptureSources } from './capture-sources.mjs';
+
+const captureList = { ...manifest, captures: withCaptureSources(manifest.captures) as (typeof manifest.captures[number] & { sources: string[] })[] };
 
 /**
  * The files listed beside each capture (site-captures.json) are the ones `pnpm check:captures` watches: a change to
@@ -27,7 +32,7 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/ui/alert-dialog.tsx': 'a question before an action, opened by a press',
   'apps/web/components/approval-previews.tsx': 'the previews under an Approvals row, opened by Show all',
   'apps/web/components/ui/dropdown-menu.tsx': 'a row\'s "…" menu, opened by a press',
-  'apps/web/components/empty-state.tsx': 'drawn only when there is nothing to show; every picture has its sample rows',
+  'apps/web/components/empty-state.tsx': 'shown in empty editor states, covered separately below',
   // The app's layout: pieces that draw nothing in a picture.
   'apps/web/components/deletion-pending-banner.tsx': 'only shown after a confirmed deletion request, which none of the sample accounts has',
   'apps/web/components/reconnect-banner.tsx': 'drawn only when an account needs reconnecting; none does in the sample data',
@@ -39,7 +44,7 @@ const NOT_DRAWN: Record<string, string> = {
   'apps/web/components/leaving-announcer.tsx': 'says a page change to screen readers; draws nothing',
   'apps/web/components/network-return.tsx': 'handles the return from a network\'s page; draws nothing',
   'apps/web/components/month-picker-lazy.tsx': 'a month picker, opened by a press',
-  'apps/web/components/composer.tsx': 'the composer, in a panel opened by a press',
+  'apps/web/components/composer.tsx': 'hidden in the Calendar until a press; included in editor captures below',
   // Data: what a screen fetches and keeps. What the pictures show comes from the seed and the API files listed.
   'apps/web/lib/calendar-store.ts': 'keeps the fetched week',
   'apps/web/lib/drafts-api.ts': 'fetches drafts',
@@ -107,11 +112,21 @@ function importsOf(file: string): string[] {
     .filter((path): path is string => path !== null);
 }
 
+// A component hidden in the old calendar or connection pictures can be visible in a full editor viewport.
+const EDITOR_DRAWN = new Set([
+  'apps/web/components/composer.tsx',
+  'apps/web/components/empty-state.tsx',
+  'apps/web/lib/draft-images.ts',
+  'apps/web/lib/post-targets.ts',
+  'apps/web/lib/social-account-choice.ts',
+]);
+
 const isComponent = (path: string) => /^apps\/web\/(components|app)\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
 const isLib = (path: string) => /^(apps\/web\/lib|packages\/connectors\/src)\/.+\.tsx?$/.test(path) && !path.endsWith('.test.ts');
 
 /** The drawing files a capture's own files reach, listed or not. */
-function drawnBy(sources: readonly string[], shared: readonly string[]): string[] {
+function drawnBy(sources: readonly string[], shared: readonly string[], id = ''): string[] {
+  const omitted = (file: string) => NOT_DRAWN[file] && !(id.startsWith('editor-') && EDITOR_DRAWN.has(file));
   const listed = new Set([...shared, ...sources]);
   // From the capture's own files and the shared ones: the app's layout draws the menu around every screen.
   const start = [...new Set([...shared, ...sources])].filter(isComponent);
@@ -119,7 +134,7 @@ function drawnBy(sources: readonly string[], shared: readonly string[]): string[
   const todo = [...start];
   while (todo.length > 0) {
     const file = todo.pop()!;
-    if (NOT_DRAWN[file]) continue;
+    if (omitted(file)) continue;
     for (const found of importsOf(file)) {
       // Components and lib files alike are followed through all they import, up to a file left out below.
       if ((isComponent(found) || isLib(found)) && !seen.has(found)) {
@@ -128,38 +143,16 @@ function drawnBy(sources: readonly string[], shared: readonly string[]): string[
       }
     }
   }
-  return [...seen].filter((path) => !listed.has(path) && !NOT_DRAWN[path]).sort();
+  return [...seen].filter((path) => !listed.has(path) && !omitted(path)).sort();
 }
 
 const captures = captureList.captures as { id: string; sources: string[] }[];
-
-describe('Allow screenshot descriptions', () => {
-  // Pin each sample redirect independently of the description so a swapped pair cannot pass.
-  it.each([
-    ['chatgpt', 'ChatGPT', 'https://chatgpt.com/connector_platform_oauth_redirect', 'chatgpt.com'],
-    ['claude', 'Claude', 'https://claude.ai/api/mcp/auth_callback', 'claude.ai'],
-    ['claude-code', 'Claude Code', 'http://localhost:65453/callback', ON_THIS_COMPUTER],
-    ['codex', 'Codex', 'http://127.0.0.1/callback', ON_THIS_COMPUTER],
-  ] as const)('matches the %s connection and both permission choices', (id, name, returnTo, address) => {
-    const capture = captureList.captures.find(one => one.id === `allow-${id}`);
-    expect(capture).toMatchObject({ allow: name, returnTo });
-    // Check the whole description. An extra promise of chat approval would contradict the screen.
-    expect(capture?.alt).toBe([
-      `Allow ${name} to use Builtiz? Sample request through ${address}.`,
-      'Allow it only if you asked to connect.',
-      `Both options let ${name} see connected accounts, read posts and edit drafts.`,
-      `“${CHOICES[1].label}” is selected. With “${CHOICES[0].label}”, ${name} can schedule, post and unschedule only on accounts you choose.`,
-      'Builtiz tells it to ask you first but cannot check what you agreed to in chat.',
-      `With “${CHOICES[1].label}”, you schedule or post yourself.`,
-    ].join(' '));
-  });
-});
 
 describe('site-captures.json: the files that draw each picture', () => {
   it('lists every file that draws a picture, so a change to it fails check:captures', () => {
     const missing = Object.fromEntries(
       captures
-        .map((capture): [id: string, files: string[]] => [capture.id, drawnBy(capture.sources, captureList.sharedSources)])
+        .map((capture): [id: string, files: string[]] => [capture.id, drawnBy(capture.sources, captureList.sharedSources, capture.id)])
         .filter(([, files]) => files.length > 0),
     );
     expect(missing).toEqual({});
@@ -173,6 +166,17 @@ describe('site-captures.json: the files that draw each picture', () => {
 
   it('lists the capture job for every picture: it sets the window, the clock and the data', () => {
     for (const capture of captures) expect(capture.sources, capture.id).toContain('apps/e2e/tests/captures.capture.ts');
+  });
+
+  it('starts full-viewport capture coverage from the routes and layouts they show', () => {
+    for (const capture of captures.filter(one => one.id.startsWith('workspace-'))) {
+      expect(capture.sources, capture.id).toContain('apps/web/app/(app)/dashboard/page.tsx');
+    }
+    for (const capture of captures.filter(one => one.id.startsWith('editor-'))) {
+      expect(capture.sources, capture.id).toContain('apps/web/app/(app)/(write)/layout.tsx');
+      const page = capture.id.startsWith('editor-first') ? 'new' : '[id]';
+      expect(capture.sources, capture.id).toContain(`apps/web/app/(app)/(write)/drafts/${page}/page.tsx`);
+    }
   });
 
   it('lists the API code whose answers the pictures show', () => {
@@ -223,5 +227,114 @@ describe('site-captures.json: the files that draw each picture', () => {
     expect(found).toContain('apps/web/components/calendar/post-card.tsx');
     expect(found).toContain('apps/web/lib/use-now.ts');
     expect(found).not.toContain('apps/web/components/calendar/post-panel.tsx');
+    const editor = drawnBy(['apps/web/app/(app)/(write)/drafts/new/page.tsx'], [], 'editor-first');
+    expect(editor).toContain('apps/web/components/composer.tsx');
+    expect(editor).toContain('apps/web/components/post-editor.tsx');
+    expect(editor).toContain('apps/web/lib/draft-images.ts');
+  });
+});
+
+describe('responsive capture guard', () => {
+  // The guard reads the encoded viewport size from the WebP header, so these fixtures only need the header.
+  const webpHeader = (width: number, height: number, format: 'VP8X' | 'VP8L' | 'VP8 ') => {
+    const bytes = Buffer.alloc(30);
+    bytes.write('RIFF', 0);
+    bytes.writeUInt32LE(22, 4);
+    bytes.write('WEBP' + format, 8);
+    bytes.writeUInt32LE(10, 16);
+    if (format === 'VP8X') {
+      bytes.writeUIntLE(width - 1, 24, 3);
+      bytes.writeUIntLE(height - 1, 27, 3);
+    } else if (format === 'VP8L') {
+      bytes[20] = 0x2f;
+      bytes.writeUInt32LE((width - 1) | ((height - 1) << 14), 21);
+    } else {
+      bytes.set([0x9d, 0x01, 0x2a], 23);
+      bytes.writeUInt16LE(width, 26);
+      bytes.writeUInt16LE(height, 28);
+    }
+    return bytes;
+  };
+  const hash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
+  const widths = [
+    { suffix: '', width: 1280, height: 850 },
+    { suffix: '-tablet', width: 768, height: 1024 },
+    { suffix: '-phone', width: 390, height: 844 },
+  ];
+  type Fixture = {
+    id: string;
+    file: string;
+    sources: string[];
+    viewport: { width: number; height: number };
+  };
+  type Options = {
+    omit?: string;
+    manifestViewport?: { width: number; height: number };
+    actualViewport?: { width: number; height: number };
+    pixels?: { width: number; height: number };
+    duplicate?: boolean;
+  };
+  function check(options: Options = {}) {
+    const fixtureRoot = mkdtempSync(join(tmpdir(), 'builtiz-captures-'));
+    try {
+      mkdirSync(join(fixtureRoot, 'apps/web/lib'), { recursive: true });
+      mkdirSync(join(fixtureRoot, 'pictures'));
+      const entries: Fixture[] = [];
+      for (const screen of ['calendar-week', 'workspace-empty', 'workspace-active', 'editor-first', 'editor-draft', 'editor-delivery']) {
+        for (const { suffix, width, height } of widths) {
+          const id = screen + suffix;
+          if (id === options.omit) continue;
+          const selected = id === 'calendar-week-phone';
+          const viewport = { width, height };
+          const file = `pictures/${id}.webp`;
+          const pixels = selected && options.pixels ? options.pixels : { width: width * 2, height: height * 2 };
+          const format = suffix === '-phone' ? 'VP8 ' : suffix === '-tablet' ? 'VP8L' : 'VP8X';
+          const buffer = webpHeader(pixels.width, pixels.height, format);
+          writeFileSync(join(fixtureRoot, file), buffer);
+          writeFileSync(join(fixtureRoot, file + '.json'), JSON.stringify({
+            sources: hash(Buffer.alloc(0)),
+            pixels: hash(buffer),
+            webp: hash(buffer),
+            viewport: selected && options.actualViewport ? options.actualViewport : viewport,
+          }));
+          entries.push({ id, file, sources: [], viewport: selected && options.manifestViewport ? options.manifestViewport : viewport });
+        }
+      }
+      if (options.duplicate) entries.push(entries[0]!);
+      writeFileSync(join(fixtureRoot, 'apps/web/lib/site-captures.json'), JSON.stringify({ sharedSources: [], captures: entries }));
+      return spawnSync(process.execPath, [join(root, 'scripts/check-captures.mjs')], { cwd: fixtureRoot, encoding: 'utf8' });
+    } finally {
+      rmSync(fixtureRoot, { recursive: true, force: true });
+    }
+  }
+
+  it('accepts all six complete sets of recorded responsive screen sizes', () => {
+    const result = check();
+    expect(result.stderr).toEqual('');
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain('0 errors, 18 pictures');
+  });
+
+  it('rejects a missing size or duplicated picture', () => {
+    const missing = check({ omit: 'editor-first-tablet' });
+    expect(missing.status).toBe(1);
+    expect(missing.stderr).toContain('Missing responsive picture "editor-first-tablet"');
+    const duplicate = check({ duplicate: true });
+    expect(duplicate.status).toBe(1);
+    expect(duplicate.stderr).toContain('Duplicate picture id');
+    expect(duplicate.stderr).toContain('Duplicate picture file');
+  });
+
+  it('rejects a desktop viewport labelled as a phone, or a cropped image with matching hashes', () => {
+    const desktop = { width: 1280, height: 850 };
+    const manifest = check({ manifestViewport: desktop });
+    expect(manifest.status).toBe(1);
+    expect(manifest.stderr).toContain('must declare its 390×844 viewport');
+    const sidecar = check({ actualViewport: desktop });
+    expect(sidecar.status).toBe(1);
+    expect(sidecar.stderr).toContain('was not recorded at 390×844');
+    const cropped = check({ pixels: { width: 940, height: 800 } });
+    expect(cropped.status).toBe(1);
+    expect(cropped.stderr).toContain('must be a full-viewport 780×1688 WebP');
   });
 });

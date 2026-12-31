@@ -1,4 +1,4 @@
-import { Schibsted_Grotesk } from 'next/font/google';
+import { Fredoka, Schibsted_Grotesk } from 'next/font/google';
 
 /**
  * The app's font, served from the app's own address so no browser calls a font service. The root layout's loader
@@ -8,3 +8,6 @@ import { Schibsted_Grotesk } from 'next/font/google';
  * the root's. Keep the options of the calls the same.
  */
 export const appFontLazy = Schibsted_Grotesk({ subsets: ['latin'], display: 'swap', variable: '--font-schibsted', preload: false });
+
+// Available to the workspace's dialogs as well as the main surface. Public pages load their own weights.
+export const displayLazy = Fredoka({ subsets: ['latin'], weight: ['600'], display: 'swap', variable: '--font-fredoka', preload: false });

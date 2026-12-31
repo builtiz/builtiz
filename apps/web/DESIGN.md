@@ -89,8 +89,8 @@ spacing:
   section: "96px"
 components:
   button-hero:
-    backgroundColor: "{colors.primary}"
-    textColor: "{colors.primary-foreground}"
+    backgroundColor: "{colors.foreground}"
+    textColor: "{colors.card}"
     typography: "{typography.lead}"
     rounded: "{rounded.xl}"
     padding: "0 20px"
@@ -98,13 +98,6 @@ components:
   button-bar:
     backgroundColor: "{colors.primary}"
     textColor: "{colors.primary-foreground}"
-    typography: "{typography.lead}"
-    rounded: "{rounded.lg}"
-    padding: "0 16px"
-    height: "40px"
-  button-bar-quiet:
-    backgroundColor: "{colors.card}"
-    textColor: "{colors.foreground}"
     typography: "{typography.lead}"
     rounded: "{rounded.lg}"
     padding: "0 16px"
@@ -219,7 +212,7 @@ A cool grey canvas, near-black ink, one signal orange (the brand's accent since 
 Network marks keep their network's own colour (Bluesky #1185FE, LinkedIn #0A66C2), from `components/network-mark.tsx`. They are not palette colours and are used for nothing else.
 
 ### Named Rules
-**The One Orange Button Rule.** One orange button is in view at a time. The bar's button is orange until the form's button scrolls into view, then it turns white with a grey edge. Dark orange on a link does not count as a button.
+**The One Orange Button Rule.** One orange button is in view at a time. The bar keeps its orange button as the visitor scrolls. Page actions like Preview schedule use ink with white text. Dark orange on a link does not count as a button.
 
 **The Pastel Pair Rule.** State is a pastel fill with its own dark text, plus the state in words. A dot of colour always has words beside it.
 
@@ -290,7 +283,7 @@ The brand mark is the wordmark "builtiz" (`components/wordmark.tsx`, brand direc
 - **Primary:** orange fill, black 15px semibold words, the `shadow-main` edge.
 - **Hover / Focus:** the fill goes to 90% on hover. Focus is the page's own outline, as everywhere on the site and in the app: 2px of ink with a 2px gap (`:focus-visible` in `globals.css`). A box that holds its field (the demo's box) draws it round the box (`outline-within`); no control draws a ring of its own. A press moves the button down 1px.
 - **Waiting:** it dims to 60%, shows the waiting cursor, says what it is doing, and keeps the keyboard's place.
-- **Quiet (the bar's button while the form is in view):** white fill, ink words, a 1px field-edge ring at 60%. The colour changes over 150ms and the width stays.
+- **Page task:** Ink fill with white text when the header has the orange action.
 
 ### Chips
 - **Note pill:** a white pill, 32px tall, 13px semibold ink, `shadow-card` and a 1px field-edge ring. It starts with an 8px dot in the state's dark colour, then the words ("Bluesky · 3 characters over"). A pill that can be pressed (over the list, to show a network's card) stays white under the pointer while its ring darkens, and takes the hover grey while pressed; the note on a card does neither. From 640px it hangs on the top right corner of its card. On a phone it sits above the card and may wrap.
@@ -324,7 +317,7 @@ The Calendar is a real capture in a 20px panel with no window frame. The sample 
 ### Do:
 - **Do** read `docs/design-system.md` first. Add a new piece or token there, then use it here.
 - **Do** build a page from the shared components and the tokens in `app/globals.css`.
-- **Do** keep one orange button in view. Mark a page's main button with `data-main` so the bar's button turns quiet.
+- **Do** keep one orange button in view. Mark a page's task with `data-main`. The header keeps the orange action across pages.
 - **Do** set large sentences on the canvas with no box, and put only working things in white cards.
 - **Do** say a state in words beside its colour.
 - **Do** show the app as itself: real pieces, inert, with a caption that says "sample".

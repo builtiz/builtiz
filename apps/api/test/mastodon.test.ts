@@ -419,22 +419,41 @@ describe('posting to Mastodon once', () => {
    * sets the old post aside; then the server shows the old post, and the second read finds it.
    */
   type Failed = Awaited<ReturnType<typeof failedAsNotFound>>;
+  // Pause only the competing status lookup. A fixed delay can expire before the
+  // other transaction has finished, which tests a different order of events.
+  async function withPendingStatusRead<T>(start: () => Promise<T>, intervene: () => Promise<void>): Promise<T> {
+    const http = networks.base.http;
+    const request = http.request.bind(http);
+    let waiting = false;
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const spy = vi.spyOn(http, 'request').mockImplementation(async input => {
+      if (!waiting && input.method === 'GET' && new URL(input.url).pathname.endsWith('/statuses')) {
+        waiting = true;
+        await gate;
+      }
+      return request(input);
+    });
+    try {
+      const result = start();
+      await expect.poll(() => waiting, { timeout: 5_000 }).toBe(true);
+      await intervene();
+      release();
+      return await result;
+    } finally {
+      release();
+      spy.mockRestore();
+    }
+  }
+
   async function foundAfterAnotherPress(text: string, first: (failed: Failed) => Promise<unknown>, second: (failed: Failed) => Promise<{ status: number; body: { message?: string } }> = (failed) => failed.again(), before?: (failed: Failed) => Promise<unknown>) {
     const failed = await failedAsNotFound(text);
     await before?.(failed);
-    const reads = stand.reads;
-    stand.readDelayMs = 1_500;
-    try {
-      // The second press: it has picked the failed post and waits on Mastodon's answer.
-      const pressed = second(failed);
-      await expect.poll(() => stand.reads, { timeout: 5_000 }).toBeGreaterThan(reads);
-      stand.readDelayMs = 0;
+    const answer = await withPendingStatusRead(() => second(failed), async () => {
       await first(failed);
       stand.posts.push(...failed.late);
-      return { failed, second: await pressed };
-    } finally {
-      stand.readDelayMs = 0;
-    }
+    });
+    return { failed, second: answer };
   }
   const statuses = async (draftId: string) => (await handle.db.select().from(posts).where(eq(posts.draftId, draftId))).map((row) => row.status).sort();
   /** The first press's new post, as the second press finds it. */
@@ -599,18 +618,13 @@ describe('posting to Mastodon once', () => {
   async function assistantRead(text: string, change: (failed: Failed) => Promise<unknown>) {
     const failed = await failedAsNotFound(text);
     const [mine] = await handle.db.select({ accountId: posts.accountId }).from(posts).where(eq(posts.id, failed.postId));
-    const reads = stand.reads;
-    stand.readDelayMs = 1_500;
-    try {
-      const reading = readBeforeNewPost(networks, READ_FIRST_MS, 'assistant')(handle.db, mine!.accountId, { draftId: failed.draftId });
-      await expect.poll(() => stand.reads, { timeout: 5_000 }).toBeGreaterThan(reads);
-      stand.readDelayMs = 0;
-      await change(failed);
-      stand.posts.push(...failed.late);
-      return await reading;
-    } finally {
-      stand.readDelayMs = 0;
-    }
+    return withPendingStatusRead(
+      () => readBeforeNewPost(networks, READ_FIRST_MS, 'assistant')(handle.db, mine!.accountId, { draftId: failed.draftId }),
+      async () => {
+        await change(failed);
+        stand.posts.push(...failed.late);
+      },
+    );
   }
 
   it("an AI assistant's press that finds the post after another press is told what to tell or ask the person", async () => {

@@ -1,19 +1,9 @@
+import { createElement } from 'react';
 import { renderedText } from './rendered-text.test-helper';
 import { CHOICES } from './assistants';
-import { shownAssistants } from './site-assistants';
+import { liveNetworks } from './site-claims';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('@/public/site/calendar-week-phone.webp', () => ({ default: { src: '/site/calendar-week-phone.webp', width: 940, height: 700 } }));
-
-// Next supplies dimensions when importing a picture. Vitest normally returns only a URL.
-vi.mock('../app/(site)/site/assistants/[assistant]/pictures', () => {
-  const pictures = Object.fromEntries(['claude', 'claude-code', 'codex', 'chatgpt'].map((id) => [id, { src: '/' + id + '.webp', width: 800, height: 600 }]));
-  const allowPictures = Object.fromEntries(Object.entries(pictures).map(([id, picture]) => [
-    id, { ...picture, src: '/allow-' + id + '.webp' },
-  ]));
-  return { APPROVALS_PHONE_PICTURES: pictures, ALLOW_PICTURES: allowPictures, FORM_PICTURES: pictures };
-});
 
 beforeEach(() => {
   vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
@@ -29,11 +19,24 @@ afterEach(() => {
 
 describe('assistant guides', () => {
   const clients = [
-    ['claude', 'Claude', 'https://app.builtiz.test/mcp', 'Team or Enterprise', 'Reconnect'],
+    ['claude', 'Claude', 'https://app.builtiz.test/mcp', 'Sign in when needed', 'Reconnect'],
     ['chatgpt', 'ChatGPT', 'https://app.builtiz.test/mcp', 'web browser', 'Continue to Builtiz'],
     ['claude-code', 'Claude Code', 'claude mcp add --transport http --scope user builtiz https://app.builtiz.test/mcp', 'all your projects', 'claude mcp login builtiz'],
-    ['codex', 'Codex', 'codex mcp add builtiz --url https://app.builtiz.test/mcp', '0.147 or later', 'Already connected in ChatGPT'],
+    ['codex', 'Codex', 'codex mcp add builtiz --url https://app.builtiz.test/mcp', '0.147 or later', 'sign in'],
   ] as const;
+
+  it('renders optional sections as native disclosure panels with reachable fragment targets', async () => {
+    const { StoryDisclosure } = await import('../app/(site)/site/assistants/story-disclosure');
+    const markup = renderToStaticMarkup(createElement(StoryDisclosure, {
+      title: 'More prompts', id: 'prompts', children: createElement('p', { id: 'weekly' }, 'Weekly update example'),
+    }));
+    expect(markup).toMatch(/^<details[^>]*><summary[^>]*>/);
+    expect(markup).not.toMatch(/^<details[^>]*\bopen(?:=|>)/);
+    expect(markup).toContain('More prompts');
+    expect(markup).toContain('id="prompts"');
+    expect(markup).toContain('id="weekly"');
+    expect(markup).toContain('Weekly update example');
+  });
 
   it('only generates pages while verification is current', async () => {
     const { generateStaticParams } = await import('../app/(site)/site/assistants/[assistant]/page');
@@ -42,7 +45,42 @@ describe('assistant guides', () => {
     expect(generateStaticParams()).toEqual([]);
   });
 
-  it('links only the two draft examples to network guides on a direct visit', async () => {
+  it('shows a sample first, followed by setup, authorization, the connection check and first saved draft', async () => {
+    vi.stubEnv('SIGNUPS', 'closed');
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
+    expect(html).not.toContain('aria-label="Setup overview"');
+    const ordered = ['id="draft-example"', 'id="example"', 'id="setup"', 'id="connect"', 'id="assistant-access"', 'id="check"', 'id="first-draft-title"', 'id="help"'];
+    let previous = -1;
+    for (const section of ordered) {
+      const position = html.indexOf(section, previous + 1);
+      expect(position, section).toBeGreaterThan(previous);
+      previous = position;
+    }
+    const access = renderedText(html.split('id="assistant-access"')[1]!.split('</li>')[0]!);
+    expect(access).toContain('Drafts only');
+    expect(access).toContain('Allow scheduling');
+    expect(access).toContain('schedule, post and unschedule only on the accounts you select');
+    expect(access).toContain('Builtiz can’t see what you agreed to in chat.');
+    expect(access).toContain('Reading saved templates and account groups is off by default.');
+    const draft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+    expect(renderedText(draft)).toContain('After connecting, select @Builtiz in a new chat and send this message.');
+    expect(renderedText(draft)).toContain('Don’t schedule or post.');
+    expect(draft).toContain('the example draft request');
+  });
+
+  it('links directly to every other verified assistant and marks the current guide', async () => {
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const { shownAssistants } = await import('./site-assistants');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
+    const siblings = html.split('aria-label="AI assistant guides"')[1]!.split('</nav>')[0]!;
+    expect(siblings).toMatch(/<span aria-current="page"[^>]*>[\s\S]*?ChatGPT/);
+    expect([...siblings.matchAll(/href="([^"]+)"/g)].map(([, href]) => href))
+      .toEqual(shownAssistants().filter(({ id }) => id !== 'chatgpt').map(({ id }) => `/assistants/${id}`));
+    expect(siblings).toContain('min-h-11');
+  });
+
+  it('keeps both photo walk examples linked to their network guides on a direct visit', async () => {
     vi.stubEnv('SIGNUPS', 'closed');
     const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
@@ -61,25 +99,17 @@ describe('assistant guides', () => {
     try {
       const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
-      expect(html).not.toContain('id="first-draft-title"');
-      expect(html).not.toMatch(/href="\/networks\/(bluesky|discord)"/);
+      expect(html).toContain('id="first-draft-title"');
+      expect(renderedText(html)).toContain('Save a draft in Builtiz about my next product update. Don’t schedule or post.');
+      // The live Bluesky guide is still available in the broader network explorer.
+      expect(html).not.toMatch(/href="\/networks\/discord(?:[?"#])/);
+      expect(html).not.toContain('pair=bluesky,discord#example');
+      expect(html).not.toContain('id="draft-discord"');
+      expect(html).not.toContain('href="#draft-discord"');
+      expect(html).not.toContain('id="network-discord"');
       expect(html).toContain('Preview with ChatGPT');
     } finally {
       HOSTED_NETWORKS.discord = original;
-    }
-  });
-
-  it('keeps the calendar examples without a link to the two-network demo when Discord is unavailable', async () => {
-    const claims = await import('./site-claims');
-    const live = claims.liveNetworks().filter(({ network }) => network !== 'discord');
-    const networks = vi.spyOn(claims, 'liveNetworks').mockReturnValue(live);
-    try {
-      const { GuideExamples } = await import('../app/(site)/site/assistants/[assistant]/guide-examples');
-      const html = renderToStaticMarkup(GuideExamples({ assistant: shownAssistants()[0]! }));
-      expect(html).toContain('Upcoming');
-      expect(html).not.toContain('#draft-example');
-    } finally {
-      networks.mockRestore();
     }
   });
 
@@ -108,13 +138,14 @@ describe('assistant guides', () => {
       vi.stubEnv('SIGNUPS', mode);
       const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant }) }));
-      const main = html.split('<article')[1]!;
+      const main = html.slice(html.indexOf('<article'));
       const visible = main.replace(/<details[\s\S]*?<\/details>/g, '');
       const text = renderedText(visible);
       const title = `Connect ${name} to Builtiz`;
       expect(html).toContain(`"name":"${title}"`);
       expect(text).toContain(title);
       expect(html).not.toMatch(/last tested|we tested|in our test|we did not test|earlier test|20 minutes|pull request|what you ship|bug fix/i);
+      const { shownAssistants } = await import('./site-assistants');
       const verified = shownAssistants().find((one) => one.id === assistant)!;
       expect(html).not.toContain(verified.lastTested!);
       expect(html).not.toContain(verified.source.readOn);
@@ -123,81 +154,61 @@ describe('assistant guides', () => {
       expect(text).toContain('You need a Builtiz account.');
       expect(text).toContain(requirement);
       expect(text).toContain(action);
-      expect(text.split(setupText)).toHaveLength(2);
-      expect(main).toContain(`Connect in ${assistant === 'codex' ? 2 : 3} steps`);
-      const firstStep = main.split('Step 2.')[0]!.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '');
-      expect(firstStep.match(/<button/g)).toHaveLength(1);
+      const steps = main.split('id="connect"')[1]!.split('</section>')[0]!;
+      const cards = steps.split('</ol>')[0]!;
+      expect(cards.match(/<li[ >]/g)).toHaveLength(2);
+      expect(cards).toContain('Choose what to allow');
+      expect(steps).toContain('Check your connection');
+      expect(steps).toContain(`href="${verified.source.url}"`);
+      expect(steps).toContain(CHOICES[1].label);
+      expect(steps).toContain(CHOICES[0].label);
+      expect(steps).toContain('haven’t connected any yet');
+      expect(steps).toContain('Existing connections keep their permissions.');
+      expect(steps).toContain('can’t schedule or post');
+      const firstStep = steps.split('</li>')[0]!;
+      expect(renderedText(firstStep)).toContain(setupText);
+      expect(firstStep.match(/<button/g)).toHaveLength(assistant === 'claude-code' ? 2 : 1);
       expect(firstStep).toMatch(/<button[^>]* disabled=""/);
-      if (assistant === 'claude-code' || assistant === 'codex') {
-        expect(firstStep).toMatch(/<button[^>]*focus-visible:outline-card/);
-      }
-      if (assistant === 'claude' || assistant === 'chatgpt') {
-        const menu = firstStep.split('</ol>')[0]!.split('<ol ').at(-1)!;
-        expect(menu.match(/<li /g)).toHaveLength(3);
-        expect(renderedText(menu)).toContain(assistant === 'claude' ? 'Pluginsthen Addthen Add custom connector' : 'Pluginsthen Addthen Add custom MCP server');
-      }
-      const setup = visible.split('id="connect"')[1]!.split('id="check"')[0]!;
-      expect(renderedText(setup)).toContain('New connections start with “Drafts only”. Existing connections use your saved choice.');
-      const permissionFigure = setup.split('<figure')[1]!.split('</figure>')[0]!;
-      expect(permissionFigure).toContain('Enlarge the permissions screenshot');
-      expect(permissionFigure).toContain(`src="/allow-${assistant}.webp"`);
-      expect(permissionFigure).toContain(`alt="Allow ${name} to use Builtiz?`);
-      expect(permissionFigure).toContain('cannot check what you agreed to in chat');
-      expect(permissionFigure).toContain('With “Drafts only”, you schedule or post yourself.');
-      expect(permissionFigure).toContain('“Drafts only” is selected.');
-      expect(permissionFigure).not.toContain('“Allow scheduling” is selected.');
-      expect(main).toContain('Allow scheduling');
-      expect(main).not.toMatch(/Schedule after you confirm|never posts without your yes/i);
-      expect(main).toContain('haven’t connected any yet');
-      expect(main).toContain('Builtiz can’t see your chat');
-      expect(main).toContain('can’t schedule or post');
-      expect(main).not.toMatch(/Save a draft in Builtiz that says|id="questions"|Save your first draft|Delete app/);
-      const sections = ['id="first-draft-title"', 'id="connect"', CHOICES[0].label, CHOICES[1].label, 'id="check"', 'Which social accounts do I have connected to Builtiz?', 'id="prompts"', 'id="help"'];
-      let previous = -1;
-      for (const part of sections) {
-        const position = main.indexOf(part, previous + 1);
-        expect(position, part).toBeGreaterThan(previous);
-        previous = position;
-      }
-      expect(visible).not.toContain('What happens');
-      expect(main).toContain('What happens');
-      expect(main.split('href="/assistants#draft-example"')).toHaveLength(2);
-      if (assistant === 'codex') {
-        expect(text).toContain('turn one idea into posts for each network');
-        expect(text).toContain('Successfully logged in.');
-        expect(main.indexOf('href="#check"')).toBeLessThan(main.indexOf('codex mcp add'));
-        expect(main).toContain('~/.codex/config.toml');
-        expect(visible).not.toContain('config.toml');
-      }
-      if (assistant === 'chatgpt') {
-        expect(main).toContain('Show the setup screen');
-        expect(visible).not.toContain('/brand/builtiz-icon.png');
-        expect(main).toContain('Optional Builtiz icon');
-        expect(main).toContain('/brand/builtiz-icon.png');
-        expect(text).toContain('@Builtiz');
-      }
+      if (verified.method === 'command') expect(firstStep).toContain('focus-visible:outline-card');
+      expect(main).not.toMatch(/(form|allow|approvals|calendar)-[\w-]+\.webp|Enlarge the permissions screenshot|Show the setup screen|never posts without your yes/i);
+      expect(main.indexOf('href="#check"')).toBeLessThan(main.indexOf('id="assistant-access"'));
+      expect(steps.indexOf('id="assistant-access"')).toBeLessThan(steps.indexOf('id="check"'));
+      expect(steps).toContain('Which social accounts do I have connected to Builtiz?');
+      expect(main).toContain('id="help"');
     });
 
-    it('shows four examples separately from setup', async () => {
+    it('renders the complete interactive guide with a link to pricing and no plan comparison', async () => {
       const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant }) }));
-      const example = html.split('<fieldset')[1]!.split('</fieldset>')[0]!;
-      expect(example.match(/type="radio"/g)).toHaveLength(4);
-      expect(example).toMatch(/checked=""[^>]*value="event"|value="event"[^>]*checked=""/);
-      expect(example).toContain('/site/calendar-week-phone.webp');
-      expect(renderedText(example)).toContain('Friday at 2 PM');
-      expect(example).toContain('The time is a suggestion. Nothing is scheduled.');
-      expect(example).toContain('A phone is enough.');
+      for (const id of ['example', 'draft-example', 'first-draft-title', 'setup', 'features', 'networks', 'prompts', 'journey', 'permissions', 'how', 'questions', 'finish']) {
+        expect(html.match(new RegExp(`\\sid="${id}"`, 'g')), id).toHaveLength(1);
+      }
+      const demo = html.split('id="example"')[1]!.split('</section>')[0]!;
+      expect(demo).toContain('aria-label="Choose a network"');
+      expect(demo.match(/aria-controls="story-draft-result"/g)).toHaveLength(liveNetworks().length);
+      for (const { network } of liveNetworks()) expect(demo).toContain(`id="draft-${network}"`);
+      expect(demo.match(/aria-pressed="true"/g)).toHaveLength(1);
+      for (const { network } of liveNetworks()) expect(html).toContain(`href="#draft-${network}"`);
+      const journey = html.split('id="journey"')[1]!.split('</section>')[0]!;
+      expect(journey).toContain('aria-label="Explore a sample post"');
+      for (const stage of ['Review the draft', 'Choose a time', 'Check each delivery']) expect(journey).toContain(stage);
+      expect(journey.match(/aria-pressed="true"/g)).toHaveLength(1);
+      expect(renderedText(journey)).toContain('No time set');
+      expect(renderedText(demo)).toContain('Don’t schedule or post.');
+      expect(renderedText(demo)).toContain('Example only. Nothing is saved or posted.');
+      expect(html).toContain('href="/pricing"');
+      expect(html).not.toMatch(/id="(?:pricing|plans)"|<table\b|\$29\b|\$49\b/);
+    });
+
+    it('shows a concrete first draft example without screenshot dependencies', async () => {
+      const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+      const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant }) }));
+      expect(html).not.toMatch(/(?:form|allow|approvals|calendar)-[\w-]+\.webp/);
+      expect(html).not.toContain('aria-label="Close screenshot"');
       expect(renderedText(html)).toContain('Saturday’s free photo walk');
       expect(renderedText(html)).toContain('and bring a phone.');
-      expect(example).toContain('Join us for a free photo walk');
-      expect(example).toContain('Saturday’s photo walk is on.');
-      expect(example).toContain('Launch');
-      expect(example).toContain('Upcoming');
-      // Enlarge the illustrations without turning any sample into a real post.
-      expect(example.replace(/<dialog[^>]*>[\s\S]*?<\/dialog>/g, '')).not.toMatch(/<button|<form/);
-      expect(example).toContain('aria-label="Close screenshot"');
-      expect(html).toContain('href="/assistants#draft-example"');
+      expect(renderedText(html)).toContain('Don’t schedule or post.');
+      expect(renderedText(html)).toContain('Example only. In Builtiz, find saved drafts in Approvals.');
     });
   });
 });

@@ -24,8 +24,7 @@ const POST_BOX = 'mt-3 block max-h-72 min-h-28 w-full resize-y rounded-xl border
 /**
  * "Mastodon character limit by server": one field, one button, and the result as one large number. It opens filled
  * in with a listed server (`example`, drawn by the server, so it shows before any code loads), and with a shared
- * lookup when the address ends with `#server=` (lib/site-tools.ts). Its button is the page's main orange button
- * (`data-main`), so the bar's turns quiet while it is in view. Until its code loads the button cannot be
+ * lookup when the address ends with `#server=` (lib/site-tools.ts). Until its code loads the button cannot be
  * pressed, so the field is never sent anywhere but the API; without JavaScript a line says so.
  */
 export function MastodonLookup({ example, listed }: { example: ListedMastodonServer | null; listed: boolean }) {
@@ -274,7 +273,7 @@ export function MastodonLookup({ example, listed }: { example: ListedMastodonSer
       {/* The answer's place: the limit, or why there is none. A fixed least height (taller on a phone, where the words
           wrap), so the page below does not move. While a lookup runs, the same server's limit dims, and another
           server's gives way to the name of the one looked up. Read whole, so a new server with the same limit is heard. */}
-      <div className={shown || line || looking ? 'mt-6 min-h-40 border-t border-input-edge/30 pt-5 sm:min-h-28' : 'mt-4'}>
+      <div className={shown || line || looking ? 'mt-6 min-h-40 rounded-xl bg-background p-4 sm:min-h-28' : 'mt-4'}>
         <div role="alert">
           {line ? (
             <p id="mastodon-lookup-line" className="text-lead font-medium text-not-posted-foreground">

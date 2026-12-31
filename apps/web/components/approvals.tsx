@@ -619,8 +619,8 @@ function ApprovalRow({
   const sharedRetry = fix === 'retry' && accounts === null;
   const said = !sharedRetry && problem && !chips.some((chip) => chip.sentence === problem) ? problem : null;
   const main = alone || sharedRetry ? null : fix === null ? (
-      <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve: ${name}`}>
-        Approve
+      <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve & schedule: ${name}`}>
+        Approve & schedule
       </Button>
     ) : fix === 'retry' ? (
       <Button data-row-main variant="secondary" className="pointer-coarse:h-11" disabled={waiting} onClick={onRetry} aria-label={`Try again: ${name}`} aria-describedby={whyId(draft.id)}>
@@ -637,8 +637,6 @@ function ApprovalRow({
         {timeLabel}
       </Button>
     );
-  // A network with two chosen accounts names each: its mark alone would not say which one posts.
-  const shared = (account: SocialAccount) => chosen.filter((other) => other.network === account.network).length > 1;
   const chosenNetworks = new Set(chosen.map((account) => account.network));
   const versions = Object.entries(draft.versions).filter(([network]) => accounts === null || chosenNetworks.has(network as SocialNetwork));
   const timeWords = at !== null ? rowWords(at, zone, now) : 'No time yet';
@@ -649,12 +647,11 @@ function ApprovalRow({
           {chosen.length > 0 ? (
             <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
               {chosen.map((account) => (
-                <span key={account.id} className="inline-flex min-w-0 items-center gap-1" title={`${shownName(account)} on ${RULES[account.network].name}`}>
+                <span key={account.id} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-secondary px-2 py-1">
                   <NetworkIcon network={account.network} className="size-4 shrink-0" />
-                  {shared(account) ? (
-                    <span className="text-body text-ink-secondary [overflow-wrap:anywhere]">{shownName(account)}</span>
-                  ) : null}
-                  <span className="sr-only">{shared(account) ? ` on ${RULES[account.network].name}` : `${shownName(account)} on ${RULES[account.network].name}`}</span>
+                  <span className="min-w-0 text-xs text-ink-secondary [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-foreground">{shownName(account)}</span> · {RULES[account.network].name}
+                  </span>
                 </span>
               ))}
             </span>
@@ -665,6 +662,7 @@ function ApprovalRow({
             onClick={() => onChooseTime()}
             className="rounded-sm text-body text-ink-secondary underline decoration-dotted underline-offset-4 hover:text-foreground pointer-coarse:min-h-11"
           >
+            {at !== null && <span aria-hidden="true">Schedule for </span>}
             {timeWords}
             <span className="sr-only">{`, ${timeLabel.toLowerCase()} for ${name}`}</span>
           </button>
@@ -697,6 +695,16 @@ function ApprovalRow({
       {draft.title ? <p className={`text-body font-semibold [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.title}</p> : null}
       {/* Two lines, then "Show all": every word that will post is one press away. */}
       {draft.text.trim() ? <p className={`text-lead whitespace-pre-wrap [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.text}</p> : null}
+      {!open && versions.length > 0 && (
+        <ul aria-label="Tailored words" className="grid gap-1.5">
+          {versions.map(([network, words]) => (
+            <li key={network} className="rounded-md bg-secondary px-2.5 py-2">
+              <p className="text-xs font-semibold text-ink-secondary">{RULES[network as SocialNetwork].name} version</p>
+              <p className="line-clamp-2 whitespace-pre-wrap text-body [overflow-wrap:anywhere]">{words}</p>
+            </li>
+          ))}
+        </ul>
+      )}
       {/* Its files, in the order they post, always in view: a video is its first frame with a play mark, and its length once open. */}
       {files.length > 0 ? (
         <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">

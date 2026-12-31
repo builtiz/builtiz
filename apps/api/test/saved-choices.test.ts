@@ -51,7 +51,7 @@ describe('saving a choice', () => {
     const b = await socialAccount(maya, 'maya2.test');
     const id = randomUUID();
     const saved = expectStatus(await put(maya, id, { name: '  Launch  ', socialAccountIds: [b, a] }), 200);
-    expect(saved.body).toMatchObject({ id, name: 'Launch', socialAccountIds: [b, a] });
+    expect(saved.body).toMatchObject({ id, name: 'Launch', socialAccountIds: [b, a], unavailableCount: 0 });
     expect(typeof saved.body.createdAt).toBe('string');
     const list = expectStatus(await maya.agent.get('/api/saved-choices'), 200);
     expect(list.body).toEqual({ savedChoices: [saved.body] });
@@ -166,7 +166,7 @@ describe('choices whose every social account is disconnected', () => {
     const list = (await maya.agent.get('/api/saved-choices')).body.savedChoices;
     expect(list.map((choice: { name: string }) => choice.name)).toEqual(['Mixed', 'Old 1']);
     // A choice with one account still connected is kept, with that account only.
-    expect(list[0]).toMatchObject({ id: mixed, socialAccountIds: [kept] });
+    expect(list[0]).toMatchObject({ id: mixed, socialAccountIds: [kept], unavailableCount: 1 });
   });
 });
 
@@ -178,12 +178,21 @@ describe('reading choices', () => {
     const id = randomUUID();
     expectStatus(await put(maya, id, { name: 'Both', socialAccountIds: [a, b] }), 200);
     await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, b));
-    expect((await maya.agent.get('/api/saved-choices')).body.savedChoices[0].socialAccountIds).toEqual([a]);
+    const partial = (await maya.agent.get('/api/saved-choices')).body.savedChoices[0];
+    expect(partial).toMatchObject({ socialAccountIds: [a], unavailableCount: 1 });
+    expect(JSON.stringify(partial)).not.toContain(b);
     await handle.db.update(socialAccounts).set({ status: 'connected' }).where(eq(socialAccounts.id, b));
-    expect((await maya.agent.get('/api/saved-choices')).body.savedChoices[0].socialAccountIds).toEqual([a, b]);
+    expect((await maya.agent.get('/api/saved-choices')).body.savedChoices[0]).toMatchObject({ socialAccountIds: [a, b], unavailableCount: 0 });
     // A social account removed for good is left out too.
     await handle.db.delete(socialAccounts).where(eq(socialAccounts.id, a));
-    expect((await maya.agent.get('/api/saved-choices')).body.savedChoices[0].socialAccountIds).toEqual([b]);
+    const removed = (await maya.agent.get('/api/saved-choices')).body.savedChoices[0];
+    expect(removed).toMatchObject({ socialAccountIds: [b], unavailableCount: 1 });
+    expect(JSON.stringify(removed)).not.toContain(a);
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, b));
+    const empty = (await maya.agent.get('/api/saved-choices')).body.savedChoices[0];
+    expect(empty).toMatchObject({ socialAccountIds: [], unavailableCount: 2 });
+    expect(JSON.stringify(empty)).not.toContain(a);
+    expect(JSON.stringify(empty)).not.toContain(b);
   });
 });
 

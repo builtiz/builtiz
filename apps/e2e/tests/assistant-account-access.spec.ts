@@ -213,3 +213,119 @@ test('an older API cannot receive the editor’s change through the legacy route
   }]);
   expect(legacyWrites).toEqual([]);
 });
+
+for (const width of [375, 1280]) {
+  test(`saved-content access can be granted, revoked and reviewed after a conflict at ${width}px`, async ({ page }) => {
+    const viewer = {
+      accountId: 'c065e18a-89ed-4d0f-98b3-d8ea5bbd0556',
+      user: { id: '0dfc7121-c5a2-4527-b895-c5962645120e', email: 'reviewer@example.test', name: 'Reviewer' },
+      timeZone: 'America/Los_Angeles',
+      assistantPostEmails: true,
+    };
+    let current = { ...assistant, canReadSavedContent: false };
+    const writes: { canReadSavedContent?: boolean; expectedAccess: { canReadSavedContent?: boolean } }[] = [];
+    await page.route('**/api/me', route => route.fulfill({ json: viewer }));
+    // This permission can change without resending a posting selection, even if account data is unavailable.
+    await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }));
+    await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+    await page.route(`**/api/assistants/${assistantId}/access`, route => {
+      const body = route.request().postDataJSON() as (typeof writes)[number];
+      writes.push(body);
+      if (body.expectedAccess.canReadSavedContent !== current.canReadSavedContent) {
+        return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+      }
+      current = { ...current, canReadSavedContent: body.canReadSavedContent === true };
+      return route.fulfill({ json: current });
+    });
+
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/settings#ai-assistants');
+    const open = page.getByRole('button', { name: 'Change what Draft helper may do' });
+    const dialog = page.getByRole('dialog', { name: 'Change what Draft helper may do' });
+    const permission = dialog.getByRole('checkbox', { name: /Allow access to saved templates and groups/ });
+    const save = dialog.getByRole('button', { name: 'Save changes' });
+    const grantLabel = page.getByText('Can read saved templates and account groups', { exact: true });
+    const expectedWrite = (before: boolean, after: boolean) => ({
+      canReadSavedContent: after,
+      expectedAccess: {
+        canPost: assistant.canPost, socialAccountIds: assistant.socialAccountIds,
+        address: assistant.address, name: assistant.name, canReadSavedContent: before,
+      },
+    });
+
+    await open.click();
+    await expect(permission).not.toBeChecked();
+    await permission.press('Space');
+    await expect(permission).toBeChecked();
+    expect(writes).toEqual([]);
+    await expect(save).toBeEnabled();
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(grantLabel).toBeVisible();
+    expect(writes).toEqual([expectedWrite(false, true)]);
+
+    await page.reload();
+    await open.click();
+    await expect(permission).toBeChecked();
+    await permission.press('Space');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(grantLabel).toHaveCount(0);
+    expect(writes).toEqual([expectedWrite(false, true), expectedWrite(true, false)]);
+
+    await open.click();
+    await expect(permission).not.toBeChecked();
+    // Another tab has changed the setting since the dialog last read it.
+    current = { ...current, canReadSavedContent: true };
+    await permission.press('Space');
+    await save.click();
+    await expect(dialog.getByText('Assistant access changed. Review the current permissions before saving.')).toBeVisible();
+    await expect(permission).toBeChecked();
+    expect(writes).toEqual([expectedWrite(false, true), expectedWrite(true, false), expectedWrite(false, true)]);
+    // No automatic retry or posting access change. Saving again requires the newly reviewed state.
+    await permission.press('Space');
+    await save.click();
+    await expect(dialog).toHaveCount(0);
+    await expect(grantLabel).toHaveCount(0);
+    expect(writes).toEqual([expectedWrite(false, true), expectedWrite(true, false), expectedWrite(false, true), expectedWrite(true, false)]);
+    expect(current.canPost).toBe(assistant.canPost);
+    expect(current.socialAccountIds).toEqual(assistant.socialAccountIds);
+  });
+}
+
+for (const width of [375, 1280]) {
+  test(`general assistant setup copies the address and account check at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 812 });
+    await page.route('**/api/me', route => route.fulfill({ json: {
+      accountId, user: { id: otherId, email: 'reviewer@example.test', name: 'Reviewer' },
+      timeZone: 'America/Los_Angeles', assistantPostEmails: true,
+    } }));
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: [] }));
+    await page.route('**/api/assistants', route => route.fulfill({ json: [] }));
+    await page.goto('/settings#ai-assistants');
+    const copies = await page.evaluateHandle(() => {
+      const messages: string[] = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { messages.push(text); } } });
+      return messages;
+    });
+    const address = page.getByRole('button', { name: 'Copy the address', exact: true });
+    await expect(address).toBeVisible();
+    await address.click();
+    const selector = page.getByRole('combobox', { name: 'Which assistant do you use?' });
+    if (await selector.count()) {
+      if (await selector.locator('option[value="claude-code"]').count()) {
+        await selector.selectOption('claude-code');
+        await expect(page.getByRole('link', { name: 'Official setup guide for Claude Code' })).toHaveAttribute('href', /^https:\/\/code\.claude\.com\//);
+        await expect(page.getByRole('button', { name: 'Copy command 2' })).toBeVisible();
+      }
+      await selector.selectOption('another');
+      await expect(page.getByText('Follow your assistant’s own connection guide.', { exact: false })).toBeVisible();
+      await expect(page.getByRole('button', { name: 'Copy command 2' })).toHaveCount(0);
+    }
+    await page.getByRole('button', { name: 'Copy the question', exact: true }).click();
+    const [url, question] = await copies.jsonValue();
+    expect(url).toMatch(/^https?:\/\/.+\/mcp$/);
+    expect(question).toBe('Which social accounts do I have connected to Builtiz?');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}

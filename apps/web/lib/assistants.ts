@@ -69,7 +69,7 @@ export interface ConsentReview {
   expectedAccountId: string;
   expectedVersion: string;
   expectedClient: Pick<AssistantRequest, 'name' | 'address'>;
-  expectedAccess: Pick<Assistant, 'id' | 'name' | 'address' | 'canPost' | 'socialAccountIds'> | null;
+  expectedAccess: Pick<Assistant, 'id' | 'name' | 'address' | 'canPost' | 'canReadSavedContent' | 'socialAccountIds'> | null;
 }
 
 export function consentReview(request: AssistantRequest, accountId: string): ConsentReview | null {
@@ -81,6 +81,7 @@ export function consentReview(request: AssistantRequest, accountId: string): Con
     expectedClient: { name, address },
     expectedAccess: connected ? {
       id: connected.id, name: connected.name, address: connected.address, canPost: connected.canPost,
+      ...(connected.canReadSavedContent === undefined ? {} : { canReadSavedContent: connected.canReadSavedContent }),
       socialAccountIds: [...connected.socialAccountIds].sort(),
     } : null,
   };

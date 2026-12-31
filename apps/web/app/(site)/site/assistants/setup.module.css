@@ -1,0 +1,210 @@
+.setup {
+  --setup-background: #f4f5f9;
+  background: var(--setup-background);
+  box-shadow: 0 0 0 100vmax var(--setup-background);
+  clip-path: inset(0 -100vmax);
+  padding: clamp(2.75rem, 5.6vw, 4.5rem) 0;
+  scroll-margin-top: 6rem;
+}
+
+.inner {
+  width: 100%;
+  max-width: 63.125rem;
+  margin: 0 auto;
+  scroll-margin-top: 6rem;
+}
+
+.header {
+  max-width: 42rem;
+  margin: 0 auto 1.75rem;
+  text-align: center;
+}
+
+.header h2 {
+  font-size: clamp(2rem, 3.55vw, 3.125rem);
+  letter-spacing: -0.023em;
+  line-height: 1.09;
+  text-wrap: balance;
+}
+
+.header p {
+  margin-top: 0.875rem;
+  color: var(--ink-secondary);
+  font-size: clamp(1rem, 1.6vw, 1.25rem);
+  line-height: 1.5;
+}
+
+.header a {
+  display: inline-block;
+  font-size: 1rem;
+  font-weight: 700;
+  padding: 0.25rem 0;
+}
+
+.steps {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.step {
+  background: var(--card);
+  border-radius: 1.5rem;
+  min-width: 0;
+  padding: clamp(1.375rem, 2.5vw, 2rem);
+  scroll-margin-top: 6rem;
+}
+
+.step h3,
+.check h3 {
+  font-size: clamp(1.375rem, 2vw, 1.625rem);
+  line-height: 1.18;
+  letter-spacing: -0.018em;
+}
+
+.step h3 {
+  display: flex;
+  align-items: center;
+  gap: 0.8125rem;
+  margin-bottom: 1rem;
+}
+
+.number {
+  display: grid;
+  place-items: center;
+  background: #dfe8ff;
+  border-radius: 50%;
+  flex: none;
+  width: 2.375rem;
+  height: 2.375rem;
+  font-size: 1.3125rem;
+  color: var(--foreground);
+}
+
+.stepBody {
+  display: grid;
+  gap: 0.875rem;
+}
+
+.stepBody p,
+.check p {
+  font-size: 1.0625rem;
+  color: var(--ink-secondary);
+  line-height: 1.5;
+}
+
+.input {
+  min-width: 0;
+  display: grid;
+  gap: 0.75rem;
+}
+
+.officialLink {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  gap: 0.25rem;
+  min-height: 2.75rem;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.permission {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  border-radius: 0.875rem;
+  background: #eaf0ff;
+  padding: 1rem;
+}
+
+.lock {
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  color: var(--foreground);
+}
+
+.permission strong {
+  font-size: 1rem;
+}
+
+.permission p {
+  margin-top: 0.25rem;
+  font-size: 1rem;
+}
+
+.details summary {
+  cursor: pointer;
+  min-height: 2.75rem;
+  padding: 0.625rem 0;
+  font-size: 1rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.2rem;
+}
+
+.details div {
+  display: grid;
+  gap: 0.625rem;
+  padding-bottom: 0.25rem;
+}
+
+.details p {
+  font-size: 0.9375rem;
+}
+
+.check {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(1.25rem, 4vw, 3.75rem);
+  align-items: center;
+  padding: 2rem 2rem 0;
+  scroll-margin-top: 6rem;
+}
+
+.check p {
+  margin-top: 0.5rem;
+}
+
+.checkCopy {
+  background: var(--card);
+  padding: 0.5rem;
+  min-width: 0;
+  border-radius: 0.875rem;
+}
+
+.checkCopy > div,
+.checkCopy > div > p {
+  background: var(--card);
+  font-size: 1rem;
+}
+
+.checkCopy > div > p {
+  margin-top: 0;
+  color: var(--foreground);
+}
+
+@media (max-width: 47.99rem) {
+  .steps,
+  .check {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 1.0625rem;
+  }
+
+  .step {
+    padding: 1.375rem 1.0625rem;
+  }
+
+  .stepBody p,
+  .check p {
+    font-size: 1rem;
+  }
+
+  .check {
+    padding: 1.375rem 0.1875rem 0;
+  }
+}

@@ -7,6 +7,8 @@ import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine,
 import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
+import { saveAssistantAccess, settingsAccessChange } from './settings-assistant-access';
+
 const ASSISTANT: Assistant = { id: 'a1', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: ['s1', 'gone'], connectedAt: '2026-12-01T00:00:00.000Z', lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0 };
 
 afterEach(() => vi.unstubAllGlobals());
@@ -279,6 +281,16 @@ describe('calls', () => {
     expect(reviewAgainChoice(null, ['previously-allowed'])).toEqual({ canPost: false, socialAccountIds: [] });
   });
 
+  it('records whether a connected assistant had access to saved content when it was reviewed', () => {
+    const request = { name: 'Example assistant', address: 'example.test', accountId: 'account-1', accessVersion: '1' };
+    for (const canReadSavedContent of [true, false]) {
+      expect(consentReview({ ...request, connected: { ...ASSISTANT, canReadSavedContent } }, 'account-1')?.expectedAccess)
+        .toMatchObject({ id: ASSISTANT.id, canReadSavedContent });
+    }
+    expect(consentReview({ ...request, connected: ASSISTANT }, 'account-1')?.expectedAccess)
+      .not.toHaveProperty('canReadSavedContent');
+  });
+
   it('sends the signed request as one value, and reads the answer', async () => {
     const fetch = answer(200, { name: 'Claude', address: 'claude.ai', connected: null });
     expect(await describeRequest('a=1&sig=x')).toEqual({ kind: 'ok', value: { name: 'Claude', address: 'claude.ai', connected: null } });
@@ -321,6 +333,33 @@ describe('calls', () => {
     const init = fetch.mock.calls[0]![1] as RequestInit;
     expect(init.method).toBe('PATCH');
     expect(JSON.parse(String(init.body))).toEqual({ assistantPostEmails: false });
+  });
+
+  it('keeps posting access untouched when only saved-content permission changes', () => {
+    const assistant = { ...ASSISTANT, canPost: true, socialAccountIds: ['s1'], canReadSavedContent: false };
+    expect(settingsAccessChange(assistant, { canPost: true, socialAccountIds: ['s1'] }, null, true))
+      .toEqual({ canReadSavedContent: true });
+    expect(settingsAccessChange({ ...assistant, canReadSavedContent: true }, { canPost: true, socialAccountIds: ['s1'] }, null, false))
+      .toEqual({ canReadSavedContent: false });
+    expect(settingsAccessChange(assistant, { canPost: true, socialAccountIds: ['s2'] }, null, true)).toBeNull();
+    expect(settingsAccessChange(assistant, { canPost: false, socialAccountIds: [] }, null, true))
+      .toEqual({ canPost: false, canReadSavedContent: true });
+    expect(settingsAccessChange(ASSISTANT, { canPost: false, socialAccountIds: [] }, null, true)).toEqual({ canPost: false });
+  });
+
+  it('sends saved-content permission alone with its reviewed access snapshot', async () => {
+    const expectedAccess = {
+      canPost: ASSISTANT.canPost, socialAccountIds: ASSISTANT.socialAccountIds,
+      name: ASSISTANT.name, address: ASSISTANT.address, canReadSavedContent: false,
+    };
+    const saved = { ...ASSISTANT, canReadSavedContent: true };
+    const fetch = answer(200, saved);
+    expect(await saveAssistantAccess(ASSISTANT.id, { canReadSavedContent: true, expectedAccess }))
+      .toEqual({ kind: 'ok', value: saved });
+    expect(fetch.mock.calls[0]![0]).toBe('/api/assistants/a1/access');
+    const init = fetch.mock.calls[0]![1] as RequestInit;
+    expect(init.method).toBe('PATCH');
+    expect(JSON.parse(String(init.body))).toEqual({ canReadSavedContent: true, expectedAccess });
   });
 
   it('sends a change with the page header, and reads an empty answer', async () => {

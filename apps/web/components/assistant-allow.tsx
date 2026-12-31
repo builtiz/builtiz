@@ -198,7 +198,7 @@ export function AssistantAllowScreen() {
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
         {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
         <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
-        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} />
+        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} savedContentOn={screen.request.connected?.canReadSavedContent === true} />
         {!review ? (
           <CardMessage tone="problem">
             {CONSENT_UNAVAILABLE}{' '}
@@ -237,9 +237,10 @@ export function EmailBeforePostsBox({ name, canPost, emails, onChange, disabled 
 }
 
 /** "Limits that always apply", under the choices of the permission screen and the code screen. */
-export function AllowLimits({ name, canPost, noAccountChosen }: { name: string; canPost: boolean; noAccountChosen: boolean }) {
+export function AllowLimits({ name, canPost, noAccountChosen, savedContentOn }: { name: string; canPost: boolean; noAccountChosen: boolean; savedContentOn: boolean }) {
   return (
     <div className="flex flex-col gap-1.5">
+      {savedContentOn ? <p className="text-body text-ink-secondary">Allowing again turns off access to saved templates and account groups. You can turn this on again in Settings, under AI assistants.</p> : null}
       <p className="text-body font-semibold">Limits that always apply</p>
       <ul className="flex flex-col gap-1">
         {(canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (

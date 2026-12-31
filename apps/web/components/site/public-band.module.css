@@ -1,0 +1,14 @@
+/* Keep the illustration edge to edge, with the text aligned to the site bar. */
+main:has(> article > .band) {
+  max-width: none;
+  padding-inline: 0;
+  background: var(--card);
+}
+article > .band {
+  padding-inline: max(5%, (100% - 72rem) / 2);
+  border-radius: 0;
+}
+article:has(> .band) > :not(.band) {
+  width: min(90%, 72rem);
+  margin-inline: auto;
+}

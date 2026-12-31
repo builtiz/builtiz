@@ -63,6 +63,7 @@ describe('pressing Schedule', () => {
       .post(`/api/drafts/${draft.id}/schedule`)
       .send({ revision: draft.revision, publishAt: publishAt.toISOString() })
       .expect(201);
+    expect(response.body.firstSchedule).toBe(true);
     expect(response.body.posts).toHaveLength(1);
     expect(response.body.posts[0]).toMatchObject({
       draftId: draft.id,
@@ -87,9 +88,51 @@ describe('pressing Schedule', () => {
     const body = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
     const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(201);
     const second = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(body).expect(200);
+    expect(first.body.firstSchedule).toBe(true);
+    expect(second.body.firstSchedule).toBeUndefined();
     expect(second.body.posts[0].id).toBe(first.body.posts[0].id);
     const rows = await handle.db.select().from(posts).where(eq(posts.draftId, draft.id));
     expect(rows).toHaveLength(1);
+  });
+
+  it('celebrates the first schedule once per account, including canceled history', async () => {
+    const draft = await newDraft(me);
+    const press = { revision: draft.revision, publishAt: inMinutes(30).toISOString() };
+    const first = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(press).expect(201);
+    expect(first.body.firstSchedule).toBe(true);
+    await me.agent.post(`/api/posts/${first.body.posts[0].id}/cancel`).expect(200);
+
+    const rescheduled = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send(press).expect(201);
+    expect(rescheduled.body.firstSchedule).toBeUndefined();
+
+    const next = await newDraft(me);
+    const later = await me.agent.post(`/api/drafts/${next.id}/schedule`).send({ ...press, revision: next.revision }).expect(201);
+    expect(later.body.firstSchedule).toBeUndefined();
+
+    const independent = await newDraft(other);
+    const theirs = await other.agent.post(`/api/drafts/${independent.id}/schedule`).send({ ...press, revision: independent.revision }).expect(201);
+    expect(theirs.body.firstSchedule).toBe(true);
+  });
+
+  it('never celebrates twice when two different drafts are first scheduled at once', async () => {
+    const first = await newDraft(me);
+    const second = await newDraft(me);
+    const answers = await Promise.all([first, second].map(draft =>
+      me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, publishAt: inMinutes(30).toISOString() }).expect(201),
+    ));
+    expect(answers.filter(answer => answer.body.firstSchedule === true).length).toBeLessThanOrEqual(1);
+  });
+
+  it('does not celebrate Post now as a first future schedule', async () => {
+    const draft = await newDraft(me);
+    const now = await me.agent.post(`/api/drafts/${draft.id}/schedule`).send({ revision: draft.revision, now: true }).expect(201);
+    expect(now.body.firstSchedule).toBeUndefined();
+
+    const next = await newDraft(me);
+    const scheduled = await me.agent.post(`/api/drafts/${next.id}/schedule`).send({
+      revision: next.revision, publishAt: inMinutes(30).toISOString(),
+    }).expect(201);
+    expect(scheduled.body.firstSchedule).toBeUndefined();
   });
 
   it('makes one post when two tabs press Schedule at the same moment', async () => {

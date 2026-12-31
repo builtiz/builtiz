@@ -6,7 +6,7 @@ import { memo, useRef, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { canMove, showsStateWord } from '../../lib/calendar-dates';
+import { canMove } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { canChangeTime, timeWords } from '../../lib/schedule-times';
 import { assignedLaterSlot, couldStillAppear, needsYou, rowNote, waitsForAnotherPost } from '../../lib/social-accounts';
@@ -32,12 +32,12 @@ export interface Roving {
 
 /**
  * A post on the Calendar: its time (with a dot in its state's colour and its network's mark), then two lines of
- * its words. The state is said in words only when it is news (lib/calendar-dates.ts `showsStateWord`). It opens
+ * its words and its status in a readable badge. It opens
  * the post's draft. Its "…" menu holds Open, Change time and Move to drafts, so a post moves by keyboard
  * or touch in two steps. With a mouse, a scheduled post can also be dragged. A post on hold is amber, says what
  * it waits for, and offers Open and Move to drafts: it has no time to change until its social account is back.
  */
-export function PostCard({ group, zone, long, isToday, drag, roving }: { group: PostGroup<PostSummary>; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
+export function PostCard({ group, zone, long, drag, roving }: { group: PostGroup<PostSummary>; zone: string; long?: boolean; isToday: boolean; drag: DragControl; roving: Roving }) {
   const actions = useCalendarActions();
   // One block per post as people see it: its first account's row speaks for the time and the state, which the rows share.
   const post = group.rows[0]!;
@@ -99,7 +99,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
         {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
-        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''}`}
+        className={`flex min-w-0 flex-col gap-1 rounded-lg p-2 text-left @max-[7rem]/card:px-1.5 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''}`}
       >
         {/*
           The time line: a dot in the state's colour, the time, and at the right the network's mark, before the "…"
@@ -112,18 +112,18 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
         <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />
           {timeWords(at, zone)}
-          <span className="ml-auto flex items-center gap-0.5 text-ink-secondary @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
+          <span className="ml-auto flex items-center gap-0.5 text-ink-secondary [&_svg]:size-3.5 @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
             <NetworkMarks posts={rows} max={CARD_MARKS} />
           </span>
         </span>
-        {showsStateWord(post.state, isToday) ? <StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={deliveryUnconfirmed} /> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
-        {long && post.title ? <span className="truncate font-semibold">{post.title}</span> : null}
+        <span className="max-w-full [&>*]:h-auto [&>*]:max-w-full [&>*]:whitespace-normal [&>*]:[overflow-wrap:anywhere] @max-[7rem]/card:[&>*]:px-1 @max-[7rem]/card:[&>*]:tracking-tight"><StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={deliveryUnconfirmed} /></span>
+        {post.title ? <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere] leading-tight">{post.title}</span> : null}
         <span className="flex min-w-0 items-start gap-1 text-ink-secondary @max-[7rem]/card:flex-col @max-[7rem]/card:gap-0.5">
           {/* The mark's place in a card too narrow to hold it on the time line: a line of its own above the words, so they keep the card's width and break between words. */}
-          <span className="mt-0.5 hidden items-center gap-0.5 @max-[7rem]/card:flex">
+          <span className="mt-0.5 hidden items-center gap-0.5 [&_svg]:size-3.5 @max-[7rem]/card:flex">
             <NetworkMarks posts={rows} max={CHIP_MARKS} />
           </span>
-          <span className={`min-w-0 [overflow-wrap:break-word] ${long ? 'line-clamp-4' : 'line-clamp-3 text-xs'}`}>{words}</span>
+          <span className={`min-w-0 [overflow-wrap:break-word] ${long ? 'line-clamp-4' : 'line-clamp-2 text-xs max-lg:text-sm'}`}>{words === post.title ? null : words}</span>
         </span>
         {/* Who scheduled it, when an AI assistant did: on a wide card; a narrow one says it to screen readers, and the open post shows it. */}
         {scheduledByLine(rows) ? <span className={long ? 'truncate text-xs text-ink-secondary' : 'sr-only'}>{`${scheduledByLine(rows)}.`}</span> : null}
@@ -162,7 +162,7 @@ export function PostCard({ group, zone, long, isToday, drag, roving }: { group: 
 const CHIP_WORD: Partial<Record<PostSummary['state'], string>> = { failed: 'Failed', on_hold: 'On hold', posting: 'Posting now', checking: 'Checking' };
 
 /**
- * A post as a chip in a day of the month: time, network mark and first words in the state's colour. A state that
+ * A post as a chip in a day of the month: time, network mark and title (or first words) in the state's colour. A state that
  * is news (Failed, On hold, Posting now, Checking) is the chip's first word; the others are said for screen readers. A
  * scheduled post whose draft has words the post lacks carries a pencil mark. Not a Tab stop: the keyboard moves
  * between days and opens one with Enter.
@@ -207,7 +207,8 @@ export const PostChip = memo(
             <span className="sr-only">Edited, post not updated. </span>
           </span>
         ) : null}
-        <span className="truncate">{post.excerpt || post.title || 'No text yet'}</span>
+        <span className="truncate font-medium">{post.title || post.excerpt || 'No text yet'}</span>
+        {post.title && post.excerpt && post.excerpt !== post.title ? <span className="sr-only">{` ${post.excerpt}`}</span> : null}
         {/* A chip keeps the full delivery and timing notes for screen readers and on hover. */}
         {notes ? <span className="sr-only">{` ${notes}`}</span> : null}
       </Link>

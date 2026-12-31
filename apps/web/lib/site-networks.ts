@@ -120,7 +120,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   bluesky: {
     slug: 'bluesky',
     example: {
-      text: 'Free photo walk this Saturday morning. Meet us on the library steps. Bring your phone and come take a few photos with us. 📷',
+      text: 'Pebble Desk now exports weekly notes as plain text. Try Export from your notes page and tell us which format you’d like next. 🚀 https://example.com/pebble',
       format: 'Text or one photo with a description',
     },
     counts: `${number(bluesky.text.max)} characters · Each emoji counts as one`,
@@ -174,8 +174,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   mastodon: {
     slug: 'mastodon',
     example: {
-      text: 'Join us for a free photo walk this Saturday morning. We’re meeting at the library steps. Any phone camera will do. #PhotoWalk',
-      format: 'Sample photo post text',
+      text: 'The Sunday Letterbox is out. This week we share three ways to turn project notes into a useful weekly update. Start with what changed, who needs to know and what comes next. Read the full issue: https://example.com/letterbox #WeeklyNotes',
+      format: 'Sample newsletter announcement',
       details: 'A photo post with its image description was checked on a real Mastodon server.',
     },
     counts: `Usually ${number(mastodon.text.max)} characters · Your server sets the limit`,
@@ -231,7 +231,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
     slug: 'linkedin',
     example: {
       text: 'Curious about street photography? Join our free neighborhood photo walk this Saturday morning. We will meet at the library steps. A phone is all you need, and first-timers are welcome.',
-      format: 'Personal profile',
+      format: 'Text post',
       details: 'For now, use text. Builtiz hasn’t confirmed image posts on LinkedIn yet.',
     },
     counts: `${number(linkedin.text.max)} characters · “See more” after about ${number(linkedinFold())}`,
@@ -286,7 +286,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   x: {
     slug: 'x',
     example: {
-      text: 'Free photo walk this Saturday morning. Library steps. Bring your phone! 📷',
+      text: 'Stone and Grain is open from 8 am on Saturday. Fresh bread and coffee until 2 pm. See our weekend menu: https://example.com/menu',
       format: 'Text post',
       ...(FEATURES.xImagePostsConfirmed ? {} : { details: `Use text and links for now. ${X_IMAGE_UNCONFIRMED}` }),
     },
@@ -346,7 +346,7 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   telegram: {
     slug: 'telegram',
     example: {
-      text: 'Saturday photo walk 📷 Meet outside the library Saturday morning. Swipe through these photos to see two stops on the route.',
+      text: 'Cedar Circle planting day is this Sunday at ten in the morning. Meet by the garden gate. Bring gloves and a water bottle. See the two garden photos for our meeting spot and planting beds.',
       format: 'Photo album caption',
       details: 'Example private Telegram channel',
     },
@@ -405,9 +405,9 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   discord: {
     slug: 'discord',
     example: {
-      text: 'Saturday crew 📷 Library steps Saturday morning. Bring your phone and a friend. Who’s in?',
-      format: 'Message with a gallery',
-      details: 'Example private channel #photo-walks',
+      text: 'Fix-It Club volunteers: our repair workshop starts at ten on Saturday morning at the community centre. Please arrive 15 minutes early to lay out tools. Reply if you can bring spare screwdrivers.',
+      format: 'Sample announcement message',
+      details: 'Example private channel #workshop-crew',
     },
     counts: `${number(discord.text.max)} characters · Each emoji counts as two`,
     destination: 'Text or announcement channel',
@@ -467,9 +467,9 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   youtube: {
     slug: 'youtube',
     example: {
-      text: 'A short practice clip from our neighborhood photo walk, starting at the library steps.',
+      text: 'Paper Trail shows how to turn a week of rough notes into a short editorial update. Follow the three-step outline, then try writing your own.',
       format: 'Private video preview',
-      title: 'A walk around the neighborhood',
+      title: 'Turn rough notes into a weekly update',
       details: 'Visibility: Private',
     },
     counts: `Video description · Up to ${number(descriptionBytes)} bytes`,
@@ -530,8 +530,8 @@ export const NETWORK_PAGES: Record<Network, NetworkPage | null> = {
   instagram: {
     slug: 'instagram',
     example: {
-      text: 'A few moments from our Saturday photo walk 📷 Next time, meet us on the library steps Saturday morning. Bring your phone!',
-      format: 'Sample Reel caption',
+      text: 'Meet the Harbor Sketches puffin. Our first square sketch shows the character. The second image explores a wider desk scene. Which composition do you prefer?',
+      format: 'Sample carousel caption',
       details: 'This example shows the caption. Instagram needs a photo or video to post.',
     },
     counts: `Photo or Reel caption · Up to ${number(instagram.text.max)} characters`,

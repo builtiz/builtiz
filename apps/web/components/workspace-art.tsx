@@ -1,11 +1,35 @@
 /** Small illustrations on the same dotted paper as the assistant guides. Labels carry all the meaning. */
-export type WorkspaceArtName = 'accounts' | 'approvals' | 'analytics' | 'settings' | 'write';
+export type WorkspaceArtName = 'accounts' | 'approvals' | 'analytics' | 'settings' | 'write' | 'calendar' | 'publish';
 
 export function WorkspaceArt({ name, className }: { name: WorkspaceArtName; className?: string }) {
   return (
     <svg aria-hidden="true" focusable="false" className={className} viewBox="0 0 116 68" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M13 35h8m-4-4v8m75-25h8m-4-4v8" strokeWidth="1.7" />
       <circle cx="94" cy="51" r="2.3" strokeWidth="1.6" />
+      {name === 'calendar' && <g transform="rotate(-7 58 35)">
+        <rect x="29" y="13" width="54" height="44" rx="8" fill="var(--card)" />
+        <path d="M29 26h54M42 9v9m28-9v9M40 35h4m9 0h4m9 0h4M40 44h4m9 0h4" />
+        <circle cx="77" cy="46" r="13" fill="var(--paper-blue)" />
+        <path d="M77 39v7l5 3" />
+      </g>}
+      {name === 'publish' && <>
+        <path d="M44 32C60 32 56 15 71 15M44 34h42M44 36C60 36 56 53 71 53" strokeDasharray="3 4" strokeWidth="1.6" />
+        <g transform="rotate(-10 33 33)">
+          <rect x="19" y="13" width="30" height="40" rx="5" fill="var(--paper-blue)" />
+          <rect x="24" y="16" width="30" height="40" rx="5" fill="var(--card)" />
+          <path d="M31 26h16M31 33h13M31 40h8" />
+        </g>
+        <g transform="rotate(9 80 15)">
+          <rect x="68" y="6" width="22" height="17" rx="5" fill="var(--paper-blue)" />
+          <path d="M74 12h10m-10 5h6" strokeWidth="1.6" />
+        </g>
+        <rect x="79" y="26" width="23" height="17" rx="5" fill="var(--card)" />
+        <path d="m84 34 4 4 8-8" strokeWidth="2.3" />
+        <g transform="rotate(-8 78 54)">
+          <rect x="67" y="45" width="22" height="17" rx="5" fill="var(--paper-blue)" />
+          <path d="M73 51h10m-10 5h6" strokeWidth="1.6" />
+        </g>
+      </>}
       {name === 'accounts' && <>
         <g transform="rotate(-12 43 32)">
           <rect x="26" y="11" width="36" height="42" rx="8" fill="var(--paper-blue)" />

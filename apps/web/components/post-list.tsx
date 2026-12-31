@@ -1,7 +1,7 @@
 'use client';
 
 import type { PostSummary, PostView } from '@builtiz/contracts';
-import { Ellipsis } from 'lucide-react';
+import { ArrowRight, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -20,6 +20,7 @@ import { useSocialAccounts } from '../lib/social-accounts-store';
 import { canChangeTime, aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
+import { FollowUp } from './follow-up';
 import { moreName, NetworkMarks } from './network-mark';
 import { Notice } from './notice';
 import { StateBadge } from './post-state';
@@ -209,7 +210,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                     return (
                       <li key={item.key}>
                         <div
-                          className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : ''}`}
+                          className={`group flex items-center rounded-lg pr-1 transition-colors duration-150 hover:bg-muted focus-within:bg-muted ${open ? 'bg-muted' : view === 'failed' ? 'bg-card' : ''} ${view === 'failed' ? 'border border-border/80' : ''}`}
                         >
                         <Link
                           href={`/drafts/${post.draftId}?view=${view}`}
@@ -239,7 +240,13 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                               {note}
                             </span>
                           ))}
+                          {view === 'failed' ? (
+                            <span className="mt-1 inline-flex items-center gap-1.5 text-xs font-semibold text-link">
+                              Review delivery <ArrowRight className="size-3.5" aria-hidden="true" />
+                            </span>
+                          ) : null}
                         </Link>
+                        {view === 'posted' && zone.account ? <FollowUp draftId={post.draftId} owner={zone.account} iconOnly title={post.title || post.excerpt} tabIndex={inTabOrder} /> : null}
                         {actions.length > 0 ? (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>

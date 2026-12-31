@@ -25,7 +25,7 @@ export function SiteMenu({ children, group }: { children: ReactNode; group?: { t
   const openedByHover = useRef(false);
   const path = usePathname();
   const previous = useRef(path);
-  const current = group && currentPlace(path, group.path);
+  const current = group && (currentPlace(path, group.path) || (group.path === '/tour' && (currentPlace(path, '/compare') || currentPlace(path, '/use-cases'))));
 
   useEffect(() => {
     const element = menu.current;

@@ -20,8 +20,8 @@ const appWidth = (image: StaticImageData) => Math.round(image.width / 2);
 const largestWidth = (image: StaticImageData) => Math.round(appWidth(image) * 1.4);
 
 /**
- * A picture of the app that opens larger. `cuts` are parts of a wide picture that take its place, on the page and
- * enlarged, where the whole would be too small to read: `tablet` from 40rem, `phone` under it, the whole from 64rem.
+ * A picture of the app that opens larger. `cuts` are captures of the same screen at different viewport sizes, on the page and
+ * enlarged, using the same breakpoints as the app. Tablet starts at 40rem and desktop at 64rem.
  */
 export function GuideImage({ image, label, cuts, ...described }: Picture) {
   const pictures = cuts

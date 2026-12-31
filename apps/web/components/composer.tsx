@@ -1,11 +1,11 @@
 'use client';
 
 import { caretAtEnd, typedBeforeCode } from '../lib/early-text';
-import { ArrowLeft, ChevronRight, Ellipsis, Eye, List, Plus } from 'lucide-react';
+import { ArrowLeft, CalendarClock, ChevronRight, Ellipsis, Eye, List, PenLine, Plus, UsersRound } from 'lucide-react';
 import Link from 'next/link';
 import { toast } from 'sonner';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { lazy, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { UNDO_SECONDS, type NetworkDetails, type Post, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
@@ -17,8 +17,8 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { offerUndo } from '../lib/delete-draft';
 import { keptUploadsFor } from '../lib/kept-uploads';
-import { TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
-import { draftDeleted } from '../lib/drafts-store';
+import { createDraft, TEXT_MAX, TITLE_MAX } from '../lib/drafts-api';
+import { draftDeleted, loadDrafts } from '../lib/drafts-store';
 import { useDraftSaver } from '../lib/use-draft-saver';
 import { YoutubeFields } from './youtube-fields';
 import { TikTokFields } from './tiktok-fields';
@@ -57,7 +57,7 @@ import {
 } from '../lib/post-actions';
 import { couldStillAppear, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
-import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
+import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, previewForWords, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
   chooseAll,
   chooseNone,
@@ -90,7 +90,7 @@ import { connectLinkOf, openConnectForm, openNetworkPicker } from '../lib/connec
 import { keepCheckAnswers, leftOutByPlan, leftOutSentence, placesToCheck, spendWords } from '../lib/schedule-checks';
 import { shownName } from '../lib/shown-name';
 import { useScheduleChecks } from '../lib/use-schedule-checks';
-import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, stillUploading, whatFits, type TargetAccount } from '../lib/schedule-actions';
+import { addToPostOffer, addToPostWhen, mainButton, postsMade, pressesMainButton, scheduleWhatFits, SCHEDULE_UNCONFIRMED, stillUploading, whatFits, type TargetAccount } from '../lib/schedule-actions';
 import { ACCOUNTS_NOT_READ, ACCOUNTS_NOT_READ_NOW, connectedOf, PLACE_CHANGED, PLACE_CHANGED_NOW, placeLine, waitsForReconnect } from '../lib/social-accounts';
 import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../lib/social-accounts-store';
 import { clearTimedMessages, failureToast, say } from '../lib/toasts';
@@ -99,8 +99,11 @@ import { useOnline } from '../lib/use-online';
 import { SaveStateMark } from './save-state';
 import { usePostTargets } from '../lib/use-post-targets';
 import { theSession } from '../lib/session-store';
+import { PostTemplates } from './post-templates';
+import { PublishingSetups } from './publishing-preferences-panel';
+import { canInsertTemplate, newDraftFromTemplate, templateWords } from '../lib/post-templates';
 import { ensureZone, useTimeZone } from '../lib/time-zone';
-import { LinkCard, PostPreviews, type PreviewItem } from './composer-preview';
+import { ExamplePostPreview, LinkCard, PostPreviews, type PreviewItem } from './composer-preview';
 import { useSavedChoiceRail } from './saved-choices';
 import { NetworkIcon } from './network-mark';
 import { NetworkRail, RailFirstUse, RailWaiting, type Dock, type RailActions } from './network-rail';
@@ -160,7 +163,9 @@ export interface ComposerPanel {
  * each network's own words in a tab of its own, a preview per network, and one press that names where it posts.
  * What each shows is plain code (lib/post-targets.ts, lib/network-words.ts, lib/schedule-actions.ts, lib/post-rows.ts).
  */
-export function Composer({ draftId, startAt, panel }: { draftId?: string; startAt?: number | null; panel?: ComposerPanel }) {
+export type StarterAction = (starter: string) => boolean;
+
+export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?: React.Ref<StarterAction>; draftId?: string; startAt?: number | null; panel?: ComposerPanel }) {
   const router = useRouter();
   // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
   const backTo = backAddress(useSearchParams().get('back'));
@@ -276,7 +281,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   checksAtRef.current = checksAt;
 
   // The words in the editor: the shared words, or one network's own (a version) in its tab.
-  const [tab, setTab] = useState<WordsTab>('shared');
+  const [tab, chooseTab] = useState<WordsTab>('shared');
+  const [previewShown, setPreviewShown] = useState<SocialNetwork | 'all' | null>(null);
+  const setTab = useCallback((next: WordsTab) => {
+    chooseTab(next);
+    setPreviewShown(null);
+  }, []);
   /** A request that YouTube's or TikTok's tab put the keyboard on the field that stops Schedule: taken once, by the tab. */
   const [detailsAsk, setDetailsAsk] = useState<{ network: 'youtube' | 'tiktok'; n: number } | null>(null);
   // Every request gets a new number, so a tab that took one request takes the next too (the tab stays open between them).
@@ -293,7 +303,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     setTab(network);
     asks.current += 1;
     setDetailsAsk({ network, n: asks.current });
-  }, []);
+  }, [setTab]);
   /** Set by "Write a … version", "Use the shared words again" and its Undo: the words that show next take the keyboard. Not by a tab press. */
   const focusWords = useRef(false);
   /** What the status under the words said last: a limit passed, or the words fitting again. */
@@ -364,7 +374,6 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const solo = ready && rail.length === 1;
   const [dock, setDock] = useState<Dock>(null);
   const [railMode, setRailMode] = useState<'choose' | 'preview'>('choose');
-  const [previewShown, setPreviewShown] = useState<SocialNetwork | 'all' | null>(null);
   /** Each network's accounts last on this post, so turning it on again restores them. */
   const lastOn = useRef<LastOn>({});
   /** The network pressed last: Shift and a press reach from it. */
@@ -547,6 +556,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const [madeHere, setMadeHere] = useState<string[]>([]);
   /** True from this pane's own Schedule or Post now until its way back: only then does Command or Control with Z unschedule. */
   const [pressedHere, setPressedHere] = useState(false);
+  const [firstSchedule, setFirstSchedule] = useState(false);
   /** "Change the time" pressed: the fields come back with "Keep this time". */
   const [retiming, setRetiming] = useState(false);
   const timeFieldsOpen = scheduledTimeFieldsOpen(retiming, pane.mode === 'update' ? shownTimeEdit : null);
@@ -560,7 +570,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const focusNext = useRef<'another' | 'main' | null>(null);
   const anotherRef = useRef<HTMLButtonElement>(null);
   const settle = useCallback(
-    (made: readonly Post[], at: number | 'now', accountZone: string) => {
+    (made: readonly Post[], at: number | 'now', accountZone: string, first: boolean) => {
       const pressed = settledByPress(made, at);
       if (!pressed) return;
       const next = choiceOnceSettled(targets.choice.chosen(), railNow.current, lastOn.current);
@@ -570,7 +580,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       setRetiming(false);
       setMadeHere(pressed.madeHere);
       setPressedHere(true);
-      setBarSaid(settledSaid(pressed.settled, accountZone, Date.now()));
+      setFirstSchedule(first);
+      setBarSaid((first ? 'Your first post is scheduled. ' : '') + settledSaid(pressed.settled, accountZone, Date.now()));
       focusNext.current = 'another';
     },
     [targets.choice],
@@ -673,6 +684,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     if (before) targets.choice.set(before);
     setMadeHere([]);
     setPressedHere(false);
+    setFirstSchedule(false);
     chosenTime.current = null;
     setTimeEdit(null);
     setRetiming(false);
@@ -732,7 +744,10 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       // An account the screen showed as going, left out by the API at the press (its day filled up meanwhile): the
       // quiet bar does not speak of it, so it is said once, by name, with what to do.
       if (quiet && result.value.late.length > 0) say([...new Set(result.value.late.map((row) => row.reason))].join(' '), { tone: 'news' });
-      if (!only && made.length > 0 && !result.value.existed) settle(made, at, accountZone);
+      if (!only && made.length > 0 && !result.value.existed) {
+        const first = !now && result.value.left.length === 0 && result.value.firstSchedule === true && made.every(post => post.state === 'scheduled');
+        settle(made, at, accountZone, first);
+      }
       if (!only && made[0]) afterScheduling(made[0]);
       return null;
     },
@@ -773,7 +788,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     [owner, saver, targets.choice],
   );
 
-  /** "Add to this post" or "Try again on LinkedIn": that one account alone. */
+  /** "Add to this post" or "Try again now on LinkedIn": that one account alone. */
   const onOne = useCallback(
     async (account: TargetAccount, at: number | 'now', checkAgain = false, retry?: Post) => {
       if (addingTo) return;
@@ -917,12 +932,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     return () => document.removeEventListener('keydown', onKey);
   }, [backOffered]);
 
-  /** "See it on the Calendar": over the Calendar the panel closes onto the post's card; from Write, the Calendar's week of that day. */
+  /** Over the Calendar the panel closes onto the post's card; from Write, open its scheduled day. */
   const onCalendar = useCallback(() => {
     const first = posts.find((post) => post.state !== 'failed') ?? posts[0];
     if (!first) return;
     if (panel) return panel.onScheduled(first);
-    router.push(addressOf('week', dayOf(Date.parse(first.publishAt), zone.shown)));
+    router.push(addressOf('day', dayOf(Date.parse(first.publishAt), zone.shown)));
   }, [panel, posts, router, zone.shown]);
 
   /**
@@ -948,6 +963,15 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   }, [copying, owner, panel, router, saver]);
 
   const changeText = useCallback((next: string) => saver.change({ text: next }), [saver]);
+  // A starter is a deliberate edit. Recheck the live draft, including unsaved typing, on click.
+  useImperativeHandle(starterRef, () => (starter: string) => {
+    const live = saver.snapshot();
+    if (draftId || live.phase !== 'ready' || live.exists || live.text || Object.keys(live.versions).length || activeTab !== 'shared') return false;
+    if (editorHandle.current) editorHandle.current.insert(starter);
+    else if (earlyBox.current) changeText(starter);
+    else return false;
+    return true;
+  }, [activeTab, changeText, draftId, saver]);
   /** Typing in a network's own tab changes only that network's words. */
   const changeWords = useCallback(
     (next: string) => {
@@ -984,7 +1008,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       focusWords.current = true;
       setTab(network);
     },
-    [saver],
+    [saver, setTab],
   );
 
   /** "Use the shared words again": at once, with Undo, which puts the exact words back (saved like typing). */
@@ -1010,7 +1034,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         },
       });
     },
-    [saver, sharedAgainToast],
+    [saver, setTab, sharedAgainToast],
   );
 
   /** A press on an account's chip in the rail: on or off; a waiting post comes off with Undo; a posted one says so. */
@@ -1051,7 +1075,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       focusWords.current = true;
       setTab(network);
     },
-    [askDetails, images, onUseShared, onWriteVersion, saver, tiktokIds],
+    [askDetails, images, onUseShared, onWriteVersion, saver, setTab, tiktokIds],
   );
 
   // A fix can be pressed while the plain text box still stands in for the editor.
@@ -1373,7 +1397,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <PostPreviews
       items={previews}
       rail={rail}
-      shown={previewShown}
+      shown={previewShown ?? previewForWords(activeTab, networks, words)}
       onShow={setPreviewShown}
       onChoose={solo ? null : () => (phone ? openRailSheet(null) : setRailMode('choose'))}
       problem={previewProblem}
@@ -1442,6 +1466,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         canAdd={imagesOnHere && activeTab === 'shared'}
         videos={social.videos}
         full={imagesOnHere && activeTab === 'shared' ? fullWords(media.length, DRAFT_IMAGES_MAX) : null}
+        reuse={imagesOnHere && activeTab === 'shared' && owner ? { draftId: draft.id, media, room: images.room, onAdd: images.reuse } : undefined}
         onAdd={pickFiles}
         onEmoji={onEmoji}
         onEmojiClosed={() => editorHandle.current?.focus()}
@@ -1494,7 +1519,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}
-            autoFocus={(!draftId && draft.textReplacements === 0) || earlyFocus.current || focusWords.current}
+            autoFocus={focusWords.current || (!draftId && draft.textReplacements === 0 ? 'if-idle' : earlyFocus.current)}
             linksOf={linksOfWords}
             handle={editorHandle}
             mentionNetworks={markedFor}
@@ -1588,19 +1613,19 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
   /** The tab line over the words: "Shared words", each network with its own, and the way to give one its own. */
   const tabLine = showTabs ? (
-    <div className="@container/tabline flex min-w-0 items-end gap-6 border-b">
+    <div className="@container/tabline flex min-w-0 items-end gap-1 border-b sm:gap-6">
       {/* It scrolls, so it clips: 4 px of room round each tab (its margin gives it back, so the words stay 3 px in as
           before) keeps the focus outline whole. From the start, not centred: a centred line that overflows puts its first tab past
           the left edge, where scrolling never reaches. On touch the line grows by that room, so a tab stays as tall as it was. */}
-      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" onFocus={(event) => revealTab(event.target)} className="-mx-1 h-auto min-w-0 shrink justify-start overflow-x-auto pt-1 pr-1 pb-1.5 pl-[7px] pointer-coarse:h-12">
+      <TabsList ref={tabLineRef} aria-label="Words for" variant="line" onFocus={(event) => revealTab(event.target)} className="-mx-1 h-auto min-w-0 flex-1 justify-start overflow-x-auto pt-1 pr-1 pb-1.5 pl-[7px] pointer-coarse:h-12">
         {tabs.map((name) => {
           const mine = name === 'shared' ? null : counted.find((one) => one.network === name);
           return (
-            <TabsTrigger key={name} value={name} className="flex-none px-0 pr-4 text-body font-medium" title={name === 'shared' ? 'Every chosen network posts these, unless it has its own' : undefined}>
+            <TabsTrigger key={name} value={name} className="min-w-max flex-none px-0 pr-2 text-body font-medium @min-[420px]/tabline:pr-4" title={name === 'shared' ? 'Every chosen network posts these, unless it has its own' : undefined}>
               {name === 'shared' ? (
                 <>
                   Shared words
-                  {tabs.length > 1 && sharing.length > 0 ? <span className="text-xs font-normal text-muted-foreground tabular-nums">{sharing.length === 1 ? '1 network' : `${sharing.length} networks`}</span> : null}
+                  {tabs.length > 1 && sharing.length > 0 ? <span className="text-xs font-normal text-muted-foreground tabular-nums @max-[420px]/tabline:sr-only">{sharing.length === 1 ? '1 network' : `${sharing.length} networks`}</span> : null}
                 </>
               ) : (
                 <>
@@ -1623,9 +1648,9 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
       {sharing.length > 0 ? (
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="ml-auto mb-1 flex-none text-body text-ink-secondary pointer-coarse:h-11" title="One network posts different words">
+            <Button variant="ghost" size="sm" className="ml-auto mb-1 flex-none gap-1 px-2 text-body text-ink-secondary pointer-coarse:h-11" aria-label="Own words for a network" title="One network posts different words">
               <Plus aria-hidden="true" />
-              <span className="@min-[520px]/tabline:hidden">Own words</span>
+              <span className="@max-[305px]/tabline:sr-only @min-[520px]/tabline:hidden">Own words</span>
               <span className="hidden @min-[520px]/tabline:inline">Own words for a network</span>
             </Button>
           </DropdownMenuTrigger>
@@ -1666,11 +1691,12 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     <NetworkRail rail={rail} chosen={targets.chosen} count={count} dock={dock} onDock={setDock} actions={railActions} below={waitsLines} posted={railPosted} {...(railPosted ? {} : savedChoices)} />
   );
   /** Where the post goes, before the accounts are read and with none connected: the same beside the words and in the sheet. */
+  const samplePreview = ready && social.turnedOn && rail.length === 0 && pane.editable && phase === 'ready';
   const railWaits = !ready ? (
     <RailWaiting failed={social.status === 'failed'} onRetry={() => loadSocialAccounts()} />
   ) : rail.length === 0 ? (
     social.turnedOn ? (
-      <RailFirstUse connect={connectLink} />
+      <RailFirstUse connect={connectLink} example={samplePreview ? <ExamplePostPreview words={words} /> : undefined} />
     ) : (
       <div className="flex flex-col gap-1 px-4 pt-3.5 pb-4">
         <p className="text-xs text-muted-foreground">Posting to</p>
@@ -1685,16 +1711,19 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
     (solo ? (
       <div className="flex flex-col">
         {soloHead}
-        <div className="border-t">{previewPane}</div>
+        <div data-composer-preview tabIndex={-1} className="border-t">{previewPane}</div>
       </div>
     ) : (
       <div className="flex flex-col">
-        <Tabs value={railMode} onValueChange={(next) => setRailMode(next as 'choose' | 'preview')} className="gap-0">
+        <Tabs value={railMode} onValueChange={(next) => {
+          if (next === 'preview') setPreviewShown(null);
+          setRailMode(next as 'choose' | 'preview');
+        }} className="gap-0">
           <TabsList aria-label="This side shows" className="mx-4 mt-3 w-auto pointer-coarse:h-11">
             <TabsTrigger value="choose">{railHead}</TabsTrigger>
             <TabsTrigger value="preview">Preview</TabsTrigger>
           </TabsList>
-          <TabsContent value="preview" tabIndex={-1} className="mt-2.5 border-t">
+          <TabsContent value="preview" data-composer-preview tabIndex={-1} className="mt-2.5 border-t">
             {previewPane}
           </TabsContent>
           <TabsContent value="choose" tabIndex={-1}>{networkRail}</TabsContent>
@@ -1729,6 +1758,38 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
   const inList = firstPost ? listOf(firstPost) : 'drafts';
   const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
   const writingDraft = pane.editable && !panel && !backTo;
+  // These are shortcuts to the real controls, in the usual writing order.
+  // They never move a draft forward or mark a review as done.
+  const showJourney = pane.editable && posts.length === 0 && phase === 'ready' && ready && social.turnedOn;
+  const nextAction = !text.trim() && !Object.values(versions).some((version) => version?.trim())
+    ? 'write' : pressed.length === 0 ? 'accounts' : 'review';
+  const focusRail = (preview = false) => requestAnimationFrame(() => {
+    const side = composerBox.current?.querySelector<HTMLElement>('[data-composer-rail]');
+    const target = preview ? '[data-composer-preview]' : '[role="tab"][aria-selected="true"], [data-account-chip]';
+    (side?.querySelector<HTMLElement>(target) ?? side)?.focus();
+  });
+  const openAccounts = () => {
+    if (ready && social.turnedOn && rail.length === 0 && social.offered.length) return onConnect();
+    if (phone) return openRailSheet(null);
+    setRailMode('choose');
+    focusRail();
+  };
+  const openReview = () => {
+    setPreviewShown(null);
+    if (phone) {
+      sheetFocus.current = null;
+      setSheet('preview');
+    } else {
+      setRailMode('preview');
+      focusRail(true);
+    }
+  };
+  const journey = [
+    { id: 'write', label: 'Write', access: 'Write post text', icon: PenLine, action: returnToEditor },
+    { id: 'accounts', label: 'Accounts', access: 'Accounts and versions', icon: UsersRound, action: openAccounts },
+    { id: 'review', label: 'Review', access: 'Review post preview', icon: Eye, action: openReview, disabled: !ready || (!samplePreview && pressed.length === 0) },
+    { id: 'time', label: 'Time', access: 'Time to post', icon: CalendarClock, action: () => dateField.current?.focus() },
+  ];
   /** Where the sheets from the foot sit: over the composer, so a narrow pane on a wide window keeps them in it. */
   const sheetPlace = () => {
     const box = composerBox.current?.getBoundingClientRect();
@@ -1791,13 +1852,35 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
         </div>
       </div>
 
+      {showJourney ? (
+        <div role="group" aria-label="Post preparation" className="flex-none border-b bg-background/65 px-2 py-1 sm:px-4">
+          <ol className="grid grid-cols-4 gap-1 @min-compose-split/compose:max-w-column">
+            {journey.map(({ id, label, access, icon: Icon, action, disabled }) => (
+              <li key={id} className="min-w-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={disabled}
+                  aria-label={access}
+                  onClick={action}
+                  className={`h-11 w-full min-w-0 gap-1 rounded-lg px-1 text-xs font-semibold @min-[480px]/compose:gap-2 @min-[480px]/compose:text-body ${nextAction === id ? 'bg-scheduled text-scheduled-foreground hover:bg-scheduled/80' : 'text-ink-secondary'}`}
+                >
+                  <Icon aria-hidden="true" className="size-3.5 @min-[480px]/compose:size-4" />
+                  {label}
+                </Button>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : null}
+
       {/* The phone layout (a pane under 832 px): the rail folds to one line over the words, and opens as a sheet. */}
       <div className="flex flex-none border-b bg-rail @min-compose-split/compose:hidden">
         <button
           type="button"
           aria-haspopup="dialog"
-          onClick={() => openRailSheet(null)}
-          className="flex h-15 min-w-0 flex-1 items-center gap-2.5 px-4 text-left -outline-offset-2 hover:bg-muted/60"
+          onClick={openAccounts}
+          className="flex min-h-15 min-w-0 flex-1 items-center gap-2.5 px-4 py-2 text-left @max-[375px]/compose:gap-1.5 @max-[375px]/compose:px-2.5 -outline-offset-2 hover:bg-muted/60"
         >
           <span className="flex flex-none items-center gap-1.5">
             {line.marks.length > 0 ? (
@@ -1819,21 +1902,18 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             <span className="text-xs leading-4 text-muted-foreground">
               {ready ? (line.leftOut > 0 ? <span className="font-medium text-not-posted-foreground">{line.top}</span> : line.top) : railHead}
             </span>
-            <span className="truncate text-body leading-[17px] font-semibold">
+            <span className="wrap-anywhere text-body leading-[17px] font-semibold">
               {!ready ? (social.status === 'failed' ? 'Social accounts did not load' : 'Loading your social accounts…') : rail.length === 0 && !social.turnedOn ? RULES.test.name : line.line}
             </span>
           </span>
           <ChevronRight aria-hidden="true" className="size-4 flex-none text-muted-foreground" />
         </button>
-        {ready && rail.length > 0 ? (
+        {ready && (rail.length > 0 || samplePreview) ? (
           <button
             type="button"
             aria-haspopup="dialog"
-            onClick={() => {
-              sheetFocus.current = null;
-              setSheet('preview');
-            }}
-            className="flex h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary -outline-offset-2 hover:bg-muted/60"
+            onClick={openReview}
+            className="flex min-h-15 w-17 flex-none flex-col items-center justify-center gap-1 border-l text-xs font-medium text-ink-secondary -outline-offset-2 hover:bg-muted/60"
           >
             <Eye aria-hidden="true" className="size-4" />
             Preview
@@ -1923,7 +2003,13 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
             />}
           </div>
           <div className="flex flex-col gap-4">
-            {actionProblem ? <Notice>{actionProblem}</Notice> : null}
+            {actionProblem ? (
+              <Notice actions={actionProblem === SCHEDULE_UNCONFIRMED ? (
+                <Button variant="outline" size="sm" asChild>
+                  <Link href="/calendar" target="_blank" rel="noopener" aria-label="Check Calendar in a new tab">Check Calendar</Link>
+                </Button>
+              ) : undefined}>{actionProblem}</Notice>
+            ) : null}
             {pane.unposted ? (
               <Notice
                 tone="not-posted"
@@ -2081,7 +2167,55 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
               {strip}
             </div>
           )}
-          {toolsLine}
+          <div className="flex flex-wrap items-center gap-x-2">
+            {toolsLine}
+            {writingDraft && activeTab === 'shared' && owner && theSession().stillSignedInAs(owner) ? (
+              <PostTemplates
+                owner={owner}
+                words={templateWords(draft)}
+                canInsert={canInsertTemplate(draft)}
+                readWords={() => theSession().stillSignedInAs(owner) ? templateWords(saver.snapshot()) : null}
+                createNew={async (id, text, stillHere) => {
+                  const result = await newDraftFromTemplate({ id, text }, {
+                    stillHere: () => stillHere() && theSession().stillSignedInAs(owner),
+                    uploadsPending: () => uploadingRef.current > 0,
+                    flush: () => saver.flush(),
+                    snapshot: () => saver.snapshot(),
+                    create: (draft) => createDraft(draft, owner),
+                  });
+                  if (result === 'created' && stillHere() && theSession().stillSignedInAs(owner)) {
+                    loadDrafts(true);
+                    router.push(`/drafts/${id}`);
+                  }
+                  return result;
+                }}
+                insert={(starter) => {
+                  if (!theSession().stillSignedInAs(owner) || !canInsertTemplate(saver.snapshot())) return false;
+                  if (editorHandle.current) editorHandle.current.insert(starter);
+                  else if (earlyBox.current) changeText(starter);
+                  else return false;
+                  return true;
+                }}
+              />
+            ) : null}
+            {writingDraft && activeTab === 'shared' && owner && theSession().stillSignedInAs(owner) ? (
+              <PublishingSetups key={owner} owner={owner} zone={zone.shown} createNew={async (id, text, stillHere, setup) => {
+                const result = await newDraftFromTemplate({ id, text, socialAccountIds: setup.socialAccountIds }, {
+                  stillHere: () => stillHere() && theSession().stillSignedInAs(owner),
+                  uploadsPending: () => uploadingRef.current > 0,
+                  flush: () => saver.flush(),
+                  snapshot: () => saver.snapshot(),
+                  create: (draft) => createDraft(draft, owner),
+                });
+                if (result === 'created' && stillHere() && theSession().stillSignedInAs(owner)) {
+                  loadDrafts(true);
+                  const at = setup.at !== null && setup.at > Date.now() ? `?at=${encodeURIComponent(new Date(setup.at).toISOString())}` : '';
+                  router.push(`/drafts/${id}${at}`);
+                }
+                return result;
+              }} />
+            ) : null}
+          </div>
           {/* The strip's one polite voice: an upload starting and ending, a move, a remove. */}
           <span role="status" className="sr-only" data-strip-said>
             {images.said}
@@ -2131,6 +2265,8 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
 
         {/* The rail. Esc goes back: from the preview to Posting to, and shuts what is open under the marks. */}
         <aside
+          data-composer-rail
+          tabIndex={-1}
           aria-label={solo ? 'Where this post goes, and how it looks' : railMode === 'preview' ? 'How this post looks' : 'Where this post goes'}
           className="hidden flex-none border-l bg-rail @min-compose-split/compose:block @min-compose-split/compose:w-(--rail-w) md:overflow-y-auto"
           onKeyDown={(event) => {
@@ -2173,6 +2309,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           anotherRef={anotherRef}
           keyOffered={backOffered}
           fresh={pressedHere}
+          firstSchedule={firstSchedule}
           scheduledBy={scheduledByLine(posts)}
         />
       ) : pane.mode === 'schedule' || pane.mode === 'update' ? (
@@ -2183,6 +2320,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           checkedAt={checksAt}
           chosenAccounts={targets.chosen}
           fullOnX={targets.chosen.length > 0 && targets.chosen.every((id) => accounts.find((account) => account.id === id)?.network === 'x')}
+          owner={owner}
           zone={zone.shown}
           askedAt={askedAt}
           post={pane.mode === 'update' && firstWaiting ? firstWaiting : null}
@@ -2337,7 +2475,7 @@ export function Composer({ draftId, startAt, panel }: { draftId?: string; startA
           }
           onCloseAutoFocus={onSheetCloseFocus}
         >
-          {sheet === 'preview' ? previewPane : null}
+          {sheet === 'preview' ? (samplePreview ? <ExamplePostPreview words={words} /> : previewPane) : null}
         </SheetContent>
       </Sheet>
       {/* Read once, right after Schedule or Post now: what happened, and where the way back is. */}

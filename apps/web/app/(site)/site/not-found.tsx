@@ -1,24 +1,31 @@
+import { siteMap } from '@/lib/site-map';
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { ReferenceHeader } from '@/components/site/reference-header';
 import { Button } from '@/components/ui/button';
-import { LEAD, ON_CANVAS } from '@/components/site/site-pieces';
 
 export const metadata: Metadata = { title: 'Page not found', robots: { index: false } };
 
-/**
- * The public site's not-found: a heading, one sentence and the way home, inside the site's bar and footer. It opens
- * as every other page does (the same space under the bar, the same `h1` size), and its one button sits on the canvas.
- */
 export default function SiteNotFound() {
   return (
-    <section aria-labelledby="not-found" className="pt-8 pb-20 sm:pt-12 lg:pb-28">
-      <h1 id="not-found" className="text-hero-phone sm:text-hero">
-        Builtiz has no page here
-      </h1>
-      <p className={`mt-5 max-w-[36rem] ${LEAD}`}>Check the address, or start from the home page.</p>
-      <Button variant="outline" className={`mt-6 ${ON_CANVAS}`} asChild>
-        <Link href="/">Home page</Link>
-      </Button>
+    <section aria-labelledby="not-found">
+      <ReferenceHeader art="puffin" titleId="not-found" title="Builtiz has no page here">
+        <p className="text-title leading-7 text-ink-secondary">Check the address, or start from the home page.</p>
+        <div className="mt-6 flex flex-wrap items-center gap-5">
+          <Button variant="outline" className="min-h-11 bg-card" asChild>
+            <Link href="/">Home page</Link>
+          </Button>
+          <Link href="/support" className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4">Get support</Link>
+        </div>
+      </ReferenceHeader>
+      <nav aria-label="Popular destinations" className="mx-auto mt-8 flex w-[90%] max-w-6xl flex-wrap gap-x-7 gap-y-1">
+        {Object.entries({ '/networks': 'Find a network', '/assistants': 'Set up an assistant', '/tour': 'Take the tour', '/pricing': 'Compare plans' })
+          .filter(([path]) => siteMap().some(({ href }) => href === path)).map(([href, label]) => (
+          <Link key={href} className="inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href={href}>
+            {label} <span aria-hidden="true" className="ml-2">→</span>
+          </Link>
+        ))}
+      </nav>
     </section>
   );
 }

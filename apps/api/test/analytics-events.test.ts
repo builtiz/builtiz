@@ -99,6 +99,20 @@ const refusesSignIn: NetworkAdapter = {
 };
 
 describe('events', () => {
+  it('counts only committed editor drafts once, without words or draft details', async () => {
+    const person = await api.person();
+    const draft = { id: crypto.randomUUID(), title: CANARY, text: CANARY };
+    await person.agent.post('/api/drafts').send({ id: 'invalid' }).expect(400);
+    const created = await person.agent.post('/api/drafts').send(draft).expect(201);
+    await person.agent.post('/api/drafts').send(draft).expect(200);
+    await sent();
+    expect(named('draft_created')).toHaveLength(1);
+    expect(named('draft_created')[0]).toMatchObject({
+      distinctId: person.accountId, uuid: eventId('draft_created', draft.id), timestamp: new Date(created.body.createdAt),
+    });
+    expect(named('draft_created')[0]?.properties).toEqual({});
+  });
+
   it('counts the new account, how it signed up, and the day', async () => {
     const person = await api.person();
     await sent();
@@ -150,6 +164,7 @@ describe('events', () => {
     await sent();
 
     // The gates can finish out of order. The API and database clocks can also differ.
+    expect(named('draft_created').map((event) => event.distinctId)).toEqual([person.accountId]);
     const steps = ['account_created', 'social_account_connected', 'post_scheduled', outcome];
     const journey = steps.map((step) => {
       const events = named(step);

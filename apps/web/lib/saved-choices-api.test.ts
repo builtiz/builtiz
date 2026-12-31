@@ -27,6 +27,16 @@ describe('saved choices', () => {
     expect(init.headers).toMatchObject({ 'x-builtiz-account': 'acc-1' });
   });
 
+  it('preserves the unavailable count and rejects malformed counts', async () => {
+    const partial = { ...choice, unavailableCount: 1 };
+    answerWith(json(200, { savedChoices: [partial] }));
+    expect(await listSavedChoices('acc-1')).toEqual([partial]);
+    for (const unavailableCount of [-1, 0.5, '1', null, Number.MAX_SAFE_INTEGER + 1]) {
+      answerWith(json(200, { savedChoices: [{ ...choice, unavailableCount }] }));
+      await expect(listSavedChoices('acc-1')).rejects.toMatchObject({ status: 502 });
+    }
+  });
+
   it('saves one by PUT under the caller’s id, as JSON, from this app’s own page', async () => {
     const fetched = answerWith(json(200, choice));
     expect(await saveChoice(ID, { name: 'Launch', socialAccountIds: [SOCIAL] }, 'acc-1')).toEqual(choice);

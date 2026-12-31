@@ -20,22 +20,44 @@ async function choosable(db: Database, accountId: string): Promise<Set<string>> 
   return new Set(rows.map((row) => row.id));
 }
 
-const answer = (row: Row, kept: Set<string>): SavedChoice => ({
-  id: row.id,
-  name: row.name,
+function answer(row: Row, kept: Set<string>): SavedChoice & { unavailableCount: number } {
   // A social account disconnected or removed since is left out; connected again, it comes back.
-  socialAccountIds: row.socialAccountIds.filter((id) => kept.has(id)),
-  createdAt: row.createdAt.toISOString(),
-  updatedAt: row.updatedAt.toISOString(),
-});
+  const socialAccountIds = row.socialAccountIds.filter(id => kept.has(id));
+  return {
+    id: row.id,
+    name: row.name,
+    socialAccountIds,
+    unavailableCount: row.socialAccountIds.length - socialAccountIds.length,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
 
-/** Oldest first: the order they were saved in, so a chip never moves when another is saved. */
-export async function listSavedChoices(db: Database, accountId: string): Promise<SavedChoice[]> {
-  const [rows, kept] = await Promise.all([
+async function savedChoiceRows(db: Database, accountId: string) {
+  return Promise.all([
     db.select().from(savedChoices).where(eq(savedChoices.accountId, accountId)).orderBy(asc(savedChoices.createdAt), asc(savedChoices.id)),
     choosable(db, accountId),
   ]);
+}
+
+/** Oldest first: the order they were saved in, so a chip never moves when another is saved. */
+export async function listSavedChoices(db: Database, accountId: string): Promise<SavedChoice[]> {
+  const [rows, kept] = await savedChoiceRows(db, accountId);
   return rows.map((row) => answer(row, kept));
+}
+
+/** The assistant must explain when a group would leave out any previously saved destinations. */
+export async function listSavedChoicesWithAvailability(db: Database, accountId: string) {
+  const [rows, kept] = await savedChoiceRows(db, accountId);
+  return rows.map(row => {
+    const choice = answer(row, kept);
+    return {
+      id: choice.id,
+      name: choice.name,
+      socialAccountIds: choice.socialAccountIds,
+      unavailableCount: choice.unavailableCount,
+    };
+  });
 }
 
 export type SaveResult =

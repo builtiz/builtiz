@@ -101,7 +101,9 @@ test('a touch pointer can toggle the desktop category without a hover step', asy
   }
 });
 
-test('one mobile menu stays in reach, lists the guides and closes after navigation', async ({ page }) => {
+test('one mobile menu stays in reach, lists the guides and closes after navigation', async ({ page, traffic }) => {
+  // Install the loopback analytics stub before observing browser errors on the public pages.
+  void traffic;
   const errors = watchErrors(page);
   await page.setViewportSize(phone);
   await page.goto(`${E2E.siteUrl}/networks/bluesky`);

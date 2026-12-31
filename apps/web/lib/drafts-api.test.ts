@@ -66,3 +66,23 @@ describe("a draft's versions and social accounts", () => {
     expect(answer.id).toBe('d1');
   });
 });
+
+describe('draft creation during a rolling API update', () => {
+  it('requires the version-aware endpoint for any explicit versions or destinations', async () => {
+    const calls = watchCalls();
+    const words = { id: 'd1', title: '', text: 'Release' };
+    const inputs = [words, { ...words, versions: { bluesky: 'Hello' } }, { ...words, socialAccountIds: ['sky'] }, { ...words, socialAccountIds: [] }];
+    for (const input of inputs) await createDraft(input, 'account');
+    expect(calls).toEqual(inputs.map((body, index) => ({
+      method: 'POST', path: index ? '/api/drafts/with-targets' : '/api/drafts', account: 'account', body,
+    })));
+  });
+
+  it.each([404, 405, 501])('keeps a missing route (%i) retryable without falling back', async status => {
+    const request = vi.fn(async () => new Response(null, { status }));
+    vi.stubGlobal('fetch', request);
+    await expect(createDraft({ id: 'd1', title: '', text: 'News', socialAccountIds: ['sky'] }, 'account')).rejects.toMatchObject({ status: 503 });
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith('/api/drafts/with-targets', expect.objectContaining({ method: 'POST' }));
+  });
+});

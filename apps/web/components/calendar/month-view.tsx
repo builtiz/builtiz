@@ -8,7 +8,7 @@ import { couldStillAppear, needsYou } from '../../lib/social-accounts';
 import { DayColumns } from './day-columns';
 import { dropPlace, type DragControl } from './drag';
 import { PostChip } from './post-card';
-import { groupRows } from '../../lib/post-groups';
+import type { PostGroup } from '../../lib/post-groups';
 
 /** Dots a day shows on a phone before "6+". */
 const DOTS = 6;
@@ -25,7 +25,7 @@ export function MonthView({
   today,
   now,
   taken,
-  postsOf,
+  groupsOf,
   drag,
   onOpenDay,
 }: {
@@ -36,7 +36,7 @@ export function MonthView({
   today: string;
   now: number;
   taken: readonly number[];
-  postsOf: (date: string) => PostSummary[];
+  groupsOf: (date: string) => PostGroup<PostSummary>[];
   drag: DragControl;
   onOpenDay: (date: string) => void;
 }) {
@@ -50,7 +50,7 @@ export function MonthView({
 
   const pick = (date: string) => {
     setPicked(date);
-    const count = postsOf(date).length;
+    const count = groupsOf(date).length;
     setSaid(`${dateWords(date, today)}: ${count === 1 ? '1 post' : `${count} posts`}, shown below.`);
     // The chosen day's posts are under the month: bring them into view.
     requestAnimationFrame(() => below.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
@@ -93,7 +93,7 @@ export function MonthView({
                 inMonth={date.startsWith(month)}
                 zone={zone}
                 today={today}
-                posts={postsOf(date)}
+                groups={groupsOf(date)}
                 drag={drag}
                 chosen={date === chosen}
                 tabStop={date === tabDay}
@@ -111,7 +111,7 @@ export function MonthView({
       {/* On a phone the chosen day's posts show under the month. */}
       {chosen ? (
         <section ref={below} aria-label={`Posts on ${dateWords(chosen, today)}`} className="scroll-mt-3 sm:hidden">
-          <DayColumns days={[chosen]} wide zone={zone} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} />
+          <DayColumns days={[chosen]} wide zone={zone} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} />
         </section>
       ) : null}
     </div>
@@ -123,7 +123,7 @@ const MonthDay = memo(function MonthDay({
   inMonth,
   zone,
   today,
-  posts,
+  groups,
   drag,
   chosen,
   tabStop,
@@ -135,7 +135,7 @@ const MonthDay = memo(function MonthDay({
   inMonth: boolean;
   zone: string;
   today: string;
-  posts: PostSummary[];
+  groups: PostGroup<PostSummary>[];
   drag: DragControl;
   chosen: boolean;
   tabStop: boolean;
@@ -146,7 +146,6 @@ const MonthDay = memo(function MonthDay({
   const past = isPastDay(date, today);
   const isToday = date === today;
   // One chip per post as people see it, with a mark per account (lib/post-groups.ts).
-  const groups = groupRows(posts);
   const { shown, more } = chipsOf(groups);
   const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
   const target = dropPlace(drag, { kind: 'day', date }, !past);
@@ -223,7 +222,7 @@ const MonthDay = memo(function MonthDay({
     before.inMonth === after.inMonth &&
     before.zone === after.zone &&
     before.today === after.today &&
-    before.posts === after.posts &&
+    before.groups === after.groups &&
     before.chosen === after.chosen &&
     before.tabStop === after.tabStop &&
     before.onOpenDay === after.onOpenDay &&

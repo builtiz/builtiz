@@ -45,6 +45,8 @@ describe('public site discovery', () => {
     expect(fresh.locs).toContain(`${ORIGIN}${assistantPath}`);
     expect(pageMetadata(assistantPath, fresh.on, fresh.lists).alternates?.canonical).toBe(assistantPath);
     expect(stale.locs).not.toContain(`${ORIGIN}${assistantPath}`);
+    expect(stale.locs).toContain(`${ORIGIN}/assistants`);
+    expect(pageMetadata('/assistants', stale.on, stale.lists).alternates?.canonical).toBe('/assistants');
     expect(pageMetadata(assistantPath, stale.on, stale.lists)).toEqual({});
   });
 });

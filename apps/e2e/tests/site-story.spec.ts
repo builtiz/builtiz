@@ -1,0 +1,96 @@
+import { expect, test } from '@playwright/test';
+import { E2E } from '../ports.mjs';
+
+for (const width of [375, 1280]) {
+  test(`network shortcuts, sample delivery and assistant setup at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(E2E.siteUrl + '/assistants');
+    const art = page.getByRole('group', { name: 'Jump to a network example' });
+    const draft = page.locator('#story-draft-result');
+    const networkLinks = await art.getByRole('link').all();
+    expect(networkLinks.length).toBeGreaterThan(0);
+    for (const link of networkLinks) {
+      const hash = await link.getAttribute('href');
+      expect(hash).toMatch(/^#draft-[\w-]+$/);
+      await link.click();
+      const button = page.locator(hash!);
+      await expect(button).toBeInViewport();
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/' + hash!.slice(7));
+    }
+    const journey = page.locator('#journey');
+    if (width === 375) {
+      await expect(journey).toBeHidden();
+      await page.getByText('Follow a sample delivery', { exact: true }).click();
+    }
+    await journey.getByRole('button', { name: /Preview a schedule/ }).click();
+    await expect(journey.getByText('Scheduled', { exact: true })).toHaveCount(2);
+    await journey.getByRole('button', { name: /See delivery results/ }).click();
+    await expect(journey.getByText('Posted', { exact: true })).toBeVisible();
+    await expect(journey.getByText('Check delivery', { exact: true })).toBeVisible();
+    await journey.getByRole('button', { name: /Start again/ }).click();
+    await expect(journey.getByText('Draft', { exact: true })).toHaveCount(2);
+
+    // Follow the current directory instead of presenting an expired integration.
+    const hrefs = await page.locator('#assistants li a').evaluateAll(links => links.map(link => link.getAttribute('href')));
+    for (const path of hrefs) {
+      await page.goto(E2E.siteUrl + path);
+      await page.getByRole('link', { name: 'See setup steps', exact: true }).click();
+      await expect(page.locator('#connect-title')).toBeInViewport();
+      await expect(page.locator('#connect pre').first()).toBeVisible();
+      await page.getByRole('link', { name: 'Already connected?' }).click();
+      await expect(page.locator('#check')).toBeInViewport();
+      if (width === 375) {
+        await expect(page.locator('#prompts')).toBeHidden();
+        await page.goto(E2E.siteUrl + path + '#weekly');
+        await expect(page.locator('#weekly')).toBeVisible();
+        await expect(page.locator('#weekly')).toBeInViewport();
+      }
+      await expect(page.locator('#prompts article').first()).toBeVisible();
+      await expect(page.locator('main a[href="/pricing"]').first()).toBeVisible();
+      await expect(page.locator('main table, main [id="plans"]')).toHaveCount(0);
+    }
+  });
+}
+
+test.describe('assistant guides without scripts', () => {
+  test.use({ javaScriptEnabled: false, viewport: { width: 375, height: 844 } });
+
+  test('a fragment opens the optional prompt section and the general MCP setup', async ({ page }) => {
+    await page.goto(E2E.siteUrl + '/assistants/chatgpt#weekly');
+    await expect(page.locator('#weekly')).toBeVisible();
+    await page.goto(E2E.siteUrl + '/assistants#other-assistants');
+    await expect(page.locator('#connect-title')).toBeVisible();
+    await expect(page.locator('#check')).toBeVisible();
+  });
+});
+
+for (const width of [320, 375, 1280]) {
+  test(`network choices keep the example, editor and setup link together at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(E2E.siteUrl + '/networks');
+    const art = page.getByRole('group', { name: 'Jump to a network example' });
+    const sample = page.locator('#sample-post');
+    const choices = page.getByRole('group', { name: 'Choose a network example' });
+    const linkedIn = art.getByRole('link', { name: /LinkedIn/ });
+    await linkedIn.click();
+    const linkedinChoice = choices.getByRole('button', { name: 'LinkedIn' });
+    await expect(linkedinChoice).toHaveAttribute('aria-pressed', 'true');
+    await expect(sample.getByRole('link', { name: 'LinkedIn setup guide' })).toHaveAttribute('href', '/networks/linkedin');
+    for (const button of await choices.getByRole('button').all()) {
+      const lines = await button.evaluate((el) => {
+        const range = document.createRange();
+        range.selectNodeContents(el.lastChild!);
+        return range.getClientRects().length;
+      });
+      expect(lines).toBe(1);
+    }
+    await choices.getByRole('button', { name: 'Discord' }).click();
+    await expect(sample.getByRole('link', { name: 'Try your own words' })).toHaveAttribute('href', '/#write-discord');
+    await expect(page).toHaveURL(E2E.siteUrl + '/networks#network-discord');
+    await page.reload();
+    await expect(choices.getByRole('button', { name: 'Discord' })).toHaveAttribute('aria-pressed', 'true');
+    await linkedIn.click();
+    await expect(linkedinChoice).toHaveAttribute('aria-pressed', 'true');
+  });
+}

@@ -53,6 +53,71 @@ test('correct an over-limit version without losing the longer post', async ({ pa
   await expect(page.getByLabel('Bluesky version', { exact: true })).toHaveValue('Short version');
 });
 
+test('a visitor can review a schedule with both edited versions and return to the checker', async ({ page, traffic }) => {
+  await page.goto(`${E2E.siteUrl}/tools/social-post-checker`);
+  const original = 'Builtiz-Checker-Trial original announcement';
+  const telegram = 'Builtiz-Checker-Trial Telegram version';
+  const linkedin = 'Builtiz-Checker-Trial LinkedIn version';
+  await page.getByLabel('Original post', { exact: true }).fill(original);
+  await page.getByLabel('Network 1', { exact: true }).selectOption('telegram');
+  await page.getByLabel('Telegram version', { exact: true }).fill(telegram);
+  await page.getByLabel('LinkedIn version', { exact: true }).fill(linkedin);
+
+  await page.getByRole('link', { name: 'Preview a schedule with these posts' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/#write`);
+  await expect(page.getByLabel('Type your own post', { exact: true })).toHaveValue(original);
+  const schedule = page.locator('#demo-schedule');
+  await expect(schedule.getByRole('heading', { name: 'Schedule preview', exact: true })).toBeVisible();
+  await expect(schedule.getByRole('heading', { name: 'Telegram', exact: true })).toBeVisible();
+  await expect(schedule.getByRole('heading', { name: 'LinkedIn', exact: true })).toBeVisible();
+  await expect(schedule.getByText(telegram, { exact: true })).toBeVisible();
+  await expect(schedule.getByText(linkedin, { exact: true })).toBeVisible();
+  await schedule.getByRole('button', { name: 'Review schedule' }).click();
+  await expect(schedule.getByText(telegram, { exact: true })).toBeVisible();
+  await expect(schedule.getByText(linkedin, { exact: true })).toBeVisible();
+  const persisted = await page.evaluate(() => JSON.stringify([location.href, history.state, localStorage, sessionStorage]));
+  expect(persisted).not.toContain('Builtiz-Checker-Trial');
+  expect(traffic.sent.every(({ url, body }) => !`${url}\n${body}`.includes('Builtiz-Checker-Trial'))).toBe(true);
+
+  await page.goBack();
+  await expect(page.getByLabel('Original post', { exact: true })).toHaveValue(original);
+  await expect(page.getByLabel('Telegram version', { exact: true })).toHaveValue(telegram);
+  await expect(page.getByLabel('LinkedIn version', { exact: true })).toHaveValue(linkedin);
+});
+
+test('a long checker draft stays available to edit when it cannot fit the schedule preview', async ({ page }) => {
+  await page.goto(`${E2E.siteUrl}/tools/social-post-checker`);
+  const source = 'Original long announcement '.repeat(400);
+  await page.getByLabel('Original post', { exact: true }).fill(source);
+  await expect(page.getByText('Your text is longer than the schedule preview accepts. Shorten it here to continue.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Preview a schedule with these posts' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Copy post for Bluesky' })).toBeEnabled();
+  await expect(page.getByLabel('Original post', { exact: true })).toHaveValue(source);
+  await page.getByLabel('Original post', { exact: true }).fill('Shorter announcement');
+  await expect(page.getByRole('link', { name: 'Preview a schedule with these posts' })).toBeVisible();
+});
+
+test('changing the original leaves the edited version waiting for review across the transfer', async ({ page }) => {
+  await page.goto(`${E2E.siteUrl}/tools/social-post-checker`);
+  const original = page.getByLabel('Original post', { exact: true });
+  const version = page.getByLabel('Bluesky version', { exact: true });
+  await original.fill('The workshop starts at 10 am.');
+  await version.fill('Meet us for the 10 am workshop.');
+  await original.fill('The workshop starts at noon.');
+  await expect(page.getByText('Your original post changed. Check the details in your Bluesky version.')).toBeVisible();
+  await page.getByRole('button', { name: 'Restore original for Bluesky' }).click();
+  await expect(version).toHaveValue('The workshop starts at noon.');
+  await page.getByRole('button', { name: 'Undo restore for Bluesky' }).click();
+  await expect(page.getByText('Your original post changed. Check the details in your Bluesky version.')).toBeVisible();
+  await page.getByRole('link', { name: 'Preview a schedule with these posts' }).click();
+  const schedule = page.locator('#demo-schedule');
+  await expect(schedule.getByText('Meet us for the 10 am workshop.', { exact: true })).toBeVisible();
+  const review = schedule.getByRole('button', { name: 'Review schedule' });
+  await expect(review).toBeDisabled();
+  await schedule.getByRole('button', { name: 'Keep my version' }).click();
+  await expect(review).toBeEnabled();
+});
+
 test('links to an example land on readable posts without scripts', async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   try {
@@ -131,4 +196,22 @@ test('a legacy browser keeps a single opaque tag while a visitor types', async (
   await expect(page).toHaveURL(`${E2E.siteUrl}/tools/mastodon-character-limit`);
   await page.goBack();
   await expect(members).toHaveValue('Only for volunteers');
+});
+
+test('the phone checker shows the selected example pair and jumps to its edited version', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${E2E.siteUrl}/tools/social-post-checker`);
+  await page.getByLabel('Sample announcement').selectOption('community');
+  await page.getByRole('button', { name: 'Try an example' }).click();
+  const shortcuts = page.getByRole('group', { name: 'Open a version' });
+  await expect(shortcuts.getByRole('button', { name: /Discord.*Fits length/ })).toBeVisible();
+  await expect(shortcuts.getByRole('button', { name: /Mastodon.*Fits length/ })).toBeVisible();
+  await page.getByLabel('Original post', { exact: true }).fill('New date for the library meetup.');
+  const discord = shortcuts.getByRole('button', { name: /Discord.*Review changes/ });
+  await discord.click();
+  await expect(page.getByRole('region', { name: 'Check for Discord', exact: true })).toBeFocused();
+  await expect(page.getByRole('region', { name: 'Check for Discord', exact: true })).toBeInViewport();
+  await expect(page.getByLabel('Discord version', { exact: true })).toHaveValue(/screwdriver/);
+  await expect(page.getByRole('button', { name: 'Try an example' })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
 });

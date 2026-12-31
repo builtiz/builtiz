@@ -35,6 +35,8 @@ import { ASSISTANT_SERVER_PATHS, SIGNING_KEYS_PATH } from './sign-in/assistant-s
 import { CLIENT_ADDRESS_HEADER, type SignIn } from './sign-in/auth.js';
 import type { SignInConfig } from './sign-in/config.js';
 import { SignInController } from './sign-in/sign-in.controller.js';
+import { PublishingPreferencesController } from './publishing-preferences.controller.js';
+import { PostTemplatesController } from './post-templates.controller.js';
 import { SavedChoicesController } from './saved-choices.controller.js';
 import { SocialAccountsController } from './social-accounts.controller.js';
 import { SignedInGuard } from './sign-in/signed-in.guard.js';
@@ -101,7 +103,7 @@ export class AppModule {
   static register(deps: AppDeps): DynamicModule {
     return {
       module: AppModule,
-      controllers: [HealthController, PlanController, AnalyticsController, AssistantsController, AssistantReviewController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, SupportController, ToolsController, UndoLinksController, MediaController, PostImagesController],
+      controllers: [HealthController, PlanController, AnalyticsController, AssistantsController, AssistantReviewController, ApprovalsController, PostsController, DraftsController, SignInController, SocialAccountsController, SavedChoicesController, PostTemplatesController, PublishingPreferencesController, LinkPreviewsController, NameSuggestionsController, TagsController, EarlyAccessController, SupportController, ToolsController, UndoLinksController, MediaController, PostImagesController],
       providers: [
         { provide: DB, useValue: deps.db },
         { provide: QUEUE, useValue: deps.queue },

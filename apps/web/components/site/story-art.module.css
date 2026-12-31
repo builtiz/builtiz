@@ -1,0 +1,62 @@
+.sky {
+  position: relative;
+  aspect-ratio: 600/510;
+  isolation: isolate;
+  margin: 0 -3% 0 1%;
+}
+.sky::before {
+  content: '';
+  position: absolute;
+  width: 108%;
+  height: 104%;
+  left: -6%;
+  background: radial-gradient(#5e76d753 .95px, transparent 1.2px) 0 0/14px 14px;
+  mask-image: radial-gradient(ellipse, #000 12%, transparent 72%);
+}
+.sky::after {
+  position: absolute;
+  content: '';
+  bottom: 4%;
+  left: 28%;
+  height: 7%;
+  width: 44%;
+  background: radial-gradient(ellipse, #4557984f, transparent 69%);
+  filter: blur(7px);
+}
+.sky img {
+  position: absolute;
+  width: 72%;
+  height: auto;
+  left: 13%;
+  top: 10%;
+  filter: drop-shadow(0 16px 12px #44528724);
+  z-index: 1;
+  pointer-events: none;
+}
+.sky a {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: max(12.3%, 44px);
+  aspect-ratio: 1;
+  border-radius: 26%;
+  background: white;
+  box-shadow: 0 14px 24px -6px #24355e38, 0 4px 3px #47599512, inset 0 -3px 1px #f0f2fa;
+  z-index: 2;
+  transform: rotate(var(--r));
+}
+.sky a svg { width: 60%; height: 60%; }
+.trail { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.sky1 { left: 17%; top: 6%; --r: -13deg; }
+.sky2 { left: 52%; top: 0; --r: 10deg; }
+.sky3 { right: 1%; top: 27%; --r: 13deg; }
+.sky4 { right: 6%; bottom: 10%; --r: -10deg; }
+.sky5 { left: 22%; bottom: 3%; --r: 12deg; }
+.sky6 { left: 0; top: 49%; --r: -10deg; }
+.sky a:is(:hover, :focus-visible) { transform: rotate(0deg) scale(1.09); }
+@media (prefers-reduced-motion: no-preference) {
+  .sky a { transition: transform .18s ease; }
+}
+@media (max-width: 780px) {
+  .sky { width: min(90%, 385px); margin: 20px auto 6px; }
+}

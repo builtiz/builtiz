@@ -13,7 +13,6 @@ import { ASSISTANT_POSTS_PER_DAY } from '@builtiz/contracts';
 import { X_FIRST_WEEK } from '@builtiz/connectors/rules';
 import { checkoutForPurchase, readWebBilling } from './billing-config';
 import { CANCEL_QUESTION, cancellationAnswer } from './site-cancellation';
-import { shownAssistants } from './site-assistants';
 import { CLOSED_WORDS, FEATURES, HOME_WORDS, liveNetworks, networksSentence, phaseFrom, X_IMAGE_UNCONFIRMED } from './site-claims';
 import { PLAN_NAMES, PLAN_PRICES_USD, PLANS, type PlanLimits, type PlanName } from './site-prices';
 
@@ -220,10 +219,10 @@ export function freeNetworks(): string {
   return networksSentence(liveNetworks().filter(({ network }) => network !== 'x').map(({ name }) => name));
 }
 
-export function pricingQuestions(status = pricingStatus(), hasAssistants = shownAssistants().length > 0): { q: string; a: string }[] {
+export function pricingQuestions(status = pricingStatus()): { q: string; a: string }[] {
   return [
     { q: 'When do my limits reset?', a: 'On Free, your month starts when you create your account. On a paid plan, it starts when your plan begins. Yearly plans also reset monthly.' },
-    ...(hasAssistants ? [{ q: 'What counts toward the daily assistant limit?', a: ASSISTANT_REQUEST_DETAILS }] : []),
+    { q: 'What counts toward the daily assistant limit?', a: ASSISTANT_REQUEST_DETAILS },
     {
       q: 'What happens at a limit?',
       a: 'Builtiz tells you before you schedule and shows when your limit resets. Nothing you scheduled is deleted. At the limit for X posts with links or images, you may still have room for plain text.',

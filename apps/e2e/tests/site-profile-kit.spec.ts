@@ -118,12 +118,14 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
   await editor.getByRole('link', { name: 'See my bios' }).click();
   await expect(page).toHaveURL(`${address}#versions`);
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
   await page.goBack();
   await expect(page).toHaveURL(/\/tools\/social-media-bio-generator(?:#versions)?$/);
   await expect(description).toHaveValue(finalText);
 
   // A real client-side revisit creates a fresh entry, not a shared browser-session draft.
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
+  await expect(page).toHaveURL(`${E2E.siteUrl}/`);
   const menu = page.getByRole('banner').locator('details').filter({
     has: page.locator('summary').getByText('Menu', { exact: true }),
   });

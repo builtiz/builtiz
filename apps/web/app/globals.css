@@ -71,15 +71,19 @@
 }
 
 /* A light field of dots, as on the assistant guides. Keep copy and controls on paper. */
-[data-workspace] {
+[data-workspace], [data-sign-in] {
   --paper-blue: #c0d5ff;
   --paper-dots: radial-gradient(circle, rgb(27 29 34 / 14%) 0.85px, transparent 1px) 0 0 / 12px 12px;
 }
+[data-sign-in] .workspace-title,
+body:has([data-workspace]) [data-slot="dialog-title"],
+[data-dashboard] [data-section-heading],
 [data-workspace] .workspace-title,
 [data-workspace] main:has(> header.workspace-paper) [data-section-heading] {
   font-family: var(--font-fredoka), var(--font-schibsted), system-ui, sans-serif;
   font-weight: 600;
 }
+[data-dashboard] [data-section-heading],
 [data-workspace] main:has(> header.workspace-paper) [data-section-heading] {
   font-size: var(--text-title);
 }
@@ -87,7 +91,7 @@
 .workspace-paper {
   background: var(--card);
 }
-[data-workspace] .workspace-paper {
+[data-workspace] .workspace-paper, [data-sign-in] .workspace-paper {
   background:
     linear-gradient(100deg, var(--card) 20%, transparent 88%),
     var(--paper-dots),
@@ -398,4 +402,13 @@ html:has([data-site-bar]) {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
   box-shadow: none;
+}
+
+/* Leave room for Undo below a centered phone dialog, including while its contents scroll. */
+@media (max-width: 639px) {
+  body:has([data-sonner-toast][data-visible='true'][data-removed='false']) [data-slot='dialog-content'] {
+    top: calc(50dvh - 3rem);
+    max-height: calc(100dvh - 8rem);
+    overflow-y: auto;
+  }
 }

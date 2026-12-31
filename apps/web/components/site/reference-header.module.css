@@ -1,0 +1,82 @@
+main:has(.hero) {
+  max-width: none;
+  padding-inline: 0;
+  background: var(--card);
+}
+.hero {
+  overflow: hidden;
+  background: radial-gradient(ellipse 36% 75% at 72% 47%, #eff6ff, transparent),
+    linear-gradient(120deg, #f2f4ff 8%, #d7e6ff 55%, #b7c7ff 100%);
+}
+.inner {
+  width: min(90%, 72rem);
+  margin-inline: auto;
+  display: grid;
+  grid-template-columns: minmax(0, 55fr) minmax(0, 45fr);
+  align-items: center;
+  padding-block: 1.75rem;
+}
+.inner h1 {
+  align-self: end;
+  font-size: clamp(2.75rem, 5.1vw, 4.5rem);
+  font-weight: 600;
+  line-height: 1.03;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.copy { align-self: start; margin-top: 1rem; }
+.art {
+  grid-column: 2;
+  grid-row: 1 / 3;
+  display: grid;
+  place-items: center;
+  isolation: isolate;
+  position: relative;
+  min-height: 17rem;
+}
+.art::before {
+  content: '';
+  position: absolute;
+  inset: -25% -40% -25% -20%;
+  z-index: -2;
+  background: radial-gradient(#778ccd55 1.35px, transparent 1.6px) center / 15px 15px;
+  mask-image: radial-gradient(ellipse, black, transparent 74%);
+}
+.trail { position: absolute; width: 120%; max-width: none; z-index: -1; }
+.art img { width: 100%; height: 19rem; object-fit: contain; }
+.hero[data-policy] .inner { padding-block: 1.25rem; }
+.hero[data-policy] .art { min-height: 12rem; }
+.paper {
+  width: 6em;
+  height: 7.5em;
+  font-size: 1.125rem;
+  padding: 1.4em .9em;
+  border: .16em solid;
+  border-radius: .75em;
+  background: white;
+  box-shadow: -.45em .33em 0 -.15em #aebefc, -.45em .33em, 0 .75em 1em #26356921;
+  transform: rotate(-10deg);
+}
+.paper span { display: block; background: currentColor; height: .18em; margin-bottom: .78em; border-radius: .25em; }
+.paper span:nth-child(2) { width: 86%; }
+.paper span:nth-child(3) { width: 42%; }
+.paper svg {
+  position: absolute;
+  bottom: -.6em;
+  right: -1.25em;
+  transform: rotate(18deg);
+  background: #ffcfaa;
+  border: .16em solid;
+  border-radius: 50%;
+  width: 4em;
+  height: 4em;
+  padding: .66em;
+}
+@media (max-width: 700px) {
+  .inner { grid-template-columns: minmax(0, 1fr) 34%; padding-block: 1.5rem; }
+  .inner h1 { align-self: center; font-size: clamp(2rem, 8.8vw, 2.625rem); }
+  .copy { grid-column: 1/-1; margin-top: .75rem; }
+  .art, .hero[data-policy] .art { min-height: 0; grid-row: 1; }
+  .art img { width: 132%; max-width: none; height: auto; }
+  .paper { font-size: .56rem; }
+}

@@ -32,3 +32,20 @@ export function nextFreeTime(now: number, zone: string, taken: readonly number[]
   }
   return first!;
 }
+
+/** A personal weekly slot, in the account's local time. Missing or full slots leave the usual defaults available. */
+export function nextPreferredTime(now: number, zone: string, taken: readonly number[], slots: readonly { weekday: number; time: string }[]): number | null {
+  if (!slots.length) return null;
+  const today = toLocal(now, zone).date;
+  for (let day = 0; day <= LOOK_DAYS; day += 1) {
+    const date = addDays(today, day);
+    const weekday = new Date(date + 'T00:00:00Z').getUTCDay();
+    const times = slots.filter(slot => slot.weekday === weekday).map(slot => slot.time).sort();
+    for (const time of times) {
+      const at = fromLocal({ date, time }, zone);
+      if (at === null || at < now + AHEAD_MS || toLocal(at, zone).time !== time) continue;
+      if (!taken.some(other => Math.abs(other - at) < TAKEN_WITHIN_MS)) return at;
+    }
+  }
+  return null;
+}

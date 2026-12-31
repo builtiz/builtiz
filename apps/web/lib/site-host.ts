@@ -26,6 +26,7 @@ export const APP_ROUTES = [
   'check-email',
   'choose-password',
   'create-account',
+  'dashboard',
   'drafts',
   'forgot-password',
   'new-password',
@@ -79,7 +80,7 @@ function pathParts(pathname: string): string[] {
  * wordmark, the icon) and the phone's home-screen icon. The site host serves them as they are, never under `/site`.
  */
 export function isBrandFile(pathname: string): boolean {
-  return pathname === '/apple-icon.png' || /^\/brand\/[\w-]+(\.[\w-]+)+$/.test(pathname);
+  return pathname === '/apple-icon.png' || /^\/brand\/story\/[a-z-]+\.(svg|webp)$/.test(pathname) || /^\/brand\/[\w-]+(\.[\w-]+)+$/.test(pathname);
 }
 
 /**

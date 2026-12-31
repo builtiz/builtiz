@@ -1,0 +1,181 @@
+.practice {
+  min-width: 0;
+  margin-top: 1.5rem;
+  border: 1px solid var(--input-edge);
+  border-radius: 1.25rem;
+  background: var(--card);
+  padding: clamp(.75rem, 2.5vw, 1.5rem);
+}
+.intro {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  margin-bottom: 1rem;
+}
+.icon {
+  flex: none;
+  width: 2.5rem;
+  height: 2.5rem;
+  padding: .6rem;
+  color: #35386b;
+  background: #e4e8ff;
+  border-radius: .75rem;
+}
+.intro h3 {
+  font-size: clamp(1.25rem, 2.5vw, 1.65rem);
+  line-height: 1.25;
+}
+.intro p {
+  margin-top: .25rem;
+  line-height: 1.5;
+  color: var(--ink-secondary);
+}
+.calendar {
+  min-width: 0;
+  border: 1px solid var(--input-edge);
+  border-radius: .95rem;
+  overflow: hidden;
+}
+.toolbar, .footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+  padding: .65rem .85rem;
+}
+.toolbar h4 {
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 650;
+}
+.zone, .viewLabel {
+  display: block;
+  color: var(--ink-secondary);
+  font-size: .8rem;
+  font-weight: 500;
+}
+.viewLabel {
+  padding: .5rem .7rem;
+  background: var(--background);
+  border-radius: .6rem;
+}
+.days {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: .4rem;
+  margin: 0;
+  padding: .5rem;
+  border-block: 1px solid var(--input-edge);
+}
+.days[data-day] {
+  grid-template-columns: minmax(0, 1fr);
+}
+.day {
+  min-width: 0;
+  scroll-margin-top: 7rem;
+  background: var(--background);
+  border-radius: .7rem;
+  padding: .5rem;
+}
+.dayLabel {
+  display: flex;
+  min-height: 2.75rem;
+  width: 100%;
+  align-items: center;
+  gap: .4rem;
+  padding: .2rem .35rem;
+  border-radius: .4rem;
+  font-size: .875rem;
+}
+button.dayLabel:hover {
+  background: var(--accent);
+}
+.dayLabel strong {
+  display: grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  border-radius: 50%;
+  background: var(--card);
+}
+.count {
+  margin-left: auto;
+  font-size: .75rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+}
+.post {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: .3rem;
+  padding: .7rem;
+  min-width: 0;
+  border: 1px solid var(--input-edge);
+  border-radius: .65rem;
+  background: var(--card);
+}
+.timeRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .35rem;
+  min-height: 2.25rem;
+  padding-right: 2.5rem;
+  font-size: .875rem;
+}
+.post h6 {
+  margin-top: .15rem;
+  font-family: inherit;
+  font-size: 1rem;
+  font-weight: 700;
+  line-height: 1.3;
+}
+.post p, .empty, .footer p {
+  color: var(--ink-secondary);
+  font-size: .875rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.menu {
+  position: absolute;
+  top: .25rem;
+  right: .25rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  padding: .5rem;
+}
+.empty {
+  padding: .3rem .4rem .4rem;
+}
+.footer {
+  min-height: 3.5rem;
+}
+.select {
+  min-height: 2.75rem;
+  min-width: 0;
+  width: 100%;
+  border: 1px solid var(--input-edge);
+  border-radius: .5rem;
+  background: var(--card);
+  color: var(--foreground);
+  font: inherit;
+  padding-inline: .6rem;
+}
+@media (min-width: 64rem) {
+  .day { padding: .25rem; }
+  .dayLabel { padding: .15rem .2rem; }
+  .count { display: none; }
+  .post { padding: .35rem; }
+  .post h6 { font-size: .85rem; }
+  .timeRow { padding-right: 0; gap: .2rem; min-height: 1.25rem; font-size: .8rem; }
+  .menu { position: static; align-self: flex-end; width: 2.75rem; height: 2.75rem; margin-top: -.25rem; }
+}
+@media (max-width: 63.99rem) {
+  .days {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
