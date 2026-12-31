@@ -180,6 +180,6 @@ export function LegalTable({ caption, columns, rows }: { caption: string; column
 }
 
 /** `2026-11-26` as "November 26, 2026", the same on every server. */
-function longDate(day: string): string {
+export function longDate(day: string): string {
   return new Date(`${day}T12:00:00Z`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 }

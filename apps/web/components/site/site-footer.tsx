@@ -1,7 +1,7 @@
 import { BarLink } from './bar-link';
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
-import { CONTACT_EMAIL, FEATURES } from '@/lib/site-claims';
+import { CONTACT_EMAIL, PUBLISHED_RELEASE } from '@/lib/site-claims';
 import { footerGroups } from '@/lib/site-map';
 
 /** Product navigation stays in the sticky header. Keep support and policies easy to find here. */
@@ -20,6 +20,12 @@ export function SiteFooter() {
           <Link className={linkClass} href="/compare">Compare tools</Link>
           <Link className={linkClass} href="/use-cases">Post examples</Link>
           <BarLink className={linkClass} href="/#write" label="Try the editor" />
+          {PUBLISHED_RELEASE ? (
+            <>
+              <Link className={linkClass} href="/docs">Docs</Link>
+              <Link className={linkClass} href="/changelog">Changelog</Link>
+            </>
+          ) : null}
         </div>
       </div>
       <nav aria-label="Footer" className="flex flex-wrap items-center justify-between gap-x-6 gap-y-1 border-t border-input-edge/40 pt-4 text-body text-ink-secondary">
@@ -30,7 +36,12 @@ export function SiteFooter() {
           ))}
         </ul>
       </nav>
-      {FEATURES.repoPublic ? <p className="mt-2 text-muted-foreground">Builtiz is open source under the AGPL-3.0 license.</p> : null}
+      {PUBLISHED_RELEASE ? (
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 text-body text-ink-secondary">
+          Builtiz is open source under the AGPL-3.0 license.
+          <Link className={`${linkClass} font-semibold underline`} href="/docs/self-host">Run your own copy</Link>
+        </p>
+      ) : null}
     </footer>
   );
 }

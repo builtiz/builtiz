@@ -15,10 +15,10 @@ import type { Network } from '@builtiz/connectors/rules';
 import { isMcpAddress } from './assistant-step';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { NETWORKS_HREF, networkPages, type ShownNetworkPage } from './site-networks';
-import { SITE_PAGES } from './site-pages';
+import { SITE_PAGES, type OwnPage } from './site-pages';
 import { assistantSeo, metadataOf, SITE_SEO, type PageSeo, type SitePath } from './site-seo';
 
-export type SiteGroup = 'home' | 'networks' | 'assistants' | 'builtiz' | 'support' | 'tools' | 'legal';
+export type SiteGroup = 'home' | 'networks' | 'assistants' | OwnPage['group'];
 
 export interface SitePage {
   /** Its one address on the site's host. */
@@ -40,7 +40,7 @@ export interface SitePage {
 export interface SiteLists {
   networks: readonly (Pick<ShownNetworkPage, 'href' | 'name' | 'slug'> & { inReview?: boolean })[];
   assistants: readonly Pick<Assistant, 'id' | 'name'>[];
-  pages: ReadonlyArray<{ href: string; label: string; group: 'builtiz' | 'support' | 'tools' | 'legal' }>;
+  pages: readonly OwnPage[];
 }
 
 /** A hand-written page's search fields; a page drawn without them stops the build. */
@@ -86,7 +86,7 @@ export function sitemapPaths(day: Date = new Date(), lists?: Partial<SiteLists>)
 
 /**
  * The links at the right of the site's top bar, in order: each list page ("Networks", then "AI assistants"), then the site's own pages under Builtiz, never a legal page or a free tool, which only the footer lists.
- * The order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1 (docs/site-guide.md, "Navigation").
+ * Docs is in the Product menu, not a place of its own (docs/site-guide.md, "Navigation").
  */
 export function barLinks(map: readonly SitePage[] = siteMap()): { href: string; label: string }[] {
   return map.filter((page) => page.all !== undefined || (page.group === 'builtiz' && ['/pricing', '/tour', '/compare'].includes(page.href))).map(({ href, label }) => ({ href, label }));
@@ -102,7 +102,7 @@ export interface FooterLink {
 /**
  * The footer's groups, each under its heading: Builtiz (the site's own pages; the footer adds Sign in, on the app's
  * host), Networks and AI assistants (the list as "All networks", then each page, Register 10 Dec, 6), Free tools,
- * Support and Legal. A group with no page is left out, but Builtiz, which always holds Sign in.
+ * Docs (the self-host page and the changelog, once a release is out), Support and Legal. A group with no page is left out, but Builtiz, which always holds Sign in.
  */
 export function footerGroups(map: readonly SitePage[] = siteMap()): { title: string; links: FooterLink[] }[] {
   const link = (page: SitePage): FooterLink => ({ href: page.href, label: page.label, ...(page.mark ? { mark: page.mark } : {}) });
@@ -111,8 +111,8 @@ export function footerGroups(map: readonly SitePage[] = siteMap()): { title: str
     const [list, ...pages] = map.filter((page) => page.group === group && !page.inReview);
     return list ? { title: list.label, links: [{ href: list.href, label: list.all ?? list.label }, ...pages.map(link)] } : null;
   };
-  const own = (group: 'support' | 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });
-  return [{ title: 'Builtiz', links: map.filter((page) => page.group === 'builtiz').map(link) }, part('networks'), part('assistants'), own('tools', 'Free tools'), own('support', 'Support'), own('legal', 'Legal')].filter(
+  const own = (group: 'docs' | 'support' | 'tools' | 'legal', title: string) => ({ title, links: map.filter((page) => page.group === group).map(link) });
+  return [{ title: 'Builtiz', links: map.filter((page) => page.group === 'builtiz').map(link) }, part('networks'), part('assistants'), own('tools', 'Free tools'), own('docs', 'Docs'), own('support', 'Support'), own('legal', 'Legal')].filter(
     (group): group is { title: string; links: FooterLink[] } => group !== null && (group.title === 'Builtiz' || group.links.length > 0),
   );
 }

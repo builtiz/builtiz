@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
 import { footerGroups, type FooterLink } from '@/lib/site-map';
+import { PUBLISHED_RELEASE } from '@/lib/site-pages';
 import { BarLink } from './bar-link';
 import { LaunchButton } from './launch-button';
 import { MenuDirectory } from './menu-directory';
@@ -11,7 +12,7 @@ const groupsByTitle = new Map([
   ['AI assistants', '/assistants'],
   ['Free tools', '/tools'],
 ]);
-const linkClass = 'inline-flex min-h-11 items-center rounded-lg px-3 font-semibold text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:underline underline-offset-4';
+const linkClass = 'inline-flex min-h-11 items-center rounded-lg px-3 font-semibold text-ink-secondary hover:bg-accent hover:text-foreground aria-[current]:text-foreground aria-[current]:underline underline-offset-4';
 const destination = 'flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 font-medium text-ink-secondary [overflow-wrap:anywhere] hover:bg-accent hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
 
 function Destinations({ links }: { links: FooterLink[] }) {
@@ -69,6 +70,7 @@ export function SiteBar({ signInHref, launch, startHref }: {
                   <BarLink href="/tour" label="Tour" className={linkClass} />
                   <BarLink href="/compare" label="Compare" className={linkClass} />
                   <BarLink href="/pricing" label="Pricing" className={linkClass} />
+                  {PUBLISHED_RELEASE ? <BarLink href="/docs" label="Docs" className={linkClass} /> : null}
                 </div>
               </MenuDirectory>
             </SiteMenu>

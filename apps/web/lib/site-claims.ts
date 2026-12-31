@@ -137,7 +137,6 @@ export function networksSentence(names: string[]): string {
  * - `inAppDelete`: an account is deleted from Settings, not by email.
  * - `plansShown`: the pricing page is up, so the legal pages speak of plans and who sells them. It came before
  *   `billing` (Register 8 Dec 2026, 8): plans are shown first, and paid for once Builtiz opens.
- * - `repoPublic`: the code is public, so pages may link to it.
  * - `xImagePostsConfirmed`: image delivery on real X has been checked end to end.
  */
 export const FEATURES = {
@@ -147,7 +146,6 @@ export const FEATURES = {
   foundingOpen: false,
   inAppDelete: false,
   plansShown: true,
-  repoPublic: false,
   // The connector supports images in the stand-in. Real X image delivery is still outstanding (docs/PROGRESS.md).
   xImagePostsConfirmed: false,
 } as const;
@@ -164,7 +162,7 @@ export const COUNTING_LINES = {
 
 // The site's pages and whether the email list is open live in lib/site-pages.ts, which imports nothing, so
 // next.config.ts and the host plan can read them without the network rules.
-export { emailListOpen, PRIVACY_HREF, SITE_PAGES } from './site-pages';
+export { emailListOpen, PRIVACY_HREF, PUBLISHED_RELEASE, SITE_PAGES } from './site-pages';
 
 /**
  * What the home page says Builtiz does, each true on the hosted copy today and kept here so a page never says more.
@@ -232,8 +230,10 @@ export const HOME_WORDS = {
   deliveryTitle: 'What happened to my post?',
   promisesTitle: 'How assistant access works',
   questionsTitle: 'Questions',
+  /** The link beside `closed`, once a release is out: until sign-ups open, a copy of your own is the only way in. */
+  ownCopy: 'Run your own copy',
   /** Asked only before launch; the answer offers the form below while the email list is open. */
-  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.' },
+  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.', ownCopy: 'Yes, on your own computer. New accounts on builtiz.com aren’t open yet.', orList: 'Or leave your email below, and Builtiz emails you when they open.' },
   networksQ: 'Which networks does Builtiz post on?',
   asksQ: 'Will Builtiz post without asking?',
   /** True while the demo sends nothing: it runs on the composer's rules in the browser (site-claims.test.ts reads demo.tsx). */

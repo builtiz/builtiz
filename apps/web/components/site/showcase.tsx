@@ -3,12 +3,13 @@
 import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CalendarClock, MessageCircle, PenLine } from 'lucide-react';
-import { HOME_HERO, HOME_WORDS } from '@/lib/site-claims';
+import { HOME_HERO, HOME_WORDS, PUBLISHED_RELEASE } from '@/lib/site-claims';
 import { demoNetworks, DEMO_MOMENTS, type DemoMoment } from '@/lib/site-demo';
 import { canPreviewSchedule, schedulePosts, setupTime, walkTime } from '@/lib/site-demo-schedule';
 import { demoChannel } from '@/lib/demo-identity';
 import { Button } from '@/components/ui/button';
 import { NetworkIcon } from './network-icon';
+import { TextLink } from './text-link';
 import css from './showcase.module.css';
 
 const scenes = [
@@ -59,7 +60,12 @@ export function Showcase({ begin, prelaunch, networks, hasDraft, heroArt, aiAvai
           </a>
           <a href="#try-assistants" className={css.aiLink}>Choose your assistant <span aria-hidden="true">↓</span></a>
         </div>}
-        <div className={css.disclosure}>Nothing will be posted.{prelaunch && ' New accounts aren’t open yet.'}</div>
+        <div className={css.disclosure}>
+          Nothing will be posted.{prelaunch && ' New accounts aren’t open yet.'}
+          {prelaunch && PUBLISHED_RELEASE ? (
+            <>{' '}<span className="whitespace-nowrap"><TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink></span></>
+          ) : null}
+        </div>
         <noscript>
           <p id="example" className="scroll-mt-24">
             <span id="write" className="scroll-mt-24" />
