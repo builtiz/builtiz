@@ -4,7 +4,7 @@ import { E2E } from '../ports.mjs';
 for (const width of [375, 1280]) {
   test(`changes selected sample posts and copies one reviewed version at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 840 });
-    await page.goto(E2E.siteUrl);
+    await page.goto(`${E2E.siteUrl}/#write`);
     const copied = await page.evaluateHandle(() => {
       const messages: string[] = [];
       Object.defineProperty(navigator, 'clipboard', {
@@ -80,7 +80,7 @@ for (const width of [375, 1280]) {
 }
 
 test('the venue exercise is absent when a visitor writes their own post', async ({ page }) => {
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   await page.getByRole('textbox', { name: 'Type your own post' }).fill('I wrote a different post about the library steps.');
   await page.getByRole('button', { name: 'Try a schedule' }).click();
   const schedule = page.locator('#demo-schedule');
@@ -93,10 +93,12 @@ test.describe('The home example without JavaScript', () => {
   test('shows the post and guide links without inactive controls', async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 800 });
     await page.goto(E2E.siteUrl);
-    const example = page.locator('#example');
-    await expect(example.getByText('Sample draft', { exact: true })).toBeVisible();
-    await expect(example.getByText('Personal profile', { exact: true })).toBeVisible();
-    await expect(example.getByRole('link', { name: /LinkedIn guide/ })).toHaveAttribute('href', '/networks/linkedin');
+    const example = page.locator('#examples');
+    await expect(example.getByText('Sample posts', { exact: true })).toBeVisible();
+    await expect(example.getByRole('article').filter({ hasText: 'LinkedIn' })).toContainText('10 am');
+    await expect(example.getByRole('article').filter({ hasText: 'Discord' })).toContainText('9:30 am');
+    await expect(page.locator('section[aria-labelledby="hero"] a[href="/networks/linkedin"]')).toBeVisible();
+    await expect(example.getByRole('link', { name: 'More post examples' })).toHaveAttribute('href', '/use-cases');
     await expect(example.locator('button:visible, textarea:visible, select:visible')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   });

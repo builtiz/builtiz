@@ -1,12 +1,12 @@
 'use client';
 
-import type { SocialAccount, SocialNetwork } from '@builtiz/contracts';
+import type { DraftVersions, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { ChevronDown } from 'lucide-react';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { cardLink } from '../lib/link-card';
-import { CHOOSE_TO_PREVIEW } from '../lib/network-words';
+import { CHOOSE_TO_PREVIEW, counters, counterWords, wordsFor, formattedFor } from '../lib/network-words';
 import { useLinkPreview } from '../lib/use-link-preview';
 import type { RailNetwork } from '../lib/network-rail';
 import { shownName } from '../lib/shown-name';
@@ -15,6 +15,44 @@ import { previewFor, type PreviewItem } from './previews';
 import { possessive } from '../lib/possessive';
 
 export type { PreviewItem } from './previews';
+
+/** A first draft can be previewed locally without a real destination or a request to a social network. */
+export function ExamplePostPreview({ words }: {
+  words: { text: string; versions: DraftVersions; formattedWords?: ReadonlyArray<string> };
+}) {
+  const examples = ['bluesky', 'linkedin'] as const;
+  const [network, setNetwork] = useState<(typeof examples)[number]>('bluesky');
+  const counter = counters([network], words)[0]!;
+  const Preview = previewFor(network);
+  return (
+    <div className="flex min-w-0 flex-col gap-2 rounded-xl border bg-background/60 p-3">
+      <div>
+        <h2 className="text-sm font-semibold">Example preview</h2>
+        <p className="mt-0.5 text-xs text-ink-secondary">See how your words fit before connecting an account.</p>
+      </div>
+      <div role="group" aria-label="Example network" className="grid grid-cols-2 gap-1.5">
+        {examples.map((example) => (
+          <Button key={example} variant="outline" size="sm" type="button" aria-pressed={network === example}
+            className={`min-w-0 gap-1 px-1 pointer-coarse:h-11 ${network === example ? 'border-foreground bg-card' : ''}`}
+            onClick={() => setNetwork(example)}>
+            <NetworkIcon network={example} className="size-4" />
+            {RULES[example].name}
+          </Button>
+        ))}
+      </div>
+      <p className={`text-xs font-medium ${counter.over > 0 ? 'text-not-posted-foreground' : 'text-ink-secondary'}`}>{counterWords(counter)}</p>
+      <Preview item={{
+        key: network,
+        network,
+        account: null,
+        words: wordsFor(network, words),
+        formatted: formattedFor(network, words),
+      }} />
+      <p className="text-xs text-ink-secondary">Example only. No account selected.</p>
+    </div>
+  );
+}
+
 
 /**
  * The card a network shows under the first link in its words: picture, site and title, read once typing has

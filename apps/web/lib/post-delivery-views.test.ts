@@ -56,12 +56,26 @@ const plain = (html: string) => html.replaceAll('&#x27;', "'");
 beforeEach(() => vi.useFakeTimers({ now: NOW }));
 afterEach(() => vi.useRealTimers());
 
-const bar = (settled: Settled) => renderToStaticMarkup(createElement(SettledBar, {
+const bar = (settled: Settled, firstSchedule = false, fresh = true) => renderToStaticMarkup(createElement(SettledBar, {
   settled, zone: ZONE, backBusy: false, onBack: () => {}, onCalendar: () => {}, onWriteAnother: () => {},
-  onRetime: () => {}, anotherRef: null, keyOffered: true, fresh: true,
+  onRetime: () => {}, anotherRef: null, keyOffered: true, fresh, firstSchedule,
 }));
 
 describe('the settled delivery bar', () => {
+  it('celebrates only a confirmed fresh scheduled post and offers the two next actions with Undo intact', () => {
+    const scheduled = { kind: 'scheduled' as const, at: NOW.getTime() + 30 * 60_000, networks: ['bluesky' as const] };
+    const html = bar(scheduled, true);
+    expect(html).toContain('Your first post is scheduled.');
+    expect(html).toContain('View calendar');
+    expect(html).toContain('Create another');
+    expect(html).toContain('Unschedule');
+    expect(html).toContain('Control+Z Meta+Z');
+    expect(bar(scheduled, false)).not.toContain('Your first post is scheduled.');
+    expect(bar(scheduled, true, false)).not.toContain('Your first post is scheduled.');
+    expect(bar({ kind: 'waiting', ids: ['post'], networks: ['bluesky'] }, true)).not.toContain('Your first post is scheduled.');
+    expect(bar({ kind: 'posted', networks: ['bluesky'] }, true)).not.toContain('Your first post is scheduled.');
+  });
+
   it('keeps the Cancel post button available at both layout widths after the original time', () => {
     const html = bar({ kind: 'waiting', ids: ['fictional-post'], networks: ['bluesky'] });
     expect(html).toContain('Still scheduled on Bluesky');

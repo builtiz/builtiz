@@ -41,16 +41,18 @@ const flows = [
 ] as const;
 
 type Flow = (typeof flows)[number];
-type Scenario = 'new connection' | 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
+type Scenario = 'saved content' | 'new connection' | 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
 
 async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
   const connected = {
     id: assistantId, ...flow.client, canPost: true, socialAccountIds: [firstId],
+    ...(scenario === 'saved content' ? { canReadSavedContent: true } : {}),
     connectedAt, lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
   };
   const expectedAccess = {
     id: connected.id, name: connected.name, address: connected.address,
     canPost: connected.canPost, socialAccountIds: connected.socialAccountIds,
+    ...(connected.canReadSavedContent === undefined ? {} : { canReadSavedContent: connected.canReadSavedContent }),
   };
   let stale = false;
   let descriptions = 0;
@@ -131,6 +133,15 @@ for (const flow of flows) {
       expectedClient: flow.client, expectedAccess: null, canPost: false, socialAccountIds: [],
     });
     expect(fixture.legacyWrites).toEqual([]);
+  });
+
+  test(`${flow.label} discloses that allowing again turns off previously enabled saved-content access`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 840 });
+    const fixture = await consentFixture(page, flow, 'saved content');
+    await expect(page.getByText(/Allowing again turns off access to saved templates and account groups/)).toBeVisible();
+    await page.getByRole('button', { name: 'Allow', exact: true }).click();
+    await expect.poll(() => fixture.reviewedWrites.length).toBe(1);
+    expect(fixture.reviewedWrites[0]).toMatchObject({ expectedAccess: { canReadSavedContent: true } });
   });
 
   test(`${flow.label} exposes an empty posting selection and keeps keyboard focus in view`, async ({ page }) => {

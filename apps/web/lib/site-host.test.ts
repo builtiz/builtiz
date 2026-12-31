@@ -58,7 +58,7 @@ describe('robots.txt and sitemap.xml', () => {
 
 describe('hostPlan on the site host', () => {
   it('serves the brand files and the home-screen icon as they are, on both hosts', () => {
-    for (const path of ['/brand/link-preview.png', '/brand/wordmark.svg', '/brand/icon.svg', '/apple-icon.png']) {
+    for (const path of ['/brand/story/puffin.webp', '/brand/story/draft.svg', '/brand/link-preview.png', '/brand/wordmark.svg', '/brand/icon.svg', '/apple-icon.png']) {
       expect(plan('builtiz.com', path)).toEqual({ kind: 'next', noindex: false });
       expect(plan('app.builtiz.com', path)).toEqual({ kind: 'next', noindex: true });
     }

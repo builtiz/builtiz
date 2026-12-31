@@ -1,6 +1,6 @@
 import type { AssistantTool } from '@builtiz/analytics';
 import { DRAFT_MEDIA_MAX } from '@builtiz/contracts';
-import { draftMedia, drafts, inTransaction, media, posts, type Database, type TxDatabase } from '@builtiz/db';
+import { draftMedia, drafts, inTransaction, LIVE_POST_STATUSES, media, postMedia, posts, type Database, type TxDatabase } from '@builtiz/db';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { and, asc, eq, inArray, isNotNull, isNull, ne } from 'drizzle-orm';
 import { z } from 'zod';
@@ -40,6 +40,27 @@ function ownedMedia(db: Database | TxDatabase, accountId: string, draftId: strin
     )).orderBy(asc(draftMedia.position), asc(draftMedia.id));
 }
 
+/** A source can also hold ready files on its retained deliveries after the draft's own files changed. */
+async function reusableMedia(db: Database | TxDatabase, accountId: string, draftId: string) {
+  const draft = await ownedMedia(db, accountId, draftId);
+  const retained = await db.select({
+    id: media.id, kind: media.kind, alt: postMedia.description,
+    width: media.width, height: media.height, durationMs: media.durationMs,
+  }).from(posts).innerJoin(postMedia, eq(posts.id, postMedia.postId))
+    .innerJoin(media, eq(media.id, postMedia.mediaId))
+    .where(and(
+      eq(posts.draftId, draftId), eq(posts.accountId, accountId), eq(media.accountId, accountId),
+      inArray(posts.status, [...LIVE_POST_STATUSES]),
+      isNotNull(media.uploadedAt), isNull(media.deletedAt), isNull(media.problem),
+    )).orderBy(asc(posts.createdAt), asc(posts.id), asc(postMedia.position), asc(postMedia.mediaId));
+  const seen = new Set<string>();
+  return [...draft, ...retained].filter(file => {
+    if (seen.has(file.id)) return false;
+    seen.add(file.id);
+    return true;
+  });
+}
+
 export async function listDraftMedia(db: Database, appUrl: string, accountId: string, id: string): Promise<CallToolResult> {
   const draftId = id.toLowerCase();
   return inTransaction(db, async ({ db: tx, executor }) => {
@@ -48,9 +69,9 @@ export async function listDraftMedia(db: Database, appUrl: string, accountId: st
     const [draft] = await tx.select({ revision: drafts.revision }).from(drafts)
       .where(and(eq(drafts.accountId, accountId), eq(drafts.id, draftId), isNull(drafts.deletedAt)));
     if (!draft) return refuse(NOT_FOUND);
-    const files = await ownedMedia(tx, accountId, draftId);
+    const files = await reusableMedia(tx, accountId, draftId);
     const link = `${appUrl}/drafts/${draftId}`;
-    const message = files.length ? 'Here are the ready files on this draft.' : 'This draft has no ready files.';
+    const message = files.length ? 'Here are the ready files on this draft or its retained posts.' : 'This draft and its retained posts have no ready files.';
     return answer(`${message} Open the draft to add files in Builtiz. Nothing was changed.`, { draftId, revision: draft.revision, link, media: files });
   });
 }
@@ -76,11 +97,11 @@ export async function attachDraftMedia(db: Database, appUrl: string, accountId: 
         .where(and(eq(posts.accountId, accountId), eq(posts.draftId, draftId), ne(posts.status, 'canceled'))).limit(1);
       if (post) return refuse('This draft already has a post. Nothing was saved. Open the draft in Builtiz to check its status.');
 
-      const source = await ownedMedia(tx, accountId, sourceId);
+      const source = await reusableMedia(tx, accountId, sourceId);
       const byId = new Map(source.map(file => [file.id, file]));
       const selected = ids.flatMap(id => byId.get(id) ?? []);
       if (selected.length !== ids.length) {
-        return refuse('One or more selected files are unavailable on the source draft. Nothing was saved. List its files and try again.');
+        return refuse('One or more selected files are unavailable on the source draft or its retained posts. Nothing was saved. List its files and try again.');
       }
 
       const current = await ownedMedia(tx, accountId, draftId);
@@ -113,14 +134,14 @@ export async function attachDraftMedia(db: Database, appUrl: string, accountId: 
 export function registerAssistantMedia(server: McpServer, { db, appUrl }: ToolDeps, forAssistant: ForAssistant): void {
   server.registerTool('list_draft_media', {
     title: 'List files on a draft',
-    description: 'Shows ready files on an owned draft and a signed-in link to open the editor and add files. Returns the file IDs, descriptions and dimensions.',
+    description: 'Shows ready files on an owned draft and its retained posts, and a signed-in link to open the editor and add files. Returns the file IDs, descriptions and dimensions.',
     inputSchema: z.strictObject({ draftId: draftIdField }),
     annotations: { title: 'List files on a draft', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, forAssistant('list_draft_media', (assistant, { draftId }: { draftId: string }) => listDraftMedia(db, appUrl, assistant.accountId, draftId)));
 
   server.registerTool('attach_draft_media', {
     title: 'Add existing files to a draft',
-    description: 'Appends the selected files from an owned source draft to an unscheduled draft at the given revision. Keeps existing files, their order and the source file descriptions. Use list_draft_media on both drafts for the IDs and revision. This never schedules or posts.',
+    description: 'Appends the selected files from an owned source draft or its retained posts to an unscheduled draft at the given revision. Keeps existing files, their order and the source file descriptions. Use list_draft_media on both drafts for the IDs and revision. This never schedules or posts.',
     inputSchema: attachArgs,
     annotations: { title: 'Add existing files to a draft', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, forAssistant('attach_draft_media', (assistant, args: z.infer<typeof attachArgs>) => attachDraftMedia(db, appUrl, assistant.accountId, args)));

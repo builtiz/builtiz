@@ -289,6 +289,8 @@ export interface ScheduleLeftOut {
  */
 export interface Scheduled {
   posts: Post[];
+  /** This new schedule was the account’s only post history, including canceled deliveries. Omitted while uncertain. */
+  firstSchedule?: boolean;
   /** Missing from an API older than the web app (they deploy apart): read as none. */
   leftOut?: ScheduleLeftOut[];
   /** As `Post.alsoChanged`: the account's other posts the plan's settle changed (Schedule again can free a place). */
@@ -798,6 +800,7 @@ export function isScheduled(value: unknown): value is Scheduled {
     isRecord(value) &&
     Array.isArray(value.posts) &&
     value.posts.every(isPost) &&
+    (value.firstSchedule === undefined || typeof value.firstSchedule === 'boolean') &&
     (value.leftOut === undefined || (Array.isArray(value.leftOut) && value.leftOut.every(isScheduleLeftOut))) &&
     hasAlsoChanged(value)
   );
@@ -1151,6 +1154,9 @@ export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
   'get_post_performance',
   'get_publishing_summary',
   'list_draft_media',
+  'list_post_templates',
+  'get_post_template',
+  'list_account_groups',
 ];
 
 /** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
@@ -1169,6 +1175,8 @@ export interface SavedChoice {
   name: string;
   /** In the order they were chosen. */
   socialAccountIds: string[];
+  /** Accounts left out of socialAccountIds. Older API versions omit this count. */
+  unavailableCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -1185,6 +1193,8 @@ export function isSavedChoice(value: unknown): value is SavedChoice {
     isText(value.name) &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
+    (value.unavailableCount === undefined || (typeof value.unavailableCount === 'number' &&
+      Number.isSafeInteger(value.unavailableCount) && value.unavailableCount >= 0)) &&
     isText(value.createdAt) &&
     isText(value.updatedAt)
   );
@@ -1192,6 +1202,47 @@ export function isSavedChoice(value: unknown): value is SavedChoice {
 
 export function isSavedChoices(value: unknown): value is SavedChoices {
   return isRecord(value) && Array.isArray(value.savedChoices) && value.savedChoices.every(isSavedChoice);
+}
+
+/** Shared plain-text templates saved under the signed-in account. */
+export const POST_TEMPLATE_NAME_MAX = 60;
+export const POST_TEMPLATES_MAX = 30;
+
+export interface PostTemplate {
+  id: string;
+  name: string;
+  text: string;
+}
+
+export interface PostTemplates {
+  templates: PostTemplate[];
+}
+
+export interface PostTemplateResponse {
+  template: PostTemplate;
+}
+
+export interface PostTemplateDelete {
+  deleted: true;
+}
+
+export function isPostTemplate(value: unknown): value is PostTemplate {
+  return isRecord(value) && isText(value.id) && isText(value.name) && isText(value.text)
+    && value.name.trim().length > 0 && Array.from(value.name).length <= POST_TEMPLATE_NAME_MAX
+    && value.text.trim().length > 0 && Array.from(value.text).length <= DRAFT_TEXT_MAX;
+}
+
+export function isPostTemplates(value: unknown): value is PostTemplates {
+  return isRecord(value) && Array.isArray(value.templates) && value.templates.length <= POST_TEMPLATES_MAX
+    && value.templates.every(isPostTemplate);
+}
+
+export function isPostTemplateResponse(value: unknown): value is PostTemplateResponse {
+  return isRecord(value) && isPostTemplate(value.template);
+}
+
+export function isPostTemplateDelete(value: unknown): value is PostTemplateDelete {
+  return isRecord(value) && value.deleted === true;
 }
 
 /** The longest address a link preview is read for. */
@@ -1327,6 +1378,8 @@ export interface Assistant {
   address: string;
   /** False is "Drafts only". */
   canPost: boolean;
+  /** Permission to read saved templates and account groups. Absent on older servers. */
+  canReadSavedContent?: boolean;
   /** The social accounts it may post to. */
   socialAccountIds: string[];
   /** When its app first collected its sign-in after Allow. Only such an assistant is listed (Register 9 Dec, 19). */
@@ -1346,6 +1399,7 @@ export function isAssistant(value: unknown): value is Assistant {
     isText(value.name) &&
     isText(value.address) &&
     typeof value.canPost === 'boolean' &&
+    (value.canReadSavedContent === undefined || typeof value.canReadSavedContent === 'boolean') &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
     isText(value.connectedAt) &&
@@ -1565,6 +1619,16 @@ export const PAID_CHECKOUT_READY = false;
 export const PLAN_NAMES = ['free', 'builder', 'pro'] as const;
 export type PlanName = (typeof PLAN_NAMES)[number];
 
+/** The plan's monthly usage, by account delivery, including posts already reserved for this period. */
+export interface PlanUsage {
+  plan: PlanName;
+  startsAt: string;
+  resetsAt: string;
+  other: { used: number; limit: number | null };
+  x: { used: number; limit: number };
+  xLinks: { used: number; limit: number };
+}
+
 /** Accounts outside the sandbox have no plan to disclose and cannot start checkout. */
 export type CheckoutPlanStatus =
   | { plan: null; checkoutAvailable: false; activeInterval?: never; checkout?: never; subscription?: never }
@@ -1685,4 +1749,42 @@ export function machinePath(pathname: string): boolean {
     return true;
   }
   return /^\/(api|mcp|\.well-known)(?![a-z0-9-])/.test(resolved);
+}
+
+/** Times are wall clock times in the publisher's account zone, never scheduled jobs. */
+export type PostingSlot = { weekday: number; time: string };
+export type PublishingSetup = { id: string; name: string; templateId: string; groupId: string; slots: PostingSlot[] };
+export type PublishingPreferences = { revision: number; slots: PostingSlot[]; setups: PublishingSetup[] };
+
+function preferenceRecord(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+function validSlots(value: unknown): value is PostingSlot[] {
+  if (!Array.isArray(value) || value.length > 21) return false;
+  const times = new Set<string>();
+  for (const slot of value) {
+    if (!preferenceRecord(slot, ['weekday', 'time']) || typeof slot.weekday !== 'number' || !Number.isInteger(slot.weekday)
+      || slot.weekday < 0 || slot.weekday > 6 || typeof slot.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.time)) return false;
+    times.add(String(slot.weekday) + slot.time);
+  }
+  return times.size === value.length;
+}
+
+const preferenceId = (v: unknown): v is string => typeof v === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(v);
+
+export function isPublishingPreferences(value: unknown): value is PublishingPreferences {
+  if (!preferenceRecord(value, ['revision', 'slots', 'setups']) || typeof value.revision !== 'number'
+    || !Number.isInteger(value.revision) || value.revision < 0 || value.revision > 2147483646
+    || !validSlots(value.slots) || !Array.isArray(value.setups) || value.setups.length > 15) return false;
+  const ids = new Set<string>();
+  for (const setup of value.setups) {
+    if (!preferenceRecord(setup, ['id', 'name', 'templateId', 'groupId', 'slots']) || !preferenceId(setup.id)
+      || !preferenceId(setup.templateId) || !preferenceId(setup.groupId) || !validSlots(setup.slots)
+      || typeof setup.name !== 'string' || !setup.name.trim() || setup.name !== setup.name.trim()
+      || /\p{Cc}|\p{Surrogate}/u.test(setup.name) || Array.from(setup.name).length > 60) return false;
+    ids.add(setup.id);
+  }
+  return ids.size === value.setups.length;
 }

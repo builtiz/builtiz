@@ -48,13 +48,20 @@ export function SaveStateMark({ state }: { state: HeaderState }) {
         </Badge>
       );
     case 'scheduled':
-    case 'posted':
+    case 'posted': {
+      // The full scheduled time also appears in the footer. On a narrow pane keep the state legible.
+      const timed = state.kind === 'scheduled' && state.words.startsWith('Scheduled · ') && state.words !== 'Scheduled · waiting';
       return (
-        // Cut at the end on a narrow pane, so the header stays one row ("Scheduled · Wed, Nov 25, 7:3…"); the full words are its title.
-        <Badge variant={state.kind} className="h-6 min-w-0 shrink font-medium" title={state.words}>
+        <Badge variant={state.kind} className="h-auto min-h-6 min-w-0 shrink whitespace-normal font-medium" title={state.words}>
           {state.kind === 'posted' ? <Check aria-hidden="true" /> : <CalendarClock aria-hidden="true" />}
-          <span className="truncate">{state.words}</span>
+          {timed ? (
+            <>
+              <span className="@max-[520px]/compose:sr-only">{state.words}</span>
+              <span aria-hidden="true" className="hidden @max-[520px]/compose:inline">Scheduled</span>
+            </>
+          ) : <span>{state.words}</span>}
         </Badge>
       );
+    }
   }
 }

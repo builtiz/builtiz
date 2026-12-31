@@ -89,7 +89,7 @@ async function forward(request: NextRequest, context: { params: Promise<{ path?:
   const secret = process.env.PROXY_SECRET;
   if (secret) headers.set('x-builtiz-proxy-secret', secret);
   // Keep the web app's Paddle environment aligned with the authenticated API's billing environment.
-  if ((request.method === 'GET' && plan.path === '/api/plan') ||
+  if ((request.method === 'GET' && (plan.path === '/api/plan' || plan.path === '/api/plan/usage')) ||
       (request.method === 'POST' && plan.path === '/api/plan/checkout')) {
     const billing = readWebBilling(process.env);
     if (request.method === 'POST' && !checkoutForPurchase(billing)) {

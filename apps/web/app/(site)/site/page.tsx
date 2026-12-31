@@ -1,3 +1,11 @@
+import { IntegrationLinks } from '@/components/site/integration-links';
+import Link from 'next/link';
+import Image from 'next/image';
+import { ArrowRight } from 'lucide-react';
+import { AssistantLogo } from '@/components/site/assistant-logo';
+import { StoryHeroArt } from '@/components/site/story-art';
+import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/site/story-sections';
+import css from './home.module.css';
 import { HomeExample } from '@/components/site/home-example';
 import type { Metadata } from 'next';
 import { DeliveryExample } from '@/components/site/delivery-example';
@@ -6,6 +14,7 @@ import { Demo } from '@/components/site/demo';
 import { Question, Questions } from '@/components/site/questions';
 import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
+import { isMcpAddress } from '@/lib/assistant-step';
 import { serverAddress } from '@/lib/assistants';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import {
@@ -64,7 +73,8 @@ export default function SiteHome() {
   const networks = pages
     .filter((page) => !page.inReview)
     .map((page) => page.slug);
-  const assistants = assistantRows(address).map((assistant) => assistant.id);
+  const guides = assistantRows(address);
+  const assistants = guides.map((assistant) => assistant.id);
   const paidAvailable = pricingStatus() === 'open';
   const soon = soonAnswer(
     demoNetworks()
@@ -81,9 +91,11 @@ export default function SiteHome() {
           dangerouslySetInnerHTML={{ __html: jsonLd(homeStructuredData(siteOrigin(siteHost))) }}
         />
       ) : null}
-      <section aria-labelledby="hero" className="pt-4 pb-12 sm:pt-7 sm:pb-16">
+      <section aria-labelledby="hero" className="pt-4 pb-10 sm:pt-5 sm:pb-12">
         <HomeExample
           headline={HOME_WORDS.marketingHeadline}
+          heroArt={<StoryHeroArt />}
+          prelaunch={prelaunch}
           subline={HOME_WORDS.subline}
           networks={networks}
           assistants={assistants}
@@ -97,9 +109,115 @@ export default function SiteHome() {
         >
           <Demo intro={<h2 className={H2}>Preview your own post</h2>} />
         </HomeExample>
+        <IntegrationLinks address={address} kind="networks" />
       </section>
 
-      <section aria-labelledby="account-types" className={AFTER_DEMO}>
+      <div className={css.storySection}><Capabilities /></div>
+
+      <div className={css.storySection}><NetworkExplorer /></div>
+
+      {isMcpAddress(address) && (
+        <section aria-label={guides.length ? "Supported AI assistants" : "AI assistant connections"} className={css.assistantSection}>
+          <div className={css.assistantIntro}>
+            <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
+            <p className={LEAD}>{HOME_WORDS.writingLead}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-x-5">
+              <TextLink href="#write">Try the editor</TextLink>
+              {guides.length > 0 && <TextLink href="#example">Try a sample with AI</TextLink>}
+            </div>
+          </div>
+          <div className={css.assistantCards}>
+            {guides.map((guide) => (
+              <Link key={guide.id} href={guide.href} className={css.assistantCard}>
+                <span className={css.assistantMark}><AssistantLogo id={guide.id} size="directory" /></span>
+                <span>
+                  <strong>{guide.name}</strong>
+                  <span className="block text-sm text-ink-secondary">Connection guide</span>
+                </span>
+                <ArrowRight size={18} className={css.assistantArrow} aria-hidden="true" />
+              </Link>
+            ))}
+            <Link href="/assistants" className={css.allAssistants}>
+              See all AI assistants and general setup <ArrowRight size={17} aria-hidden="true" />
+            </Link>
+          </div>
+          <details className={css.assistantAccess}>
+            <summary className="cursor-pointer py-4 text-lead font-semibold">{HOME_WORDS.promisesTitle}</summary>
+            <div className="grid gap-6 pb-5 text-body md:grid-cols-2 md:gap-12">
+              <div>
+                <p>{HOME_WORDS.access}</p>
+                <p className="mt-3">{HOME_WORDS.scheduling}</p>
+              </div>
+              <div>
+                <p>{HOME_WORDS.chat}</p>
+                <p className="mt-3">{dailyAssistantExample()}</p>
+                <p className="mt-3">{HOME_WORDS.disconnect}</p>
+                <p className="mt-3"><TextLink href="/assistants">Check assistant access and setup</TextLink></p>
+              </div>
+            </div>
+          </details>
+        </section>
+      )}
+
+      <section aria-labelledby="week" className={AFTER_DEMO}>
+        <h2 id="week" className={H2}>
+          {HOME_WORDS.weekTitle}
+        </h2>
+        <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+          <p className={`max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
+          <TextLink href="/tour">Take the product tour</TextLink>
+        </div>
+        <figure className="m-0 mt-7 rounded-[1.6rem] bg-linear-to-br from-[#efedff] to-[#dfe6ff] p-3 sm:p-7">
+          {/* The whole window from 1024px, the seven days alone from 640px and four of them on a phone, each at a size that
+              can be read. Only the one shown loads. */}
+          <div className="mx-auto rounded-panel ring-1 ring-input-edge/40" style={{ maxWidth: calendarWeek.width / 2 }}>
+            <GuideImage
+              image={calendarWeek}
+              capture="calendar-week"
+              cuts={{
+                tablet: { image: calendarWeekTablet, capture: 'calendar-week-tablet' },
+                phone: { image: calendarWeekPhone, capture: 'calendar-week-phone' },
+              }}
+              label={HOME_WORDS.weekEnlarge}
+            />
+          </div>
+          <figcaption className="mt-3 text-xs text-ink-secondary">{HOME_WORDS.weekCaption}</figcaption>
+        </figure>
+      </section>
+
+      <div className={css.storySection}><PublishingJourney /></div>
+
+      {canPreviewSchedule(['linkedin', 'discord']) ? (
+        <section aria-labelledby="once" className={SECTION}>
+          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
+            <div>
+              <h2 id="once" className={H2}>
+                {HOME_WORDS.deliveryTitle}
+              </h2>
+              <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
+              <p className="mt-3"><TextLink href="/support#before-writing">What to check before trying again</TextLink></p>
+            </div>
+            <DeliveryExample />
+          </div>
+        </section>
+      ) : null}
+
+      <section className={css.promise} aria-labelledby="why-builtiz">
+        <div>
+          <h2 className={H2} id="why-builtiz">Why we built Builtiz</h2>
+          <p className={LEAD}>{HOME_WORDS.purpose}</p>
+        </div>
+        <div>
+          <h3>You choose the accounts</h3>
+          <p>{HOME_WORDS.permissions}</p>
+          <TextLink href="/networks">Review account access</TextLink>
+          <h3>You choose when to post</h3>
+          <p>{HOME_WORDS.control}</p>
+          <TextLink href="/tour#demo">Try it with sample accounts</TextLink>
+        </div>
+      </section>
+
+      <section aria-labelledby="account-types" className={SECTION}>
         <div className="grid items-start gap-6 lg:grid-cols-2 lg:gap-16">
           <div>
             <h2 id="account-types" className={H2}>{HOME_WORDS.destinations}</h2>
@@ -123,60 +241,8 @@ export default function SiteHome() {
             <div className="flex flex-wrap gap-x-6 gap-y-2">
               <TextLink href="/networks">See setup and permissions</TextLink>
               <TextLink href="/pricing">Compare plans and X limits</TextLink>
+              <TextLink href="/compare">Compare Builtiz with Postiz and Buffer</TextLink>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <section aria-labelledby="week" className={SECTION}>
-        <h2 id="week" className={H2}>
-          {HOME_WORDS.weekTitle}
-        </h2>
-        <p className={`mt-4 max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
-        <figure className="m-0 mt-10">
-          {/* The whole window from 1024px, the seven days alone from 640px and four of them on a phone, each at a size that
-              can be read. Only the one shown loads. */}
-          <div className="mx-auto rounded-panel ring-1 ring-input-edge/40" style={{ maxWidth: calendarWeek.width / 2 }}>
-            <GuideImage
-              image={calendarWeek}
-              capture="calendar-week"
-              cuts={{
-                tablet: { image: calendarWeekTablet, capture: 'calendar-week-tablet' },
-                phone: { image: calendarWeekPhone, capture: 'calendar-week-phone' },
-              }}
-              label={HOME_WORDS.weekEnlarge}
-            />
-          </div>
-          <figcaption className="mt-3 text-xs text-muted-foreground">{HOME_WORDS.weekCaption}</figcaption>
-        </figure>
-      </section>
-
-      {canPreviewSchedule(['linkedin', 'discord']) ? (
-        <section aria-labelledby="once" className={SECTION}>
-          <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,32rem)] lg:gap-24">
-            <div>
-              <h2 id="once" className={H2}>
-                {HOME_WORDS.deliveryTitle}
-              </h2>
-              <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
-            </div>
-            <DeliveryExample />
-          </div>
-        </section>
-      ) : null}
-
-      <section aria-labelledby="promises" className={SECTION}>
-        <h2 id="promises" className={H2}>{HOME_WORDS.promisesTitle}</h2>
-        <div className="mt-5 grid gap-6 text-lead md:grid-cols-2 md:gap-12">
-          <div>
-            <p>{HOME_WORDS.access}</p>
-            <p className="mt-3">{HOME_WORDS.scheduling}</p>
-          </div>
-          <div>
-            <p>{HOME_WORDS.chat}</p>
-            <p className="mt-3">{dailyAssistantExample()}</p>
-            <p className="mt-3">{HOME_WORDS.disconnect}</p>
-            <p className="mt-3"><TextLink href="/assistants">Check assistant access and setup</TextLink></p>
           </div>
         </div>
       </section>
@@ -207,14 +273,15 @@ export default function SiteHome() {
 
       {prelaunch && emailList ? (
         <section id={EARLY_ACCESS_ID} aria-labelledby="launch" className="pb-20 sm:pb-28">
-          <div className="grid grid-cols-[minmax(0,1fr)] gap-8 rounded-panel bg-card px-6 py-10 shadow-lift sm:px-12 sm:py-14 lg:grid-cols-[minmax(0,1fr)_minmax(0,30rem)] lg:items-start lg:gap-20">
-            <div>
+          <div className={css.launchPanel}>
+            <div className={css.launchContent}>
               <h2 id="launch" className={H2}>
                 {HOME_WORDS.launchTitle}
               </h2>
-              <p className={`mt-4 max-w-[30rem] ${LEAD}`}>{HOME_WORDS.launchLine}</p>
+              <p className={`mt-3 max-w-[30rem] ${LEAD}`}>{HOME_WORDS.launchLine}</p>
+              <EarlyAccessForm className="mt-5" />
             </div>
-            <EarlyAccessForm />
+            <Image src="/brand/story/signup.webp" alt="" width={960} height={640} className={css.launchArt} sizes="(max-width: 640px) 200px, 360px" />
           </div>
         </section>
       ) : null}

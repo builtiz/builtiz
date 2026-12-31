@@ -1,0 +1,214 @@
+.page {
+  min-width: 0;
+  padding-bottom: 5rem;
+}
+.hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr);
+  align-items: center;
+  gap: 3rem;
+  padding: clamp(1.8rem, 4.5vw, 3.5rem);
+  border-radius: 2rem;
+  background: radial-gradient(ellipse at 90% 15%, #edf4ff, transparent 64%), linear-gradient(125deg, #f4f5ff, #dbe5ff 68%, #c5d2ff);
+}
+.hero h1 {
+  font-size: clamp(2.5rem, 5vw, 4.125rem);
+  line-height: 1.04;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.hero p {
+  max-width: 30rem;
+  margin-top: 1rem;
+  color: #343950;
+  font-size: clamp(1.0625rem, 1.7vw, 1.25rem);
+  line-height: 1.5;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1.25rem;
+  margin-top: 1.35rem;
+}
+.stage {
+  display: grid;
+  align-items: center;
+  gap: clamp(1.25rem, 4vw, 3rem);
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+}
+.stageWide {
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: clamp(1rem, 2.4vw, 1.75rem);
+}
+.stageWide .stageArt { display: none; }
+.practice { grid-column: 1 / -1; }
+.stage h2 {
+  font-size: clamp(1.75rem, 3vw, 2.65rem);
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.stageArt {
+  display: block;
+  width: 5.25rem;
+  height: auto;
+  margin-bottom: .6rem;
+}
+.preview {
+  min-width: 0;
+  padding: clamp(.875rem, 3vw, 2rem);
+  background-color: #e1e8ff;
+  background-image: radial-gradient(circle, #626e9d33 .85px, transparent 1px);
+  background-size: 15px 15px;
+  border-radius: 1.25rem;
+}
+.previewCaption {
+  text-align: center;
+  margin-top: .9rem;
+  font-size: .9rem;
+  line-height: 1.4;
+  color: #343950;
+}
+.reuse {
+  margin-block: clamp(3.5rem, 7vw, 6rem);
+}
+.reuse h2, .finish h2 {
+  font-size: clamp(2rem, 3.8vw, 3rem);
+  letter-spacing: -.022em;
+  line-height: 1.1;
+  text-wrap: balance;
+}
+.reuse > h2, .reuse > p { text-align: center; }
+.reuse > p { margin-top: .9rem; color: #4b505c; font-size: 1.125rem; }
+.reuseGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+  margin-top: 2rem;
+}
+.reuseGrid article {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: flex-start;
+  background: #fff;
+  border: 1px solid #dfe3ed;
+  border-radius: 1.3rem;
+  padding: clamp(1.1rem, 2.7vw, 1.8rem);
+}
+.reuseGrid img { height: 4.8rem; width: auto; margin-bottom: 1rem; }
+.reuseGrid h3 { font-size: 1.6rem; line-height: 1.1; }
+.reuseGrid p { color: #4b505c; margin-top: .8rem; line-height: 1.5; flex: 1; }
+.reuseGrid a { margin-top: .7rem; }
+.finish {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, .8fr);
+  align-items: center;
+  gap: 2rem;
+  overflow: hidden;
+  background: linear-gradient(115deg, #eaf2ff, #cbd7ff);
+  border-radius: 2rem;
+  padding: clamp(1.5rem, 4vw, 3rem);
+}
+.finish img { width: 100%; height: auto; max-width: 22rem; justify-self: center; }
+.finish p { max-width: 32rem; margin-top: 1rem; color: #343950; font-size: 1.125rem; line-height: 1.5; }
+@media (max-width: 52rem) {
+  .hero { gap: 1.5rem; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); }
+  .stage { grid-template-columns: 1fr; }
+  .reuseGrid { grid-template-columns: 1fr; }
+  .reuseGrid article { display: grid; grid-template-columns: 4rem minmax(0, 1fr); column-gap: 1rem; }
+  .reuseGrid img { width: 4rem; height: auto; grid-row: span 3; margin: 0; }
+  .reuseGrid p, .reuseGrid a { grid-column: 2; }
+}
+@media (max-width: 42rem) {
+  .page { padding-bottom: 3.5rem; }
+  .hero { grid-template-columns: 1fr; padding: 1.5rem 1rem 1rem; gap: .5rem; border-radius: 1.5rem; }
+  .hero h1 { max-width: 25rem; }
+  .hero .actions { gap: .35rem .8rem; }
+  .hero .actions > * { font-size: .95rem; }
+  .stageArt { width: 4rem; }
+  .stageWide .preview { padding: .65rem; }
+  .stageWide .previewCaption { margin-top: .8rem; }
+  .finish { grid-template-columns: 1fr; border-radius: 1.5rem; gap: 1rem; }
+  .finish img { max-width: 13rem; }
+}
+
+.recovery {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.15fr);
+  gap: clamp(1rem, 4.8vw, 3rem);
+  align-items: center;
+  padding: clamp(1.1rem, 4vw, 2.5rem);
+  margin-block: clamp(2.5rem, 5vw, 4.5rem);
+  background: linear-gradient(120deg, #e8f3ed, #edf4fa);
+  border-radius: 1.75rem;
+}
+.recovery h2 {
+  font-size: clamp(1.75rem, 3.3vw, 2.8rem);
+  line-height: 1.1;
+  letter-spacing: -.022em;
+  text-wrap: balance;
+}
+.recovery > div:first-child > p {
+  color: #343950;
+  margin-top: .8rem;
+  max-width: 29rem;
+  font-size: 1.125rem;
+  line-height: 1.5;
+}
+.recoveryArt { width: 5.1rem; height: auto; margin-bottom: .65rem; }
+.recovery > div:first-child > a { margin-top: .6rem; }
+.recoveryCard {
+  min-width: 0;
+  padding: clamp(.9rem, 2.75vw, 1.5rem);
+  border: 1px solid #dce3ed;
+  border-radius: 1.3rem;
+  background: #fff;
+  box-shadow: 0 9px 22px #24355e12;
+}
+.recoveryHeader {
+  display: flex;
+  align-items: center;
+  gap: .7rem;
+  flex-wrap: wrap;
+  border-bottom: 1px solid #e0e5ef;
+  padding-bottom: .9rem;
+}
+.recoveryHeader > div { flex: 1; min-width: 7rem; }
+.recoveryHeader strong { font-size: 1rem; }
+.recoveryHeader p, .recoveryNote { color: #4b505c; font-size: .875rem; }
+.recoveryQuestion { margin-block: 1rem .8rem; font-weight: 650; font-size: 1.05rem; }
+.recoveryOption {
+  border: 1px solid #dce3ed;
+  border-radius: .85rem;
+  margin: .5rem 0;
+}
+.recoveryOption summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+  padding: .65rem .75rem;
+  min-height: 3rem;
+  color: #1b1d22;
+  font-size: 1rem;
+  line-height: 1.35;
+  font-weight: 650;
+  cursor: pointer;
+  border-radius: .85rem;
+  list-style: none;
+}
+.recoveryOption summary::-webkit-details-marker { display: none; }
+.recoveryOption summary:hover { background: #f0f3f9; }
+.recoveryOption summary svg { flex-shrink: 0; }
+.recoveryOption[open] summary svg { transform: rotate(180deg); }
+.recoveryOption[open] summary { border-radius: .85rem .85rem 0 0; background: #f0f3f9; }
+.recoveryOption > div { padding: .75rem; }
+.recoveryOption > div p { margin-top: .5rem; color: #343950; line-height: 1.5; font-size: .98rem; }
+.recoveryNote { margin-top: .8rem; }
+@media (max-width: 48rem) {
+  .recovery { grid-template-columns: 1fr; }
+  .recoveryArt { width: 4.3rem; }
+}

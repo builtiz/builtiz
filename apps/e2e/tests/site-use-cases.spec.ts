@@ -65,3 +65,41 @@ for (const example of examples) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   });
 }
+
+test('example character counts and posting tips lead into each network guide', async ({ page }) => {
+  await page.goto(`${E2E.siteUrl}/use-cases#newsletter`);
+  const article = page.locator('section#newsletter');
+  await expect(article.getByText(/X counts every link as 23 characters/)).toBeVisible();
+  await expect(article.getByText(/\/ 280/)).toBeVisible();
+  await expect(article.getByRole('link', { name: 'LinkedIn posting guide' })).toHaveAttribute('href', '/networks/linkedin#limits');
+  await expect(article.getByRole('link', { name: 'X posting guide' })).toHaveAttribute('href', '/networks/x#limits');
+});
+
+test.describe('example selection without scripts', () => {
+  test.use({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
+
+  test('shows one example at a time and supports direct links and browser history', async ({ page }) => {
+    const scenarioIds = ['launch', 'community', 'event', 'newsletter', 'shop-hours', 'disruption'] as const;
+    const activeExample = page.locator(scenarioIds.map(id => `section#${id}:visible`).join(', '));
+    await page.goto(`${E2E.siteUrl}/use-cases#community`);
+    await expect(activeExample).toHaveCount(1);
+    await expect(activeExample).toHaveAttribute('id', 'community');
+    await expect(activeExample.getByRole('heading', { name: 'Invite people to a community meetup' })).toBeInViewport();
+    await expect(activeExample.getByText('Lantern Repair Club', { exact: true }).first()).toBeVisible();
+
+    await activeExample.getByRole('link', { name: 'All examples' }).click();
+    await expect(activeExample).toHaveAttribute('id', 'launch');
+    const nav = page.getByRole('navigation', { name: 'Jump to an example' });
+    await nav.getByRole('link', { name: /Announce new shop or café hours/ }).click();
+    await expect(page).toHaveURL(`${E2E.siteUrl}/use-cases#shop-hours`);
+    await expect(activeExample).toHaveCount(1);
+    await expect(activeExample.getByRole('heading', { name: 'Announce new shop or café hours' })).toBeInViewport();
+    await expect(activeExample.getByRole('link', { name: /Edit these posts/ })).toHaveAttribute('href', '/tools/social-post-checker#shop-hours');
+
+    await page.goBack();
+    await expect(activeExample).toHaveAttribute('id', 'launch');
+    await page.goBack();
+    await expect(activeExample).toHaveAttribute('id', 'community');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  });
+});

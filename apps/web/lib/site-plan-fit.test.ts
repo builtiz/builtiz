@@ -65,7 +65,10 @@ describe('public pricing estimates', () => {
     expect(markup).toContain('<details');
     expect(markup).toContain('Check which plan fits your posting');
     expect(markup).toContain('Free fits this estimate');
-    expect(markup).toContain('8 posts outside X per month.');
+    expect(markup).toContain('4 updates × 2 accounts = 8 posts outside X per month.');
+    expect(markup).toContain('Free covers 7 complete updates a month to these 2 accounts.');
+    expect(markup).toContain('Add another network');
+    expect(markup.indexOf('Free fits this estimate')).toBeLessThan(markup.indexOf('Updates per month'));
     expect(markup).toContain(CLOSED_WORDS);
     expect(markup).toContain('Personal profile');
     expect(markup).toContain('LinkedIn supports your personal profile only.');

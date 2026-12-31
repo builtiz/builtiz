@@ -3,14 +3,15 @@
 import type { PostSummary } from '@builtiz/contracts';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
-import { useState, type KeyboardEvent } from 'react';
+import { useRef, useState, type KeyboardEvent } from 'react';
 import { addPostTime, dateWords, isPastDay, nowLineAt, showsSuggestions, suggestedTimes, weekdayWords, type Drop } from '../../lib/calendar-dates';
 import { rowAfterKey } from '../../lib/draft-list';
 import { timeWords, whenWords } from '../../lib/schedule-times';
 import { useCalendarActions } from './calendar-actions';
 import { dropPlace, type DragControl } from './drag';
 import { PostCard, type Roving } from './post-card';
-import { groupRows } from '../../lib/post-groups';
+import type { PostGroup } from '../../lib/post-groups';
+import { WeekOverview } from './week-overview';
 
 
 interface Common {
@@ -18,7 +19,7 @@ interface Common {
   today: string;
   now: number;
   taken: readonly number[];
-  postsOf: (date: string) => PostSummary[];
+  groupsOf: (date: string) => PostGroup<PostSummary>[];
   drag: DragControl;
 }
 
@@ -29,26 +30,40 @@ interface Common {
  * for the keyboard; arrow keys, Home and End move inside it.
  */
 export function DayColumns({ days, wide, onOpenDay, ...common }: Common & { days: string[]; wide?: boolean; onOpenDay?: (date: string) => void }) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const list = useRef<HTMLOListElement>(null);
+  const selected = picked && days.includes(picked) ? picked : days.includes(common.today) ? common.today : days[0]!;
+  function jump(date: string) {
+    setPicked(date);
+    const day = list.current?.querySelector<HTMLElement>(`[data-calendar-day="${date}"]`);
+    // Keep the chosen day's real heading in focus so the next Tab reaches the posts.
+    day?.querySelector<HTMLElement>('[data-week-day-heading]')?.focus({ preventScroll: true });
+    day?.scrollIntoView({ block: 'start', behavior: 'instant' });
+  }
+
   return (
-    // While something that can move is dragged, the suggested times show their dashed edge as places to drop on.
-    <ol aria-label={wide ? 'Day' : 'Week'} data-dragging={common.drag.dragged && !common.drag.blocked ? '' : undefined} className={`group/days grid min-h-0 flex-1 gap-1.5 p-1.5 ${wide ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-7'}`}>
-      {days.map((date) => (
-        <DayColumn key={date} date={date} wide={wide} onOpenDay={onOpenDay} {...common} />
-      ))}
-    </ol>
+    <>
+      {!wide && days.length === 7 ? <WeekOverview days={days} today={common.today} selected={selected} countOf={date => common.groupsOf(date).length} onJump={jump} /> : null}
+      {/* While something that can move is dragged, the suggested times show their dashed edge as places to drop on. */}
+      <ol ref={list} aria-label={wide ? 'Day' : 'Week'} data-dragging={common.drag.dragged && !common.drag.blocked ? '' : undefined} className={`group/days grid min-h-0 flex-1 gap-1.5 p-1.5 ${wide ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-7'}`}>
+        {days.map((date) => (
+          <DayColumn key={date} date={date} wide={wide} onOpenDay={onOpenDay} {...common} />
+        ))}
+      </ol>
+    </>
   );
 }
 
 const ADD = 'add';
 const HEAD = 'head';
 
-function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
+function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, groupsOf, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
   const [active, setActive] = useState<string | null>(null);
   const { newHref } = useCalendarActions();
   const past = isPastDay(date, today);
   const isToday = date === today;
   // One card per post as people see it, with a mark per account; it splits when times or states differ (lib/post-groups.ts).
-  const groups = groupRows(postsOf(date));
+  const groups = groupsOf(date);
   const slots = past || !showsSuggestions(wide ? 'day' : 'week', groups.length) ? [] : suggestedTimes(date, zone, now, taken);
   // Posts and suggested times, in time order; the Now line goes between them on today.
   const items = [...groups.map((group) => ({ at: group.minute, post: group })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
@@ -76,8 +91,9 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
   return (
     <li
       {...target}
+      data-calendar-day={date}
       onKeyDown={onKeyDown}
-      className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 transition-[background-color,opacity] duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring data-drag-no:opacity-50 ${past ? 'bg-background/60' : 'bg-background'}`}
+      className={`flex min-w-0 flex-col gap-1.5 rounded-xl p-1.5 sm:p-2 ${!wide ? 'max-lg:scroll-mt-32' : ''} transition-[background-color,opacity] duration-150 data-over:bg-accent data-over:ring-2 data-over:ring-ring data-drag-no:opacity-50 ${past ? 'bg-background/60' : isToday ? 'bg-background ring-1 ring-input-edge/40' : 'bg-background'} ${past && groups.length === 0 && !wide ? 'max-lg:flex-row max-lg:items-center max-lg:justify-between' : ''}`}
     >
       <DayHeading date={date} today={today} isToday={isToday} past={past} wide={wide} count={count} onOpenDay={onOpenDay} roving={roving(HEAD)} />
       {items.map((item, index) => (
@@ -106,7 +122,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, postsOf, dr
           Add post
         </Link>
       ) : past && groups.length === 0 ? (
-        <span className="px-1.5 py-1 text-xs text-muted-foreground">No posts</span>
+        <span className="shrink-0 px-1.5 py-1 text-xs text-muted-foreground">No posts</span>
       ) : null}
     </li>
   );
@@ -146,6 +162,7 @@ function DayHeading({
         <span aria-hidden="true">{Number(date.slice(8, 10))}</span>
       </span>
       <span className="sr-only">{`, ${count}`}</span>
+      {count !== '0 posts' && <span aria-hidden="true" className="ml-auto text-xs tabular-nums text-muted-foreground lg:sr-only">{count}</span>}
     </>
   );
   if (wide || !onOpenDay) return <h3 className="flex items-center gap-1.5 px-1 py-0.5">{inner}</h3>;
@@ -154,6 +171,7 @@ function DayHeading({
       <button
         type="button"
         data-key={roving.itemKey}
+        data-week-day-heading
         tabIndex={roving.tabIndex}
         onFocus={roving.onFocus}
         onClick={() => onOpenDay(date)}

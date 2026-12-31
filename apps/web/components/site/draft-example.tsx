@@ -24,7 +24,7 @@ export function DraftExample({ topics, bluesky, discord, blueskyMark, discordMar
   if (!topic) return null;
   const prompt = `${topic.news} Write a ${bluesky} post and a ${discord} message about this. Save both in one Builtiz draft and show me each version. Don’t schedule or post.`;
   return (
-    <section id="draft-example" aria-labelledby="sample-heading" className={`${styles.paper} flex min-w-0 flex-col justify-center self-stretch p-4 sm:p-7`}>
+    <section id="draft-topics" aria-labelledby="sample-heading" className={`${styles.paper} flex min-w-0 flex-col justify-center self-stretch p-4 sm:p-7`}>
       <h2 id="sample-heading" className={H2_REFERENCE}>One draft, two versions</h2>
       <fieldset disabled={!interactive} className="mt-3 mb-4 grid grid-cols-2 gap-1 sm:flex sm:flex-wrap sm:gap-2">
         <legend className="sr-only">Choose a sample topic</legend>
@@ -49,7 +49,7 @@ export function DraftExample({ topics, bluesky, discord, blueskyMark, discordMar
           <p className="absolute inset-x-0 top-2 text-center text-body font-semibold sm:hidden">Your assistant’s versions</p>
           <div className="grid gap-3 sm:grid-cols-2 sm:gap-4">
             {([[bluesky, blueskyMark, topic.bluesky], [discord, discordMark, topic.discord]] as const).map(([name, mark, words]) => (
-              <div key={name} className="rounded-2xl bg-card p-4 shadow-card sm:mt-2 sm:first:-rotate-1 sm:last:rotate-1">
+              <div key={name} className="rounded-2xl bg-card p-4 shadow-card sm:mt-2">
                 <h3 className="flex items-center gap-2 text-title">{mark}{name}</h3>
                 <p className="mt-2 text-lead leading-6">{words}</p>
               </div>

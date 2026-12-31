@@ -21,7 +21,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { isMissedHold, POST_PROBLEMS, POST_VIEWS, RANGE_LATEST_DAYS, SOCIAL_NETWORKS, type SocialNetwork, type AccountSettings, type ScheduleCheckAnswer, type MovedPostToDrafts, type MovedToDrafts, type Post as ApiPost, type Scheduled, type ReviewedDestination, type RetryReview, type PostProblem, type PostNetwork, type UpdatedPosts, type PostCounts, type PostEngagement, type PostPage, type PostRange, type PostView } from '@builtiz/contracts';
-import { accounts, inTransaction, type Database } from '@builtiz/db';
+import { accounts, inTransaction, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
 import { and, eq, isNull } from 'drizzle-orm';
 import { currentAccount } from './account.js';
@@ -387,8 +387,26 @@ export class PostsController {
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
     const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(retryReview ? { retryReview } : {}), ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
-      case 'created':
-        return this.scheduled(request, result);
+      case 'created': {
+        const answer = await this.scheduled(request, result);
+        // Read after commit: concurrent first presses cannot both see only their own writes.
+        // Canceled rows count too, so Undo and reschedule cannot repeat the celebration.
+        if (publishAt !== 'now' && result.leftOut.length === 0 && result.written.length > 0 &&
+            answer.posts.length === result.written.length && answer.posts.every(post => post.state === 'scheduled')) {
+          try {
+            const history = await this.db.select({ id: posts.id, status: posts.status }).from(posts)
+              .where(eq(posts.accountId, currentAccount(request))).limit(result.written.length + 1);
+            if (history.length === result.written.length && history.every(post =>
+              post.status === 'scheduled' && result.written.includes(post.id))) {
+              answer.firstSchedule = true;
+            }
+          } catch (error) {
+            // The schedule succeeded. An unavailable optional milestone does not change that answer.
+            reportError(error, { where: 'api', route: 'posts' });
+          }
+        }
+        return answer;
+      }
       case 'existing':
         response.status(200);
         return { posts: result.posts, leftOut: result.leftOut ?? [] };

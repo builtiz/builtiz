@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="84" viewBox="0 0 100 84" fill="none">
+  <path d="M25 77h45" stroke="#1b1d22" stroke-opacity=".11" stroke-width="3" stroke-linecap="round"/>
+  <g stroke="#1b1d22" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round">
+    <rect x="25" y="15" width="46" height="54" rx="5" fill="#1b1d22" fill-opacity=".09" stroke="none" transform="rotate(-15 48 42) translate(2 4)"/>
+    <rect x="23" y="11" width="46" height="54" rx="5" fill="#b7c7ff" transform="rotate(-15 46 38)"/>
+    <rect x="31" y="15" width="46" height="54" rx="5" fill="#fff" transform="rotate(8 54 42)"/>
+    <g transform="rotate(8 54 42)">
+      <path d="M42 29h24M42 36h20M42 43h13M42 50h17M42 57h9"/>
+    </g>
+    <g transform="rotate(40 65 42)">
+      <path d="M58.5 14h13v45l-6.5 11-6.5-11z" fill="#ff641e"/>
+      <path d="M58.5 59h13L65 70z" fill="#fff"/>
+      <path d="m62.4 65.6 2.6 4.4 2.6-4.4z" fill="#1b1d22" stroke-width="1"/>
+      <path d="M58.5 21h13v-7a6.5 6.5 0 0 0-13 0z" fill="#b7c7ff"/>
+      <path d="M65 25v30" stroke="#fff" stroke-width="2"/>
+    </g>
+    <path d="m13 16 2 5 5 2-5 2-2 5-2-5-5-2 5-2 2-5ZM85 64l3-3M86 72h5" stroke="#1b1d22" fill="#fff"/>
+  </g>
+</svg>

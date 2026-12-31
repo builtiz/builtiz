@@ -1,7 +1,10 @@
+import { ProfileWorkedExample } from '@/components/site/tool-worked-examples';
 import type { Metadata } from 'next';
 import { Question, Questions } from '@/components/site/questions';
 import { SkillDownload } from '@/components/site/skill-actions';
 import { TextLink } from '@/components/site/text-link';
+import { RelatedTools, ToolIntro, ToolNetworkStrip } from '@/components/site/checker-page';
+import { BIO_DESTINATIONS } from '@/lib/site-bio-destinations';
 import { ProfileKit } from '@/components/site/profile-kit';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
 import { ASSISTANTS } from '@/lib/site-assistants';
@@ -22,22 +25,23 @@ const skills = [
 export default function ProfileKitPage() {
   const pages = siteMap();
   return (
-    <article className="space-y-12 pt-4 pb-20 sm:space-y-16 sm:pt-8">
+    <article className="space-y-12 pt-4 pb-20 sm:space-y-16 sm:pt-6">
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(toolStructuredData(siteOrigin(siteHost), href)) }} /> : null}
       <div>
-        <header>
-          <p className="text-lead font-semibold text-ink-secondary">Free Profile Kit</p>
-          <h1 className="mt-2 text-hero-phone font-extrabold sm:text-hero">Social media bio generator</h1>
-          <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Turn your description into profile-ready bios. Preview and copy each version without signing up. Your profiles stay as they are until you edit them.</p>
+        <ToolIntro kind="profile" title="Social media bio generator" lead="Turn your description into profile-ready bios. Preview and copy each version without signing up. Your profiles stay as they are until you edit them." label="Free Profile Kit" marks={
+          <ToolNetworkStrip networks={BIO_DESTINATIONS.map(({ id }) => id)} label="Networks for bio previews" />
+        }>
           <nav aria-label="Profile Kit" className="mt-1 flex flex-wrap gap-x-4 text-lead">
             <a className={STANDALONE_LINK} href="#pictures">Preview & crop pictures</a>
             <a className={STANDALONE_LINK} href="#skills">Free AI skills</a>
           </nav>
-        </header>
+        </ToolIntro>
         <noscript>Turn on JavaScript to edit bios and crop pictures. You can still download both skills below.</noscript>
         <ProfileKit />
       </div>
-      <section id="skills" className="scroll-mt-24">
+      <ProfileWorkedExample />
+
+      <section id="skills" className="scroll-mt-24 rounded-panel bg-[#e7ebfa] p-4 sm:p-7">
         <h2 className={H2_REFERENCE}>Free AI skills</h2>
         <p className={`mt-2 max-w-[42rem] ${LEAD}`}>Upload the ZIP if your assistant accepts skills. Otherwise, unzip it and paste the text from SKILL.md into a chat. Then tell your assistant what to write.</p>
         <div className="mt-5 grid gap-4 md:grid-cols-2">
@@ -73,6 +77,7 @@ export default function ProfileKitPage() {
           </Question>
         </Questions>
       </section>
-    </article>
+      <RelatedTools current="profile" />
+      </article>
   );
 }

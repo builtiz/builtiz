@@ -1,7 +1,7 @@
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 import { afterEach, describe, expect, it } from 'vitest';
 import { fittingLength, textCount } from './social-accounts';
-import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
+import { CHOOSE_TO_COUNT, chosenNetworks, counterLines, limitLine, limitWords, LINKEDIN_FOLD, markFrom, overNotice, previewOf, previewForWords, wordsTabs, counters, counterWords, ownWordsMark, sharedAgainWords, withoutVersion, withVersion, wordsFor, writeVersion, writeVersionLabel } from './network-words';
 
 const words = (text: string, versions = {}) => ({ text, versions });
 
@@ -412,5 +412,21 @@ describe('counting formatted words (Register 13 Dec, 51)', () => {
     const text = `**${'a'.repeat(4096)}**b`;
     expect(markFrom('shared', ['telegram'], { text, versions: {}, formattedWords: ['shared'] })).toBe(4100);
     expect(markFrom('shared', ['telegram'], { text, versions: {} })).toBe(4096);
+  });
+});
+
+describe('preview follows the words being edited', () => {
+  const draft = words('Public walk at 10', { discord: 'Crew at 9:30' });
+  it('opens the selected version instead of the first destination', () => {
+    expect(previewForWords('discord', ['linkedin', 'discord'], draft)).toBe('discord');
+  });
+  it('skips tailored networks for shared words, including deliberately empty versions', () => {
+    expect(previewForWords('shared', ['discord', 'linkedin'], draft)).toBe('linkedin');
+    expect(previewForWords('shared', ['discord', 'linkedin'], words('Public', { discord: '' }))).toBe('linkedin');
+  });
+  it('shows the versions when no account gets the shared text and ignores removed destinations', () => {
+    expect(previewForWords('shared', ['discord'], draft)).toBe('all');
+    expect(previewForWords('discord', ['linkedin'], draft)).toBeNull();
+    expect(previewForWords('shared', [], draft)).toBeNull();
   });
 });

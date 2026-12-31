@@ -617,7 +617,7 @@ test('returns from sign-in to the exact assistant window and keeps search privat
   await expect(summary(page, RELEASE_TITLE)).toBeVisible();
   await expect(summary(page, FIELD_GUIDE_TITLE)).toHaveCount(0);
   await expect(csv(page)).toBeEnabled();
-  await expect(csv(page)).toHaveAttribute('data-variant', 'default');
+  await expect(csv(page)).toHaveAttribute('data-variant', 'outline');
   await expect(page.getByRole('button', { name: 'Show full days' })).toHaveAttribute('data-variant', 'outline');
   expect(page.url()).not.toContain('release');
   expect(requests.map((url) => [url.searchParams.get('from'), url.searchParams.get('to')])).toEqual([[from, to]]);
@@ -739,28 +739,33 @@ for (const width of [375, 1280]) {
       : { json: { posts, total: posts.length, next: null } });
     const primary = page.locator('[data-slot="button"][data-variant="default"]:visible');
 
-    async function verifyAction(name: string, state: string) {
-      await expect(primary).toHaveCount(1);
-      await expect(primary).toHaveText(name);
-      await expect(primary).toBeInViewport({ ratio: 1 });
+    async function verifyAction(action: ReturnType<Page['getByRole']>, variant: 'default' | 'outline', state: string) {
+      // The populated report uses a quiet export action; orange marks an invitation to write or reset an empty view.
+      await expect(action).toHaveAttribute('data-variant', variant);
+      await expect(action).toBeEnabled();
+      await expect(primary).toHaveCount(variant === 'default' ? 1 : 0);
+      await expect(action).toBeInViewport({ ratio: 1 });
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
       await screenshot(page, `actions-${width}-${state}`);
     }
 
     await page.goto('/analytics');
-    await verifyAction('Write a post', 'empty');
+    await verifyAction(page.getByRole('link', { name: 'Write a post', exact: true }), 'default', 'empty');
     await expect(csv(page)).toHaveCount(0);
 
     posts = samplePosts();
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
-    await verifyAction('Export CSV', 'results');
+    await verifyAction(csv(page), 'outline', 'results');
     const search = page.getByRole('searchbox', { name: 'Search titles and excerpts' });
     await search.fill('September recap');
-    await verifyAction('Reset filters', 'filtered');
+    const reset = page.getByRole('button', { name: 'Reset filters', exact: true });
+    await verifyAction(reset, 'default', 'filtered');
     await expect(csv(page)).toHaveCount(0);
-    await primary.click();
+    await reset.click();
     await expect(search).toHaveValue('');
-    await expect(primary).toHaveText('Export CSV');
+    await expect(csv(page)).toBeEnabled();
+    await expect(csv(page)).toHaveAttribute('data-variant', 'outline');
+    await expect(primary).toHaveCount(0);
 
     failed = true;
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();

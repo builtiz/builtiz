@@ -1,6 +1,10 @@
+import { SkillWorkedExample } from '@/components/site/tool-worked-examples';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { RelatedTools, ToolIntro, ToolNetworkStrip } from '@/components/site/checker-page';
+import { AssistantLogo } from '@/components/site/assistant-logo';
+import styles from '@/components/site/draft-example.module.css';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { Question, Questions } from '@/components/site/questions';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
@@ -37,18 +41,21 @@ function Post({ title, mark, children }: { title: string; mark?: ReactNode; chil
 export default function LaunchPostSkillPage() {
   const pages = new Set(siteMap().map((page) => page.href));
   return (
-    <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
+    <article className="pt-4 pb-20 sm:pt-6 lg:pb-28">
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(toolStructuredData(siteOrigin(siteHost), href)) }} /> : null}
-      <header className="max-w-[46rem]">
-        <h1 className="text-hero-phone text-balance sm:text-hero">Launch post skill for {claude}</h1>
-        <p className={`mt-4 max-w-[42rem] ${LEAD}`}>Tell {claude} what you shipped. Get a different post for Bluesky, X and LinkedIn, and a follow-up for next week.</p>
+      <ToolIntro kind="skill" title={`Launch post skill for ${claude}`} lead={`Tell ${claude} what you shipped. Get a different post for Bluesky, X and LinkedIn, and a follow-up for next week.`} label="Free AI skill" marks={
+        <div className="flex flex-col gap-3 lg:items-end">
+          <span className="flex items-center gap-2 text-title font-semibold"><AssistantLogo id="claude" size="row" />{claude}</span>
+          <ToolNetworkStrip networks={['bluesky', 'x', 'linkedin']} label="Writes examples for" />
+        </div>
+      }>
         <Button asChild size="hero" className="mt-5 shadow-main">
           <SkillDownload name="builtiz-launch-posts" data-main="">Download the skill</SkillDownload>
         </Button>
         <p className="mt-3 text-lead font-medium text-ink-secondary">Free. No Builtiz account needed.</p>
-      </header>
+      </ToolIntro>
 
-      <section aria-labelledby="sample" className="mt-16 sm:mt-20">
+      <section aria-labelledby="sample" className={`mt-8 rounded-panel p-4 sm:mt-12 sm:p-6 ${styles.paper}`}>
         <h2 id="sample" className={H2_REFERENCE}>See what it writes</h2>
         <p className={`mt-2 ${LEAD}`}>This is a real Builtiz launch. Your posts will use your own facts.</p>
         <div className="mt-5 grid items-start gap-4 lg:grid-cols-2 lg:gap-6">
@@ -66,6 +73,8 @@ export default function LaunchPostSkillPage() {
           </div>
         </div>
       </section>
+
+      <SkillWorkedExample />
 
       <div className="mt-16 grid items-start gap-4 sm:mt-20 lg:grid-cols-2 lg:gap-6">
         <section aria-labelledby="add" className="min-w-0 rounded-2xl bg-card p-6 shadow-card sm:p-8">
@@ -105,6 +114,7 @@ export default function LaunchPostSkillPage() {
           {pages.has('/assistants/claude') ? <li><Link className={STANDALONE_LINK} href="/assistants/claude">Use {claude} with Builtiz</Link></li> : null}
         </ul>
       </nav>
+      <RelatedTools current="skill" />
     </article>
   );
 }

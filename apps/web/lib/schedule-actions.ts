@@ -42,6 +42,8 @@ export type ScheduleInput = ({ revision: number; publishAt: string } | { revisio
 export interface ScheduledPosts {
   posts: Post[];
   existed: boolean;
+  /** A freshly created schedule with no earlier post history, confirmed by the API. */
+  firstSchedule?: boolean;
   /** Chosen accounts the API left out because their network's count was full at the press. */
   leftOut?: ScheduleLeftOut[];
 }
@@ -711,7 +713,7 @@ export function addToPostOffer(posts: readonly Pick<Post, 'state' | 'socialAccou
 
 /** The button on a failed post's row (and one on hold once its account is connected again): Schedule with that one account. */
 export function tryAgainLabel(network: PostNetwork): string {
-  return `Try again on ${RULES[network].name}`;
+  return `Try again now on ${RULES[network].name}`;
 }
 
 /** The networks of some posts, once each, in words: "Bluesky", "Bluesky and LinkedIn". */

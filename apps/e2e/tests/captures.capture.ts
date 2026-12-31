@@ -4,7 +4,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { expect, test, type Locator, type Page } from '@playwright/test';
 // @ts-expect-error: a plain script shared with scripts/check-captures.mjs, which has no types.
-import { fileHash, sourcesHash } from '../../../scripts/capture-hash.mjs';
+import { fileHash, sourcesHash, withCaptureSources } from '../../../scripts/capture-hash.mjs';
 import { E2E } from '../ports.mjs';
 
 /**
@@ -16,13 +16,16 @@ import { E2E } from '../ports.mjs';
  * whose pixels did not change is not written again, so a retake adds nothing to the history but its `.json`.
  */
 const root = fileURLToPath(new URL('../../../', import.meta.url));
-const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; assistant?: string; phone?: boolean; allow?: string; returnTo?: string }[] };
+type Viewport = { width: number; height: number };
+const list = JSON.parse(readFileSync(`${root}apps/web/lib/site-captures.json`, 'utf8')) as { sharedSources: string[]; captures: { id: string; file: string; sources: string[]; viewport?: Viewport; assistant?: string; phone?: boolean; allow?: string; returnTo?: string }[] };
+
+list.captures = withCaptureSources(list.captures);
 
 /**
- * What a capture takes: one element (a form, alone with clear corners), a part of the window as it is, or the top of
+ * What a capture takes: one element (a form, alone with clear corners), the full viewport, or the top of
  * a card down to an element in it (`until`), alone like a form.
  */
-type Shot = Locator | { clip: { x: number; y: number; width: number; height: number } } | { card: Locator; until: Locator };
+type Shot = Locator | { viewport: Viewport } | { card: Locator; until: Locator };
 
 /** How each capture is reached on the app's own screens, as a person gets there. */
 const steps: Record<string, (page: Page) => Promise<Shot>> = {
@@ -61,12 +64,6 @@ const steps: Record<string, (page: Page) => Promise<Shot>> = {
     await expect(box).toBeVisible();
     return box;
   },
-  // The home page's Calendar: the sample week of 6 Dec 2026 (scripts/site-demo-seed.sql), the whole window at 1280 x
-  // 720, as on its Thursday morning. The tablet's picture is the seven days alone and the phone's is Wednesday to
-  // Saturday, both cut from the same window, so their words stay large enough to read.
-  'calendar-week': async (page) => calendarWeek(page, { x: 0, y: 0, width: 1280, height: 720 }),
-  'calendar-week-tablet': async (page) => calendarWeek(page, { x: 221, y: 145, width: 818, height: 350 }),
-  'calendar-week-phone': async (page) => calendarWeek(page, { x: 573, y: 145, width: 470, height: 350 }),
 };
 
 /** The networks in review (`review` in apps/web/lib/site-claims.ts), by name. */
@@ -182,21 +179,75 @@ function seedSampleWeek(): void {
 
 /** The pictures taken on the sample week: the Calendar's and the assistants'. The rest are taken before it is seeded. */
 function onSampleWeek(capture: { id: string; assistant?: string; allow?: string }): boolean {
-  return Boolean(capture.assistant) || Boolean(capture.allow) || capture.id.startsWith('calendar-');
+  return Boolean(capture.assistant) || Boolean(capture.allow) || /^(calendar-week|workspace-active|editor-draft|editor-delivery)/.test(capture.id);
 }
 
-async function calendarWeek(page: Page, clip: { x: number; y: number; width: number; height: number }): Promise<Shot> {
-  seedSampleWeek();
-  await page.setViewportSize({ width: 1280, height: 720 });
-  // As on Thursday of that week at 9:30 AM in Los Angeles: the day marked, the Now line, and open times ahead.
+// Capture the whole signed-in screen. Let the app lay itself out before inspecting it.
+async function workspace(page: Page, id: string, viewport: Viewport): Promise<Shot> {
+  await page.setViewportSize(viewport);
   await page.clock.setFixedTime(new Date('2026-12-10T09:30:00-08:00'));
-  await page.goto('/calendar?view=week&date=2026-12-06');
-  // Everything the picture shows has loaded: the week's posts, the failed notice and the drafts tray.
-  await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
-  await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
-  await expect(page.getByText('Roadmap for January')).toBeVisible();
-  await expect(page.getByText('Which network next', { exact: true })).toBeVisible();
-  return { clip };
+  // The capture server offers test-only networks for their individual guides.
+  // Supply the normal public catalog to the app without changing its rendered UI.
+  await page.route('**/api/social-accounts', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBe(true);
+    const catalog = await response.json();
+    const offered = catalog.offered.filter((network: string) => !IN_REVIEW.some(name => name.toLowerCase() === network));
+    await route.fulfill({ response, json: { ...catalog, offered } });
+  });
+  const screen = id.replace(/-(tablet|phone)$/, '');
+  switch (screen) {
+    case 'editor-first':
+      await page.goto('/');
+      await expect(page).toHaveURL(/\/drafts\/new$/);
+      await expect(page.getByRole('region', { name: 'First post guidance' })).toBeVisible();
+      await expect(page.getByRole('textbox', { name: 'Text', exact: true }).and(page.locator('[contenteditable=true]'))).toBeEmpty();
+      break;
+    case 'workspace-empty':
+      await page.goto('/dashboard');
+      await expect(page.getByRole('heading', { name: 'Write your first post' })).toBeVisible();
+      await expect(page.getByRole('list', { name: 'Networks available to connect' }).getByRole('listitem')).toHaveCount(6);
+      break;
+    case 'workspace-active':
+      await page.goto('/dashboard');
+      await expect(page.getByText('Coming up', { exact: true })).toBeVisible();
+      await expect(page.getByText('Which network next', { exact: true })).toBeVisible();
+      await expect(page.getByText('Recently posted', { exact: true })).toBeVisible();
+      // The weekly strip loads independently of the dashboard lists.
+      await expect(page.getByRole('region', { name: 'This week' })
+        .getByText('1 failed · 7 posted · 4 scheduled', { exact: true })).toBeVisible();
+      break;
+    case 'editor-draft': {
+      const draft = ask(runDatabase(), "select id from drafts where title = 'Which network next'");
+      await page.goto(`/drafts/${draft}`);
+      await expect(page.getByRole('textbox', { name: 'Text', exact: true }).and(page.locator('[contenteditable=true]'))).toContainText('Which network should Builtiz');
+      await expect(page.getByRole('button', { name: 'Schedule on Bluesky', exact: true })).toBeVisible();
+      break;
+    }
+    case 'editor-delivery': {
+      const failed = ask(runDatabase(), "select id from drafts where title = 'Sunday notes'");
+      await page.goto(`/drafts/${failed}?view=failed`);
+      await expect(page.getByRole('heading', { name: 'Delivery by account' })).toBeVisible();
+      break;
+    }
+    case 'calendar-week': {
+      await page.goto('/calendar?view=week&date=2026-12-06');
+      await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
+      await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
+      if (viewport.width >= 1280) await expect(page.getByText('Roadmap for January')).toBeVisible();
+      const days = page.getByRole('list', { name: 'Week', exact: true }).locator(':scope > li');
+      await expect(days).toHaveCount(7);
+      const stacked = await days.evaluateAll(items => items[1]!.getBoundingClientRect().top > items[0]!.getBoundingClientRect().top);
+      expect(stacked).toBe(viewport.width < 1024);
+      break;
+    }
+    default: throw new Error(`No full-screen route for ${id}`);
+  }
+  await page.evaluate(() => document.fonts.ready);
+  const actual = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio }));
+  expect(actual).toEqual({ ...viewport, scale: 2 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  return { viewport: { width: actual.width, height: actual.height } };
 }
 
 // As on a laptop: the form at its own width, as the public pages show it beside the steps.
@@ -267,10 +318,10 @@ function edges(page: Page, png: Buffer): Promise<number[]> {
 function take(capture: Capture, guard: () => void): void {
   test(`capture ${capture.id}`, async ({ page }) => {
     guard();
-    const reach = capture.assistant ? (page: Page) => approvals(page, capture.assistant!, capture.phone) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
+    const reach = capture.viewport ? (page: Page) => workspace(page, capture.id, capture.viewport!) : capture.assistant ? (page: Page) => approvals(page, capture.assistant!, capture.phone) : capture.allow ? (page: Page) => allowScreen(page, capture) : steps[capture.id];
     if (!reach) throw new Error(`No steps for the capture "${capture.id}": add them in captures.capture.ts.`);
     const shot = await reach(page);
-    const form = 'clip' in shot ? null : 'card' in shot ? shot.card : shot;
+    const form = 'viewport' in shot ? null : 'card' in shot ? shot.card : shot;
     // Still, with no cursor blinking in a field and nothing moving.
     await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     if (!form) await page.addStyleTag({ content: '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important}' });
@@ -281,7 +332,7 @@ function take(capture: Capture, guard: () => void): void {
         '*,*::before,*::after{animation:none!important;transition:none!important;caret-color:transparent!important} html,body{background:transparent!important} body{visibility:hidden} [role=dialog],[data-capture],[data-capture-as-is]{visibility:visible;box-shadow:none!important} [role=dialog]{top:16px!important;left:16px!important;translate:none!important} [data-capture]{background:var(--card);border-radius:16px;padding:22px;width:360px}',
     });
     await page.evaluate(() => document.fonts.ready);
-    const png = form ? await cut(page, form, 'card' in shot ? shot.until : undefined) : await page.screenshot({ animations: 'disabled', clip: (shot as { clip: { x: number; y: number; width: number; height: number } }).clip });
+    const png = form ? await cut(page, form, 'card' in shot ? shot.until : undefined) : await page.screenshot({ animations: 'disabled', fullPage: false });
     expect(await edges(page, png), 'The picture ends in the card itself on all four sides, with no shadow or part of a pixel').toEqual([255, 255, 255, 255]);
     const sidecar = `${root}${capture.file}.json`;
     const pixels = createHash('sha256').update(png).digest('hex');
@@ -290,7 +341,7 @@ function take(capture: Capture, guard: () => void): void {
     // by hand is written again, never blessed by a retake.
     const before = existsSync(`${root}${capture.file}`) && taken.webp === fileHash(`${root}${capture.file}`) ? taken.pixels : undefined;
     // `webp`: the hash of the picture file this .json goes with; scripts/check-captures.mjs compares it with the file.
-    const meta = (webp: string) => ({ sources: sourcesHash(capture, list.sharedSources, root), pixels, webp });
+    const meta = (webp: string) => ({ sources: sourcesHash(capture, list.sharedSources, root), pixels, webp, ...('viewport' in shot ? { viewport: shot.viewport } : {}) });
     if (before === pixels) {
       writeFileSync(sidecar, `${JSON.stringify(meta(fileHash(`${root}${capture.file}`)), null, 2)}\n`);
       return;

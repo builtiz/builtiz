@@ -17,6 +17,7 @@ import {
   Res,
 } from '@nestjs/common';
 import { DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type Database } from '@builtiz/db';
+import { sendEvent } from '@builtiz/analytics';
 import { currentAccount } from './account.js';
 import { countApprovals } from './approvals.js';
 import { DETAILED_NETWORKS, DRAFT_MEDIA_MAX, MEDIA_DESCRIPTION_MAX, SOCIAL_NETWORKS, type DraftPage, type Draft, type SocialNetwork } from '@builtiz/contracts';
@@ -238,22 +239,36 @@ export class DraftsController {
    * Saves a new draft. The caller may send its own `id` (a UUID): sending the
    * same request again then answers the first draft instead of making a second.
    */
-  @Post()
+  // Older handlers silently ignore versions and destinations on the plain route.
+  // A distinct route lets a newer web app require the whole write in one request.
+  @Post(['', 'with-targets'])
   async create(@Req() request: object, @Body() body: unknown, @Res({ passthrough: true }) response: { status(code: number): unknown }): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
-    const { id } = fields;
+    const { id, socialAccountIds } = fields;
+    const versions = parseVersions(fields.versions);
     if (id !== undefined && (typeof id !== 'string' || !UUID.test(id))) {
       throw new BadRequestException("Builtiz couldn't read the draft's `id`, so nothing was saved. Send a UUID, or send no `id`.");
     }
-    const result = await createDraft(this.db, currentAccount(request), {
+    if (socialAccountIds !== undefined && (!Array.isArray(socialAccountIds) || socialAccountIds.length > 50 || !socialAccountIds.every(value => typeof value === 'string' && UUID.test(value)))) {
+      throw new BadRequestException("Builtiz couldn't read which social accounts you chose, so nothing was saved. Send your social accounts' ids.");
+    }
+    const accountId = currentAccount(request);
+    const result = await createDraft(this.db, accountId, {
       ...(id !== undefined ? { id: id.toLowerCase() } : {}),
       ...(title !== undefined ? { title } : {}),
       ...(text !== undefined ? { text } : {}),
+      ...(versions ? { versions: Object.fromEntries(Object.entries(versions).filter((pair): pair is [string, string] => typeof pair[1] === 'string')) } : {}),
+      ...(Array.isArray(socialAccountIds) ? { socialAccountIds: (socialAccountIds as string[]).map(value => value.toLowerCase()) } : {}),
     });
+    if (result.kind === 'refused') throw new BadRequestException(refusalSentence(result, 'Nothing was saved.'));
     if (result.kind === 'taken') {
       throw new ConflictException('Another draft already uses this `id`. Nothing was saved. Send a new `id`, or send no `id`.');
     }
     if (result.kind === 'existing') response.status(200);
+    else {
+      const { id, createdAt } = result.draft;
+      sendEvent(this.db, accountId, 'draft_created', {}, { seed: id, at: new Date(createdAt) });
+    }
     return result.draft;
   }
 

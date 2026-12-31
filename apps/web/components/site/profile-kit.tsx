@@ -115,7 +115,21 @@ export function ProfileKit() {
   }, [historyReady, kit, active, resolveEntryKey]);
   useEffect(() => {
     if (!historyReady) return;
-    const saveHashEntry = () => rememberProfileKit(resolveEntryKey(), kit, active);
+    // A native fragment creates an entry without the router state. Back from
+    // another page then changes the URL but leaves that page on screen.
+    const page = window.location.pathname;
+    const routeState = window.history.state;
+    const saveHashEntry = () => {
+      if (window.location.pathname !== page) return;
+      if (window.history.state === null && routeState) {
+        try {
+          window.history.replaceState(routeState, '');
+        } catch {
+          // Keep the in-memory draft even if this browser denies history writes.
+        }
+      }
+      rememberProfileKit(resolveEntryKey(), kit, active);
+    };
     window.addEventListener('hashchange', saveHashEntry);
     return () => window.removeEventListener('hashchange', saveHashEntry);
   }, [historyReady, kit, active, resolveEntryKey]);
@@ -204,12 +218,12 @@ export function ProfileKit() {
           </details>
         </div>
         <div className={`${styles.paper} flex min-w-0 flex-col gap-3 rounded-b-3xl p-4 sm:p-7 lg:rounded-l-none lg:rounded-r-3xl`}>
-          <h2 id="versions" tabIndex={-1} aria-live="polite" className="scroll-mt-24 text-step font-semibold">{sample ? 'Example bios' : 'Your bios'}</h2>
+          <h2 id="versions" tabIndex={-1} aria-live="polite" className="scroll-mt-3 text-step font-semibold">{sample ? 'Example bios' : 'Your bios'}</h2>
           <div className="flex flex-wrap gap-1.5" role="group" aria-label="Choose a version to edit">
             {selected.map(item => (
               <button type="button" key={item.id} aria-pressed={item.id === d.id} onClick={() => setActive(item.id)}
                 className={`flex min-h-11 items-center gap-1.5 rounded-full border-2 bg-card px-2 text-body font-semibold hover:underline sm:px-3 ${item.id === d.id ? 'border-foreground' : 'border-transparent'}`}>
-                <NetworkIcon network={item.id} className="hidden size-5 sm:block" />{item.name}
+                <NetworkIcon network={item.id} className="size-5 shrink-0" />{item.name}
               </button>
             ))}
           </div>

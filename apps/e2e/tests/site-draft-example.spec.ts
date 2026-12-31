@@ -2,12 +2,12 @@ import { E2E } from '../ports.mjs';
 import { expect, isOwn, test, watchErrors } from './traffic.ts';
 
 test('keyboard users can change both draft previews, recover from a blocked copy and copy the current message', async ({ page, traffic }) => {
-  // Only Chromium maps the public host to this local build. The directory disappears when all assistant tests lapse.
+  // Only Chromium maps the public host to this local build. General setup stays available even when named guides expire.
   const sitemap = await page.goto(`${E2E.siteUrl}/sitemap.xml`);
   expect(sitemap?.ok()).toBe(true);
   const paths = [...(await sitemap!.text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map((match) => new URL(match[1]!).pathname);
   expect(paths).toContain('/networks');
-  test.skip(!paths.includes('/assistants'), 'No current assistant guide');
+  expect(paths).toContain('/assistants');
   test.skip(!paths.includes('/networks/bluesky') || !paths.includes('/networks/discord'), 'The example requires both networks');
 
   const errors = watchErrors(page);
@@ -26,7 +26,8 @@ test('keyboard users can change both draft previews, recover from a blocked copy
     return messages;
   });
 
-  const demo = page.locator('#draft-example');
+  await page.getByText('Try a second example with two audiences', { exact: true }).press('Enter');
+  const demo = page.locator('#draft-topics');
   const topic = (name: string) => demo.getByRole('radio', { name, exact: true });
   const update = demo.locator('span + p');
   const reveal = demo.locator('summary');

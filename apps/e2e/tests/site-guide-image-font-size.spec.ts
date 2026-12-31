@@ -17,7 +17,7 @@ for (const [width, file, nextBreakpoint] of [
   [768, 'calendar-week-phone.', '40rem'],
   [1200, 'calendar-week-tablet.', '64rem'],
 ] as const) {
-  test(`at ${width} px the Calendar crop enlarges with a 20px default font`, async ({ page }) => {
+  test(`at ${width} px the Calendar screenshot enlarges with a 20px default font`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(E2E.siteUrl);
     expect(await page.evaluate((size) => matchMedia(`(min-width: ${size})`).matches, nextBreakpoint)).toBe(false);

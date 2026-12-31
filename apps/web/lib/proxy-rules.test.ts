@@ -24,6 +24,8 @@ describe('what the proxy passes on', () => {
   it('only reads the current plan and starts a same-origin checkout through the app', () => {
     expect(planCall(call('GET', 'plan'))).toEqual({ kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' });
     expect(planCall(call('POST', 'plan/checkout'))).toEqual({ kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' });
+    expect(planCall(call('GET', 'plan/usage'))).toEqual({ kind: 'forward', path: '/api/plan/usage', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'plan/usage')).toBe('refused 404');
     expect(forwarded('POST', 'plan')).toBe('refused 404');
     expect(forwarded('GET', 'plan/checkout')).toBe('refused 404');
     expect(forwarded('POST', 'plan/checkout/other')).toBe('refused 404');
@@ -32,9 +34,29 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', 'plan/checkout', { contentType: 'text/plain' })).toBe('refused 415');
   });
 
+  it('forwards only reads and replacements of the current account’s publishing preferences', () => {
+    expect(forwarded('GET', 'publishing-preferences')).toBe('/api/publishing-preferences');
+    expect(forwarded('PUT', 'publishing-preferences')).toBe('/api/publishing-preferences');
+    expect(forwarded('POST', 'publishing-preferences')).toBe('refused 404');
+    expect(forwarded('GET', 'publishing-preferences/other')).toBe('refused 404');
+  });
+
+  it('passes only the named post template calls', () => {
+    expect(forwarded('GET', 'post-templates')).toBe('/api/post-templates');
+    expect(forwarded('PUT', `post-templates/${ID}`)).toBe(`/api/post-templates/${ID}`);
+    expect(forwarded('DELETE', `post-templates/${ID}`)).toBe(`/api/post-templates/${ID}`);
+    expect(forwarded('POST', 'post-templates')).toBe('refused 404');
+    expect(forwarded('GET', `post-templates/${ID}`)).toBe('refused 404');
+    expect(forwarded('PUT', 'post-templates/not-an-id')).toBe('refused 404');
+    expect(forwarded('DELETE', `post-templates/${ID}/anything`)).toBe('refused 404');
+  });
+
   it('passes on the drafts calls, and nothing else under drafts', () => {
     expect(forwarded('GET', 'drafts')).toBe('/api/drafts');
     expect(forwarded('POST', 'drafts')).toBe('/api/drafts');
+    expect(planCall(call('POST', 'drafts/with-targets'))).toEqual({ kind: 'forward', path: '/api/drafts/with-targets', hasBody: true, search: 'none' });
+    expect(forwarded('GET', 'drafts/with-targets')).toBe('refused 404');
+    expect(forwarded('POST', 'drafts/with-targets/extra')).toBe('refused 404');
     expect(forwarded('GET', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);
     expect(forwarded('PATCH', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);
     expect(forwarded('DELETE', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);

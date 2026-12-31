@@ -62,6 +62,7 @@ describe('analytics is off until the key is set', () => {
     for (const browser of [{ doNotTrack: '1' }, { doNotTrack: 'yes' }, { windowDoNotTrack: '1' }, { msDoNotTrack: '1' }, { doNotTrack: 'unspecified', windowDoNotTrack: 'yes' }, { globalPrivacyControl: true }, undefined]) {
       resetAnalyticsForTests();
       const load = vi.fn();
+      siteEvent(SITE_EVENTS.signupClicked);
       expect(await startAnalytics({ pages: [...PAGES], key: PROJECT, browser, load })).toBeNull();
       expect(load).not.toHaveBeenCalled();
     }
@@ -129,8 +130,8 @@ describe('the decided settings', () => {
     expect(POSTHOG_HOST).toMatch(/^https:\/\/eu\./);
   });
 
-  it('names exactly three site events', () => {
-    expect(Object.values(SITE_EVENTS)).toEqual(['site_demo_typed', 'site_launch_clicked', 'site_launch_joined']);
+  it('names exactly four site events', () => {
+    expect(Object.values(SITE_EVENTS)).toEqual(['site_demo_typed', 'site_launch_clicked', 'site_launch_joined', 'site_signup_clicked']);
   });
 });
 

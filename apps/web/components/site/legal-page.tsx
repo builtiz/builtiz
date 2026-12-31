@@ -1,3 +1,5 @@
+import Link from 'next/link';
+import { ReferenceHeader, type PolicyArt } from './reference-header';
 import type { ReactNode } from 'react';
 import { H2_REFERENCE } from '@/components/site/site-pieces';
 import { TEXT_LINK } from '@/components/site/text-link';
@@ -18,26 +20,30 @@ export interface LegalSection {
 
 export function LegalPage({
   title,
+  art = 'terms',
   effective,
   summary,
   sections,
 }: {
   title: string;
-  /** The day it took effect, as `YYYY-MM-DD`; shown as "Effective November 26, 2026." */
+  art?: PolicyArt;
+  /** The day the policy in force took effect, as `YYYY-MM-DD`. */
   effective: string;
   /** A short summary in a white card, under its own heading (`summary.title`), so it is found by heading too. */
   summary?: { title: string; body: ReactNode; action?: ReactNode };
   sections: LegalSection[];
 }) {
   return (
-    <article className="grid grid-cols-[minmax(0,1fr)] pt-8 pb-20 sm:pt-12 lg:grid-cols-[13rem_minmax(0,42.5rem)] lg:gap-x-16 lg:pb-28">
-      <header className="lg:col-start-2">
-        <h1 className="text-hero-phone font-extrabold sm:text-hero">{title}</h1>
-        <p className="mt-3 text-body text-muted-foreground">
+    <article>
+      <ReferenceHeader art={art} title={title}>
+        <p className="text-lead text-ink-secondary">
           Effective <time dateTime={effective}>{longDate(effective)}</time>.
         </p>
+        <a className="mt-2 inline-flex min-h-11 items-center font-semibold underline underline-offset-4" href="#contents">Jump to contents ↓</a>
+      </ReferenceHeader>
+      <div className="mx-auto grid w-[90%] max-w-6xl grid-cols-[minmax(0,1fr)] pt-6 pb-20 sm:pt-10 lg:grid-cols-[minmax(14rem,18rem)_minmax(0,42.5rem)] lg:gap-x-16 lg:pb-28">
         {summary ? (
-          <section aria-labelledby="summary" className="mt-8 rounded-panel bg-card px-6 py-6 text-title leading-7 shadow-card sm:px-8">
+          <section aria-labelledby="summary" className="rounded-panel bg-[#f2f5ff] px-6 py-6 text-title leading-7 sm:px-8 lg:col-start-2">
             <h2 id="summary" className="text-step font-bold">
               {summary.title}
             </h2>
@@ -45,40 +51,49 @@ export function LegalPage({
             {summary.action ? <div className="mt-5">{summary.action}</div> : null}
           </section>
         ) : null}
-      </header>
 
-      <nav id="contents" aria-labelledby="contents-title" className="mt-10 lg:sticky lg:top-24 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:-mr-1.5 lg:pt-3 lg:pr-1.5 lg:pb-1.5">
-        <h2 id="contents-title" className="text-body font-semibold">
-          On this page
-        </h2>
-        {/* The numbers hang left of the list and the box scrolls (which clips sideways too), so the pad holds two
-            digits. Browsers set list numbers in tabular figures, which in this typeface widen the full stop: reset. */}
-        <ol className="mt-2 flex list-decimal flex-col pl-7 text-body text-ink-secondary marker:text-muted-foreground marker:[font-variant-numeric:normal]">
-          {sections.map((section) => (
-            <li key={section.id} className="pl-1">
-              <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-8 pointer-coarse:min-h-11">
-                {section.title}
-              </a>
-            </li>
+        <nav id="contents" aria-labelledby="contents-title" className="mt-6 rounded-2xl border border-input-edge/40 bg-card p-5 shadow-card lg:sticky lg:top-24 lg:col-start-1 lg:row-span-2 lg:row-start-1 lg:mt-0 lg:max-h-[calc(100dvh-7rem)] lg:self-start lg:overflow-y-auto lg:-mr-1.5 lg:p-6">
+          <h2 id="contents-title" className="text-step font-semibold">
+            On this page
+          </h2>
+          {/* The numbers hang left of the list and the box scrolls (which clips sideways too), so the pad holds two
+              digits. Browsers set list numbers in tabular figures, which in this typeface widen the full stop: reset. */}
+          <ol className="mt-2 flex list-decimal flex-col pl-7 text-body text-ink-secondary marker:text-muted-foreground marker:[font-variant-numeric:normal]">
+            {sections.map((section) => (
+              <li key={section.id} className="pl-1">
+                <a href={`#${section.id}`} className="inline-flex min-h-11 items-center rounded-sm underline-offset-4 hover:text-foreground hover:underline lg:min-h-9 pointer-coarse:min-h-11">
+                  {section.title}
+                </a>
+              </li>
+            ))}
+          </ol>
+        </nav>
+
+        <div className="lg:col-start-2">
+          {sections.map((section, index) => (
+            <section key={section.id} id={section.id} className="mt-8 scroll-mt-24 border-t border-input-edge/25 pt-7 target:border-foreground sm:mt-10 sm:pt-8">
+              <h2 className={H2_REFERENCE}>
+                {index + 1}. {section.title}
+              </h2>
+              <div className="mt-4 text-title leading-7">{section.body}</div>
+            </section>
           ))}
-        </ol>
-      </nav>
-
-      <div className="lg:col-start-2">
-        {sections.map((section, index) => (
-          <section key={section.id} id={section.id} className="mt-12 sm:mt-14">
-            <h2 className={H2_REFERENCE}>
-              {index + 1}. {section.title}
-            </h2>
-            <div className="mt-4 text-title leading-7">{section.body}</div>
-          </section>
-        ))}
-        {/* The contents are in view only from 1024 px; narrower, a way back to them from the end. */}
-        <p className="mt-12 lg:hidden">
-          <a href="#contents" className="inline-flex min-h-11 items-center rounded-sm text-body font-medium underline underline-offset-4 hover:decoration-2 active:decoration-2">
-            Back to the contents
-          </a>
-        </p>
+          <nav aria-label="Related policies" className="mt-10 rounded-panel bg-[#f2f5ff] px-6 py-5">
+            <p className="text-lead font-semibold">Related policies</p>
+            <div className="mt-1 flex flex-wrap gap-x-6">
+              {([['privacy', '/privacy', 'Privacy'], ['deletion', '/data-deletion', 'Data deletion'], ['terms', '/terms', 'Terms'], ['refunds', '/refunds', 'Refunds']] as const)
+                .filter(([key]) => key !== art).map(([key, href, label]) => (
+                  <Link key={key} className="inline-flex min-h-11 items-center font-medium underline underline-offset-4" href={href}>{label}</Link>
+                ))}
+            </div>
+          </nav>
+          {/* The contents are in view only from 1024 px; narrower, a way back to them from the end. */}
+          <p className="mt-12 lg:hidden">
+            <a href="#contents" className="inline-flex min-h-11 items-center rounded-sm text-body font-medium underline underline-offset-4 hover:decoration-2 active:decoration-2">
+              Back to the contents
+            </a>
+          </p>
+        </div>
       </div>
     </article>
   );

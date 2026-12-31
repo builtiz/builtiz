@@ -1,0 +1,10 @@
+/* When the sticky header owns the orange action, give page tasks a consistent ink fill.
+   Links styled via buttonVariants do not carry the Button component's variant attribute. */
+.withEntry :is([data-variant='default'], a[data-main]) {
+  background-color: var(--foreground);
+  color: var(--card);
+  box-shadow: var(--shadow-card);
+}
+.withEntry :is([data-variant='default'], a[data-main]):hover {
+  background-color: var(--ink-secondary);
+}

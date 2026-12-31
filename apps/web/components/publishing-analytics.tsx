@@ -19,6 +19,7 @@ import { shownName } from '../lib/shown-name';
 import { useTimeZone } from '../lib/time-zone';
 import { NetworkIcon, NetworkMarks, placeWords } from './network-mark';
 import { ComparePosts } from './compare-posts';
+import { FollowUp } from './follow-up';
 import { activityRange, PublishingActivity, type PreviousActivity } from './publishing-activity';
 import { TopBar } from './top-bar';
 import { Button } from './ui/button';
@@ -66,12 +67,12 @@ function DeliveryBreakdown({ report, network, account, changeNetwork, changeAcco
             <strong className="w-8 text-right tabular-nums">{count}</strong>
           </button>
         )) : report.networks.map(([entry, count]) => (
-          <button className="flex min-h-10 w-full items-center gap-2 rounded-md py-2 text-sm hover:bg-muted" key={entry}
+          <button className="flex min-h-12 w-full items-center gap-2 rounded-lg px-2 py-2 text-sm hover:bg-muted" key={entry}
             aria-pressed={false} onClick={() => changeNetwork(entry)}>
-            <NetworkIcon network={entry} className="size-4 shrink-0" />
+            <NetworkIcon network={entry} className="size-5 shrink-0" />
             <span className="w-20 text-left">{RULES[entry].name}</span>
-            <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted">
-              <span className="block h-full rounded-full bg-ink-secondary" style={{ width: `${100 * count / report.deliveries.length}%` }} />
+            <span className="h-2.5 flex-1 overflow-hidden rounded-full bg-muted">
+              <span className="block h-full rounded-full bg-foreground/70" style={{ width: `${100 * count / report.deliveries.length}%` }} />
             </span>
             <strong className="w-8 text-right tabular-nums">{count}</strong>
           </button>
@@ -186,6 +187,8 @@ function PostCounts({ id, network, owner }: { id: string; network: keyof typeof 
             </div>)}
           </dl>
         </> : result && !loading && !error ? <p>{words.unavailable}</p> : null}
+        {counts && counts[1] && counts[1][1] !== null && counts[1][1] > 0 && !loading && !error ?
+          <p className="mt-2 text-xs text-ink-secondary">Check the replies on the network before you prepare a follow-up.</p> : null}
         {error && <p>{error}</p>}
       </div>
     </div>
@@ -223,6 +226,7 @@ function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string;
             </div>
           );
         })}
+        <div className="flex justify-start pt-1"><FollowUp draftId={first.draftId} owner={owner} /></div>
       </div>
     </details>
   );
@@ -341,8 +345,12 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
       <TopBar title="Analytics" illustration="analytics">
         <Button variant="ghost" onClick={refresh} disabled={!bounds || !result}><RefreshCw aria-hidden />Refresh</Button>
       </TopBar>
+      {result?.status === 'ready' && report && !needsSearch && hasPosts && <dl className="grid grid-cols-2 gap-2.5 md:grid-cols-4" aria-live="polite">
+        {Object.entries({ 'Posts': report.groups.length, Deliveries: report.deliveries.length, Networks: report.networks.length, 'Days active': report.activeDays })
+          .map(([label, count]) => <div key={label} className="min-w-0 rounded-xl border border-border bg-card px-4 py-3 shadow-card md:px-5 md:py-4"><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums text-foreground">{count}</dd></div>)}
+      </dl>}
       <section className={card} aria-label="Filters">
-        <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-1 gap-2.5 min-[360px]:grid-cols-2 xl:grid-cols-4">
           <label className={field}>Period
             <NativeSelect value={filters.period} onChange={(event) => update({ period: event.target.value as DeliveryFilters['period'] })}>
               <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="custom">Custom dates</option>
@@ -374,10 +382,10 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           </>}
         </div>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-          <span className={hint}>{report && `${activityRange(report)} · `}{zone.replaceAll('_', ' ')}</span>
+          <span className={`${hint} font-medium`}>{report && `${activityRange(report)} · `}{zone.replaceAll('_', ' ')}</span>
           {showResetInToolbar && <div className="flex flex-wrap gap-1">
             <Button variant="ghost" onClick={resetFilters}>Reset filters</Button>
-            {!showEmpty && <Button variant={canExport ? 'default' : 'outline'} disabled={!canExport} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>}
+            {!showEmpty && <Button variant="outline" disabled={!canExport} onClick={() => report && exportReport(report, zone)}><Download aria-hidden />Export CSV</Button>}
           </div>}
         </div>
         {partial && <div className="my-2 flex flex-wrap items-center gap-2 text-sm">
@@ -399,16 +407,23 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
           <Button className="mt-3" variant="outline" onClick={() => setNeedsSearch(false)}>Continue without search</Button>
         </div> :
         <>
-          {hasPosts && <dl className={`${card} grid grid-cols-2 gap-4 md:grid-cols-4`} aria-live="polite">
-            {Object.entries({ 'Posts': report.groups.length, Deliveries: report.deliveries.length, Networks: report.networks.length, 'Days active': report.activeDays })
-              .map(([label, count]) => <div key={label}><dt className={hint}>{label}</dt><dd className="mt-1 text-3xl font-bold tracking-tight tabular-nums">{count}</dd></div>)}
-          </dl>}
           <div className={hasPosts ? 'grid gap-3 lg:grid-cols-[minmax(0,1.6fr)_minmax(18rem,1fr)]' : undefined}>
             {bounds && <ActivityWithComparison key={request} partial={!!partial} report={report} bounds={bounds} filters={filters} owner={owner} zone={zone}
               today={today} selection={selection} select={selectRange} measure={measure} interval={interval}
               setMeasure={setMeasure} setInterval={setInterval} empty={empty} />}
             {hasPosts && <DeliveryBreakdown report={report} network={shownNetwork} account={filters.account} changeNetwork={changeNetwork} changeAccount={changeAccount} />}
           </div>
+          {hasPosts && groups[0]?.[0] && <section className={card} aria-label="Plan your next post">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1 basis-52">
+                <h2 className="workspace-title text-lg">Plan your next post</h2>
+                <p className={`${hint} mt-1`}>Continue the conversation with a follow-up to your latest post in this view.</p>
+                <p className="mt-2 truncate font-semibold">{groups[0][0].title || groups[0][0].excerpt || 'Media post'}</p>
+              </div>
+              <FollowUp key={groups[0][0].draftId} draftId={groups[0][0].draftId} owner={owner} />
+              <Button variant="ghost" asChild><Link href="/calendar">Open calendar</Link></Button>
+            </div>
+          </section>}
           {hasPosts && <p className={hint}>
             {groups.some((posts) => posts.some(({ network }) => network === 'bluesky' || network === 'mastodon'))
               ? 'Open a Bluesky or Mastodon post to check public stats. Builtiz saves counts at most once an hour per post.'

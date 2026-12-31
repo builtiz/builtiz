@@ -1,5 +1,6 @@
 'use client';
 
+import { demoChannel } from '@/lib/demo-identity';
 import { cn } from '@/lib/utils';
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { CalendarClock, Check, ChevronDown } from 'lucide-react';
@@ -9,12 +10,13 @@ import Link from 'next/link';
 import { applyDemoVenueChange } from '@/lib/site-demo-venue';
 import { DemoHeader, DemoDestinations } from './demo-destinations';
 import { changeVersion, previewText, SAMPLE_TIMES, schedulePosts, canPreviewSchedule } from '@/lib/site-demo-schedule';
+import { beginExample, clearPreview, estimateLink, readPreview, rememberPreview, takeTransfer } from '@/lib/site-preview';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
 import { previewFor, type PreviewItem } from '@/components/previews';
 import type { Network } from '@builtiz/connectors/rules';
 import { SITE_EVENTS, siteEvent } from '@/lib/site-analytics';
-import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
+import { DEMO_BOX_START, DEMO_MOMENTS, demoBox, demoBoxFromEarly, demoBoxLink, isSampleText, type DemoBoxAction, DEMO_PILLS, PHOTO_WALK_SETUP_TIME, DEMO_SEARCH_FROM, DEMO_TEXT_MAX, demoCountLine, demoFoldLine, demoNetworks, demoOverview, demoStates, demoSummary, demoTextLimitNotice, demoWords, findNetworks, overAdvice, SAMPLE_ACCOUNTS, SAMPLE_POST, typedEarly, type DemoState, type NoteTone } from '@/lib/site-demo';
 
 /** How long typing rests before the notes are read to a screen reader. */
 const SAY_AFTER_MS = 800;
@@ -26,12 +28,9 @@ const DOT: Record<NoteTone, string> = {
   over: 'bg-not-posted-foreground',
 };
 
-function sampleAccount(network: Network, shared: string) {
-  if (network === 'discord' && shared === DEMO_MOMENTS.find((sample) => sample.id === 'workshop')?.text) {
-    return { name: '#mentors', handle: '', avatarUrl: null };
-  }
+function sampleAccount(network: Network, moment: typeof DEMO_MOMENTS[number]['id']) {
   if (network === 'linkedin') return { name: 'Maya Chen', handle: '', avatarUrl: null };
-  if (shared === SAMPLE_POST && network === 'discord') return { name: '#crew · City Walks', handle: '', avatarUrl: null };
+  if (network === 'discord') return { name: demoChannel(moment), handle: '', avatarUrl: null };
   return SAMPLE_ACCOUNTS[network] ?? null;
 }
 
@@ -86,6 +85,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
   const scheduling = canSchedule && scheduledPair === pairKey;
   const [time, setTime] = useState<string>(SAMPLE_TIMES[0]);
   const toggleSchedule = useRef<HTMLButtonElement>(null);
+  const [reviewTarget, setReviewTarget] = useState<{ network: Network } | null>(null);
   const [reviewing, setReviewing] = useState(false);
   const posts = schedulePosts(text, versions, destinations ?? undefined);
   const example = DEMO_MOMENTS.find((moment) => moment.text === text);
@@ -109,11 +109,42 @@ export function Demo({ intro }: { intro: ReactNode }) {
   // Keep the current card until the comparison changes. Begin with its first network.
   const [selection, setSelection] = useState<{ pairKey: string; network: Network } | null>(null);
   const previousPair = useRef(pairKey);
+  const restored = useRef(false);
+  // A client-side trip to setup or pricing must not discard the edits. An
+  // explicit checker handoff takes precedence unless someone already typed.
+  useLayoutEffect(() => {
+    if (!header || restored.current) return;
+    restored.current = true;
+    const incoming = takeTransfer();
+    if (early.current != null) return;
+    const prior = readPreview();
+    const start = header.start;
+    const draft = incoming ?? (start
+      ? beginExample(start.moment, prior)
+      : prior?.draft);
+    if (!draft || !box.current) return;
+    box.current.value = draft.text;
+    setBoxState(draft);
+    if (!incoming && prior && !start) setTime(prior.time);
+    if (incoming) {
+      header.pickPair(...incoming.pair);
+      setScheduledPair([...incoming.pair].sort().join(','));
+    } else if (start) {
+      if (start.schedule) setScheduledPair(pairKey);
+    } else if (prior?.scheduling) {
+      setScheduledPair([...prior.pair].sort().join(','));
+    }
+  }, [header, pairKey]);
+  useLayoutEffect(() => {
+    if (destinations && header?.writing) rememberPreview({ draft: boxState, time, pair: destinations, scheduling });
+  }, [destinations, header?.writing, boxState, time, scheduling]);
   useEffect(() => {
     if (previousPair.current === pairKey) return;
     previousPair.current = pairKey;
     setSelection(null);
-    setScheduledPair(null);
+    setScheduledPair((active) => active === pairKey ? active : null);
+    setReviewing(false);
+    setFirstEdit(null);
   }, [pairKey]);
   const chosen = selection?.pairKey === pairKey ? selection.network : null;
   const setChosen = (network: Network | null) => setSelection(network ? { pairKey, network } : null);
@@ -199,6 +230,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (!from || !frame) return;
     const shown = cards.current
       .filter((card): card is HTMLLIElement => card !== null)
+      .filter((card) => !card.hasAttribute('data-outside'))
       .map((card) => card.getBoundingClientRect())
       .filter((rect) => rect.width > 0);
     const next =
@@ -248,6 +280,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
     if (focus) box.current?.focus();
   };
   const link = demoBoxLink(boxState);
+  const hasEdits = !example || Object.keys(versions).length > 0 || boxState.kept.length > 0 ||
+    Object.values(boxState.sampleVersions).some((saved) => Object.keys(saved).length > 0);
 
   // Ink under the pointer and while pressed, as a link in a sentence (`TEXT_LINK`).
   const footLink = 'inline-flex min-h-8 items-center rounded-sm font-medium text-link underline underline-offset-4 transition-colors duration-150 hover:text-foreground active:text-foreground pointer-coarse:min-h-11';
@@ -255,11 +289,25 @@ export function Demo({ intro }: { intro: ReactNode }) {
   return (
     <div ref={stage} className="relative grid grid-cols-[minmax(0,1fr)] items-start gap-x-14 gap-y-3 sm:gap-y-4 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)] lg:grid-rows-[auto_1fr] xl:gap-x-20">
       <div className="flex min-w-0 flex-col">
-        {header?.intro ?? intro}
+        {!header && intro}
+        {header && (
+          <div data-editor-only="" role="group" aria-label="Try an example" className="flex flex-wrap items-center gap-x-4 text-body">
+            {([{ id: 'event', name: 'Event' }, { id: 'launch', name: 'Release' }, { id: 'newsletter', name: 'Newsletter' }] as const).map(({ id, name }) => {
+              const moment = DEMO_MOMENTS.find((item) => item.id === id)!;
+              return (
+                <button key={id} type="button" aria-pressed={example?.id === id}
+                  className="min-h-11 rounded-sm font-semibold text-ink-secondary underline-offset-8 hover:underline aria-pressed:text-foreground aria-pressed:underline aria-pressed:decoration-2"
+                  onClick={() => act({ type: 'moment', moment })}>
+                  {name}
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div
           ref={writeCard}
           data-editor-input=""
-          className="mt-2 rounded-panel bg-card px-4 pt-3 pb-1 sm:mt-3 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-6 sm:pt-5 sm:pb-3"
+          className="mt-1 rounded-panel bg-card px-4 pt-3 pb-1 shadow-write ring-[1.5px] ring-foreground/55 outline-within sm:px-5 sm:pt-4 sm:pb-2"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <label htmlFor={BOX_ID} className="text-body font-semibold text-foreground">
@@ -276,15 +324,18 @@ export function Demo({ intro }: { intro: ReactNode }) {
             maxLength={DEMO_TEXT_MAX}
             dir="auto"
             onFocus={() => setEngaged(true)}
-            rows={3}
+            rows={2}
             spellCheck
             autoComplete="off"
             placeholder="Write a post…"
             aria-describedby="demo-count demo-kept"
             onInput={(event) => act({ type: 'typed', text: event.currentTarget.value })}
-            className="mt-2 block max-h-42 min-h-20 w-full resize-none overflow-y-auto bg-transparent text-title leading-6 text-foreground sm:leading-7 [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
+            className="mt-1 block max-h-42 min-h-16 w-full resize-none overflow-y-auto bg-transparent text-base leading-6 sm:text-title text-foreground sm:leading-7 [field-sizing:content] placeholder:text-muted-foreground focus:outline-hidden sm:max-h-[60vh]"
           />
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-2 border-t text-body text-muted-foreground">
+          {example?.id === 'event' && destinations?.includes('discord') && !versions.discord && (
+            <p className="mt-1 text-body text-ink-secondary"><strong>Discord only</strong> · Crew at {PHOTO_WALK_SETUP_TIME} with spare badges.</p>
+          )}
+          <div className="mt-1 flex flex-wrap items-center justify-between gap-x-2 border-t text-body text-muted-foreground">
             <span id="demo-count" data-numbers={engaged ? "" : undefined}>{demoCountLine(text)}</span>
             <label className="relative inline-flex min-h-11 items-center gap-1 text-ink-secondary">
               {example && <span aria-hidden="true" className="hidden min-[22rem]:inline">Example</span>}
@@ -315,15 +366,24 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </div>
         </div>
-        <p data-editor-only="" id="demo-kept" className="mt-2 text-sm leading-5 text-ink-secondary sm:text-body sm:leading-normal">
-          Simulation only. Nothing is saved, scheduled or posted.
-          {example && canSchedule ? ' Typing here replaces both samples.' : null}
+        <p data-editor-only="" id="demo-kept" className="mt-2 text-sm leading-5 text-ink-secondary">
+          {example && canSchedule ? 'Prewritten example. ' : null}Nothing is saved or posted.
+          {!example && !Object.keys(versions).length ? ' Edit one version to tailor it.' : null}
         </p>
+        {header && destinations && canSchedule && !scheduling && (
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-body font-semibold lg:hidden">
+            <button type="button" className={footLink} onClick={() => {
+              cards.current[1]?.focus({ preventScroll: true });
+              cards.current[1]?.scrollIntoView({ block: 'start' });
+            }}>See {cardStates[1]?.name} version</button>
+            <Button type="button" data-main="" className="min-h-11 rounded-xl px-4 font-semibold" onClick={() => toggleSchedule.current?.click()}>Preview schedule</Button>
+          </div>
+        )}
       </div>
 
       <div className="min-w-0 rounded-panel bg-card p-3 shadow-lift ring-1 ring-input-edge/30 sm:p-6 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-step font-bold">Compare previews</h2>
+          <h2 className="max-sm:sr-only text-step font-bold">Compare previews</h2>
           {header?.pickers}
         </div>
         {cardStates.some((card) => card.network === 'x') && (
@@ -366,24 +426,31 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ) : null}
           </ul>
         ) : null}
-        <ul className="mt-2 flex flex-col gap-4 sm:mt-3">
+        <ul className="flex flex-col gap-4 sm:mt-3">
           {cardStates.map((one, index) => {
             const note = one.note;
             const version = previewText(one.network, text, posts);
-            const audience = posts.find((post) => post.network === one.network)?.audience;
+            const { audience, needsReview } = posts.find((post) => post.network === one.network) ?? {};
+            const outside = Boolean(destinations && !destinations.includes(one.network));
             return (
               <li
                 key={one.network}
+                data-outside={outside ? '' : undefined}
                 data-network={one.network}
+                tabIndex={-1}
                 ref={(node) => {
                   cards.current[index] = node;
                 }}
-                className="relative flex min-w-0 flex-col border-t pt-2"
+                className="relative flex min-w-0 scroll-mt-3 flex-col pt-2 sm:border-t data-outside:rounded-xl data-outside:border data-outside:border-dashed data-outside:border-input-edge data-outside:p-3"
               >
+                {outside && <div className="order-first mb-2 flex flex-wrap items-center justify-between gap-2 text-body">
+                  <strong>Preview only · Outside this schedule</strong>
+                  <button type="button" className={footLink} onClick={() => setChosen(null)}>Show selected pair</button>
+                </div>}
                 <Preview
                   network={one.network}
-                  item={{ key: one.network, network: one.network, account: sampleAccount(one.network, text), words: demoWords(one.network, version) }}
-                  className="gap-2 rounded-xl border-0 bg-secondary/50 p-3 text-base leading-6 shadow-none sm:p-4"
+                  item={{ key: one.network, network: one.network, account: sampleAccount(one.network, boxState.moment), words: demoWords(one.network, version) }}
+                  className="gap-2 rounded-xl border-0 bg-secondary/50 p-2 text-base leading-6 shadow-none sm:p-4"
                   extra={one.network === 'linkedin' ? <span className="text-body text-ink-secondary">Personal profile</span> : undefined}
                 />
                 <div className="flex flex-wrap items-center justify-between gap-x-1 text-sm sm:order-first">
@@ -398,7 +465,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   </div>
                   {destinations?.includes(one.network) && canSchedule && !scheduling ? (
                     <div className="flex items-center gap-1">
-                      {version.trim() ? <CopyDemoPost name={one.name} text={version} /> : null}
+                      {version.trim() && !needsReview ? <CopyDemoPost name={one.name} text={version} /> : null}
                       <button
                         type="button"
                         aria-label={'Edit ' + one.name + ' version'}
@@ -416,9 +483,18 @@ export function Demo({ intro }: { intro: ReactNode }) {
                   ) : null}
                 </div>
                 <p className="mb-2 text-body text-ink-secondary sm:hidden">{note.detail}</p>
+                 {needsReview && <div className="mt-2 rounded-lg bg-not-posted p-3 text-body font-semibold text-not-posted-foreground">
+                  <p>Your main post changed. Check this version before scheduling.</p>
+                  {canSchedule && <button className="min-h-11 cursor-pointer underline underline-offset-4" type="button" onClick={() => {
+                    setFirstEdit(null);
+                    setReviewing(false);
+                    setScheduledPair(pairKey);
+                    setReviewTarget({ network: one.network });
+                  }}>Review {one.name}</button>}
+                </div>}
                 {audience ? <p className="mt-2 text-body text-ink-secondary">Sample audience: {audience}</p> : null}
                 {one.network === 'discord' && (
-                  <p className="mt-2 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
+                  <p className="mt-2 text-body text-ink-secondary">Connecting Discord requires Manage Server permission. Even @everyone won’t ping anyone.</p>
                 )}
                 {one.soon || note.tone === 'over' || note.note ? (
                   <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 px-1 text-body text-ink-secondary">
@@ -502,7 +578,8 @@ export function Demo({ intro }: { intro: ReactNode }) {
             ref={toggleSchedule}
             aria-expanded={scheduling}
             aria-controls={scheduling ? 'demo-schedule' : undefined}
-            data-main=""
+            data-main={scheduling ? undefined : ''}
+            variant={scheduling ? 'secondary' : 'default'}
             className="w-full gap-3 lg:w-fit"
             onClick={() => {
               setFirstEdit(null);
@@ -517,9 +594,24 @@ export function Demo({ intro }: { intro: ReactNode }) {
             <ChevronDown aria-hidden="true" className={cn('ml-auto size-5 shrink-0', scheduling && 'rotate-180')} />
           </Button>
         </div>
-        <p className="mt-3 text-body text-ink-secondary">
+        <div className="mt-2 flex flex-wrap items-center gap-x-5 text-body">
+          {destinations && canSchedule ? <Link className={footLink} href={estimateLink(...destinations)}>Check my plan</Link> : null}
+          <Link href="/tour?from=editor#demo" className={footLink}>Continue in the full demo</Link>
           <Link href="/use-cases" target="_blank" rel="noopener" className={footLink}>Explore six more examples<span className="sr-only"> (opens in a new tab)</span></Link>
-        </p>
+          {hasEdits && (
+            <button type="button" className={footLink} onClick={() => {
+              clearPreview();
+              if (box.current) box.current.value = SAMPLE_POST;
+              setBoxState(DEMO_BOX_START);
+              setReviewing(false);
+              setScheduledPair(null);
+              setTime(SAMPLE_TIMES[0]);
+              setChosen(null);
+              header?.pickPair('linkedin', 'discord');
+              box.current?.focus();
+            }}>Clear demo edits</button>
+          )}
+        </div>
         {!canSchedule && (
           <p className="text-body text-muted-foreground">
             Scheduling is unavailable for this pair. You can still preview the posts and check their limits.
@@ -530,6 +622,9 @@ export function Demo({ intro }: { intro: ReactNode }) {
       {scheduling ? (
         <DemoSchedule
           initialEdit={firstEdit}
+          reviewTarget={reviewTarget}
+          onReviewTargetHandled={() => setReviewTarget(null)}
+          accountLabels={Object.fromEntries(posts.map(({ network }) => [network, sampleAccount(network, boxState.moment)?.name]))}
           photoWalk={text === SAMPLE_POST}
           onVenueChange={(changes, direction) => setBoxState((current) => applyDemoVenueChange(current, changes, direction))}
           onClose={() => {
@@ -550,7 +645,7 @@ export function Demo({ intro }: { intro: ReactNode }) {
             setChosen(network);
             setBoxState((current) => ({
               ...current,
-              versions: changeVersion(current.versions, network, words, previewText(network, text, posts)),
+              versions: changeVersion(current.versions, network, words, previewText(network, text, posts), current.text, typed),
             }));
             flow();
           }}

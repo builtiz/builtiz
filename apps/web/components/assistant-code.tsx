@@ -211,7 +211,7 @@ export function AssistantCodeScreen() {
         <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} choices={COMMAND_LINE_CHOICES} />
         {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
         <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
-        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} />
+        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} savedContentOn={request.connected?.canReadSavedContent === true} />
         {!review ? (
           <CardMessage tone="problem">
             {CONSENT_UNAVAILABLE}{' '}

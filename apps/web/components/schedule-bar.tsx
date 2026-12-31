@@ -1,7 +1,7 @@
 'use client';
 
 import { TikTokConsent } from './tiktok-consent';
-import { CalendarDays, Check } from 'lucide-react';
+import { CalendarDays, Check, Sparkles } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import type { Post, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
@@ -13,7 +13,8 @@ import { dateWords, dayOf, takenTimes, upcomingRange } from '../lib/calendar-dat
 import { useCalendarRange } from '../lib/calendar-store';
 import { timeFields, unappliedWords } from '../lib/composer-time';
 import { ScheduleClockChoice } from './schedule-clock-choice';
-import { nextFreeTime } from '../lib/next-free-time';
+import { nextFreeTime, nextPreferredTime } from '../lib/next-free-time';
+import { usePublishingPreferences } from '../lib/use-publishing-preferences';
 import { addDays, toLocal, scheduleTimeWords, type LocalTime } from '../lib/schedule-times';
 import { checkKeys, checkWords, dayLine, goesToWords, learnFullMonths, NEXT_IS_OPEN, nextOpenWords, NOTHING_LEFT_OUT, openTimeWithRoom, roomFromWords, secondsLeft, settledWords, type CheckPlan, type FullMonth, type KnownFull, type Settled } from '../lib/schedule-bar';
 import { leftOutHeading } from '../lib/network-rail';
@@ -109,6 +110,7 @@ function DateField({ value, today, zone, disabled, describedBy, onPick, fieldRef
 const NO_ACCOUNTS: readonly string[] = [];
 
 export function ScheduleBar({
+  owner = null,
   zone,
   askedAt,
   post,
@@ -141,6 +143,7 @@ export function ScheduleBar({
   fullOnX = false,
   consent = null,
 }: {
+  owner?: string | null;
   /** TikTok goes with this press: its declaration sits right above the bar, before the buttons that agree to it. */
   consent?: { branded: boolean } | null;
   /** Every chosen account is on X: a full month is then said as the plan's X posts. */
@@ -210,7 +213,15 @@ export function ScheduleBar({
   const linesId = useId();
   // The next open time is worked out once, when the upcoming posts are known, and never moves under the person.
   const offered = useRef<number | null>(null);
-  if (offered.current === null && !post && upcoming.status !== 'loading') offered.current = nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+  const preferences = usePublishingPreferences(owner, !post);
+  const preferred = useRef(false);
+  const preferredAt = useMemo(() => !post && upcoming.status === 'ready' && upcoming.complete && !upcoming.stale
+    ? nextPreferredTime(now, zone, takenTimes(upcoming.posts), preferences.value?.slots ?? [])
+    : null, [now, post, upcoming, preferences.value, zone]);
+  if (offered.current === null && !post && preferences.ready && upcoming.status !== 'loading') {
+    preferred.current = preferredAt !== null;
+    offered.current = preferredAt ?? nextFreeTime(Date.now(), zone, takenTimes(upcoming.posts));
+  }
   // The one way it does move: into a plan month the check found full, nothing would post, so the open time is the
   // first one from the day that month's count starts again (lib/schedule-bar.ts `openTimeWithRoom`).
   const knownFull = useRef<KnownFull>({ accounts: '', months: [] });
@@ -285,8 +296,10 @@ export function ScheduleBar({
     placeWords
   ) : fields.askedPassed && typed === null ? (
     'That time has passed. This is the next open time.'
+  ) : preferredAt !== null && preferredAt !== fields.at && !known.some(month => month.from <= preferredAt && preferredAt < month.until) ? (
+    <QuietLink onClick={() => type({ ...toLocal(preferredAt, zone), occurrence: preferredAt })}>{`Preferred time: ${scheduleTimeWords(preferredAt, zone, now)}`}</QuietLink>
   ) : isNext ? (
-    roomFrom !== null ? roomFromWords(roomFrom, zone, now, fullOnX) : NEXT_IS_OPEN
+    roomFrom !== null ? roomFromWords(roomFrom, zone, now, fullOnX) : preferred.current ? 'Your next preferred posting time' : NEXT_IS_OPEN
   ) : nextOpen !== null ? (
     <QuietLink onClick={() => type({ ...toLocal(nextOpen, zone), occurrence: nextOpen })}>{nextOpenWords(nextOpen, zone, now)}</QuietLink>
   ) : null;
@@ -404,6 +417,7 @@ export function SettledBar({
   anotherRef,
   keyOffered,
   fresh,
+  firstSchedule = false,
   scheduledBy = null,
 }: {
   settled: Settled;
@@ -419,6 +433,8 @@ export function SettledBar({
   keyOffered: boolean;
   /** True right after this pane's own press: "Write another" is the orange button then. */
   fresh: boolean;
+  /** A confirmed first schedule in this pane. */
+  firstSchedule?: boolean;
   /** "Scheduled by Claude" when an AI assistant scheduled it (lib/assistants.ts `scheduledByLine`). */
   scheduledBy?: string | null;
 }) {
@@ -427,6 +443,7 @@ export function SettledBar({
   const words = settledWords(settled, zone, now);
   const bar = useBarHeight();
   const canceling = words.back === 'Cancel post';
+  const celebrating = fresh && firstSchedule && settled.kind === 'scheduled';
   // "Cancel post" goes when the countdown ends: the keyboard on it moves to the bar's line ("Posting…", then
   // "Posted…"), not to the page, nor to "Write another", which a late Enter meant for Cancel post would press.
   const backHeld = useRef(false);
@@ -466,6 +483,12 @@ export function SettledBar({
     // Reachable by code, not by Tab: when the rows above fold away because they would only repeat this bar, the
     // keyboard comes here (post-rows-pane.tsx), never to nothing.
     <div ref={bar} tabIndex={-1} data-compose-bar data-settled={settled.kind} className={BAR}>
+      {celebrating ? (
+        <div className="workspace-paper flex items-center gap-2 border-b border-border px-4 py-3 @min-compose-split/compose:px-8">
+          <Sparkles aria-hidden="true" className="size-5 shrink-0 text-link" />
+          <p className="workspace-title text-base text-foreground">Your first post is scheduled.</p>
+        </div>
+      ) : null}
       <div className={ROW}>
         <div className="flex w-full min-w-0 items-center gap-2.5 @min-compose-split/compose:w-auto @min-compose-split/compose:flex-1 @min-compose-split/compose:-ml-4">
           {mark}
@@ -495,7 +518,7 @@ export function SettledBar({
           {back ? <span className={canceling ? 'contents' : 'hidden @min-compose-split/compose:contents'}>{back}</span> : null}
           {settled.kind !== 'posting' ? (
             <Button variant="outline" className={`${BIG} flex-none`} onClick={onCalendar}>
-              See it on the Calendar
+              {fresh && settled.kind === 'scheduled' ? 'View calendar' : 'See it on the Calendar'}
             </Button>
           ) : null}
           <Button
@@ -510,7 +533,7 @@ export function SettledBar({
             className={`${MAIN_SIZE} min-w-max ${fresh ? 'shadow-main' : ''} @min-compose-split/compose:flex-none`}
             onClick={onWriteAnother}
           >
-            Write another
+            {fresh && settled.kind === 'scheduled' ? 'Create another' : 'Write another'}
           </Button>
         </div>
         {/* Narrow: the zone and the lasting links under the buttons. */}

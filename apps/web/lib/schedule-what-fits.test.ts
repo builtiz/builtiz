@@ -468,7 +468,7 @@ describe('"Add to this post" and "Try again"', () => {
   });
 
   it('names the network to try again on', () => {
-    expect(tryAgainLabel('linkedin')).toBe('Try again on LinkedIn');
+    expect(tryAgainLabel('linkedin')).toBe('Try again now on LinkedIn');
   });
 });
 

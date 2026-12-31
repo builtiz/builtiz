@@ -1,5 +1,8 @@
+import { PostWorkedExample } from '@/components/site/tool-worked-examples';
 import type { Metadata } from 'next';
 import { RULES } from '@builtiz/connectors/rules';
+import { RelatedTools, ToolIntro } from '@/components/site/checker-page';
+import { guidePairs } from '@/lib/guide-pairs';
 import { PostChecker } from '@/components/site/post-checker';
 import { NetworkIcon } from '@/components/network-mark';
 import { H2_REFERENCE as H2, LEAD } from '@/components/site/site-pieces';
@@ -19,16 +22,14 @@ export default function SocialPostCheckerPage() {
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(toolStructuredData(siteOrigin(siteHost), href)) }} /> : null}
-      <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
-        <header className="max-w-[46rem]">
-          <h1 className="text-hero-phone sm:text-hero">Social media character counter</h1>
-          <p className={`mt-4 max-w-[42rem] ${LEAD}`}>Check one post against two network limits. Edit separate versions and copy each when it fits.</p>
-          <p className="mt-3 text-lead font-medium text-ink-secondary">Free to use. No sign-in needed.</p>
-        </header>
+      <article className="pt-4 pb-20 sm:pt-6 lg:pb-28">
+        <ToolIntro kind="post" title="Social media character counter" lead="Check one post against two network limits. Edit separate versions and copy each when it fits." label="Free tool · No sign-in needed." />
 
-        <PostChecker paidAvailable={pricingStatus() === 'open'} />
+        <PostChecker guides={guidePairs()} paidAvailable={pricingStatus() === 'open'} />
 
-        <section aria-labelledby="standard-limits" className="mt-16 grid gap-6 border-t border-input-edge/30 pt-12 sm:mt-20 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-16">
+      <PostWorkedExample />
+
+        <section aria-labelledby="standard-limits" className="mt-16 grid gap-6 rounded-panel bg-card p-5 shadow-card sm:mt-20 sm:p-8 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-16">
           <div>
             <h2 id="standard-limits" className={H2}>How long can a post be?</h2>
             <p className={`mt-4 ${LEAD}`}>These are the standard text-only limits Builtiz uses. Limits can vary by account and when you add a photo.</p>
@@ -56,7 +57,7 @@ export default function SocialPostCheckerPage() {
           </div>
         </section>
 
-        <section aria-labelledby="counting-rules" className="mt-16 grid gap-6 border-t border-input-edge/30 pt-12 sm:mt-20 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-16">
+        <section aria-labelledby="counting-rules" className="mt-16 grid gap-6 rounded-panel bg-card p-5 shadow-card sm:mt-20 sm:p-8 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-16">
           <h2 id="counting-rules" className={H2}>Why do character counts differ?</h2>
           <div className="max-w-[39rem] space-y-4 text-title leading-7 text-ink-secondary">
             <p>X counts links as 23 characters and Mastodon has its own rules for links and mentions.</p>
@@ -66,10 +67,7 @@ export default function SocialPostCheckerPage() {
           </div>
         </section>
 
-        <section aria-labelledby="post-next" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
-          <h2 id="post-next" className={H2}>From comparison to posting</h2>
-          <p className={`mt-4 max-w-[42rem] ${LEAD}`}>Builtiz helps you adapt one draft for each network, choose accounts and schedule posts. <TextLink href="/#write">Try the interactive posting demo.</TextLink></p>
-        </section>
+        <RelatedTools current="post" />
       </article>
     </>
   );

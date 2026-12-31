@@ -29,6 +29,7 @@ test('shows only confirmed publishing history for the signed-in customer', async
   const checkingPost = randomUUID();
   const blueskyUrl = 'https://bsky.app/profile/history.test/post/3kvlh6kz5xg2x';
   const linkedinUrl = 'https://www.linkedin.com/feed/update/urn:li:share:12345/';
+  let followUpId: string | null = null;
 
   try {
     // These fictional destinations have no stored sign-in and no queued jobs. Only the SQL history is read.
@@ -92,10 +93,26 @@ test('shows only confirmed publishing history for the signed-in customer', async
     for (const title of ['Analytics history still checking', 'Analytics history unsent draft', 'Analytics history other customer']) {
       await expect(page.getByText(title, { exact: true })).toHaveCount(0);
     }
+    await summary.locator('..').getByRole('button', { name: 'Draft a follow-up', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Draft a follow-up' });
+    await expect(dialog.getByRole('checkbox', { name: /Keep the previous accounts/ })).toBeDisabled();
+    await expect(dialog.getByRole('checkbox', { name: /Keep network versions/ })).toBeChecked();
+    const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/drafts/with-targets' && response.request().method() === 'POST');
+    await dialog.getByRole('button', { name: 'Create follow-up draft' }).click();
+    const saved = await created;
+    expect(saved.status()).toBe(201);
+    const copy = await saved.json();
+    expect(copy.id).toMatch(/^[a-f0-9-]{36}$/);
+    followUpId = copy.id;
+    expect(copy.title).toBe('Follow-up: Analytics history release');
+    expect([copy.text, ...Object.values(copy.versions)].sort()).toEqual(['Confirmed Bluesky version', 'Confirmed LinkedIn version']);
+    expect(copy.socialAccountIds).toEqual([]);
+    expect(copy.posts).toEqual([]);
+    await expect(page).toHaveURL(new RegExp(`/drafts/${copy.id}$`));
     expect(traffic.sent.filter(({ method, url }) => method !== 'GET' && new URL(url).pathname === '/api/posts')).toHaveLength(0);
   } finally {
     sql(`begin;
-      delete from drafts where id in ('${release}', '${checking}', '${draftOnly}', '${otherRelease}');
+      delete from drafts where id in ('${release}', '${checking}', '${draftOnly}', '${otherRelease}'${followUpId ? `, '${followUpId}'` : ''});
       delete from social_accounts where id in ('${bluesky}', '${linkedin}', '${otherPlace}');
       delete from accounts where id = '${otherOwner}';
       commit;`);

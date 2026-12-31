@@ -52,12 +52,15 @@ test('compares only two requested Bluesky deliveries from the same account', asy
   }));
 
   await page.goto('/analytics');
-  await expect(page.getByText('Studio release', { exact: true })).toBeVisible();
+  const nextPost = page.getByRole('region', { name: 'Plan your next post' });
+  await expect(page.locator('details summary').getByText('Studio release', { exact: true })).toBeVisible();
+  await expect(nextPost.getByText('Studio release', { exact: true })).toBeVisible();
   await expect(compare(page)).toBeVisible();
 
   const network = selector(page, 'Network');
   await network.selectOption('linkedin');
-  await expect(page.getByText('LinkedIn notes', { exact: true })).toBeVisible();
+  await expect(page.locator('details summary').getByText('LinkedIn notes', { exact: true })).toBeVisible();
+  await expect(nextPost.getByText('LinkedIn release', { exact: true })).toBeVisible();
   await expect(compare(page)).toBeHidden();
   await network.selectOption('bluesky');
   await compare(page).click();

@@ -1,7 +1,7 @@
 -- The sample week behind the landing page's Calendar picture (apps/web/public/site/calendar-week*.webp).
--- The capture job runs it on its own database and retakes both pictures (`pnpm --filter @builtiz/e2e captures`,
--- apps/e2e/tests/captures.capture.ts): the week of 6 Dec 2026 at 1280 x 720 at 2x, as on its Thursday at 9:30 AM;
--- the phone picture is Wednesday to Saturday, cut from the same window. After a change to this file, retake them:
+-- The capture job runs it on its own database and retakes the responsive pictures (`pnpm --filter @builtiz/e2e captures`,
+-- apps/e2e/tests/captures.capture.ts): the week of 6 Dec 2026 on desktop, tablet and phone at 2x, as on its Thursday at 9:30 AM;
+-- each picture uses a separate app viewport. After a change to this file, retake them:
 -- `pnpm check:captures` fails until the pictures and their .json are taken again from it.
 -- It runs in one transaction and stops at the first error, so it is all there or not at all. By hand, on a demo
 -- database only, never on the one tests use, after one account exists (set :acc to its id):
@@ -53,8 +53,10 @@ begin
     n := n + 1;
     insert into drafts (account_id, title, updated_at) values (acc, r.title, timestamptz '2026-12-06 08:00-08' - make_interval(mins => n)) returning id into d;
     insert into draft_texts (draft_id, text) values (d, r.body);
-    if position('b' in r.nets) > 0 then
+    if position('b' in r.nets) > 0 or r.title = 'Which network next' then
       insert into draft_social_accounts (draft_id, social_account_id) values (d, '11111111-1111-4111-8111-111111111111');
+    end if;
+    if position('b' in r.nets) > 0 then
       insert into posts (account_id, draft_id, text, network, status, publish_at, social_account_id, posted_at, problem)
         values (acc, d, r.body, 'bluesky', r.status, r.at, '11111111-1111-4111-8111-111111111111',
                 case when r.status = 'posted' then r.at end, case when r.status = 'failed' then 'refused' end);

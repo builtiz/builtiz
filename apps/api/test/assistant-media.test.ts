@@ -1,4 +1,4 @@
-import { accounts, draftMedia, draftTexts, drafts, media, posts, type DbHandle } from '@builtiz/db';
+import { accounts, draftMedia, draftTexts, drafts, media, postMedia, posts, type DbHandle } from '@builtiz/db';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { attachDraftMedia, listDraftMedia } from '../src/assistant-media.js';
@@ -42,6 +42,40 @@ describe('assistant draft media', () => {
     expect(JSON.stringify(result)).not.toContain('private-file-key');
     expect(JSON.stringify(result)).not.toContain('Still processing');
     expect(await listDraftMedia(handle.db, appUrl, await account(), draft.id)).toMatchObject({ isError: true });
+  });
+
+  it('reuses ready retained post-only assets and prefers current draft descriptions for duplicates', async () => {
+    const own = await account();
+    const other = await account();
+    const draft = await seedDraft(own);
+    const source = await seedDraft(own);
+    const current = await attachTo(own, source.id, 'Current description');
+    const file = async (accountId: string) => (await handle.db.insert(media).values({ accountId, uploadedAt: new Date(), width: 400, height: 400 }).returning())[0]!.id;
+    const retained = await file(own);
+    const privateFile = await file(other);
+    const canceledOnly = await file(own);
+    const [delivered, canceled] = await handle.db.insert(posts).values([
+      { draftId: source.id, accountId: own, network: 'bluesky', text: 'Posted', publishAt: new Date(), status: 'posted' },
+      { draftId: source.id, accountId: own, network: 'bluesky', text: 'Canceled', publishAt: new Date(), status: 'canceled' },
+    ]).returning();
+    await handle.db.insert(postMedia).values([
+      { postId: delivered!.id, mediaId: current, position: 0, description: 'Old description' },
+      { postId: delivered!.id, mediaId: retained, position: 1, description: 'From last post' },
+      { postId: delivered!.id, mediaId: privateFile, position: 2, description: 'Other account file' },
+      { postId: canceled!.id, mediaId: canceledOnly, position: 0, description: 'Canceled file' },
+    ]);
+    expect((await listDraftMedia(handle.db, appUrl, own, source.id)).structuredContent).toMatchObject({ media: [
+      { id: current, alt: 'Current description' },
+      { id: retained, alt: 'From last post' },
+    ] });
+    const args = { draftId: draft.id, revision: draft.revision, sourceDraftId: source.id, mediaIds: [retained] };
+    expect(await attachDraftMedia(handle.db, appUrl, own, { ...args, mediaIds: [privateFile] })).toMatchObject({ isError: true });
+    expect(await attachDraftMedia(handle.db, appUrl, own, { ...args, mediaIds: [canceledOnly] })).toMatchObject({ isError: true });
+    const result = await attachDraftMedia(handle.db, appUrl, own, args);
+    expect(result.structuredContent).toMatchObject({ revision: draft.revision + 1, media: [{ id: retained, alt: 'From last post' }] });
+    expect((await listDraftMedia(handle.db, appUrl, own, source.id)).structuredContent).toMatchObject({ media: [
+      { id: current }, { id: retained },
+    ] });
   });
 
   it('appends the selected files with their descriptions and rejects an old revision', async () => {

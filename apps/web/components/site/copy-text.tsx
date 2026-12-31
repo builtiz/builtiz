@@ -30,7 +30,7 @@ export type CopyKind = 'command' | 'address' | 'lines' | 'message';
  * starts with the words on it. `inCard`: inside a white card (a field of an assistant's step), drawn flat and grey with
  * no space above, so it is not a card inside a card.
  */
-export function CopyText({ text, what, kind, inCard = false, bubble = false, joined = false }: { text: string; what: string; kind: CopyKind; inCard?: boolean; bubble?: boolean; joined?: boolean }) {
+export function CopyText({ text, what, kind, inCard = false, bubble = false, joined = false, showLabel = false }: { text: string; what: string; kind: CopyKind; inCard?: boolean; bubble?: boolean; joined?: boolean; showLabel?: boolean }) {
   const interactive = useSyncExternalStore(subscribe, ready, pending);
   const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -64,7 +64,7 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
         <pre
           translate="no"
           tabIndex={lines ? 0 : undefined}
-          className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 font-mono text-body leading-6 ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
+          className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 font-mono text-body leading-6 ${kind === 'address' && showLabel ? 'max-sm:px-2 max-sm:text-xs' : ''} ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
         >
           <code>{commandWords(text)}</code>
         </pre>
@@ -75,9 +75,9 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
           gap stays white). One width
           from 640 px, so the box beside it does not move or rewrap when "Copy" turns to "Copied" or "Not copied". A
           one-line box is 44 px tall, as the button is. */}
-      <Button type="button" disabled={!interactive} variant="outline" className={joined ? `h-11 shrink-0 max-sm:w-11 max-sm:p-0 sm:w-24 ${joinedButton}` : `h-11 shrink-0 self-start sm:w-28 ${bubble ? 'border-transparent bg-card text-foreground focus-visible:-outline-offset-4' : inCard ? 'transition-colors hover:bg-accent' : ON_CANVAS}`} onClick={() => void copy()}>
+      <Button type="button" disabled={!interactive} variant="outline" className={joined ? `h-11 shrink-0 ${showLabel ? "max-sm:px-2 max-sm:[&>svg]:hidden" : "max-sm:w-11 max-sm:p-0"} sm:w-24 ${joinedButton}` : `h-11 shrink-0 self-start sm:w-28 ${bubble ? 'border-transparent bg-card text-foreground focus-visible:-outline-offset-4' : inCard ? 'transition-colors hover:bg-accent' : ON_CANVAS}`} onClick={() => void copy()}>
         {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
-        <span className={joined ? 'max-sm:sr-only' : undefined}>{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}</span>
+        <span className={joined && !showLabel ? 'max-sm:sr-only' : undefined}>{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}</span>
         <span className="sr-only">{` ${what}`}</span>
       </Button>
       <span role="status" className={joined && copied === 'no' ? 'w-full px-3 pb-2 text-body' : bubble && copied === 'no' ? 'text-body text-card' : 'sr-only'}>

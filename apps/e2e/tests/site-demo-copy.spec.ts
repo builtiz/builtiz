@@ -4,7 +4,7 @@ import { E2E } from '../ports.mjs';
 for (const width of [320, 1280]) {
   test(`clipboard fallback exposes and selects the full post at ${width} px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 840 });
-    await page.goto(E2E.siteUrl);
+    await page.goto(`${E2E.siteUrl}/#write`);
     const attempts = await page.evaluateHandle(() => {
       const texts: string[] = [];
       Object.defineProperty(navigator, 'clipboard', {
@@ -59,7 +59,7 @@ for (const width of [320, 1280]) {
 }
 
 test('review copy also works without a clipboard API', async ({ page }) => {
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {
     value: undefined,
     configurable: true,
@@ -110,7 +110,7 @@ async function mockPendingCopies(page: Page) {
 }
 
 test('a delayed clipboard rejection for an edited post does not open a stale dialog', async ({ page }) => {
-  await page.goto(E2E.siteUrl);
+  await page.goto(`${E2E.siteUrl}/#write`);
   const attempts = await mockPendingCopies(page);
   await page.getByRole('button', { name: 'Write your own', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Type your own post' });
@@ -134,7 +134,7 @@ for (const width of [320, 1280]) {
   for (const surface of ['preview', 'review'] as const) {
     test(`switching modes cancels pending ${surface} clipboard results at ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 840 });
-      await page.goto(E2E.siteUrl);
+      await page.goto(`${E2E.siteUrl}/#write`);
       const attempts = await mockPendingCopies(page);
 
       const example = page.locator('#example');

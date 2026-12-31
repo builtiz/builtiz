@@ -9,6 +9,7 @@ import { ApiProblem } from './drafts-api';
 import { createImageUploads, isImageFile, notAddedSaid, uploadingSaid, type ImageUploads, type Upload } from './image-uploads';
 import { deleteMedia, partsToSend, putFile, putParts, readMedia, startUpload, uploadDone } from './media-api';
 import { keptUploads } from './kept-uploads';
+import { wholePane } from './post-rows';
 import { theSession } from './session-store';
 import { say } from './toasts';
 import { outcomeOf, takeInto, whenLoaded, type DraftWork } from './upload-keeper';
@@ -25,6 +26,7 @@ export interface ComposerImages {
   /** How many more images the post holds, counting the ones still uploading. */
   room: number;
   add(files: readonly File[]): void;
+  reuse(media: AttachedMedia): boolean;
   retry(key: string): void;
   dismiss(key: string): void;
   remove(id: string): void;
@@ -127,6 +129,18 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
     [store],
   );
 
+  const reuse = useCallback((image: AttachedMedia) => {
+    const snap = saver.snapshot();
+    if (saverRef.current !== saver || !theSession().stillSignedInAs(owner) || saver.deleted() ||
+      snap.phase !== 'ready' || !wholePane(snap).editable || (snap.saveState === 'changed_elsewhere' || snap.saveState === 'gone') ||
+      snap.media.some(item => item.id === image.id) || (image.kind === 'video' && !videosRef.current)) return false;
+    const waiting = store?.snapshot().filter(upload => upload.state !== 'refused').length ?? 0;
+    if (snap.media.length + waiting >= DRAFT_IMAGES_MAX) return false;
+    saver.change({ media: [...snap.media, image] });
+    setSaid(addedSaid(image.kind === 'video' ? 'Video' : 'Image', snap.media.length + 1, snap.media.length + 1, image.kind));
+    return true;
+  }, [store, saver, owner]);
+
   const remove = useCallback((id: string) => {
     const snap = saverRef.current.snapshot();
     const at = snap.media.findIndex((image) => image.id === id);
@@ -169,5 +183,5 @@ export function useComposerImages(saver: DraftSaver, owner: string | null, onlin
   const retry = useCallback((key: string) => store?.retry(key), [store]);
   const dismiss = useCallback((key: string) => store?.remove(key), [store]);
   const withoutVideo = useCallback((network: SocialNetwork) => saverRef.current.change({ mediaChoices: withoutVideos(saverRef.current.snapshot(), network) }), []);
-  return { uploads, said, room, add, retry, dismiss, remove, move, describe, tick, withoutImages: without, withoutVideos: withoutVideo, firstImages: first, say: setSaid };
+  return { uploads, said, room, add, reuse, retry, dismiss, remove, move, describe, tick, withoutImages: without, withoutVideos: withoutVideo, firstImages: first, say: setSaid };
 }

@@ -1,10 +1,10 @@
 .example {
-  scroll-margin-top: 5rem;
+  scroll-margin-top: 1rem;
 }
 .anchor,
 .anchor span {
   display: block;
-  scroll-margin-top: 6rem;
+  scroll-margin-top: 1rem;
 }
 .intro {
   text-align: center;
@@ -438,3 +438,10 @@
     display: none;
   }
 }
+
+
+.example .intro {margin-bottom:.35rem}
+.example .intro h1 {font-size:clamp(1.75rem,3.65vw,3.1rem)}
+.example .intro > p {margin:.55rem auto;font-size:clamp(1rem,1.36vw,1.2rem)}
+.returnLink {display:block;cursor:pointer;width:fit-content;min-height:2.75rem;margin:0 auto .45rem;color:var(--link);font-size:.91rem;font-weight:650;text-decoration:underline;text-underline-offset:.2rem}
+.returnLink:hover {color:var(--foreground)}

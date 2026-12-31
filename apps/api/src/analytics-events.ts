@@ -128,6 +128,9 @@ export function reportSettled(
 /** What each account tool does when it is not refused. `schedule_post` counts as scheduled even when due within the hour. */
 const TOOL_DONE: Record<AssistantTool, ToolOutcome> = {
   list_social_accounts: 'read',
+  list_post_templates: 'read',
+  get_post_template: 'read',
+  list_account_groups: 'read',
   list_drafts: 'read',
   get_draft: 'read',
   create_draft: 'drafted',

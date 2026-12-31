@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { countText, RULES } from '@builtiz/connectors/rules';
-import { CHECK_NETWORKS, EMPTY_CHECK, checkText, editVersion, exampleCheck, hasCheckWork, restoreVersion, selectNetwork, undoRestore, versionText } from './post-checker';
+import { CHECK_NETWORKS, EMPTY_CHECK, checkText, editVersion, exampleCheck, hasCheckWork, keepVersion, restoreVersion, selectNetwork, undoRestore, versionNeedsReview, versionText } from './post-checker';
 import { scenarios } from './publishing-scenarios';
 
 describe('social post checker', () => {
@@ -55,11 +55,44 @@ describe('social post checker', () => {
     expect(versionText(state, 'linkedin')).toBe('New original');
   });
 
+  it('flags a custom version after the original changes until the visitor explicitly keeps it', () => {
+    let state = { ...EMPTY_CHECK, source: 'Meet at 10 am.' };
+    state = editVersion(state, 'bluesky', 'Meet me at ten.');
+    expect(versionNeedsReview(state, 'bluesky')).toBe(false);
+    state = { ...state, source: 'Meet at noon.' };
+    expect(versionNeedsReview(state, 'bluesky')).toBe(true);
+    expect(versionNeedsReview(state, 'linkedin')).toBe(false);
+    state = editVersion(state, 'bluesky', 'Meet me at noon.');
+    expect(versionNeedsReview(state, 'bluesky')).toBe(true);
+    state = keepVersion(state, 'bluesky');
+    expect(state.edits.bluesky).toEqual({ text: 'Meet me at noon.', basedOn: 'Meet at noon.' });
+    expect(versionNeedsReview(state, 'bluesky')).toBe(false);
+    state = { ...state, source: 'Meet at 1 pm.' };
+    expect(versionNeedsReview(state, 'bluesky')).toBe(true);
+  });
+
+  it('restoring and undoing preserve the source of the earlier edit', () => {
+    let state = { ...EMPTY_CHECK, source: 'Arrive at ten.' };
+    state = editVersion(state, 'bluesky', 'Meet us at ten.');
+    state = { ...state, source: 'Arrive at noon.' };
+    state = restoreVersion(state, 'bluesky');
+    expect(versionNeedsReview(state, 'bluesky')).toBe(false);
+    expect(versionText(state, 'bluesky')).toBe('Arrive at noon.');
+    state = selectNetwork(state, 0, 'discord');
+    state = { ...state, source: 'Arrive at one.' };
+    state = selectNetwork(state, 0, 'bluesky');
+    state = undoRestore(state, 'bluesky');
+    expect(versionText(state, 'bluesky')).toBe('Meet us at ten.');
+    expect(state.edits.bluesky?.basedOn).toBe('Arrive at ten.');
+    expect(versionNeedsReview(state, 'bluesky')).toBe(true);
+  });
+
   it.each(scenarios)('loads the $id example with two distinct versions', (example) => {
     const state = exampleCheck(EMPTY_CHECK, example);
     expect(state.selected).toEqual([example.first.network, example.second.network]);
     expect(versionText(state, state.selected[0])).toBe(example.first.text);
     expect(versionText(state, state.selected[1])).toBe(example.second.text);
+    expect(state.selected.some((network) => versionNeedsReview(state, network))).toBe(false);
     expect(hasCheckWork(state)).toBe(true);
   });
 

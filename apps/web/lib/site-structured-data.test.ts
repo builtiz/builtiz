@@ -73,7 +73,15 @@ describe('the AI assistants structured data', () => {
 
   it('names the list and where it sits: the home page, then the list', () => {
     const graph = assistantsStructuredData('https://builtiz.com', [{ id: 'claude', name: 'Claude' }])['@graph'] as Record<string, unknown>[];
-    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/assistants', name: 'Draft and schedule posts with your AI assistant' });
+    expect(graph.find((node) => node['@type'] === 'CollectionPage')).toMatchObject({ url: 'https://builtiz.com/assistants', name: 'Connect your AI assistant' });
+    expect(crumbsOf(graph)).toEqual(['https://builtiz.com/', 'https://builtiz.com/assistants']);
+  });
+
+  it('describes the generic connection page even when no named guide is current', () => {
+    const graph = assistantsStructuredData('https://builtiz.com', [])['@graph'] as Record<string, unknown>[];
+    const page = graph.find((node) => node['@type'] === 'WebPage');
+    expect(page).toMatchObject({ url: 'https://builtiz.com/assistants' });
+    expect(page).not.toHaveProperty('mainEntity');
     expect(crumbsOf(graph)).toEqual(['https://builtiz.com/', 'https://builtiz.com/assistants']);
   });
 

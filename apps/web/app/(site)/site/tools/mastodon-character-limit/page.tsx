@@ -1,5 +1,6 @@
+import { MastodonWorkedExample } from '@/components/site/tool-worked-examples';
 import type { Metadata } from 'next';
-import { NetworkIcon } from '@/components/network-mark';
+import { RelatedTools, ToolIntro, ToolNetworkStrip } from '@/components/site/checker-page';
 import { MastodonLookup } from '@/components/site/mastodon-lookup';
 import { Question, Questions } from '@/components/site/questions';
 import { Bullets, H2_REFERENCE as H2, LEAD } from '@/components/site/site-pieces';
@@ -29,21 +30,16 @@ export default async function MastodonCharacterLimitPage() {
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(toolStructuredData(siteOrigin(siteHost), MASTODON_TOOL_HREF)) }} /> : null}
-      <article className="pt-8 pb-20 sm:pt-12 lg:pb-28">
-        <header className="max-w-[44rem]">
-          <p className="flex items-center gap-2 text-body font-semibold text-ink-secondary">
-            <NetworkIcon network="mastodon" className="size-5" />
-            Mastodon
-          </p>
-          <h1 className="mt-3 text-hero-phone font-extrabold sm:text-hero">{WORDS.title}</h1>
-          <p className={`mt-5 max-w-[36rem] ${LEAD}`}>{WORDS.lead}</p>
-        </header>
+      <article className="pt-4 pb-20 sm:pt-6 lg:pb-28">
+        <ToolIntro kind="mastodon" title={WORDS.title} lead={WORDS.lead} marks={
+          <ToolNetworkStrip networks={['mastodon', 'bluesky']} label="Look up Mastodon, compare with Bluesky" />
+        } />
 
         <div className="mt-8 grid grid-cols-[minmax(0,1fr)] gap-10 sm:mt-10 lg:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] lg:gap-16">
           <div className="min-w-0"><MastodonLookup example={example} listed={servers.length > 0} /></div>
 
           {servers.length > 0 ? (
-            <section aria-labelledby="listed">
+            <section aria-labelledby="listed" className="min-w-0 rounded-panel border border-input-edge/20 bg-card p-4 shadow-card sm:p-6">
               <h2 id="listed" className="text-title font-semibold">
                 {WORDS.listTitle}
               </h2>
@@ -86,7 +82,9 @@ export default async function MastodonCharacterLimitPage() {
           ) : null}
         </div>
 
-        <section aria-labelledby="counts" className="mt-16 border-t border-input-edge/30 pt-12 sm:mt-20">
+      <MastodonWorkedExample />
+
+        <section aria-labelledby="counts" className="mt-16 rounded-panel border border-input-edge/20 bg-card p-5 shadow-card sm:mt-20 sm:p-8">
           <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)] lg:gap-20">
             <h2 id="counts" className={H2}>
               {WORDS.countsTitle}
@@ -116,6 +114,7 @@ export default async function MastodonCharacterLimitPage() {
           </h2>
           <p className={`mt-4 max-w-[38rem] ${LEAD}`}>{WORDS.builtizLine}</p>
         </section>
+        <RelatedTools current="mastodon" />
       </article>
     </>
   );

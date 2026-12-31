@@ -13,6 +13,7 @@ import { choiceSummary, sameIds, type ShownChoice } from '../lib/saved-choices-s
 import { shownName } from '../lib/shown-name';
 import { AccountsPanel, LeftOutPanel, type PanelActions } from './network-rail-panels';
 import { NetworkIcon } from './network-mark';
+import { WorkspaceArt } from './workspace-art';
 
 /** What is open under the marks: one network's accounts, the left-out list, or nothing. One at a time. */
 export type Dock = { kind: 'network'; network: SocialNetwork } | { kind: 'left-out' } | null;
@@ -47,7 +48,6 @@ export function NetworkRail({
   onDock,
   actions,
   saved,
-  saveAction,
   choices = [],
   onChoice,
   below,
@@ -62,8 +62,6 @@ export function NetworkRail({
   actions: RailActions;
   /** Stage B: the "Saved choices" chips go here, under the count. */
   saved?: ReactNode;
-  /** Stage B: "Save this choice" goes here, beside All and None. */
-  saveAction?: ReactNode;
   /** Saved choices, for search to find. */
   choices?: ShownChoice[];
   onChoice?: (choice: ShownChoice) => void;
@@ -260,7 +258,6 @@ export function NetworkRail({
             </button>
           ) : null}
           <span className="ml-auto flex flex-none items-center gap-3">
-            {saveAction}
             {offer.all ? (
               <Button variant="link" size="sm" className="h-7 px-0 text-xs pointer-coarse:h-11" data-rail-all onClick={actions.onAll}>
                 {allWords(rail)}
@@ -364,6 +361,35 @@ export function NetworkRail({
             </p>
           ) : null}
           {below}
+          {on > 0 && !posted ? (
+            <div className="mt-3 space-y-1 border-t px-1 pt-3">
+              <h3 className="px-2 pb-1 text-xs font-medium text-muted-foreground">Selected accounts</h3>
+              {rail.filter((one) => one.on > 0).map((one) => {
+                const accounts = one.accounts.filter((chip) => chip.pressed);
+                return (
+                  <button
+                    key={one.network}
+                    type="button"
+                    aria-expanded={openNet?.network === one.network}
+                    aria-controls={openNet?.network === one.network ? dockId : undefined}
+                    onClick={() => onDock(openNet?.network === one.network ? null : { kind: 'network', network: one.network })}
+                    className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-2 text-left hover:bg-muted"
+                  >
+                    <NetworkIcon network={one.network} className="size-5 flex-none" />
+                    <span className="min-w-0 flex-1">
+                      <span className="block wrap-anywhere font-medium">{RULES[one.network].name}</span>
+                      <span className="block wrap-anywhere text-xs text-ink-secondary">
+                        {accounts.slice(0, 2).map((chip) => shownName(chip.account)).join(', ')}
+                        {accounts.length > 2 ? ` +${accounts.length - 2} more` : ''}
+                      </span>
+                      <span className="block text-xs text-muted-foreground">{one.own ? 'Own words' : 'Shared words'}</span>
+                    </span>
+                    <ChevronDown aria-hidden="true" className={`size-4 flex-none text-muted-foreground ${openNet?.network === one.network ? 'rotate-180' : ''}`} />
+                  </button>
+                );
+              })}
+            </div>
+          ) : null}
         </div>
         {loOpen || openNet ? (
           <div id={dockId} className="border-t bg-card">
@@ -421,7 +447,7 @@ function FoundRow({
   } else {
     lead = <Bookmark aria-hidden="true" className="size-4 text-ink-secondary" />;
     name = item.choice.name;
-    line = `Saved choice · ${choiceSummary(item.choice.ids, accounts)}`;
+    line = `Account group · ${choiceSummary(item.choice.ids, accounts)}`;
   }
   return (
     // The keyboard stays in the field (aria-activedescendant); a press uses the row.
@@ -598,13 +624,15 @@ export function RailWaiting({ failed, onRetry }: { failed: boolean; onRetry: () 
 }
 
 /** No social account yet: one step, and the words are free to write meanwhile. */
-export function RailFirstUse({ connect }: { connect: ReactNode }) {
+export function RailFirstUse({ connect, example }: { connect: ReactNode; example?: ReactNode }) {
   return (
     <div className="flex flex-col gap-1 px-4 pt-3.5 pb-4">
+      {example ? null : <WorkspaceArt name="publish" className="h-20 w-full my-3" />}
       <p className="text-xs text-muted-foreground">Posting to</p>
       <h2 className="text-lead font-semibold tracking-[-0.01em]">No social account yet</h2>
-      <p className="text-ink-secondary">Connect one so Builtiz can post there. You can write first.</p>
+      <p className="text-ink-secondary">Write first. Choose where it goes when you’re ready.</p>
       {connect ? <div className="mt-2">{connect}</div> : null}
+      {example ? <div data-composer-preview tabIndex={-1} className="mt-3">{example}</div> : null}
     </div>
   );
 }

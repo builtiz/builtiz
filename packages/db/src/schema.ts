@@ -969,6 +969,29 @@ export const savedChoices = pgTable(
   ],
 ).enableRLS();
 
+/** Plain shared words saved for reuse across the account's devices. */
+export const postTemplates = pgTable(
+  'post_templates',
+  {
+    accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'cascade' }),
+    /** The caller chooses the id, so that a save may be sent twice. */
+    id: uuid('id').notNull(),
+    name: text('name'),
+    text: text('text'),
+    /** A deleted id cannot be created by a delayed save. The name and text are cleared at deletion. */
+    deletedAt: timestamp('deleted_at', { withTimezone: true, precision: 3 }),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.id] }),
+    check('post_templates_content_check', sql`
+      (${t.deletedAt} is null and ${t.name} is not null and ${t.text} is not null
+        and char_length(${t.name}) between 1 and 60 and char_length(${t.text}) between 1 and ${sql.raw(String(DRAFT_TEXT_MAX))})
+      or (${t.deletedAt} is not null and ${t.name} is null and ${t.text} is null)
+    `),
+    uniqueIndex('post_templates_account_name_idx').on(t.accountId, sql`lower(${t.name})`).where(sql`${t.deletedAt} is null`),
+  ],
+).enableRLS();
+
 /**
  * "Email me at launch" (the public pages, before launch): one row per email address. Nothing else about the person
  * is kept. `consent_text` is the exact sentence shown beside the field when the address was given. `notified_at`
@@ -1296,6 +1319,8 @@ export const assistants = pgTable(
     name: text('name').notNull(),
     clientAddress: text('client_address').notNull(),
     canPost: boolean('can_post').notNull(),
+    /** Explicit permission to read reusable content beyond existing draft and post access. */
+    canReadSavedContent: boolean('can_read_saved_content').notNull().default(false),
     /** When the person allowed it (Allow again restarts it while its app has not yet connected). */
     createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
     /**
@@ -1591,3 +1616,11 @@ export const termsChangeEmails = pgTable(
   },
   (t) => [primaryKey({ columns: [t.change, t.userId] }), index('terms_change_emails_account_idx').on(t.accountId), index('terms_change_emails_user_idx').on(t.userId)],
 ).enableRLS();
+
+/** One small, revisioned list per account. References, never copies of a template or a social account. */
+export const publishingPreferences = pgTable('publishing_preferences', {
+  accountId: uuid('account_id').primaryKey().references(() => accounts.id, { onDelete: 'cascade' }),
+  revision: integer('revision').notNull(),
+  slots: jsonb('slots').notNull(),
+  setups: jsonb('setups').notNull(),
+}).enableRLS();

@@ -1,0 +1,272 @@
+.demo, .librarySection {
+  padding-block: clamp(3rem, 6vw, 4.5rem);
+  text-align: center;
+  scroll-margin-top: 5.5rem;
+}
+
+.heading {
+  font-size: clamp(1.75rem, 3.6vw, 2.625rem);
+  letter-spacing: -0.025em;
+  line-height: 1.12;
+  text-wrap: balance;
+}
+
+.lead {
+  max-width: 42rem;
+  margin: 0.875rem auto 1.75rem;
+  color: var(--ink-secondary);
+  font-size: clamp(1.0625rem, 1.55vw, 1.25rem);
+  line-height: 1.5;
+  text-wrap: balance;
+}
+
+.chooser {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.choice {
+  min-height: 2.75rem;
+  padding: 0.625rem 0.875rem;
+  background: var(--card);
+  border-color: var(--input-edge);
+  font-size: 0.9375rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.choice[aria-pressed="true"] {
+  border-color: var(--foreground);
+  box-shadow: inset 0 0 0 1px var(--foreground);
+  background: var(--accent);
+}
+
+.desk {
+  width: min(100%, 63.125rem);
+  margin: 1.5rem auto 0.875rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 11% minmax(0, 1.25fr);
+  align-items: center;
+  gap: 1%;
+  padding: 2.375rem 5%;
+  text-align: left;
+  border-radius: 1.875rem;
+  background: radial-gradient(circle, rgb(27 29 34 / 14%) 0.85px, transparent 1px) 0 0 / 14px 14px, #e4ecff;
+}
+
+.brief {
+  min-width: 0;
+  padding-right: 0.5rem;
+}
+
+.brief p {
+  margin: 0.875rem 0 1rem;
+  font-size: 1.25rem;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.id {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+  font-size: 1.125rem;
+}
+
+.id strong {
+  min-width: 0;
+}
+
+.id small {
+  font-size: 0.875rem;
+  font-weight: 650;
+  margin-left: auto;
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.625rem;
+  background: var(--needs-you);
+  color: var(--needs-you-foreground);
+}
+
+.brief .copyControl {
+  margin-left: auto;
+}
+
+.flight {
+  width: 100%;
+  color: var(--foreground);
+}
+
+.sheet {
+  min-width: 0;
+  min-height: 18.4375rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 1.5rem 1.625rem;
+  border-radius: 1.25rem;
+  background: var(--card);
+  box-shadow: var(--shadow-lift);
+}
+
+.sheet p {
+  margin: 0.875rem 0 1.1875rem;
+  font-size: 1.0625rem;
+  line-height: 1.45;
+  white-space: pre-line;
+}
+
+.bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: auto;
+  min-width: 0;
+  color: var(--ink-secondary);
+}
+
+.copyControl {
+  display: inline-flex;
+  flex: none;
+  position: relative;
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 100%;
+}
+
+.copy {
+  min-height: 2.75rem;
+  border-color: var(--input-edge);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.copyError {
+  font-size: 0.75rem;
+  color: var(--not-posted-foreground);
+  max-width: 10rem;
+}
+
+.netinfo {
+  min-height: 2.75rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--link);
+  font-size: 0.9375rem;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 0.25rem;
+}
+
+.note {
+  color: var(--ink-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+
+.library {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1.125rem;
+  text-align: left;
+}
+
+.promptCard {
+  display: flex;
+  flex-direction: column;
+  padding: 1.5rem;
+  border: 1px solid var(--input);
+  background-color: var(--card);
+  border-radius: 1.25rem;
+  scroll-margin-top: 5.5rem;
+}
+
+.promptCard:target {
+  box-shadow: inset 0 0 0 2px var(--foreground);
+  background-color: var(--rail);
+}
+
+.mini {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+}
+
+.promptCard h3 {
+  font-size: clamp(1.3125rem, 2vw, 1.5625rem);
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.promptCard p {
+  margin: 0.875rem 0 1.25rem;
+  color: var(--ink-secondary);
+  font-size: 1.0625rem;
+  line-height: 1.5;
+}
+
+.promptCard small {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@media (max-width: 900px) {
+  .library { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .desk { padding: 2rem 3%; }
+  .sheet { padding: 1.25rem; }
+}
+
+@media (max-width: 780px) {
+  .desk {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.8125rem;
+    padding: 1rem;
+    border-radius: 1.375rem;
+  }
+  .brief { padding: 0.375rem; }
+  .brief p { font-size: 1.0625rem; margin: 0.75rem 0 0; }
+  .flight { width: 4rem; height: 2rem; justify-self: center; transform: rotate(64deg); }
+  .sheet { min-height: 0; padding: 1.125rem; }
+  .sheet p { font-size: 1rem; }
+}
+
+@media (max-width: 555px) {
+  .chooser {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 0.375rem;
+  }
+  .choice {
+    padding-inline: 0.375rem;
+    font-size: 0.8125rem;
+  }
+  .choice svg { width: 1rem; height: 1rem; }
+  .desk { padding: 0.75rem; margin-top: 0.875rem; }
+  .sheet { padding: 1rem; }
+  .library { grid-template-columns: minmax(0, 1fr); gap: 0.75rem; }
+  .promptCard {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 0.875rem 0.5rem;
+    padding: 1.25rem;
+  }
+  .promptCard h3 { grid-area: 1 / 1; }
+  .promptCard p, .promptCard .bottom { grid-column: 1 / -1; margin: 0; }
+  .mini { grid-area: 1 / 2; margin: 0; gap: 0.375rem; }
+  .mini svg { width: 1.3125rem; height: 1.3125rem; }
+}
+
+@media (max-width: 365px) {
+  .chooser { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .brief p { font-size: 1rem; }
+  .id { font-size: 1rem; }
+  .promptCard { padding: 1rem; }
+}

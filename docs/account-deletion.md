@@ -2,6 +2,8 @@
 
 As of 29 Dec 2026. Until in-app delete exists (its own slice), a person asks by email and the `delete-account` command deletes their account by hand. The public promise is on builtiz.com/data-deletion and in the privacy policy: **what came from a network within 24 hours of the request, the rest within 7 days, and an email when it is done.** The command removes both at once and then emails the person that it is done, so one run meets the whole promise.
 
+Saved template text and account groups are deleted with the account. The assistant’s optional saved-content permission is part of its account-owned connection row and is deleted with it.
+
 ## Who runs it, and when
 
 - **Requests arrive at privacy@builtiz.com.** Read it every day: the 24-hour clock starts when the email arrives. Meta may also email deletion requests for a Threads user to the developer inbox; treat those the same way.

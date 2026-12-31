@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { keptSkinTone, skinToneKey, type SkinTone } from '../lib/emoji';
 
+import { MediaReuse, type MediaReuseOptions } from './media-reuse';
+
 const EmojiPanel = lazy(() => import('./emoji-picker'));
 
 /**
@@ -15,7 +17,7 @@ const EmojiPanel = lazy(() => import('./emoji-picker'));
  *
  * A toolbar is one keyboard stop: Tab reaches the tool used last, the arrow keys, Home and End move between them.
  */
-type Tool = 'add' | 'emoji' | 'bold' | 'italic';
+type Tool = 'add' | 'reuse' | 'emoji' | 'bold' | 'italic';
 const TOOL_KEYS = new Set(['ArrowLeft', 'ArrowRight', 'Home', 'End']);
 
 export function ToolsLine({
@@ -24,6 +26,7 @@ export function ToolsLine({
   canAdd,
   videos = false,
   full,
+  reuse,
   onAdd,
   onEmoji,
   onEmojiClosed,
@@ -39,6 +42,7 @@ export function ToolsLine({
   videos?: boolean;
   /** Said in place of nothing when the post holds no more: "10 of 10 images". */
   full: string | null;
+  reuse?: MediaReuseOptions;
   onAdd: () => void;
   onEmoji: (emoji: string) => void;
   /** The picker closed: the keyboard goes back to the words. */
@@ -65,7 +69,7 @@ export function ToolsLine({
     pointer.addEventListener('change', ensureStop);
     ensureStop();
     return () => pointer.removeEventListener('change', ensureStop);
-  }, [current, canAdd, phone, marks, onMark]);
+  }, [current, canAdd, phone, marks, onMark, reuse?.room]);
   const stop = (tool: Tool) => ({ 'data-tool': tool, tabIndex: current === tool ? 0 : -1, onFocus: () => setCurrent(tool) });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!TOOL_KEYS.has(event.key)) return;
@@ -95,6 +99,7 @@ export function ToolsLine({
           <span className={phone ? 'sr-only' : ''}>{videos ? 'Add image or video' : 'Add image'}</span>
         </Button>
       ) : null}
+      {canAdd && reuse && owner ? <MediaReuse key={owner + ':' + (reuse.draftId ?? 'new')} owner={owner} phone={phone} videos={videos} options={reuse} trigger={stop('reuse')} /> : null}
       <Popover
         open={open}
         onOpenChange={(next) => {

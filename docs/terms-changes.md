@@ -1,6 +1,14 @@
 # Telling everyone about a change to the terms or the privacy policy
 
-As of 27 Dec 2026. No such email has been sent. The terms, the privacy policy and the refunds page promise an email **at least 30 days before** a change that affects people's rights, data or X limits. The `terms-change` command sends it.
+As of 30 Dec 2026. No such email has been sent. The terms, the privacy policy and the refunds page promise an email **at least 30 days before** a change that affects people's rights, data or X limits. The `terms-change` command sends it.
+
+## Classify the change
+
+Correcting a spelling error, clarifying the same practice or fixing a link can leave people's data and rights unaffected. Keep the policy text accurate in those cases. A change to what Builtiz collects, uses, shares or keeps, or a change to people's rights or X limits, needs review against the existing notice promise.
+
+For a proposed privacy update before public registration opens, confirm the owner of every existing account and review any obligations to people whose data Builtiz already handles, including visitors and people on the launch list. Closed registration alone does not establish that no one relies on the current policy. If everyone with an account is the operator and the proposed update can take effect without delay under the existing commitments and applicable law, record the decision before setting an effective date. Otherwise follow the notice process below. Preserve earlier policy versions.
+
+While a policy is being drafted, keep its effective date separate from the date of the current policy. Before release, review the final description against the features that will be active and set the effective date to the actual date the new policy takes effect. A disclaimer or revised policy cannot remove an existing obligation to give notice. Keep the affected changes inactive until that obligation is resolved.
 
 ## Before you send
 

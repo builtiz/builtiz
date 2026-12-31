@@ -9,7 +9,7 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantMark } from '@/components/assistant-mark';
-import { commandWords, wordsWithCode } from '@/components/command-words';
+import { commandWords } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -29,7 +29,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ASSISTANTS_PROMISE,
-  changeAssistant,
   changeLine,
   choicesFor,
   connectedLine,
@@ -49,13 +48,14 @@ import {
   serverAddress,
 } from '@/lib/assistants';
 import { readOnReturn } from '@/lib/read-on-return';
+import { saveAssistantAccess, settingsAccessChange } from '@/lib/settings-assistant-access';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { downloadLabel, stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_RESULT, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { shownName } from '@/lib/shown-name';
-import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting, settingsPostingChange } from '@/lib/assistant-account-access';
+import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
@@ -287,12 +287,8 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
   );
 }
 
-/**
- * The address to paste, or, once the person picks a shown assistant, that assistant's one step with Copy and the rest
- * under "More steps" (Register 7 Dec 6). `choices` comes from the server (app/(app)/settings/page.tsx): only the
- * assistants tested within 90 days, by the server's clock in UTC.
- */
-function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice[] }) {
+/** The general MCP connection, with optional help from a recently verified client's official documentation. */
+export function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice[] }) {
   const [address, setAddress] = useState('');
   const [chosen, setChosen] = useState('');
   const selectId = useId();
@@ -307,71 +303,63 @@ function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice
       say(`Builtiz couldn't copy the ${what}. Select it and copy it.`, { tone: 'news' });
     }
   };
-  const choice = choices.find((one) => one.id === chosen) ?? null;
-  const step = choice ? stepWith(choice.step, address) : null;
-  const more = choice ? choice.more.map((one) => stepWith(one, address)) : [];
+  const addressReady = isMcpAddress(address);
+  const choice = choices.find((one) => one.id === chosen);
+  const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
   return (
-    <div className={first ? 'flex flex-col gap-2.5' : 'flex flex-col gap-2.5 border-t pt-3'}>
-      {choices.length > 0 ? (
-        <div className="flex flex-col gap-1.5">
-          <label htmlFor={selectId} className="text-body font-semibold">
-            Which assistant do you use?
-          </label>
-          <NativeSelect id={selectId} value={chosen} onChange={(event) => setChosen(event.target.value)} className="max-w-xs">
-            <option value="">Choose one</option>
-            {choices.map((one) => (
-              <option key={one.id} value={one.id}>
-                {one.name}
-              </option>
-            ))}
-            {/* Like "Choose one": the address to paste, which works in any assistant that takes it. */}
-            <option value="another">Another assistant</option>
-          </NativeSelect>
-        </div>
-      ) : null}
-      {/* One short line is read out when the choice changes, never the steps themselves. */}
-      <p role="status" className="sr-only">
-        {choice ? `Steps for ${choice.name} below.` : ''}
-      </p>
-      {choice && step ? (
-        <div className="flex flex-col gap-2.5">
-          {/* Numbered like the steps under "More steps", which go on from 2. */}
-          <p className="text-body text-ink-secondary">{more.length > 0 ? <>1. {wordsWithCode(step.words)}</> : wordsWithCode(step.words)}</p>
-          {/* A file the step asks for, saved before the assistant's form is open (ChatGPT's icon); the same file as the page's. */}
-          {step.download ? (
-            <a
-              href={step.download}
-              download
-              className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center"
-            >
-              {downloadLabel(step.download)}
-            </a>
-          ) : null}
-          {step.copy ? <CopyLine text={step.copy} what={step.copy === address ? 'the address' : 'this step'} onCopy={() => void copy(step.copy!, step.copy === address ? 'address' : 'step')} /> : null}
-          {more.length > 0 ? (
-            <details className="group">
-              <summary className="cursor-pointer text-body font-semibold">More steps</summary>
-              <ol className="mt-2 flex flex-col gap-2">
-                {more.map((one, index) => (
-                  <li key={one.words} className="flex flex-col gap-1">
-                    <p className="text-body text-ink-secondary">{`${index + 2}. `}{wordsWithCode(one.words)}</p>
-                    {one.copy ? <code className="rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(one.copy)}</code> : null}
-                  </li>
-                ))}
-              </ol>
-            </details>
-          ) : null}
-        </div>
-      ) : (
-        <>
-          <p className="text-body text-ink-secondary">
-            {first
-              ? 'No AI assistant is connected yet. To connect one, paste this address into your AI assistant. Your assistant then opens Builtiz, and you choose what it may do.'
-              : 'To connect another AI assistant, paste this address into it.'}
-          </p>
-          <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} />
-        </>
-      )}
+    <div className={first ? 'flex flex-col gap-3' : 'flex flex-col gap-3 border-t pt-3'}>
+      <div>
+        <h3 className="text-body font-semibold">{first ? 'Connect an AI assistant' : 'Connect another AI assistant'}</h3>
+        <p className="mt-1 text-body text-ink-secondary">{MCP_REQUIREMENTS}</p>
+      </div>
+      <ol className="flex flex-col gap-3">
+        <li className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-body font-semibold">1. Add Builtiz</p>
+          <p className="text-body text-ink-secondary">Add Builtiz to your assistant using this address.</p>
+          {addressReady ? (
+            <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} />
+          ) : address ? (
+            <p className="text-body text-ink-secondary">The connection address is unavailable. Ask for help.</p>
+          ) : <Skeleton className="h-10 w-full" />}
+          {choices.length > 0 ? (
+            <div className="mt-1 flex min-w-0 flex-col gap-2 rounded-lg border border-input-edge/40 p-3">
+              <label htmlFor={selectId} className="text-body font-semibold">Which assistant do you use?</label>
+              <NativeSelect id={selectId} value={chosen} onChange={(event) => setChosen(event.target.value)} className="max-w-xs">
+                <option value="">Choose one</option>
+                {choices.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
+                <option value="another">Another assistant</option>
+              </NativeSelect>
+              {choice ? (
+                <>
+                  {choice.sourceUrl ? <a href={choice.sourceUrl} target="_blank" rel="noreferrer" className="text-body font-medium text-link underline underline-offset-2">Official setup guide for {choice.name}</a> : null}
+                  {steps.map(({ words, copy: value }, index) => (
+                    <div key={index} className="space-y-1.5">
+                      <p className="text-body text-ink-secondary">{words}</p>
+                      {value && value !== address ? <CopyLine text={value} what={`command ${index + 1}`} onCopy={() => void copy(value, 'command')} /> : null}
+                    </div>
+                  ))}
+                  {steps.flatMap((step) => step.download ? [
+                    <a key={step.download} href={step.download} download className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
+                      {downloadLabel(step.download)}
+                    </a>,
+                  ] : [])}
+                </>
+              ) : <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>}
+              <p role="status" className="sr-only">{choice ? `Setup help for ${choice.name} below.` : 'General setup instructions.'}</p>
+            </div>
+          ) : <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>}
+        </li>
+        <li>
+          <p className="text-body font-semibold">2. Approve access</p>
+          <p className="mt-1 text-body text-ink-secondary">{MCP_ALLOW} New connections start with Drafts only.</p>
+        </li>
+        <li className="flex min-w-0 flex-col gap-1.5">
+          <p className="text-body font-semibold">3. Check your connection</p>
+          {choice?.checkHint ? <p className="text-body text-ink-secondary">{choice.checkHint}</p> : null}
+          <CopyLine text={MCP_CHECK} what="the question" onCopy={() => void copy(MCP_CHECK, 'question')} />
+          <p className="text-body text-ink-secondary">{MCP_RESULT}</p>
+        </li>
+      </ol>
     </div>
   );
 }
@@ -381,7 +369,7 @@ function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: 
   return (
     <div className="flex min-w-0 items-start gap-2">
       <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(text)}</code>
-      <Button variant="secondary" onClick={onCopy}>
+      <Button variant="secondary" className="min-h-11" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
         Copy<span className="sr-only">{` ${what}`}</span>
       </Button>
@@ -441,6 +429,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
       {row.reach?.kind === 'drafts' ? <p className="col-[2/-1] text-body text-ink-secondary">Drafts only</p> : null}
       {row.reach?.kind === 'line' ? <p className="col-[2/-1] text-body text-ink-secondary">{row.reach.words}</p> : null}
       {row.reach?.kind === 'accounts' ? <MayPostTo accounts={row.reach.accounts} /> : null}
+      {assistant.canReadSavedContent ? <p className="col-[2/-1] text-body text-ink-secondary">Can read saved templates and account groups</p> : null}
       {row.problems.map((problem) => (
         <p key={problem} className="col-[2/-1] flex items-start gap-1.5 text-body text-ink-secondary">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-needs-you-foreground" aria-hidden="true" />
@@ -499,10 +488,12 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
   const { shown: zone } = useTimeZone();
   const [choice, setChoice] = useState<Choice>(() => settingsChoice(assistant));
   const [original, setOriginal] = useState(assistant);
+  const [savedContent, setSavedContent] = useState(assistant.canReadSavedContent ?? false);
   const [posting, setPosting] = useState(() => !!account && accountMayPost(assistant, account.id));
   const postingChanged = account ? posting !== accountMayPost(original, account.id) : true;
   const cannotGrant = account?.network === 'tiktok';
-  const change = account ? changeAccountPosting(original, account.id, posting) : settingsPostingChange(choice, socialAccounts);
+  const savedContentChanged = !account && original.canReadSavedContent !== undefined && savedContent !== original.canReadSavedContent;
+  const change = account ? changeAccountPosting(original, account.id, posting) : settingsAccessChange(original, choice, socialAccounts, savedContent);
   const [requiresReload, setRequiresReload] = useState(false);
   const saveDisabled = requiresReload || !change || !postingChanged || Boolean(cannotGrant && posting);
   const accountCheckbox = useRef<HTMLInputElement>(null);
@@ -513,8 +504,8 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
     setWaiting(true);
     setProblem(null);
     const { canPost, socialAccountIds, address, name } = original;
-    const expectedAccess = { canPost, socialAccountIds, address, name };
-    const answer = await changeAssistant(assistant.id, { ...change, expectedAccess });
+    const expectedAccess = { canPost, socialAccountIds, address, name, canReadSavedContent: original.canReadSavedContent };
+    const answer = await saveAssistantAccess(assistant.id, { ...change, expectedAccess });
     if (answer.kind === 'refused' && answer.status === 409) {
       const latest = (await reload())?.find(item => item.id === assistant.id);
       if (!latest) {
@@ -527,12 +518,19 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
       }
       setOriginal(latest);
       setChoice(settingsChoice(latest));
+      setSavedContent(latest.canReadSavedContent ?? false);
       setPosting(!!account && accountMayPost(latest, account.id));
       setProblem('Assistant access changed. Review the current permissions before saving.');
       setWaiting(false);
       return;
     }
     if (answer.kind === 'ok') {
+      if (savedContentChanged && answer.value.canReadSavedContent !== savedContent) {
+        setProblem('Builtiz could not confirm saved template and group access. Reload this page to check the setting.');
+        setRequiresReload(true);
+        setWaiting(false);
+        return;
+      }
       if (answer.value.address !== original.address || answer.value.name !== original.name) {
         await reload();
         onIdentityChanged('This assistant’s identity changed. Reopen its settings and check its name and address before changing access.');
@@ -601,6 +599,16 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
           ) : (
             <AssistantChoices name={original.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(original)} />
           )}
+          {!account && original.canReadSavedContent !== undefined ? (
+            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground" checked={savedContent}
+                disabled={waiting} onChange={event => setSavedContent(event.target.checked)} />
+              <span className="min-w-0">
+                <span className="block text-body font-semibold">Allow access to saved templates and groups</span>
+                <span className="block text-body text-muted-foreground">This assistant can read saved template text, group names and their accounts. Turn off access here at any time.</span>
+              </span>
+            </label>
+          ) : null}
           {!account && choice.canPost && !change && socialAccounts?.some(canChooseAssistantPostingAccount) ? (
             <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
           ) : null}

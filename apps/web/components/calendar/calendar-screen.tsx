@@ -1,11 +1,15 @@
 'use client';
 
-import type { PostSummary } from '@builtiz/contracts';
+import type { PostNetwork, PostSummary } from '@builtiz/contracts';
 import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { cn } from '@/lib/utils';
+import { NativeSelect } from '@/components/ui/native-select';
+import { RULES } from '@builtiz/connectors/rules';
+import { ALL_DESTINATIONS, calendarDestinations, visibleCalendarGroups, type CalendarFilter } from '../../lib/calendar-filters';
 import { Input } from '@/components/ui/input';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -36,7 +40,7 @@ import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
 import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalendar, moveWholeToDraftsWithUndo, scheduledAll, changeTimeWithUndo } from '../../lib/post-actions';
-import { groupMove } from '../../lib/post-groups';
+import { groupMove, groupRows, type PostGroup } from '../../lib/post-groups';
 import { dropChoice } from '../../lib/post-targets';
 import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
 import { planRoomNote } from '../../lib/schedule-actions';
@@ -53,6 +57,8 @@ import { useFinePointer, useNow } from '../../lib/use-now';
 import { EmptyState } from '../empty-state';
 import { Notice } from '../notice';
 import { Section } from '../section';
+import { PostingTimesButton } from '../publishing-preferences-panel';
+import { WorkspaceArt } from '../workspace-art';
 import { DayColumns } from './day-columns';
 import type { Dragged } from './drag';
 import { useCalendarDrag } from './use-drag';
@@ -64,7 +70,7 @@ import { MonthView } from './month-view';
 import { PostPanel, preloadComposer } from './post-panel';
 
 /** One empty list for every day without posts, so a day is not drawn again for nothing. */
-const NO_POSTS: PostSummary[] = [];
+const NO_GROUPS: PostGroup<PostSummary>[] = [];
 
 const VIEW_WORDS: Record<CalendarView, string> = { day: 'Day', week: 'Week', month: 'Month' };
 const STEP_WORDS: Record<CalendarView, [string, string]> = {
@@ -134,7 +140,7 @@ export function CalendarScreen() {
   const soon = useMemo(() => upcomingRange(today, tz), [today, tz]);
   const upcoming = useCalendarRange(soon.from, soon.to);
   const byDay = useMemo(() => postsByDay(shown.posts, tz), [shown.posts, tz]);
-  const postsOf = useCallback((day: string) => byDay.get(day) ?? NO_POSTS, [byDay]);
+
   const taken = useMemo(() => takenTimes([...shown.posts, ...upcoming.posts]), [shown.posts, upcoming.posts]);
   // Every failed post of the account, whatever its date (`view=failed`). A post the Calendar sees fail is read into it.
   const failedList = usePosts('failed').list;
@@ -153,6 +159,17 @@ export function CalendarScreen() {
   const social = useSocialAccounts();
   const socialAccounts = social.accounts;
   const connectedCount = connectedOf(socialAccounts).length;
+  const [selection, setSelection] = useState<{ owner: string | null; filter: CalendarFilter }>({ owner: zone.account, filter: ALL_DESTINATIONS });
+  const filter = selection.owner === zone.account ? selection.filter : ALL_DESTINATIONS;
+  const filtered = !!(filter.network || filter.account);
+  const selectFilter = (next: CalendarFilter) => setSelection({ owner: zone.account, filter: next });
+  const destinations = useMemo(() => calendarDestinations(socialAccounts, shown.posts), [socialAccounts, shown.posts]);
+  const groupsByDay = useMemo(() => new Map([...byDay].map(([day, posts]) =>
+    [day, visibleCalendarGroups(groupRows(posts), filter)] as const,
+  )), [byDay, filter]);
+  const groupsOf = useCallback((day: string) => groupsByDay.get(day) ?? NO_GROUPS, [groupsByDay]);
+  const visibleCount = [...groupsByDay.values()].reduce((count, groups) => count + groups.length, 0);
+  const accountOptions = destinations.accounts.filter(account => !filter.network || account.network === filter.network);
   /** The post the drop dialog scheduled: the keyboard goes to its card when the dialog closes. */
   const scheduledFromDrop = useRef<string | null>(null);
   const onDrop = useCallback(
@@ -306,8 +323,10 @@ export function CalendarScreen() {
   const title = rangeTitle(view, date, first, today);
   const tray = view === 'week' || view === 'day';
   const empty = shown.status === 'ready' && shown.posts.length === 0;
+  const selectedAccount = accountOptions.find(account => account.id === filter.account);
   const status = [
-    empty ? emptyWords(view, days, today) : null,
+    selectedAccount ? `${RULES[selectedAccount.network].name} · ${selectedAccount.name}.` : null,
+    filtered && shown.status === 'ready' ? (visibleCount ? `${visibleCount} ${visibleCount === 1 ? 'post' : 'posts'} shown. Posts stay together across networks. Failed posts and those on hold or being checked stay visible.` : 'No posts match these filters.') : empty ? emptyWords(view, days, today) : null,
     !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
     shown.stale ? OUT_OF_DATE : null,
   ].filter(Boolean);
@@ -316,8 +335,11 @@ export function CalendarScreen() {
     <CalendarActionsContext.Provider value={actions}>
     {/* Arrow keys move between the views; Enter or Space opens one, so passing a view does not load it. */}
     <Tabs value={view} onValueChange={(next) => go(next as CalendarView, date)} activationMode="manual" className="flex min-h-0 flex-1 flex-col gap-3">
-      <header className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl bg-card px-3 py-2.5 shadow-card sm:px-4.5">
-        <h1 className="sr-only">Calendar</h1>
+      <header className="relative flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl workspace-paper px-3 py-2.5 shadow-card sm:px-4.5">
+        <div className="flex w-full items-center justify-between">
+          <h1 className="workspace-title text-xl sm:text-2xl">Calendar</h1>
+          <WorkspaceArt name="calendar" className={cn("pointer-events-none h-8 shrink-0 sm:h-9", filtered && "max-sm:invisible")} />
+        </div>
         {(
           <div className="flex items-center gap-1">
             <Button variant="secondary" onClick={() => go(view, today)}>
@@ -363,6 +385,26 @@ export function CalendarScreen() {
             </Link>
           </Button>
         </div>
+        <div className="flex w-full flex-wrap items-end gap-2 border-t pt-2.5">
+          <label className={cn('flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold sm:max-w-52', filter.network && 'max-sm:flex-[0.65]')}>
+            Network
+            <NativeSelect className="max-sm:[&_select]:truncate" value={filter.network} onChange={event => selectFilter({ network: event.target.value as PostNetwork | '', account: '' })}>
+              <option value="">All networks</option>
+              {filter.network && !destinations.networks.includes(filter.network) && <option value={filter.network}>{RULES[filter.network].name}</option>}
+              {destinations.networks.map(network => <option key={network} value={network}>{RULES[network].name}</option>)}
+            </NativeSelect>
+          </label>
+          <label className="flex min-w-0 flex-1 flex-col gap-1 text-xs font-semibold sm:max-w-72">
+            Account
+            <NativeSelect className="max-sm:[&_select]:truncate" value={filter.account} onChange={event => selectFilter({ ...filter, account: event.target.value })}>
+              <option value="">All accounts</option>
+              {filter.account && !accountOptions.some(account => account.id === filter.account) && <option value={filter.account}>Selected account</option>}
+              {accountOptions.map(account => <option key={account.id} value={account.id}>{filter.network ? account.name : `${account.name} · ${RULES[account.network].name}`}</option>)}
+            </NativeSelect>
+          </label>
+          {zone.account ? <PostingTimesButton key={zone.account} owner={zone.account} zone={tz} /> : null}
+          {filtered && <Button variant="ghost" onClick={() => selectFilter(ALL_DESTINATIONS)} className="max-sm:absolute max-sm:top-1.5 max-sm:right-3 pointer-coarse:min-h-11">Clear filters</Button>}
+        </div>
       </header>
 
       <div className="flex min-h-0 flex-1 gap-3">
@@ -390,7 +432,7 @@ export function CalendarScreen() {
               </Notice>
             </div>
           ) : null}
-          {status.length > 0 ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{status.join(' ')}</p> : null}
+          {status.length > 0 ? <p role="status" className="px-4 pt-2.5 text-xs text-ink-secondary [overflow-wrap:anywhere]">{status.join(' ')}</p> : null}
 
           {(['day', 'week', 'month'] as const).map((name) => (
             <TabsContent key={name} value={name} tabIndex={-1} className="flex min-h-0 flex-col text-body">
@@ -409,10 +451,10 @@ export function CalendarScreen() {
                 </EmptyState>
               ) : null}
               {shown.status === 'ready' && name === 'month' ? (
-                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} onOpenDay={openDay} />
+                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} onOpenDay={openDay} />
               ) : null}
               {shown.status === 'ready' && name !== 'month' ? (
-                <DayColumns days={days} wide={name === 'day'} zone={tz} today={today} now={now} taken={taken} postsOf={postsOf} drag={drag} onOpenDay={(day) => go('day', day)} />
+                <DayColumns days={days} wide={name === 'day'} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} onOpenDay={(day) => go('day', day)} />
               ) : null}
             </TabsContent>
           ))}

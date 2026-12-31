@@ -1,5 +1,6 @@
 'use client';
 
+import type { DemoStart } from './showcase';
 import { createContext, type ReactNode } from 'react';
 import type { Network } from '@builtiz/connectors/rules';
 
@@ -9,7 +10,7 @@ export const DemoDestinations = createContext<readonly [Network, Network] | null
 /** The home demonstration also has a standalone fallback for other public tools. */
 export const DemoHeader = createContext<{
   writing: boolean;
-  intro: ReactNode;
+  start?: DemoStart;
   pickers: ReactNode;
   paidAvailable: boolean;
   pickPair: (first: Network, second: Network) => void;

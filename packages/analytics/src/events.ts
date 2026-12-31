@@ -52,6 +52,9 @@ export const ASSISTANT_TOOLS = [
   'get_post_performance',
   'get_publishing_summary',
   'list_draft_media',
+  'list_post_templates',
+  'get_post_template',
+  'list_account_groups',
   'attach_draft_media',
   'create_draft',
   'update_draft',
@@ -84,6 +87,8 @@ const problem = z.enum(PROBLEMS);
 /** Each event and its fields. `.strict()`: a field not listed is refused, never passed along. */
 export const EVENTS = {
   account_created: z.strictObject({ sign_in_method: z.enum(SIGN_IN_METHODS) }),
+  // Only the initial committed editor save. No text, title, draft ID or file details.
+  draft_created: z.strictObject({}),
   social_account_connected: z.strictObject({ network, reconnected: z.boolean() }),
   social_account_connect_failed: z.strictObject({ network, reason: z.enum(CONNECT_PROBLEMS) }),
   social_account_needs_reconnecting: z.strictObject({ network, reason: problem }),
