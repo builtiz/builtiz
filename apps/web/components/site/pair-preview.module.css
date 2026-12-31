@@ -32,7 +32,7 @@
 .block small, .hero small { display: block; margin-top: .65rem; color: #4c5268; font-size: .875rem; }
 .pair, .actions, .from, .author, .choices, .more, .title { display: flex; align-items: center; gap: .625rem; }
 .pair > svg, .pair button > :is(svg,img), .from :is(svg,img), .actions svg, .detail svg { flex-shrink: 0; }
-.pair button, .from button, .guideAction, .detail, .choices > *, .title button {
+.pair button, .guideAction, .detail, .choices > *, .title button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -43,7 +43,7 @@
   line-height: 1.25;
   cursor: pointer;
 }
-.pair button, .from button {
+.pair button {
   background: white;
   border: 1px solid #21253d20;
   border-radius: .8rem;
@@ -99,8 +99,6 @@
 .from, .author { margin-bottom: .6rem; font-weight: 750; line-height: 1.25; }
 .from { font-size: .9rem; padding-right: 7%; }
 .from > :is(img,svg) { background: white; padding: .23rem; width: 1.75rem; height: 1.75rem; border-radius: .5rem; color: #342245; }
-.from button { color: var(--foreground); }
-.from button:hover { background: var(--tint); }
 .paper { margin: 1.4rem 0 0 4%; padding: 1.25rem 1.45rem; font-size: 1.05rem; }
 .route { position: absolute; left: 1.9rem; top: -1.7rem; height: 1.7rem; border-left: 2px dashed var(--ink); color: var(--ink); }
 .route svg { position: absolute; top: 28%; left: -.5rem; transform: rotate(124deg); fill: white; }
@@ -143,7 +141,7 @@
 @media (max-width: 66rem) {
   .block { gap: 3%; padding: 2rem 3%; }
   .pair, .actions { font-size: .875rem; gap: .5rem; }
-  .pair button, .from button { font-size: .875rem; padding: .4rem; gap: .375rem; }
+  .pair button { font-size: .875rem; padding: .4rem; gap: .375rem; }
   .paper { padding: 1rem; font-size: 1rem; }
   .scene .puffin { width: 35%; right: -5%; top: 0; }
   .note { padding-right: 10%; width: 86%; font-size: .9rem; }
@@ -181,3 +179,14 @@
   .scene .puffin { right: -4%; top: 0; }
   .note { width: 85%; }
 }
+
+.exampleChooser {
+  --ink: var(--foreground);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: .25rem 1rem;
+  margin: 0 auto 1rem;
+}
+.exampleChooser > a { font-size: .9375rem; }

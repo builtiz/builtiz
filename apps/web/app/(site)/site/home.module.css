@@ -2,76 +2,58 @@
   margin-block: 0 3rem;
 }
 
+.assistantArea {
+  display: grid;
+  gap: 1rem;
+  margin-bottom: 3rem;
+}
+.assistantArea, .assistantArea > [id] { scroll-margin-top: 5.5rem; }
 .assistantSection {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, .95fr) minmax(0, 1.05fr);
   align-items: center;
-  column-gap: 3.25rem;
-  row-gap: 1.25rem;
+  gap: 1.25rem 4%;
+  padding: clamp(1.25rem, 4%, 3rem);
   border-radius: 2rem;
-  padding: 2.5rem;
-  margin-bottom: 4.5rem;
-  background:
-    radial-gradient(ellipse at 100% 0%, #e3dbff, transparent 70%),
-    linear-gradient(135deg, #fbfaff, #ebeefb);
+  background: radial-gradient(ellipse at 82% 4%, #ffeede, transparent 58%), linear-gradient(125deg, #fbfbff, #e3e8ff);
 }
-
-.assistantIntro p {
-  margin-top: .9rem;
-  max-width: 34ch;
-}
+.assistantIntro:only-child { grid-column: 1/-1; }
+.assistantIntro p { margin-top: .9rem; max-width: 38ch; }
+.assistantIntro a { color: var(--foreground); }
 .assistantCards {
+  grid-column: 1/-1;
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: .75rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .5rem;
 }
 .assistantCard {
   display: flex;
   align-items: center;
-  gap: .65rem;
-  min-height: 5.35rem;
-  padding: .7rem 1rem;
-  border: 1px solid #313a5a22;
-  border-radius: 1rem;
-  background: var(--card);
-  transition: border-color .16s, box-shadow .16s;
-}
-.assistantCard:hover {
-  border-color: var(--ink-secondary);
-  box-shadow: var(--shadow-card);
-}
-.assistantCard > span:not(.assistantMark) { min-width: 0; }
-.assistantMark {
-  display: grid;
-  place-items: center;
-  flex: 0 0 2.75rem;
-  height: 2.75rem;
-  border-radius: .75rem;
-  background: #f3f3f6;
-}
-.assistantArrow {
-  flex: none;
-  margin-left: auto;
-  color: var(--ink-secondary);
-}
-.allAssistants {
-  grid-column: 1/-1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  min-height: 3rem;
   gap: .5rem;
-  min-height: 2.75rem;
-  text-decoration: underline;
-  text-underline-offset: .25em;
-  font-weight: 650;
+  padding: .5rem .75rem;
+  background: var(--card);
+  border-radius: .75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
 }
-.allAssistants:hover { color: var(--link); }
+.assistantCard:hover { box-shadow: var(--shadow-card); }
 .assistantAccess {
-  grid-column: 1/-1;
-  background: #ffffffa6;
+  background: var(--card);
   border: 1px solid #313a5a22;
   border-radius: 1rem;
   padding-inline: 1.25rem;
+}
+@media (max-width: 44rem) {
+  .assistantSection { grid-template-columns: minmax(0, 1fr); border-radius: 1.4rem; text-align: center; }
+  .assistantIntro p { margin-inline: auto; }
+  .assistantIntro > div { justify-content: center; }
+  .assistantCards { grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .assistantCard { text-align: left; font-size: .875rem; padding: .5rem; }
+}
+@media (max-width: 21rem) {
+  .assistantCards { grid-template-columns: minmax(0,1fr); }
 }
 .launchPanel {
   display: grid;
@@ -95,67 +77,12 @@
   object-fit: contain;
   justify-self: center;
 }
-@media (max-width: 65rem) {
-  .assistantSection { gap: 1.25rem; padding: 1.5rem; }
-  .assistantCard { padding: .6rem; gap: .5rem; }
-}
 @media (max-width: 52rem) {
   .storySection { margin-bottom: 2rem; }
-  .assistantSection {
-    grid-template-columns: minmax(0, 1fr);
-    margin-bottom: 3rem;
-  }
-  .assistantIntro p { max-width: 55ch; }
-  .launchPanel {
-    grid-template-columns: minmax(0, 1fr);
-    gap: .75rem;
-    padding: 1.5rem;
-    justify-items: center;
-  }
+  .launchPanel { grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1.5rem; justify-items: center; }
   .launchArt { width: min(100%, 13rem); }
 }
 @media (max-width: 34rem) {
-  .assistantSection { padding: 1.1rem; border-radius: 1.4rem; }
-  .assistantCards { grid-template-columns: minmax(0, 1fr); }
-  .assistantCard { min-height: 4rem; padding: .75rem; }
   .assistantAccess { padding-inline: .85rem; }
   .launchPanel { padding: 1.3rem; border-radius: 1.4rem; }
 }
-@media (prefers-reduced-motion: reduce) {
-  .assistantCard { transition: none; }
-}
-
-/* Keep the two text links readable even over the darkest part of the lilac gradient. */
-.assistantIntro a { color: var(--foreground); }
-
-/* Keep the full directory scannable as more clients become available. */
-.assistantCards[data-compact] {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
-  gap: .35rem;
-}
-.assistantCards[data-compact] .assistantCard {
-  min-height: 3rem;
-  padding: .4rem .55rem;
-  gap: .5rem;
-  border-radius: .75rem;
-  font-size: .875rem;
-  line-height: 1.25;
-  overflow-wrap: anywhere;
-}
-.assistantCards[data-compact] .assistantMark {
-  height: 1.5rem;
-  flex-basis: 1.5rem;
-  background: transparent;
-}
-.assistantCards[data-compact] .assistantMark > * { width: 1.3rem; height: 1.3rem; }
-.assistantArea { scroll-margin-top: 5rem; margin-bottom: 3rem; }
-.assistantArea .assistantSection { margin: 0; background: none; padding: 2rem 1% 0; }
-.assistantArea .assistantAccess { background: var(--card); }
-@media (max-width: 37rem) {
-  .assistantArea .assistantCards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; }
-  .assistantArea .assistantCard { min-height: 3.125rem; padding: .55rem; font-size: .875rem; overflow-wrap: anywhere; }
-  .assistantArea .assistantMark { flex-basis: 1.5rem; height: 1.5rem; background: transparent; }
-  .assistantArea .assistantMark > * { width: 1.35rem; height: 1.35rem; }
-  .assistantArea .assistantArrow, .assistantArea .assistantCard strong + span { display: none; }
-}
-@media (max-width: 21rem) { .assistantArea .assistantCards { grid-template-columns: minmax(0,1fr); } }

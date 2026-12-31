@@ -9,6 +9,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import type { liveNetworks } from '@/lib/site-claims';
 import { AssistantLogo } from '@/components/assistant-logo';
+import { ExampleAssistant } from './pair-preview';
 import { useDraftSelection } from './draft-selection';
 import styles from './story-example.module.css';
 
@@ -61,6 +62,7 @@ export function StoryCopy({ text, what, label = 'Copy' }: { text: string; what: 
 
 export function StoryExamplePanel({ assistant: original, networks, paidAvailable, sample: fallback }: StoryContentProps & { sample: Pick<AssistantStorySample, 'idea' | 'drafts'> }) {
   const pair = useDraftSelection();
+  const directory = !original && Boolean(pair?.client);
   const assistant = pair?.client ?? original;
   const sample = pair?.client?.sample ?? fallback;
   const choices = preferred.flatMap((network) => {
@@ -81,11 +83,12 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
     window.dispatchEvent(new Event('hashchange'));
   }
   return (
-    <section id="example" aria-labelledby="story-example-title" className={styles.demo}>
+    <section id="example" data-draft-pair={directory ? '' : undefined} aria-labelledby="story-example-title" className={styles.demo}>
       <div>
         <h2 id="story-example-title" className={styles.heading}>One idea, different drafts</h2>
         <p className={styles.lead}>Choose a network to see how the same news sounds there.</p>
       </div>
+      {directory && <ExampleAssistant />}
       <div role="group" aria-label="Choose a network" className={styles.chooser}>
         {choices.map(({ name, network }) => (
           <Button
@@ -123,7 +126,7 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
               <strong>{selected.name}</strong>
               <small>Draft</small>
             </div>
-            <p>{draft}</p>
+            <p data-pair-draft={directory ? '' : undefined}>{draft}</p>
           </div>
           <div className={styles.bottom}>
             <StoryCopy key={draft} text={draft} what={`for ${selected.name}`} label="Copy draft" />

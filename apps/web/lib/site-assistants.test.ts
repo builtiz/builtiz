@@ -162,8 +162,13 @@ describe('what every assistant needs before it can be shown', () => {
     expect(notion.steps.map(({ words }) => words).join(' ')).toContain('Anyone who can use a shared agent may use the connected account.');
     const qwen = ASSISTANTS.find(({ id }) => id === 'qwen-code')!;
     expect(qwen.step.copy).toContain('qwen mcp add --scope project --transport http builtiz');
+    const approval = qwen.steps.find(({ copy }) => copy === 'qwen mcp approve builtiz');
+    expect(approval?.words).toContain('If Qwen asks for approval');
+    expect(approval?.words).toContain('review its address');
+    expect(qwen.steps[0]?.words).toContain('Sign in to Qwen Code or use your existing AI connection');
     const kimi = ASSISTANTS.find(({ id }) => id === 'kimi-code')!;
     expect(kimi.steps[0]?.copy).toBe('/mcp-config login builtiz');
+    expect(kimi.steps[0]?.words).toContain('sign in to Kimi Code. Then');
   });
 
   it('keeps Gemini web separate and combines the former Gemini CLI with Antigravity', () => {
@@ -175,7 +180,9 @@ describe('what every assistant needs before it can be shown', () => {
     expect(antigravity.method).toBe('command');
     expect(stepWith(antigravity.step, 'https://app.builtiz.test/mcp').copy)
       .toBe('agy mcp add --type http builtiz https://app.builtiz.test/mcp');
+    expect(antigravity.step.words).toContain('Install the Antigravity CLI');
     expect(antigravity.steps.map(({ words }) => words).join(' ')).toContain('/mcp');
+    expect(antigravity.steps[0]?.words).toContain('sign in to your Google account');
   });
 
   it('uses the Grok Build desktop project file with the Builtiz HTTP URL and a restart', () => {
@@ -183,6 +190,7 @@ describe('what every assistant needs before it can be shown', () => {
     const address = 'https://app.builtiz.test/mcp';
     const setup = stepWith(grokBuild.step, address);
     expect(JSON.parse(setup.copy!)).toEqual({ mcpServers: { builtiz: { url: address } } });
+    expect(setup.words).toContain('Grok Build desktop app');
     expect(setup.words).toMatch(/\.cursor\/mcp\.json for this project.*Save the file and restart Grok Build/);
     expect(grokBuild.steps[0]?.words).toContain('If prompted to sign in to Builtiz');
   });
@@ -191,6 +199,15 @@ describe('what every assistant needs before it can be shown', () => {
     const vscode = ASSISTANTS.find((assistant) => assistant.id === 'vs-code')!;
     expect(vscode.step.copy).toBe(ADDRESS);
     expect(vscode.step.words).toContain('"Global", then "Copilot Global"');
+    expect(vscode.step.words).toContain('Microsoft VS Code desktop app with Copilot enabled');
+    expect(vscode.steps[0]?.words).toContain('Review any server trust prompt');
+  });
+
+  it('explains where OpenCode adds the connection and how to sign in', () => {
+    const opencode = ASSISTANTS.find(({ id }) => id === 'opencode')!;
+    expect(opencode.lastTested).toBeNull();
+    expect(opencode.step.words).toContain('A profile-level entry applies across projects');
+    expect(opencode.steps[0]?.copy).toBe('opencode mcp auth builtiz');
   });
 
   it('keeps unique public slugs and one source for each assistant', () => {

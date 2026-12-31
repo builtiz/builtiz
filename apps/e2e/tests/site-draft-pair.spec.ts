@@ -85,7 +85,7 @@ test('the directories and individual guides show the eligible demo on the right 
     await page.goto(E2E.siteUrl + path);
     const pair = page.locator('[data-draft-pair]');
     await expect(pair).toHaveCount(1);
-    const network = pair.getByRole('group', { name: 'Preview a network draft', exact: true });
+    const network = pair.getByRole('group', { name: path === '/assistants' ? 'Choose a network' : 'Preview a network draft', exact: true });
     for (const name of networkNames) {
       await expect(network.getByRole('button', { name, exact: true })).toBeVisible();
     }
@@ -126,3 +126,24 @@ test('the directories and individual guides show the eligible demo on the right 
   await expect(pair).toHaveCount(1);
   await expect(pair.locator('a[href*="opencode"]')).toHaveCount(0);
 });
+
+for (const width of [320, 375, 820, 1280]) {
+  test('the assistant puffin links to the same current guides on both pages at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    for (const path of ['/#try-assistants', '/assistants']) {
+      await page.goto(E2E.siteUrl + path);
+      const scene = page.locator('[data-assistant-mascot]');
+      await expect(scene).toBeVisible();
+      await expect(scene.getByRole('link')).toHaveCount(assistantNames.length);
+      for (const name of assistantNames) {
+        const link = scene.getByRole('link', { name, exact: true });
+        await expect(link).toHaveAttribute('href', '/assistants/' + name.toLowerCase().replaceAll(' ', '-'));
+        await expect(link).toBeVisible();
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await scene.getByRole('link', { name: 'Claude', exact: true }).click();
+      await expect(page).toHaveURL(E2E.siteUrl + '/assistants/claude');
+      await expect(page.locator('[data-assistant-mascot]')).toHaveCount(0);
+    }
+  });
+}

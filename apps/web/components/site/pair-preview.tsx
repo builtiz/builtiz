@@ -84,14 +84,37 @@ function Destination({ network }: { network: SampleNetwork }) {
   return <><NetworkIcon network={network.id} className="size-5 shrink-0" />{network.name}</>;
 }
 
+/** Keep the picker next to the editable choice in the directory example. */
+export function ExampleAssistant() {
+  const selection = useDraftSelection();
+  const [open, setOpen] = useState(false);
+  if (!selection?.client || !selection.network) return null;
+  const { client, network, interactive } = selection;
+  return (
+    <div className={css.exampleChooser}>
+      <div className={css.pair}>
+        <button type="button" aria-label="Choose assistant" aria-description={client.name} aria-haspopup="dialog"
+          disabled={!interactive} onClick={() => setOpen(true)}>
+          <Source client={client} /><ChevronDown aria-hidden="true" size={15} />
+        </button>
+      </div>
+      <Link className={css.detail} href={client.href + '?network=' + network.id} prefetch={false}>
+        {client.name} setup <ArrowUpRight size={15} aria-hidden="true" />
+      </Link>
+      {client.proposed && <small>Proposed assistant</small>}
+      {open && <PickerDialog kind="assistant" dismiss={() => setOpen(false)} />}
+    </div>
+  );
+}
+
 export function PairPreview({ mode, currentNetwork, paidAvailable }: {
-  mode: 'home' | 'network' | 'guide' | 'directory'; currentNetwork?: string; paidAvailable: boolean;
+  mode: 'home' | 'network' | 'guide'; currentNetwork?: string; paidAvailable: boolean;
 }) {
   const selection = useDraftSelection();
   const [picker, open] = useState<Picker | null>(null);
   if (!selection?.client || !selection.network) return null;
   const { client, network, networks, chooseNetwork, interactive } = selection;
-  const hero = mode === 'guide' || mode === 'directory';
+  const hero = mode === 'guide';
   const category = assistantCategory(client.id);
   const coding = category === 'Coding';
   const hue = hues[network.id];
@@ -109,7 +132,7 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
       <div className={css.note}>
         <div className={css.from}>
           {coding ? <span className={css.terminal} aria-hidden="true">›_</span> : category === 'Work apps' ? <Paperclip size={16} aria-hidden="true" /> : null}
-          {mode === 'directory' ? source : <Source client={client} />}
+          <Source client={client} />
         </div>
         <p key={client.id}>{client.sample.idea}</p>
       </div>
@@ -130,7 +153,6 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
         </div>
         {hero && <div className={css.more}>
           <a href={'#draft-' + network.id} className={css.detail}>View {network.name} example <ArrowRight size={15} aria-hidden="true" /></a>
-          {mode === 'directory' && interactive && <Link className={css.detail} prefetch={false} href={guideHref}>{client.name} setup <ArrowUpRight size={15} aria-hidden="true" /></Link>}
         </div>}
         {(price || client.proposed) && <small>{client.proposed ? 'Proposed assistant. ' : ''}{price}</small>}
       </div>

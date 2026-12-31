@@ -87,7 +87,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     name: 'OpenCode',
     lastTested: null,
     method: 'command',
-    step: { words: 'Run this command to add Builtiz. Check where OpenCode saves the settings. Some versions share them across projects.', copy: `opencode mcp add builtiz --url ${ADDRESS}` },
+    step: { words: 'Run this command in your terminal using your OpenCode profile. Check the settings file OpenCode reports. A profile-level entry applies across projects.', copy: `opencode mcp add builtiz --url ${ADDRESS}` },
     steps: [{ words: 'Run this command to sign in to Builtiz in your browser.', copy: 'opencode mcp auth builtiz' }],
     checkHint: 'Open a new chat in OpenCode and ask this question.',
     source: { url: 'https://opencode.ai/docs/mcp-servers/', readOn: '2026-12-31' },
@@ -113,7 +113,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // On 17 Dec, Grok's Terminal UI 2.0.21 read both .cursor/mcp.json files and preferred the project entry.
     // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
-    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    step: { words: 'In the current Grok Build desktop app, open the Agents Window for your project. Use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Open Customize, then "MCPs", and find builtiz. If prompted to sign in to Builtiz, follow the prompt, choose what Grok Build may do, and press Allow.', copy: null }],
     source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-31' },
   },
@@ -125,10 +125,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     // VS Code 1.151.0's bundled desktop CLI wrote editor-managed settings on 17 Dec. Copilot Global sign-in is untested.
     lastTested: null,
     step: {
-      words: 'Open a local project folder in VS Code and select Copilot. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
+      words: 'Open a local project in the Microsoft VS Code desktop app with Copilot enabled. Select Copilot. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
       copy: ADDRESS,
     },
-    steps: [{ words: 'When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
+    steps: [{ words: 'Review any server trust prompt. When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
     source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-31' },
   },
   {
@@ -138,12 +138,12 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: null,
     method: 'command',
     step: {
-      words: 'Run this command in your terminal to add Builtiz to Antigravity for all projects.',
+      words: 'Install the Antigravity CLI and make sure agy runs in your terminal. Run this command to add Builtiz for all projects.',
       copy: `agy mcp add --type http builtiz ${ADDRESS}`,
     },
     steps: [
-      { words: 'Open Antigravity CLI with agy. Type /mcp, select Builtiz and choose "Authenticate".', copy: null },
-      { words: 'Sign in to Builtiz in your browser and choose what to allow. Paste the code from the browser into the Antigravity prompt.', copy: null },
+      { words: 'Open the Antigravity CLI with agy and sign in to your Google account. Type /mcp, select Builtiz and choose "Authenticate".', copy: null },
+      { words: 'Sign in to Builtiz in your browser and choose what to allow. If prompted, paste the browser code into your Antigravity prompt.', copy: null },
     ],
     recovery: 'In the Antigravity app, open Plugins, then Installed. Under MCP Servers, choose Authenticate next to Builtiz. If MCP Servers is hidden, switch to the Software Engineering layout.',
     source: { url: 'https://antigravity.google/docs/mcp/', readOn: '2026-12-31' },
@@ -194,7 +194,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     // UNTESTED.
     lastTested: null,
     step: {
-      words: 'In Zed, open Settings, then AI, then MCP Servers. Press "Add Server", then "Add Remote Server", and paste this address.',
+      words: 'In the Zed editor, open Settings, then AI, then MCP Servers. Press "Add Server", then "Add Remote Server", and paste this address.',
       copy: ADDRESS,
     },
     steps: [{ words: 'Zed asks you to sign in. Sign in to Builtiz, choose what Zed may do, and press Allow.', copy: null }],
@@ -314,14 +314,16 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: null,
     method: 'command',
     step: {
-      words: 'Run this command from your local terminal in a project you trust. Use a local browser for sign-in.',
+      words: 'Run this command from your local terminal in a project you trust. It adds Builtiz to Qwen Code for that project.',
       copy: `qwen mcp add --scope project --transport http builtiz ${ADDRESS}`,
     },
     steps: [
-      { words: 'Open Qwen Code in the same project. Type this to manage connections and sign in to Builtiz when asked.', copy: '/mcp' },
+      { words: 'Open Qwen Code in the same project. Sign in to Qwen Code or use your existing AI connection.', copy: null },
+      { words: 'If Qwen asks for approval, review its address and approve it in the prompt. You can also run this command from the project folder and restart Qwen Code.', copy: 'qwen mcp approve builtiz' },
+      { words: 'Open /mcp to manage connections and sign in to Builtiz when asked.', copy: '/mcp' },
     ],
     checkHint: 'In Qwen Code, ask this question.',
-    recovery: 'Some Qwen Code sandboxes block MCP servers. If the connection is missing, check the project settings and your plan.',
+    recovery: 'If the connection is missing, check your workspace trust, sandbox settings and plan.',
     source: { url: 'https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/', readOn: '2026-12-31' },
   },
   {
@@ -334,7 +336,7 @@ export const ASSISTANTS: readonly Assistant[] = [
       copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }`,
     },
     steps: [
-      { words: 'In Kimi Code CLI, type this to sign in to Builtiz. Complete the sign-in in your browser and review the permissions.', copy: '/mcp-config login builtiz' },
+      { words: 'Open Kimi Code CLI in the same project and sign in to Kimi Code. Then type this to sign in to Builtiz in your browser and review the permissions.', copy: '/mcp-config login builtiz' },
     ],
     checkHint: 'Ask this question in Kimi Code CLI.',
     recovery: 'Type /mcp in Kimi Code CLI to check the connection.',

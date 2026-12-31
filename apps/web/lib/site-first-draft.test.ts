@@ -35,7 +35,12 @@ describe('finding a setup guide', () => {
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="first-draft-title"'));
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
-    expect(html.split('id="assistants"')[0]).not.toMatch(/href="\/assistants\/[^"]+"/);
+    const hero = html.split('id="assistants"')[0]!;
+    expect(hero).toContain('data-assistant-mascot');
+    const featured = [...hero.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1]);
+    expect(featured).toHaveLength(Math.min(4, names.length));
+    expect(new Set(featured).size).toBe(featured.length);
+    expect(names.map((one) => one.id)).toEqual(expect.arrayContaining(featured));
     const labels = renderedText(setup);
     for (const { name } of names) expect(labels).toContain(name);
     expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
@@ -177,6 +182,7 @@ describe('the first private draft', () => {
     expect(html).toContain('https://app.builtiz.test/mcp');
     expect(html).toContain('id="check"');
     expect(html).toContain('id="draft-example"');
+    expect(html).not.toContain('data-assistant-mascot');
     expect(html).not.toContain('Choose your assistant');
     expect(html).not.toMatch(/href="\/assistants\/|ItemList|ChatGPT|Claude Code|Codex/);
   });

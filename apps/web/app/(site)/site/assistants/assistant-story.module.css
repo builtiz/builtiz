@@ -363,3 +363,7 @@ main:has(> .story) {
   .free { margin-top: .6rem; }
   .intro { gap: 0; }
 }
+
+.hero:has([data-assistant-mascot]) {
+  background: radial-gradient(ellipse at 82% 4%, #ffeede, transparent 58%), linear-gradient(125deg, #fbfbff, #e3e8ff);
+}

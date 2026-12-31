@@ -1,7 +1,9 @@
+import { AssistantMascot, featuredGuides } from '@/components/site/assistant-mascot';
 import { DraftPair } from '@/components/site/draft-pair';
 import { IntegrationLinks } from '@/components/site/integration-links';
 import Link from 'next/link';
 import Image from 'next/image';
+import { buttonVariants } from '@/components/ui/button';
 import { ArrowRight } from 'lucide-react';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { StoryHeroArt } from '@/components/site/story-art';
@@ -76,6 +78,8 @@ export default function SiteHome() {
     .filter((page) => !page.inReview)
     .map((page) => page.slug);
   const guides = assistantRows(address);
+  const featured = featuredGuides(guides);
+  const more = assistantOrder(guides.filter(guide => !featured.some(one => one.id === guide.id)));
   const assistants = guides.map((assistant) => assistant.id);
   const paidAvailable = pricingStatus() === 'open';
   const soon = soonAnswer(
@@ -116,31 +120,31 @@ export default function SiteHome() {
 
       {isMcpAddress(address) && (
         <section id="try-assistants" className={css.assistantArea}>
-          <DraftPair home />
-          <section aria-label={guides.length ? "Supported AI assistants" : "AI assistant connections"} className={css.assistantSection}>
-          <div className={css.assistantIntro}>
-            <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
-            <p className={LEAD}>{HOME_WORDS.writingLead}</p>
-            <div className="mt-4 flex flex-wrap items-center gap-x-5">
-              <TextLink href="#write">Try the editor</TextLink>
-              {guides.length > 0 && <TextLink href="#example">Try a sample with AI</TextLink>}
+          <section aria-label={guides.length ? 'Supported AI assistants' : 'AI assistant connections'} className={css.assistantSection}>
+            <div className={css.assistantIntro}>
+              <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
+              <p className={LEAD}>{HOME_WORDS.writingLead}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <Link href="/assistants" data-slot="button" className={buttonVariants({variant: 'secondary'})}>
+                  Explore AI assistants <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+                {guides.length > 0 && <TextLink href="#assistant-sample">Try a sample with AI</TextLink>}
+                <TextLink href="#write">Try the editor</TextLink>
+              </div>
             </div>
-          </div>
-          <div className={css.assistantCards} data-compact={guides.length > 4 || undefined}>
-            {assistantOrder(guides).map((guide) => (
-              <Link key={guide.id} href={guide.href} prefetch={false} className={css.assistantCard}>
-                <span className={css.assistantMark}><AssistantLogo id={guide.id} size="directory" /></span>
-                <span>
-                  <strong>{guide.name}</strong>
-                  {guides.length <= 4 && <span className="block text-sm text-ink-secondary">Connection guide</span>}
-                </span>
-                {guides.length <= 4 && <ArrowRight size={18} className={css.assistantArrow} aria-hidden="true" />}
-              </Link>
-            ))}
-            <Link href="/assistants" className={css.allAssistants}>
-              See all AI assistants and general setup <ArrowRight size={17} aria-hidden="true" />
-            </Link>
-          </div>
+            <AssistantMascot guides={featured} />
+            {more.length > 0 && (
+              <div className={css.assistantCards}>
+                {more.map(guide => (
+                  <Link key={guide.id} href={guide.href} prefetch={false} className={css.assistantCard}>
+                    <AssistantLogo id={guide.id} size="home" />
+                    {guide.name}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+          {guides.length > 0 && <div id="assistant-sample"><DraftPair home /></div>}
           <details className={css.assistantAccess}>
             <summary className="cursor-pointer py-4 text-lead font-semibold">{HOME_WORDS.promisesTitle}</summary>
             <div className="grid gap-6 pb-5 text-body md:grid-cols-2 md:gap-12">
@@ -156,7 +160,6 @@ export default function SiteHome() {
               </div>
             </div>
           </details>
-          </section>
         </section>
       )}
 

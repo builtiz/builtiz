@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local assistant artwork and setup.** The homepage and assistant directory link to four verified guides around the puffin. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. All fourteen proposed clients still need verification before public release.
+
 - **Local publishing examples.** Visitors can preview a sample from an assistant, change networks and continue to either guide with the other choice selected. Larger catalogs group the choices by Chat, Work apps and Coding. Network examples show the relevant profile, channel or publishing limit. Examples never save or send a post. Test-only destinations stay out of the picker.
 
 - **Local directory navigation.** Desktop menus show every eligible guide in a grid. On mobile, choose a category or search across all three. Larger assistant catalogs offer filters on the site and a searchable picker in Settings. Four clients have current checks. Each proposed client still needs an independent sign-in and publishing workflow check.
