@@ -62,14 +62,20 @@ test('the assistant picker accepts keyboard selection and restores focus after d
   const pair = page.locator('[data-draft-pair]');
   const trigger = pair.getByRole('button', { name: 'Choose assistant', exact: true });
   const dialog = page.getByRole('dialog', { name: 'Choose an assistant', exact: true });
+  await expect(trigger).toBeEnabled();
   await trigger.focus();
-  await page.keyboard.press('Enter');
-  await expect(dialog).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(dialog).toBeHidden();
   await expect(trigger).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(dialog).toBeVisible();
+  // Reopening immediately after the native dialog restores focus must work.
+  for (const action of ['Escape', 'Close']) {
+    if (action === 'Escape') await page.keyboard.press('Escape');
+    else await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(dialog).toBeVisible();
+  }
   const claude = dialog.getByRole('button', { name: 'Claude', exact: true });
   await claude.focus();
   await page.keyboard.press('Enter');

@@ -22,8 +22,7 @@ const hues: Record<ExampleNetwork, number> = { linkedin: 212, bluesky: 197, disc
 function PickerDialog({ kind, dismiss }: { kind: Picker; dismiss: () => void }) {
   const selection = useDraftSelection();
   const modal = useRef<HTMLDialogElement>(null);
-  // Selection changes rerender the picker before its native close event fires.
-  // Keep the ref stable so the dialog stays closed and focus returns to its trigger.
+  // Keep a stable ref so changing the query never opens the dialog again.
   const show = useCallback((element: HTMLDialogElement | null) => {
     modal.current = element;
     if (element && !element.open) element.showModal();
@@ -41,21 +40,27 @@ function PickerDialog({ kind, dismiss }: { kind: Picker; dismiss: () => void }) 
       }));
   const label = assistant ? 'Choose an assistant' : 'Choose a network';
   const large = (assistant ? clients : networks).length > 8;
+  function closePicker() {
+    // Restore focus and clear the picker together. The native close event can
+    // arrive after a second Enter, leaving the trigger unable to reopen it.
+    modal.current?.close();
+    dismiss();
+  }
   function choose(id: string) {
     if (assistant) selection?.chooseClient(id);
     else {
       const next = networks.find(one => one.id === id);
       if (next) selection?.chooseNetwork(next.id);
     }
-    modal.current?.close();
+    closePicker();
   }
   return (
-    <dialog ref={show} className={css.dialog} aria-label={label} onClose={dismiss}
-      onClick={event => { if (event.target === event.currentTarget) modal.current?.close(); }}>
+    <dialog ref={show} className={css.dialog} aria-label={label} onCancel={event => { event.preventDefault(); closePicker(); }}
+      onClick={event => { if (event.target === event.currentTarget) closePicker(); }}>
       <div className={css.panel}>
         <div className={css.title}>
           <strong>{label}</strong>
-          <button type="button" aria-label="Close" onClick={() => modal.current?.close()}><X aria-hidden="true" size={19} /></button>
+          <button type="button" aria-label="Close" onClick={closePicker}><X aria-hidden="true" size={19} /></button>
         </div>
         {large && <input type="search" value={query} onChange={event => search(event.target.value)}
           placeholder="Search by name" aria-label="Search by name" />}
@@ -68,7 +73,7 @@ function PickerDialog({ kind, dismiss }: { kind: Picker; dismiss: () => void }) 
             </button>
           )} />
         {!items.length && <p role="status">No matches. Try another name.</p>}
-        <Link className={css.detail} href={assistant ? '/assistants#assistants' : '/networks#choose-network'} onClick={() => modal.current?.close()}>
+        <Link className={css.detail} href={assistant ? '/assistants#assistants' : '/networks#choose-network'} onClick={closePicker}>
           {assistant ? 'All assistant guides' : 'All network guides'} <ArrowRight aria-hidden="true" size={16} />
         </Link>
       </div>
