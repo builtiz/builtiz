@@ -1,6 +1,6 @@
 import { expect, test } from './traffic.ts';
 
-for (const width of [390, 1366]) {
+for (const width of [368, 375, 390, 1366]) {
   test(`dashboard preserves the last successful counts until retry at ${width}px`, async ({ page, traffic }) => {
     await page.setViewportSize({ width, height: 844 });
     let counts: number | null = 2;
@@ -11,6 +11,10 @@ for (const width of [390, 1366]) {
     await page.goto('/dashboard');
     const scheduled = page.getByRole('region', { name: 'All posts and drafts' }).getByRole('link', { name: '2 Scheduled', exact: true });
     await expect(scheduled).toHaveAttribute('href', '/?view=scheduled');
+    await page.evaluate(() => document.fonts.ready);
+    const label = scheduled.getByText('Scheduled', { exact: true });
+    expect(await label.evaluate(element => element.getClientRects().length)).toBe(1);
+    expect(await scheduled.evaluate(link => link.scrollWidth <= link.clientWidth)).toBe(true);
     await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByRole('link', { name: '1 Posted', exact: true })).toHaveAttribute('href', '/?view=posted');
     counts = null;
     await page.getByRole('button', { name: 'Refresh', exact: true }).click();
@@ -110,6 +114,7 @@ for (const width of [320, 390, 1366]) {
         connectedAt: new Date().toISOString(), avatarUrl: null, textMax: null, onHold: 0,
       }], turnedOn: true, offered: ['bluesky', 'linkedin'], onTestNetwork: 0, counted: [],
     } }));
+    await page.route('**/api/assistants', route => route.fulfill({ json: [] }));
     await page.route(url => url.pathname === '/api/drafts', route => route.fulfill({ json: { drafts: [], total: 0, next: null, approvals: 0 } }));
     await page.route(url => url.pathname === '/api/posts/counts', route => route.fulfill({ json: { scheduled: 0, posted: 0, failed: 0 } }));
     await page.route(url => url.pathname === '/api/posts', route => route.fulfill({ json: { posts: [], total: 0, next: null } }));
@@ -132,6 +137,63 @@ for (const width of [320, 390, 1366]) {
     await page.reload();
     await expect(next.getByRole('link', { name: 'Continue your draft' })).toHaveAttribute('href', '/drafts/' + onlyDraft);
     await expect(next.getByRole('link', { name: 'Write your first post' })).toHaveCount(0);
+  });
+}
+
+for (const width of [320, 820, 1280]) {
+  test(`the first dashboard offers an assistant draft as connections change at ${width}px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const at = new Date();
+    await page.clock.setFixedTime(at);
+    let connected = false;
+    let assistants: 'unavailable' | 'connected' | 'none' = 'unavailable';
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts: connected ? [{
+        id: '10000000-0000-4000-8000-000000000003', network: 'bluesky', networkAccountId: 'sample-studio',
+        name: 'Sample Studio', handle: 'studio.example', state: 'connected', problem: null, signInEndsAt: null,
+        connectedAt: at.toISOString(), avatarUrl: null, textMax: null, onHold: 0,
+      }] : [], turnedOn: true, offered: ['bluesky', 'linkedin'], onTestNetwork: 0, counted: [],
+    } }));
+    await page.route('**/api/assistants', route => assistants === 'unavailable'
+      ? route.fulfill({ status: 503, json: {} })
+      : route.fulfill({ json: assistants === 'connected' ? [{
+        id: 'assistant', name: 'Claude', address: 'claude.ai', canPost: false, socialAccountIds: [],
+        connectedAt: at.toISOString(), lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+      }] : [] }));
+    await page.route(url => url.pathname === '/api/drafts', route => route.fulfill({ json: { drafts: [], total: 0, next: null, approvals: 0 } }));
+    await page.route(url => url.pathname === '/api/posts/counts', route => route.fulfill({ json: { scheduled: 0, posted: 0, failed: 0 } }));
+    await page.route(url => url.pathname === '/api/posts', route => route.fulfill({ json: { posts: [], total: 0, next: null } }));
+
+    const failedRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/assistants' && response.status() === 503);
+    await page.goto('/dashboard');
+    await failedRead;
+    const chat = page.getByRole('link', { name: 'Start a draft in chat' });
+    await expect(page.getByRole('link', { name: 'New post', exact: true })).toHaveAttribute('href', '/drafts/new');
+    await expect(page.getByRole('link', { name: 'See examples' })).toHaveAttribute('href', '/drafts/new?examples=1');
+    await expect(chat).toHaveCount(0);
+
+    assistants = 'connected';
+    await page.clock.setFixedTime(new Date(at.getTime() + 3_000));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(chat).toHaveAttribute('href', '/approvals');
+    await expect(page.getByText(/Connect social accounts when you’re ready/)).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connect Bluesky Profile', exact: true })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'New post', exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    connected = true;
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'You’re ready to post' })).toBeVisible();
+    await expect(page.getByRole('link', { name: 'Write your first post' })).toHaveAttribute('href', '/drafts/new');
+    await expect(page.getByText(/Review each version before posting/)).toBeVisible();
+    await expect(chat).toHaveAttribute('href', '/approvals');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+
+    assistants = 'none';
+    await page.getByRole('button', { name: 'Refresh', exact: true }).click();
+    await expect(page.getByRole('link', { name: 'See examples' })).toBeVisible();
+    await expect(chat).toHaveCount(0);
+    expect(traffic.sent.filter(({ method, url }) => method !== 'GET' && /\/api\/(assistants|drafts|posts)/.test(new URL(url).pathname))).toEqual([]);
   });
 }
 

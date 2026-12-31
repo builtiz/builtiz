@@ -185,7 +185,8 @@ describe('the tool list', () => {
       ['unschedule_post', 'Unschedule a post'],
       ['update_draft', 'Change a draft'],
     ]);
-    const destructive = new Set(['post_now', 'schedule_post', 'undo_delivery']);
+    // Existing drafts or schedules can be replaced or canceled, even when the change stays inside Builtiz.
+    const destructive = new Set(['post_now', 'schedule_post', 'undo_delivery', 'unschedule_post', 'update_draft']);
     const openWorld = new Set(['find_mastodon_limit', 'get_post_performance', 'post_now', 'schedule_post']);
     for (const one of tools) {
       expect(one.title, one.name).toBe(titles.get(one.name));

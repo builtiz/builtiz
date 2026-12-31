@@ -2,7 +2,7 @@ import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { HelpRow } from '@/components/site/guide-help';
 import { TextLink } from '@/components/site/text-link';
-import { MCP_REQUIREMENTS } from '@/lib/assistant-step';
+import { MCP_REDISCOVER, MCP_REQUIREMENTS, MCP_SAVED_ACCESS } from '@/lib/assistant-step';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, isMcpAddress } from '@/lib/site-assistant-pages';
 import type { Assistant } from '@/lib/site-assistants';
 import { liveNetworks, networksAnswer } from '@/lib/site-claims';
@@ -44,6 +44,7 @@ export function StoryQuestions({ assistant, address, app }: Props) {
         )}
         {isMcpAddress(address) ? (
           <HelpRow title="Having trouble connecting?">
+            <p>{MCP_REDISCOVER}</p>
             {assistant?.recovery ? <p>{wordsWithCode(assistant.recovery)}</p> : null}
             <p>Check the <a href="#setup">setup steps</a>, finish signing in and repeat the <a href="#check">connection check</a>. A free preview alone doesn’t confirm a connection.</p>
             {assistant?.method ? <CopyText kind="address" text={address} what="the Builtiz MCP address" /> : null}
@@ -61,7 +62,11 @@ export function StoryQuestions({ assistant, address, app }: Props) {
           <p>Connect each network in Builtiz. Your assistant uses the permissions you approve. Never paste a social password or access key into a chat.</p>
         </HelpRow>
         <HelpRow title={`Can ${name} post without asking me?`}>
-          <p>With “Drafts only”, your assistant can’t schedule or post. If you allow scheduling, your assistant can post to the accounts you select. Builtiz can’t see your chat. <a href="#permissions">Compare permissions</a>.</p>
+          <p>With “Drafts only”, your assistant can’t schedule or post. If you allow scheduling, your assistant can post to the accounts you select. Builtiz tells your assistant to ask first but can’t confirm your answer in chat. <a href="#permissions">Compare permissions</a>.</p>
+        </HelpRow>
+        <HelpRow title="Why can’t my assistant read templates or account groups?">
+          <p>{MCP_SAVED_ACCESS}</p>
+          {app ? <p><TextLink href={`${app}/settings#ai-assistants`}>Open AI assistant settings →</TextLink></p> : null}
         </HelpRow>
         <HelpRow title="Can I reuse a file from another post?">
           <p>Yes, if the file still exists in your account and is eligible for reuse. Ask your assistant to add it to an unscheduled draft. If the file is gone, upload a new copy in Builtiz.</p>

@@ -2,57 +2,61 @@
 
 import { Search } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { matchesAssistant } from '@/lib/assistant-search';
+import { ASSISTANT_CATEGORIES, assistantCategory, type AssistantCategory } from '@/lib/assistant-categories';
+import styles from './assistant-story.module.css';
+import compact from './guide-list.module.css';
 
 type Guide = { id: string; name: string; link: ReactNode };
 const subscribe = () => () => {};
 const ready = () => true;
 const pending = () => false;
 
-// Treat "Chat GPT" and "ChatGPT", or "VS-Code" and "VS Code", as the same name.
-function normalized(text: string) {
-  return text.toLowerCase().replace(/[\s-]+/g, '');
+export function matchingGuides(guides: Guide[], query: string, filter: AssistantCategory = 'All') {
+  return guides.filter(guide => (filter === 'All' || assistantCategory(guide.id) === filter) && matchesAssistant(guide, query));
 }
 
-export function matchingGuides(guides: Guide[], query: string) {
-  const term = normalized(query);
-  return term ? guides.filter(({ name }) => normalized(name).includes(term)) : guides;
-}
-
-/** The server supplies only public links. All guides remain reachable without JavaScript. */
+/** The server supplies only visible guides. Without scripts every link stays available. */
 export function GuideList({ guides }: { guides: Guide[] }) {
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState<AssistantCategory>('All');
   const hydrated = useSyncExternalStore(subscribe, ready, pending);
   const searchable = guides.length > 8;
-  const matches = matchingGuides(guides, query);
-
+  const matches = matchingGuides(guides, query, filter);
+  const filters = ASSISTANT_CATEGORIES.filter(key => key === 'All' || guides.some(guide => assistantCategory(guide.id) === key));
+  const reset = () => { setQuery(''); setFilter('All'); search.current?.focus(); };
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        {searchable ? (
-          <label className={hydrated ? 'relative w-full sm:w-72' : 'invisible relative w-full sm:w-72'}>
+      {searchable && (
+        <div className={`flex flex-wrap items-center justify-between gap-2 ${hydrated ? '' : 'invisible'}`}>
+          <label className="relative w-full sm:w-72">
             <Search aria-hidden="true" className="pointer-events-none absolute top-3 left-3 size-5 text-ink-secondary" />
             <span className="sr-only">Search assistants</span>
-            <input
-              ref={search}
-              type="search"
-              placeholder="Search assistants"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              className="h-11 w-full rounded-xl border border-input-edge/60 bg-card pr-3 pl-10 text-lead placeholder:text-ink-secondary"
-            />
+            <input ref={search} type="search" placeholder="Search assistants" value={query}
+              onChange={event => { setQuery(event.target.value); setFilter('All'); }}
+              className="h-11 w-full rounded-xl border border-input-edge/60 bg-card pr-3 pl-10 text-base" />
           </label>
-        ) : null}
-      </div>
+          {filters.length > 1 && <div role="group" aria-label="Filter by use" className="flex flex-wrap gap-1">
+            {filters.map(key => (
+              <button key={key} type="button" aria-pressed={filter === key}
+                onClick={() => { setQuery(''); setFilter(key); }}
+                className="min-h-11 rounded-xl border border-input-edge/40 bg-card px-2 text-body font-semibold hover:border-foreground aria-pressed:border-foreground aria-pressed:bg-foreground aria-pressed:text-background sm:px-4">
+                {key}
+              </button>
+            ))}
+          </div>}
+        </div>
+      )}
       <p role="status" className={matches.length ? 'sr-only' : 'mt-4 rounded-xl bg-card p-5 text-lead'}>
-        {matches.length === 0 ? 'No matching guide. Try the general MCP setup below.' : query ? `${matches.length} ${matches.length === 1 ? 'guide' : 'guides'} found` : ''}
+        {matches.length === 0 ? 'No matching guide. Try the general MCP setup below.' : query || filter !== 'All' ? `${matches.length} ${matches.length === 1 ? 'guide' : 'guides'} found` : ''}
       </p>
       {matches.length > 0 ? (
-        <ul className="mt-2 flex flex-wrap gap-2">
+        <ul className={searchable ? `${styles.catalog} ${compact.catalog}` : 'mt-2'}>
           {matches.map(({ id, link }) => <li className="min-w-0" key={id}>{link}</li>)}
         </ul>
       ) : (
-        <button type="button" onClick={() => { setQuery(''); search.current?.focus(); }} className="min-h-11 font-semibold underline underline-offset-4">Clear search</button>
+        <button type="button" onClick={reset} className="min-h-11 font-semibold underline underline-offset-4">Clear search</button>
       )}
     </>
   );

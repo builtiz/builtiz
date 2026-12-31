@@ -121,7 +121,11 @@ const QUOTED_LABELS = ['Apps and sessions', 'Revoke', 'Integrations'];
  * lines an assistant prints that hold a word the list bars: Codex's after Allow, and its refusal after a Drafts only
  * sign-in (11 Dec 2026). A printed line (`prints`) is read as quoted, as the page draws it as the terminal's words.
  */
-const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope', 'Submit'];
+// Exact labels in Perplexity's custom MCP form. Only exempt them when quoted in assistant instructions.
+// Exact third-party controls in Vibe, Figma Make and Replit. Limit to quoted assistant setup copy.
+const PROVIDER_SETUP_LABELS = ['Connectors', 'Add Connector', 'Custom MCP Connector', 'Integrations', 'Manage integrations'];
+const PERPLEXITY_LABELS = ['Add MCP connector', 'Streamable HTTP'];
+const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, ...PERPLEXITY_LABELS, ...PROVIDER_SETUP_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope', 'Submit'];
 /**
  * Assistants' names that hold a word the list bars ("Bot", kept for Telegram), read as a name on the assistant pages and
  * in Settings' steps (14 Dec 2026): xAI's agent is called "Grok Bot". The word alone is still barred there.
@@ -156,6 +160,10 @@ const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/s
 // (lib/site-seo.ts) are public pages too, with the keys `site.tools.page` and `site.seo.page`.
 const TOOL_PAGE_FILES = /^apps\/web\/(lib\/site-tools\.ts|app\/\(site\)\/site\/tools\/|components\/site\/mastodon-lookup\.tsx)/;
 const SEO_FILES = /^apps\/web\/lib\/site-seo\.ts$/;
+// The self-host page speaks to the person running the server (docs/ui-copy.md, "Where a technical word may appear"), with
+// the key `selfhost.page`. The changelog names the free skill for Claude, with the key `site.changelog.page`.
+const SELF_HOST_FILES = /^apps\/web\/(lib\/self-host-page\.ts|app\/\(site\)\/site\/docs\/self-host\/)/;
+const CHANGELOG_FILES = /^apps\/web\/(lib\/site-changelog\.ts|app\/\(site\)\/site\/changelog\/)/;
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
 // its labels and commands, with the key `site.assistants.page`.
 const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app\/\(site\)\/site\/assistants\/)/;
@@ -163,7 +171,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = ['Add custom connector', 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
+const SETTINGS_STEP_LABELS = [...PERPLEXITY_LABELS, ...PROVIDER_SETUP_LABELS, 'Add custom connector', 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
@@ -340,7 +348,7 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
     const jsxPath = relative(root, file).split(sep).join('/');
-    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(jsxPath) ? 'site.tools.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(jsxPath) ? 'site.tools.page' : SELF_HOST_FILES.test(jsxPath) ? 'selfhost.page' : CHANGELOG_FILES.test(jsxPath) ? 'site.changelog.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -407,7 +415,7 @@ if (ts) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const fileKey = EMAIL_FILES.test(libPath) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
+    const fileKey = EMAIL_FILES.test(libPath) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SELF_HOST_FILES.test(libPath) ? 'selfhost.page' : CHANGELOG_FILES.test(libPath) ? 'site.changelog.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
     const visit = (n, inRefusals = false, whole = false, inEmail = false) => {

@@ -5,6 +5,7 @@ import { ASSISTANTS, ASSISTANTS_HREF } from './site-assistants';
 import { isBrandFile } from './site-host';
 import { pageMetadata, siteMap } from './site-map';
 import { networkPages } from './site-networks';
+import { RELEASE_PAGES, sitePages } from './site-pages';
 import { planNames } from './site-pricing';
 import { assistantSeo, DESCRIPTION_MAX, fullTitle, metadataOf, setWhole, shareImage, SITE_NAME, SITE_SEO, TITLE_MAX, TITLE_TEMPLATE, type PageSeo, type SitePath } from './site-seo';
 
@@ -15,7 +16,8 @@ describe('search fields', () => {
     // `/assistants` has its fields ready and is drawn only once an assistant is shown (lib/site-assistants.ts).
     // An assistant's own page makes its fields from its name (`assistantSeo`), so only the list is here.
     const map = siteMap();
-    const hidden = [ASSISTANTS_HREF].filter((path) => !map.some((one) => one.href === path));
+    // The docs and the changelog have theirs ready too, and wait for a release (lib/site-pages.ts).
+    const hidden: string[] = [ASSISTANTS_HREF, ...RELEASE_PAGES.map((page) => page.href)].filter((path) => !map.some((one) => one.href === path));
     const drawn = map.map((page) => page.href).filter((path) => !/^\/assistants\/./.test(path));
     expect(Object.keys(SITE_SEO).sort()).toEqual([...drawn, ...hidden].sort());
     // The map carries each page's own fields: the hand-written ones, and an assistant's made from its name.
@@ -112,7 +114,7 @@ describe('search fields', () => {
   });
 
   it('ships a distinct 1200 by 630 image for every public marketing page', () => {
-    const marketing = siteMap().filter((page) => page.group !== 'legal' && page.group !== 'support');
+    const marketing = siteMap(new Date(), { pages: sitePages({ version: '0.1.0', on: '2027-01-01', checked: '2027-01-01' }) }).filter((page) => page.group !== 'legal' && page.group !== 'support');
     const urls = new Set<string>();
     for (const page of marketing) {
       const image = shareImage(page.href);

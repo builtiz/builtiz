@@ -1,8 +1,11 @@
+import { AssistantMascot, featuredGuides } from '@/components/site/assistant-mascot';
+import { DraftPair } from '@/components/site/draft-pair';
 import { IntegrationLinks } from '@/components/site/integration-links';
 import Link from 'next/link';
 import Image from 'next/image';
+import { buttonVariants } from '@/components/ui/button';
 import { ArrowRight } from 'lucide-react';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { StoryHeroArt } from '@/components/site/story-art';
 import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/site/story-sections';
 import css from './home.module.css';
@@ -16,6 +19,7 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { isMcpAddress } from '@/lib/assistant-step';
 import { serverAddress } from '@/lib/assistants';
+import { assistantOrder } from '@/lib/assistant-search';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import {
   emailListOpen,
@@ -26,6 +30,7 @@ import {
   networksAnswer,
   phaseFrom,
   PRODUCT_LINES,
+  PUBLISHED_RELEASE,
   soonAnswer,
 } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
@@ -74,6 +79,8 @@ export default function SiteHome() {
     .filter((page) => !page.inReview)
     .map((page) => page.slug);
   const guides = assistantRows(address);
+  const featured = featuredGuides(guides);
+  const more = assistantOrder(guides.filter(guide => !featured.some(one => one.id === guide.id)));
   const assistants = guides.map((assistant) => assistant.id);
   const paidAvailable = pricingStatus() === 'open';
   const soon = soonAnswer(
@@ -102,6 +109,7 @@ export default function SiteHome() {
           availability={
             <div className="mb-3 text-body text-ink-secondary">
               {prelaunch ? <strong className="text-foreground">{HOME_WORDS.closed}{' '}</strong> : null}
+              {prelaunch && PUBLISHED_RELEASE ? <Link className="mr-3 inline-block font-semibold text-link underline underline-offset-4" href="/docs/self-host">{HOME_WORDS.ownCopy}</Link> : null}
               <a className="font-semibold text-link underline underline-offset-4" href="#account-types">Check networks and limits</a>
             </div>
           }
@@ -112,35 +120,33 @@ export default function SiteHome() {
         <IntegrationLinks address={address} kind="networks" />
       </section>
 
-      <div className={css.storySection}><Capabilities /></div>
-
-      <div className={css.storySection}><NetworkExplorer /></div>
-
       {isMcpAddress(address) && (
-        <section aria-label={guides.length ? "Supported AI assistants" : "AI assistant connections"} className={css.assistantSection}>
-          <div className={css.assistantIntro}>
-            <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
-            <p className={LEAD}>{HOME_WORDS.writingLead}</p>
-            <div className="mt-4 flex flex-wrap items-center gap-x-5">
-              <TextLink href="#write">Try the editor</TextLink>
-              {guides.length > 0 && <TextLink href="#example">Try a sample with AI</TextLink>}
+        <section id="try-assistants" className={css.assistantArea}>
+          <section aria-label={guides.length ? 'Supported AI assistants' : 'AI assistant connections'} className={css.assistantSection}>
+            <div className={css.assistantIntro}>
+              <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
+              <p className={LEAD}>{HOME_WORDS.writingLead}</p>
+              <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2">
+                <Link href="/assistants" data-slot="button" className={buttonVariants({variant: 'secondary'})}>
+                  Explore AI assistants <ArrowRight size={17} aria-hidden="true" />
+                </Link>
+                {guides.length > 0 && <TextLink href="#assistant-sample">Try a sample with AI</TextLink>}
+                <TextLink href="#write">Try the editor</TextLink>
+              </div>
             </div>
-          </div>
-          <div className={css.assistantCards}>
-            {guides.map((guide) => (
-              <Link key={guide.id} href={guide.href} className={css.assistantCard}>
-                <span className={css.assistantMark}><AssistantLogo id={guide.id} size="directory" /></span>
-                <span>
-                  <strong>{guide.name}</strong>
-                  <span className="block text-sm text-ink-secondary">Connection guide</span>
-                </span>
-                <ArrowRight size={18} className={css.assistantArrow} aria-hidden="true" />
-              </Link>
-            ))}
-            <Link href="/assistants" className={css.allAssistants}>
-              See all AI assistants and general setup <ArrowRight size={17} aria-hidden="true" />
-            </Link>
-          </div>
+            <AssistantMascot guides={featured} />
+            {more.length > 0 && (
+              <div className={css.assistantCards}>
+                {more.map(guide => (
+                  <Link key={guide.id} href={guide.href} prefetch={false} className={css.assistantCard}>
+                    <AssistantLogo id={guide.id} size="home" />
+                    {guide.name}
+                  </Link>
+                ))}
+              </div>
+            )}
+          </section>
+          {guides.length > 0 && <div id="assistant-sample"><DraftPair home /></div>}
           <details className={css.assistantAccess}>
             <summary className="cursor-pointer py-4 text-lead font-semibold">{HOME_WORDS.promisesTitle}</summary>
             <div className="grid gap-6 pb-5 text-body md:grid-cols-2 md:gap-12">
@@ -158,6 +164,10 @@ export default function SiteHome() {
           </details>
         </section>
       )}
+
+      <div className={css.storySection}><Capabilities /></div>
+
+      <div className={css.storySection}><NetworkExplorer /></div>
 
       <section aria-labelledby="week" className={AFTER_DEMO}>
         <h2 id="week" className={H2}>
@@ -202,21 +212,6 @@ export default function SiteHome() {
         </section>
       ) : null}
 
-      <section className={css.promise} aria-labelledby="why-builtiz">
-        <div>
-          <h2 className={H2} id="why-builtiz">Why we built Builtiz</h2>
-          <p className={LEAD}>{HOME_WORDS.purpose}</p>
-        </div>
-        <div>
-          <h3>You choose the accounts</h3>
-          <p>{HOME_WORDS.permissions}</p>
-          <TextLink href="/networks">Review account access</TextLink>
-          <h3>You choose when to post</h3>
-          <p>{HOME_WORDS.control}</p>
-          <TextLink href="/tour#demo">Try it with sample accounts</TextLink>
-        </div>
-      </section>
-
       <section aria-labelledby="account-types" className={SECTION}>
         <div className="grid items-start gap-6 lg:grid-cols-2 lg:gap-16">
           <div>
@@ -254,7 +249,9 @@ export default function SiteHome() {
           </h2>
           <Questions>
             {prelaunch ? (
-              <Question q={HOME_WORDS.now.q}>{emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}</Question>
+              <Question q={HOME_WORDS.now.q}>
+                {PUBLISHED_RELEASE ? <>{HOME_WORDS.now.ownCopy} <TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink>.{emailList ? ` ${HOME_WORDS.now.orList}` : null}</> : emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}
+              </Question>
             ) : null}
             {live.length > 0 ? (
               <Question q={HOME_WORDS.networksQ}>

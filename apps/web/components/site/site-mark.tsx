@@ -1,5 +1,5 @@
 import { NetworkIcon } from '@/components/site/network-icon';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import type { FooterLink } from '@/lib/site-map';
 
 /** A network's mark or an assistant's maker's logo before its name; nothing for the site's own pages. */

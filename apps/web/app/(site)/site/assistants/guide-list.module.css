@@ -1,0 +1,27 @@
+/* Above eight guides, use compact two-column rows on a phone. The description remains
+   available on the destination page, and every direct link remains at least 44px tall. */
+@media (max-width: 48.99rem) {
+  ul.catalog li > a {
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: .5rem;
+    min-height: 2.75rem;
+    padding: .5rem;
+    text-align: left;
+    border-radius: .75rem;
+  }
+  ul.catalog li > a > span {
+    width: 2rem;
+    height: 2rem;
+    border-radius: .625rem;
+  }
+  ul.catalog li :is(img, svg) {
+    width: 1.375rem;
+    height: 1.375rem;
+  }
+  ul.catalog li h3 {
+    font: 650 .9375rem/1.25 var(--font-figtree), sans-serif;
+    overflow-wrap: anywhere;
+  }
+}

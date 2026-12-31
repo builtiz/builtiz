@@ -2,11 +2,17 @@
 
 In the local preview, finish the practice delivery and choose Copy all versions. Follow the link into Write, paste the text and confirm the draft. A manual copy option covers blocked clipboard access. Sample accounts, delivery results and times stay in the demo. The privacy page describes saved setups and weekly posting times.
 
-As of 30 Dec 2026 (local assistant setup preview; the launch post skill’s page, readable pictures and three responsive Calendar views, manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
+As of 31 Dec 2026 (the docs, the self-host page and the changelog, hidden until the first release; local assistant setup preview; the launch post skill’s page, readable pictures and three responsive Calendar views, manual preview and plan estimates, Sign in at every width, the assistant x network pages replaced by answers on the pages that exist, 10 Dec, 17; YouTube's network page in review on 14 Dec; the three assistants added hidden on 14 Dec; one list of pages, the not-open line and the email field's cursor, from the 13 Dec audit's bundle B; the network pages, the four AI assistants tested on 9 Dec with ChatGPT re-checked on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, their pages in one look and the home page's assistants on 13 Dec, the Mastodon limit tool, the pricing page, and how a full audit of the site runs). Read this before you build or change a page on builtiz.com. `CLAUDE.md` points here.
 
 This guide says which pages the site has, what each kind of page holds and in what order, where its words come from, and what tests guard it. How a page looks is in `docs/design-system.md` ("Public pages" and "What Builtiz never looks like") and `apps/web/DESIGN.md`. Its words follow `docs/ui-copy.md` ("Public pages"). What the product is and promises is in `apps/web/PRODUCT.md`. Those files win where they say more; this one does not repeat their tables.
 
 Decided 2 Dec 2026 (the growth research, approved as recommended): search basics and real pages now; search and AI-answer views read-only after launch; ads never. A page exists because a person looks for it and Builtiz can answer truthfully, never to fill a sitemap.
+
+**Sample drafts, 31 Dec 2026 (local preview).** The homepage, directories and eligible guides use the same examples. On an assistant guide the assistant stays fixed. On a network guide the example starts with that destination. Only eligible IDs travel between pages in `?network=` and `?assistant=`. A `#draft-` link opens the matching detailed example. Unknown choices fall back to the available list. Keep paid access visible for X and leave test-only destinations out of this picker. Respect reduced motion and retain the static example and guide links without scripts.
+
+**Assistant artwork (local preview).** On the homepage and assistant directory the puffin links to up to four guides with current verification. Keep the names and links outside the image. Leave all other eligible assistants in the directory and link to them below the homepage artwork. If every check expires, keep general setup available and omit the artwork. The directory example lets visitors change the assistant and network together.
+
+**Assistant setup.** Use the same provider choices, shortcuts and fallbacks in each guide and in Settings. Claude opens a prefilled form for the hosted service. ChatGPT opens its plugin page and lets the user paste the copied address. Claude Code can reuse an available connector on the same account. Codex provides a terminal command. Keep the [verification and expiry rules](assistant-recipe.md) in force for every named option. The general guide supports the remote address and six optional JSON formats behind one disclosure. The picker shows one example at a time. Without scripts, the examples remain available as expandable text.
 
 **Public walkthrough, 30 Dec 2026 (local preview).** The home page shows a comparison and an editable demo. Network guides start with a concrete result. Assistant guides start with a sample draft and a direct link to setup. The connection check leads to a second example for two audiences. Keep the directory and individual guide links in the sticky header. Keep the technical load test separate from examples of what happened to a post.
 
@@ -60,8 +66,8 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | Free tool | `/tools/{tool}` (`/tools/mastodon-character-limit`) | Six: character counter, image checker, link length checker, Profile Kit, Mastodon lookup and the launch post skill. The bar's Free tools menu lists them all |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
 | Pricing | `/pricing` | Built 11 Dec 2026: the plans are shown before they can be paid for |
-| Docs | `/docs`, `/docs/{page}` | With the assistant connection and the self-host guide |
-| Changelog | `/changelog` | Later |
+| Docs | `/docs`, `/docs/self-host` | Built 31 Dec 2026, hidden until a release is published (`PUBLISHED_RELEASE`, `lib/site-pages.ts`) |
+| Changelog | `/changelog`, `/changelog/rss.xml` | Built 31 Dec 2026, hidden until a release is published |
 | Legal | `/privacy`, `/data-deletion`, `/terms`, `/refunds` | Built |
 
 Addresses are lowercase, words joined by hyphens, with the registry's id for a network (`packages/connectors/src/rules.ts`) and the assistant list's id for an assistant. An address never changes once live; if it must, the old one redirects with a 308.
@@ -70,7 +76,7 @@ Addresses are lowercase, words joined by hyphens, with the registry's id for a n
 
 - **Header** (`SiteBar`). The wordmark leads home. Sign in and the main action stay visible while scrolling. The action leads to the launch form before registration opens and the account form afterwards. On small phones the launch label shortens to “Email me”.
 - **Primary links.** At 64rem and above, Networks, AI assistants and Free tools open separate lists. Pricing is a direct link. Smaller screens use one Menu with the same destinations, Home and Pricing. A mouse hover opens a list after 140 ms. Allow 240 ms to cross into the panel. A click keeps it open. Escape returns focus to the trigger. Keep tap and keyboard controls available.
-- **Footer.** Only the four policy links and the support email appear here. **One list of pages** (`siteMap()`, `lib/site-map.ts`, 13 Dec audit) feeds the bar (`barLinks`), the footer (`footerGroups`), the sitemap (`sitemapPaths`) and every page's metadata (`pageMetadata`): home, `/networks` and each network page from `networkPages()`, `/assistants` and each shown assistant, then `SITE_PAGES` (`lib/site-pages.ts`, which keeps its three groups and imports nothing). A page listed twice, or one with no search fields, fails the build.
+- **Footer.** One row of pages (the tour, the comparison, post examples, the editor), then support and the four policies. Once a release is published, Docs and Changelog join the row, and a line says that Builtiz is open source and links to “Run your own copy”. Docs is in the Product menu too, not a sixth place in the bar. **One list of pages** (`siteMap()`, `lib/site-map.ts`, 13 Dec audit) feeds the bar (`barLinks`), the footer (`footerGroups`), the sitemap (`sitemapPaths`) and every page's metadata (`pageMetadata`): home, `/networks` and each network page from `networkPages()`, `/assistants` and each shown assistant, then `SITE_PAGES` (`lib/site-pages.ts`, which keeps its groups and the published release, and imports nothing). A page listed twice, or one with no search fields, fails the build.
 - **Order of networks on the site:** Bluesky, Mastodon, LinkedIn, Threads, then X (decided 2 Dec: X now markets its own "post once, everywhere"). The registry's order (`NETWORKS`: bluesky, linkedin, x, mastodon, threads) is for code. The site reads `SITE_NETWORK_ORDER` in `lib/site-claims.ts` (built with the network pages, which read it, as the footer does), typed over every network, filtered by `HOSTED_NETWORKS`; Threads shows only once it is `live`. `liveNetworks()`, `liveNetworkNames()` and the demo's cards (`demoNetworks` in `lib/site-demo.ts`) switched to it with the home page's network rows (8 Dec), so the headline, the demo and the cards agree; `site-claims.test.ts` and `site-demo.test.ts` pin the site's order.
 
 ## Search fields, the same for every page
@@ -102,7 +108,7 @@ Each template lists its purpose, its sections in order, its data, its components
 **Sections, in order**
 1. Lead with writing and scheduling. The illustrated network links select an account type in the network explorer. **Write your own** opens the editor. The AI example shows a sample request and two versions of the same update.
 2. Let visitors compare two destinations, edit each version without AI and review a simulated schedule. Show the preview-only restriction beside destinations that cannot be scheduled. The sample meeting place can be changed and restored. Keep edits when switching modes. Only sample identifiers travel between routes. No account, saved draft or real delivery is involved.
-3. Show the illustrated capabilities, then let visitors select an account type and jump to a guide or to the matching editor preview. Offer the assistant directory and direct links to the verified guides.
+3. Let visitors choose an assistant and a network, preview the wording and open either guide with the other choice preserved. Offer the assistant directory and direct links to the verified guides. Then show the illustrated capabilities and let visitors select an account type for the matching guide or editor preview.
 4. Show the calendar and a delivery example. Use the same full Calendar views as the tour. Show the actual phone layout under 40rem (390 × 844), tablet from 40rem (768 × 1024) and desktop from 64rem (1280 × 850). Capture each at twice its CSS size. The tour also lets visitors change a sample post’s time and undo it without touching a real schedule. Distinguish a confirmed result from one that needs checking before retrying.
 5. List account types and limits, explain how one update counts across several accounts and link to network setup and pricing.
 6. Answer questions about availability, networks, assistant access, the demo and pricing.
@@ -164,12 +170,14 @@ Use the opening card to demonstrate a decision, such as how a photo changes a ca
 
 **Purpose.** Help a person connect a verified assistant to Builtiz, with the provider's own documentation for its setup.
 
-**Named guides.** Claude, Claude Code, Codex and ChatGPT passed real client tests (ChatGPT re-checked on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec). The other nine records remain unverified. Only fresh named guides are published. A missing or expired name does not grant a compatibility claim.
+**Scaling discovery.** Show every eligible guide in the desktop menu and in the corresponding mobile category. Keep the current page marked and link directly to each directory. Back takes people to the mobile categories. Search is optional and includes supported aliases. The homepage uses compact links as the catalog grows. With more than eight related guides, a switcher opens the full grid above the example. Previews stay separate from supported networks. Above eight items, the assistant directory offers search and filters for chat, work apps and coding, Settings offers a searchable picker, and the network catalog adds name search to its filters. Without scripts the directories retain all their links.
 
-**Shared connection guide (local preview).** Use `AssistantStory` for both the directory and each verified guide. Start with a network-specific sample and shortcuts to setup and other assistants. Keep each provider’s own instructions as the source for its changing interfaces. The example prompts, illustrated features, delivery walkthrough, permission comparison, MCP explanation and common questions are shared. Link to `/pricing` for plan limits. Keep the full pricing table there.
+**Named guides.** Claude, Claude Code, Codex and ChatGPT passed real client tests (ChatGPT re-checked on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec). OpenCode, Perplexity and the other untested records remain private. Grok Build uses Cursor’s protocol, so it has one guide. Gemini web and Google Antigravity have separate setup steps, eligibility and verification dates. A search for Gemini CLI matches Antigravity only when its guide is visible. Only fresh named guides are published. A missing or expired name does not grant a compatibility claim.
+
+**Shared connection guide (local preview).** Use `AssistantStory` for both the directory and each verified guide. Start with an example suited to each assistant and shortcuts to setup and other assistants. The guide shows one invitation, newsletter tip, release announcement or fix across the available networks. The general guide works without a named client. Below the example, show copyable requests for saved templates, media, account groups, schedule conflicts and delivery checks. Keep the existing template, media and group links usable without scripts. Keep each provider’s own instructions as the source for its changing interfaces. The example prompts, illustrated features, delivery walkthrough, permission comparison, MCP explanation and common questions are shared. Link to `/pricing` for plan limits. Keep the full pricing table there.
 
 1. State what Builtiz can do, the need for a Builtiz account, current signup availability and any verified client-specific prerequisites. Put the configured address or command and Copy beside the first action. Link directly to the provider's official setup guide. Add only the exceptions required for Builtiz, such as sign-in through a chat or an extra terminal login command.
-2. Explain the permission choices at Builtiz authorization, including Drafts only for new connections and the saved choice for existing connections. Explain that reading saved templates and account groups requires separate permission under Settings › AI assistants. Use the shared account-list question as a read-only check. An authenticated empty list is a valid answer.
+2. Explain the permission choices at Builtiz authorization, including Drafts only for new connections and the current posting choice for existing connections. Choosing Allow again resets access to saved templates and groups. Explain that reading saved templates and account groups requires separate permission under Settings › AI assistants. Use the shared account-list question as a read-only check. An authenticated empty list is a valid answer.
 3. Give one copyable first-draft request asking to save without scheduling or posting. Show sample network versions where both are available, label them as examples and say where the real draft appears. Link to the matching network guides.
 4. Keep recovery, permission changes and disconnection guidance common. Link the provider for its current menus, settings and installation instructions. Keep dated client observations internal. No screenshot of a provider's setup, chat or Builtiz consent screen is required.
 
@@ -284,25 +292,27 @@ The home page gives the free allowance and the lowest paid price for X. While ch
 
 ### Docs (`/docs`, `/docs/{page}`)
 
-**Purpose:** how to do a thing, step by step: connect an assistant, use the command-line tool, self-host.
+**Purpose:** how to do a thing, step by step. `/docs` lists the guides, and links to `/networks`, `/assistants` and `/support` for what those pages already teach. `/docs/self-host` is the short way to a running copy. Settings, backups, restores and updates open the full guide on GitHub at the release's tag, since a shortened restore could post twice.
 
-**Sections, in order:** a contents list at the left from 1024 px; the page's `h1`; steps with the exact labels and commands, each command with a Copy button; what to do when a step fails; "Last checked {date}".
+**Sections, in order:** a contents list at the left from 1024 px, one closed line above the text on a narrower screen; the page's `h1`; steps with the exact labels and commands, each command with a Copy button; what to do when a step fails; "Last checked {date}".
 
-**Data:** one file per page (to build, Markdown or MDX, decided in the docs pull request).
+**Data:** one typed file per page (`lib/self-host-page.ts`), drawn by `DocsPage` and `DocsBlocks`; no Markdown library.
 
-**Search:** title "{Task}, Builtiz" (the same template); TechArticle and BreadcrumbList; linked from the assistant pages and the footer.
+**One switch:** `PUBLISHED_RELEASE` in `lib/site-pages.ts`, the newest release anyone can download and its day. While it is null, `/docs`, `/docs/self-host`, `/changelog` and the feed answer not found, and no menu, footer line, home link or sitemap line names them. Setting it is the last step of a release (`docs/releases/README.md`).
 
-**Tests:** every command in a page runs in CI where it can; links checked (lychee).
+**Search:** title "{Task}, Builtiz" (the same template); TechArticle and BreadcrumbList; linked from the Product menu, the footer and, before launch, the home page.
+
+**Tests:** `self-host-page.test.ts` fails when a command on the page is not in the guide's section of the same name, or when that section changed since the page was last read against it (`readFrom`). CI's `self-host` job runs the guide's way of starting a copy. `release-pages.test.ts` draws every page with the switch off and on.
 
 ### Changelog (`/changelog`)
 
 **Purpose:** what changed for a person, newest first, with an RSS feed.
 
-**Sections:** `h1`; entries by date, each with a heading, 1 to 3 sentences in "What a person can do now" words (`docs/PROGRESS.md`'s Done table is the source), and a capture when it shows; no promised cadence.
+**Sections:** `h1`; entries by date, each with a heading, 1 to 3 sentences in "What a person can do now" words (`lib/site-changelog.ts`; only what is merged and open to people, on the day it was merged), and a capture when it shows; no promised cadence.
 
 **Search:** title "Changelog, Builtiz"; each entry has its own anchor; RSS at `/changelog/rss.xml`.
 
-**Tests:** every entry has a date and is a shipped change.
+**Tests (`site-changelog.test.ts`):** every entry has a real day, its own anchor and links that exist; none names a network that is not open.
 
 ### Support (`/support`)
 

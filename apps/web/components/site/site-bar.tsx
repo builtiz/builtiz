@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
 import { footerGroups, type FooterLink } from '@/lib/site-map';
+import { PUBLISHED_RELEASE } from '@/lib/site-pages';
 import { BarLink } from './bar-link';
 import { LaunchButton } from './launch-button';
-import { SiteMark } from './site-mark';
+import { MenuDirectory } from './menu-directory';
 import { SiteMenu } from './site-menu';
 
 const groupsByTitle = new Map([
@@ -11,17 +12,15 @@ const groupsByTitle = new Map([
   ['AI assistants', '/assistants'],
   ['Free tools', '/tools'],
 ]);
-const linkClass = 'inline-flex min-h-11 items-center rounded-lg px-3 font-semibold text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:text-foreground aria-[current=page]:underline underline-offset-4';
+const linkClass = 'inline-flex min-h-11 items-center rounded-lg px-3 font-semibold text-ink-secondary hover:bg-accent hover:text-foreground aria-[current]:text-foreground aria-[current]:underline underline-offset-4';
 const destination = 'flex min-h-11 items-center gap-2 rounded-lg px-2 py-1 font-medium text-ink-secondary [overflow-wrap:anywhere] hover:bg-accent hover:text-foreground aria-[current=page]:bg-muted aria-[current=page]:font-semibold aria-[current=page]:text-foreground';
 
 function Destinations({ links }: { links: FooterLink[] }) {
   return (
     <ul>
-      {links.map(({ href, label, mark }) => (
+      {links.map(({ href, label }) => (
         <li key={href}>
-          <BarLink directory href={href} label={label} className={destination}>
-            <SiteMark mark={mark} />
-          </BarLink>
+          <BarLink directory href={href} label={label} className={destination} />
         </li>
       ))}
     </ul>
@@ -54,14 +53,9 @@ export function SiteBar({ signInHref, launch, startHref }: {
             </SiteMenu>
           </li>
           {groups.map(({ title, path, links }) => (
-            <li key={path} className="relative hidden lg:block">
+            <li key={path} className={path === '/tools' ? 'relative hidden lg:block' : 'hidden lg:block'}>
               <SiteMenu group={{ title, path }}>
-                <Destinations links={links} />
-                {path === '/networks' && (
-                  <p className="mt-2 border-t border-border px-2 pt-3 text-sm text-ink-secondary">
-                    X requires a paid plan. See all networks for previews and availability.
-                  </p>
-                )}
+                {path === '/tools' ? <Destinations links={links} /> : <MenuDirectory groups={[{ title, path, links }]} />}
               </SiteMenu>
             </li>
           ))}
@@ -70,20 +64,16 @@ export function SiteBar({ signInHref, launch, startHref }: {
           </li>
           <li className="lg:hidden">
             <SiteMenu>
-              <div className="grid grid-cols-2 gap-x-1 gap-y-3">
-                <div className="col-span-2 flex flex-wrap border-b border-border pb-1">
+              <MenuDirectory mobile groups={groups}>
+                {/* Docs makes five links; on a phone they share one row only with less side padding. */}
+                <div className={`flex flex-wrap justify-between border-b border-border pb-1 ${PUBLISHED_RELEASE ? 'max-sm:*:px-1.5' : ''}`}>
                   <BarLink href="/" label="Home" className={linkClass} />
                   <BarLink href="/tour" label="Tour" className={linkClass} />
                   <BarLink href="/compare" label="Compare" className={linkClass} />
                   <BarLink href="/pricing" label="Pricing" className={linkClass} />
+                  {PUBLISHED_RELEASE ? <BarLink href="/docs" label="Docs" className={linkClass} /> : null}
                 </div>
-                {groups.map(({ title, path, links }) => (
-                  <div key={path} className={path === '/tools' ? 'col-span-2' : 'min-w-0'}>
-                    <h2 className="mb-1 px-2 text-title">{title}</h2>
-                    <Destinations links={links} />
-                  </div>
-                ))}
-              </div>
+              </MenuDirectory>
             </SiteMenu>
           </li>
           <li><a href={signInHref} className={`${linkClass} min-w-11 justify-center whitespace-nowrap max-sm:px-1`}>Sign in</a></li>

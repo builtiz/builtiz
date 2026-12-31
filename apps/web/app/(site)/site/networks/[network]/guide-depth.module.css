@@ -66,3 +66,9 @@
 .storyMark[data-accent=green] { color: #285b44; background: #e1f5ed; }
 .storyMark[data-accent=sand] { color: #783c22; background: #fdf0e3; }
 .storyMark[data-accent=rose] { color: #8b4261; background: #f9e3ed; }
+
+.promptDisclosure { margin-top: .6rem; }
+.promptDisclosure summary { cursor: pointer; list-style: none; }
+.promptDisclosure summary::-webkit-details-marker { display: none; }
+.promptDisclosure[open] summary svg { transform: rotate(180deg); }
+.promptDisclosure .prompt { margin-top: .6rem; background: var(--network-guide-pale); }

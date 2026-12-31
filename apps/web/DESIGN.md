@@ -174,7 +174,7 @@ components:
 
 Airy is a light grey canvas, white cards, one orange for the main action, and soft pastels for state. Its three words are fast, calm, honest. The public pages keep that look and raise the scale: a 64px headline, large sentences on the canvas, and 96px between sections. They show the product as itself. The first screen is a working box to type in, with the post drawn as each network shows it.
 
-The app's tokens that the public pages do not use are not listed here. Those are the amber "needs you" pair, the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
+The app's tokens that the public pages do not use are not listed here. Those are the amber "needs you" pair (one use: the warning in a guide under `/docs`), the composer's rail, the bar and message shadows, and the app's pane sizes. They are in `docs/design-system.md`.
 
 **Key Characteristics:**
 - The brand's type (7 Dec 2026): Fredoka for headings and buttons, Figtree for text, IBM Plex Mono for numbers. The app keeps Schibsted Grotesk.

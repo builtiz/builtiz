@@ -19,21 +19,6 @@ const prompts: Prompt[] = [
     label: 'Drafts only',
   },
   {
-    id: 'weekly', title: 'Write a weekly update', networks: ['mastodon', 'linkedin'],
-    text: 'Use my weekly update template in Builtiz. We fixed slow exports and added dark mode. Write versions for Mastodon and LinkedIn in a draft. Leave them in Approvals.',
-    label: 'Template access',
-  },
-  {
-    id: 'reuse', title: 'Reuse a photo', networks: ['bluesky', 'discord'],
-    text: 'Find the photo from my last Builtiz post about our photo walk. Show me the file first. If I confirm, reuse it in a new draft inviting people back this Saturday at 10 am. Don’t schedule or post.',
-    label: 'Retained media',
-  },
-  {
-    id: 'group', title: 'Check a launch group', networks: ['telegram', 'discord'],
-    text: 'List the accounts in my saved Launch group in Builtiz. Flag any I can’t use. Show me the destinations before you draft anything.',
-    label: 'Group access',
-  },
-  {
     id: 'plan', title: 'Plan a release', networks: ['linkedin', 'x'],
     text: 'Prepare my release draft in Builtiz for LinkedIn and X next Tuesday at 9 am New York time. Show the date, time zone, wording, attachments and accounts. Wait for my approval before scheduling.',
     label: 'Scheduling access · X plan',

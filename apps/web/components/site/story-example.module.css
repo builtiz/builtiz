@@ -270,3 +270,45 @@
   .id { font-size: 1rem; }
   .promptCard { padding: 1rem; }
 }
+
+.tasks {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: 2.5rem;
+  max-width: 63.125rem;
+  margin: 0 auto;
+  padding: clamp(1.25rem, 4vw, 2.75rem);
+  background: #fff5e9;
+  border-radius: 1.875rem;
+}
+.tasks > div > p, .task small {
+  display: block;
+  margin-top: .75rem;
+  color: var(--ink-secondary);
+}
+.task + .task { border-top: 1px solid rgb(27 29 34 / 15%); }
+.task summary {
+  list-style: none;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: .75rem;
+  align-items: center;
+  padding-block: .6rem;
+  min-height: 3.5rem;
+  font-weight: 650;
+}
+.task summary::-webkit-details-marker { display: none; }
+.task[open] summary svg { transform: rotate(180deg); }
+.task > div[id] {
+  background: var(--card);
+  padding: 1.125rem;
+  border-radius: 1rem;
+  margin: 0 0 1rem;
+  scroll-margin-top: 9.5rem;
+}
+.task small { margin-bottom: .875rem; font-size: .9375rem; }
+@media (max-width: 48rem) {
+  .tasks { grid-template-columns: minmax(0, 1fr); gap: 1rem; border-radius: 1.25rem; }
+  .task summary { gap: .5rem; font-size: 1rem; }
+  .task summary img { width: 2.375rem; }
+}

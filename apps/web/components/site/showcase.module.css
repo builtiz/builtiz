@@ -195,3 +195,10 @@
 
 .demoLinks { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .25rem 1.4rem; }
 .demoLinks .more { margin-inline: 0; }
+.discover { display:flex; align-items:center; flex-wrap:wrap; gap:0 1rem; }
+.discover .aiLink { font-size:.9375rem; }
+@media(max-width: 48.75rem) {
+  .discover { justify-content:center; gap:0 .85rem; }
+  .discover .aiLink { font-size:.875rem; margin-top:.25rem; }
+  .discover .aiLink svg { display:none; }
+}
