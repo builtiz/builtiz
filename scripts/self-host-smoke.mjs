@@ -93,8 +93,10 @@ async function firstAccount() {
   await until('the web app', 120, signUps);
 
   check((await signUps()) === 'set_up', 'a new copy asks for the set-up code');
-  const refused = await call('POST', 'auth/sign-up/email', { email, password, name: '' }).then(() => '', (error) => error.message);
-  check(refused.includes('needs_setup_code'), 'without the code nobody can create the first account');
+  // Answered like any sign-up, so that a stranger learns nothing, but nobody is made.
+  await call('POST', 'auth/sign-up/email', { email, password, name: '' });
+  const refused = await call('POST', 'auth/sign-in/email', { email, password }).then(() => '', (error) => error.message);
+  check(refused.includes(' answered 401') && (await signUps()) === 'set_up', 'without the code nobody can create the first account');
   const code = await until('the set-up code in the log', 30, async () => /enter this code: (\S+)/.exec(read('logs', '--no-log-prefix', 'api'))?.[1]);
   await call('POST', 'setup', { code });
   await call('POST', 'auth/sign-up/email', { email, password, name: '' });
@@ -145,7 +147,8 @@ async function demo() {
 async function keysGone(words) {
   run('down');
   execFileSync('docker', ['volume', 'rm', `${project}_secrets`]);
-  check(spawnSync('docker', compose('up', '-d'), { env, stdio: 'ignore' }).status !== 0, 'a copy whose keys are gone does not start');
+  const { status } = spawnSync('docker', compose('up', '-d'), { env, stdio: 'ignore' });
+  check(status !== 0 && read('logs', '--no-log-prefix', 'secrets').includes('its keys are gone'), 'a copy whose keys are gone does not start, and says why');
   const rescue = `${project}-rescue`;
   const image = /image: (postgres:\S+)/.exec(readFileSync(file, 'utf8'))[1];
   try {

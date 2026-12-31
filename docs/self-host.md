@@ -233,6 +233,10 @@ docker run -d --name builtiz-rescue --network none -v builtiz-self-host_database
 Wait a few seconds, then save it:
 
 ```bash
+mkdir -p ~/builtiz-backups && chmod 700 ~/builtiz-backups
+```
+
+```bash
 (umask 077 && docker exec builtiz-rescue pg_dump -U postgres -Fc builtiz > ~/builtiz-backups/builtiz-$(date -u +%Y-%m-%dT%H-%M-%SZ).dump)
 ```
 
@@ -243,7 +247,7 @@ docker rm -f builtiz-rescue
 ```
 
 - **You saved the keys:** follow [Restore](#restore) from step 1 with this file and your saved keys.
-- **You did not:** the accounts you connected cannot be read by anyone, and Builtiz does not start on this data with new keys as it is. Keep the file and leave the volumes alone. Then ask in [an issue](https://github.com/builtiz/builtiz/issues), without attaching the file.
+- **You did not:** nobody can open the accounts you connected, and if there were any, Builtiz does not start on this data with new keys as it is. Keep the file and leave the volumes alone. Then ask in [an issue](https://github.com/builtiz/builtiz/issues), without attaching the file.
 
 ## Update
 
