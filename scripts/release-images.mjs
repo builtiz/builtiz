@@ -11,7 +11,7 @@
 //   verify <version>             reads them as a stranger does, with no sign-in
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -108,7 +108,8 @@ export function sourcesIn(status) {
 }
 
 /**
- * Downloads the sources named on its input into /source, inside the API's image, which has Debian's lists and keys. apt
+ * Downloads the sources named on its input into /source, inside the base the API's image is built on, which has
+ * Debian's lists and keys. Not inside our own image: this job may publish later, so nothing we built runs in it. apt
  * checks each file against those signed lists, and stops at a version it cannot find, naming it. Debian's live lists
  * drop a version once a newer one is out, so the dated copy that the base image says it was built from is asked too.
  */
@@ -126,9 +127,23 @@ cd /source
 xargs apt-get -o Acquire::Retries=3 source --download-only --only-source < /wanted
 `;
 
+/** The pinned base of an image. */
+export function baseOf(dockerfile) {
+  const base = dockerfile.match(/^FROM (\S+@sha256:[0-9a-f]{64}) AS runtime$/m)?.[1];
+  if (!base) throw new Error('The Dockerfile names no pinned base for its runtime stage.');
+  return base;
+}
+
+/** A container filled this folder. A link in it could point at a file of this machine, so only plain files count. */
+function onlyFiles(folder) {
+  const names = readdirSync(folder);
+  for (const name of names) if (!lstatSync(join(folder, name)).isFile()) throw new Error(`${name} is not a plain file.`);
+  return names;
+}
+
 /** Throws unless the folder holds the source of every name=version wanted, whole, and nothing else. */
 export function checkSources(folder, wanted) {
-  const here = new Set(readdirSync(folder));
+  const here = new Set(onlyFiles(folder));
   const expected = new Set();
   const found = new Set();
   for (const file of [...here].filter((name) => name.endsWith('.dsc'))) {
@@ -227,6 +242,7 @@ function packageRecord(name, processor) {
   const container = execFileSync('docker', ['create', '--platform', `linux/${processor}`, name], { encoding: 'utf8' }).trim();
   try {
     docker('cp', `${container}:/var/lib/dpkg/status`, join(folder, 'status'));
+    onlyFiles(folder);
     return readFileSync(join(folder, 'status'), 'utf8');
   } finally {
     docker('rm', container);
@@ -248,8 +264,7 @@ function collect(version, commit, folder) {
   }
   const wanted = [...new Set(Object.values(byImage).flat())].sort();
   const source = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
-  const fetcher = partOf('api', version, process.arch === 'arm64' ? 'arm64' : 'amd64');
-  execFileSync('docker', ['run', '--rm', '-i', '--user', 'root', '-v', `${source}:/source`, '--entrypoint', 'sh', fetcher, '-c', FETCH_SOURCE], { input: `${wanted.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
+  execFileSync('docker', ['run', '--rm', '-i', '--user', 'root', '-v', `${source}:/source`, '--entrypoint', 'sh', baseOf(readFileSync(IMAGES.api, 'utf8')), '-c', FETCH_SOURCE], { input: `${wanted.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
   checkSources(source, wanted);
   const bytes = readdirSync(source).reduce((sum, name) => sum + statSync(join(source, name)).size, 0);
   console.log(`[release] the source of ${wanted.length} Debian packages is whole, ${Math.round(bytes / 1e6)} MB`);

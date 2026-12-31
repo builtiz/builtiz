@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { CHECKS, checkSources, FETCH_SOURCE, isOut, isVersion, notGreen, published, sourceList, sourceOf, sourcesIn, unpublished, versionsIn } from './release-images.mjs';
+import { baseOf, CHECKS, checkSources, FETCH_SOURCE, isOut, isVersion, notGreen, published, sourceList, sourceOf, sourcesIn, unpublished, versionsIn } from './release-images.mjs';
 
 const file = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 
@@ -82,6 +82,11 @@ test('a second run publishes the source again unless the image it belongs to is 
   assert.deepEqual(await left('api:0.1.0-source', 'api:0.1.0'), ['web:0.1.0']);
 });
 
+test('the sources are fetched inside the pinned base, never inside an image we built', () => {
+  assert.match(file('Dockerfile'), new RegExp(`^FROM ${baseOf(file('Dockerfile'))} AS runtime$`, 'm'));
+  assert.throws(() => baseOf('FROM node:22-slim AS runtime\n'), /no pinned base/);
+});
+
 test('the web image installs no package of its own, so a published source covers one that is built again', () => {
   assert.doesNotMatch(file('Dockerfile.web'), /\b(apt|apt-get|dpkg)\b/);
 });
@@ -150,6 +155,9 @@ test('the sources must be whole, and match what the images hold: nothing missing
   put('stray.tar.xz', '');
   assert.throws(() => checkSources(folder, wanted), /built from stray\.tar\.xz/);
   rmSync(join(folder, 'stray.tar.xz'));
+  symlinkSync('/etc/hosts', join(folder, 'link'));
+  assert.throws(() => checkSources(folder, wanted), /link is not a plain file/);
+  rmSync(join(folder, 'link'));
   put('bar_3.tar.xz', 'baz');
   assert.throws(() => checkSources(folder, wanted), /bar_3\.tar\.xz is not the file/);
   rmSync(join(folder, 'bar_3.tar.xz'));
