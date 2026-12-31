@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
+import { renderedText } from './rendered-text.test-helper';
 import { DashboardNetworkTiles, dashboardOffered } from '@/components/dashboard-accounts';
 import type { SocialAccountsState } from './social-accounts-store';
 
@@ -25,7 +26,7 @@ describe('dashboard connection choices', () => {
     const buttons = html.match(/<button\b[\s\S]*?<\/button>/g) ?? [];
     expect(buttons.every(button => !button.includes('aria-label='))).toBe(true);
     // Native names follow the rendered words, including the visually hidden action prefix and literal spaces.
-    expect(buttons.map(button => button.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim())).toEqual([
+    expect(buttons.map(button => renderedText(button).replace(/\s+/g, ' ').trim())).toEqual([
       'Connect Bluesky Profile', 'Connect Telegram Channel or group', 'Add another Discord Channel',
     ]);
     expect(html).not.toContain('LinkedIn');

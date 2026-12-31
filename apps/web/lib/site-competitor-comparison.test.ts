@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderedText } from './rendered-text.test-helper';
 import { ComparisonDirectory, CompetitorComparison } from '@/components/site/competitor-comparison';
 import { CLOSED_WORDS, liveNetworkNames } from './site-claims';
 import { PLAN_PRICES_USD, PLANS } from './site-prices';
@@ -8,7 +9,7 @@ import { PLAN_PRICES_USD, PLANS } from './site-prices';
 function feature(markup: string, label: string) {
   const row = markup.split('<tbody').slice(1).map(part => part.split('</tbody>')[0]!).find(part => part.includes('>' + label + '<'));
   expect(row, label).toBeDefined();
-  return Array.from(row!.matchAll(/<td[^>]*>(.*?)<\/td>/g), match => match[1]!.replace(/<[^>]+>/g, ''));
+  return Array.from(row!.matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g), ([cell]) => renderedText(cell));
 }
 
 beforeEach(() => {
