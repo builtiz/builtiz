@@ -65,7 +65,8 @@ export function SiteBar({ signInHref, launch, startHref }: {
           <li className="lg:hidden">
             <SiteMenu>
               <MenuDirectory mobile groups={groups}>
-                <div className="flex flex-wrap justify-between border-b border-border pb-1">
+                {/* Docs makes five links; on a phone they share one row only with less side padding. */}
+                <div className={`flex flex-wrap justify-between border-b border-border pb-1 ${PUBLISHED_RELEASE ? 'max-sm:*:px-1.5' : ''}`}>
                   <BarLink href="/" label="Home" className={linkClass} />
                   <BarLink href="/tour" label="Tour" className={linkClass} />
                   <BarLink href="/compare" label="Compare" className={linkClass} />
