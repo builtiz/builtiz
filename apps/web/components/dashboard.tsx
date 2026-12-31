@@ -5,6 +5,7 @@ import { ArrowRight, CalendarDays, CheckCheck, CircleAlert, CircleCheck, PenLine
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { countWaiting, listDrafts } from '@/lib/drafts-api';
+import { listAssistants } from '@/lib/assistants';
 import { currentAccount } from '@/lib/current-account';
 import { listPosts, readPostCounts } from '@/lib/posts-api';
 import { connectedOf, couldStillAppear, needsYou } from '@/lib/social-accounts';
@@ -56,6 +57,11 @@ async function readDashboard(account: string): Promise<Snapshot> {
   };
 }
 
+function isEmptyDashboard(snapshot: Snapshot | null): boolean {
+  return snapshot !== null && !snapshot.drafts && !snapshot.approvals && !snapshot.totals.scheduled &&
+    !snapshot.totals.posted && !snapshot.totals.failed && !snapshot.waiting.length && snapshot.posted?.length === 0;
+}
+
 const metricBase = 'group flex min-w-0 gap-2 rounded-xl border border-border bg-card text-body transition-colors hover:border-input hover:bg-muted';
 const rowClass = 'group flex min-w-0 items-center gap-3 rounded-xl p-2.5 hover:bg-muted sm:p-3';
 
@@ -65,6 +71,7 @@ function DashboardBody({ account }: { account: string }) {
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
   const [busy, setBusy] = useState(true);
   const [failed, setFailed] = useState(false);
+  const [assistantConnected, setAssistantConnected] = useState(false);
   const [deliveryFailed, setDeliveryFailed] = useState(false);
   const stale = failed || deliveryFailed;
   // Overlapping refreshes and replies after the component unmounts cannot overwrite the current view.
@@ -90,13 +97,25 @@ function DashboardBody({ account }: { account: string }) {
         const answer = await readDashboard(account);
         if (!stillHere()) return;
         setSnapshot(answer);
+        // Only a first-use view needs the extra read. An unavailable assistant list must not block writing
+        // or network setup. The request generation also covers account changes and reads on return.
+        if (isEmptyDashboard(answer)) {
+          void listAssistants().then(list => {
+            if (stillHere()) setAssistantConnected(list.kind === 'ok' && list.value.length > 0);
+          });
+        } else {
+          setAssistantConnected(false);
+        }
       }
       setDeliveryFailed(false);
       if (!quiet) setFailed(false);
     } catch {
       if (stillHere()) {
         if (quiet) setDeliveryFailed(true);
-        else setFailed(true);
+        else {
+          setFailed(true);
+          setAssistantConnected(false);
+        }
       }
     } finally {
       if (stillHere()) {
@@ -166,7 +185,7 @@ function DashboardBody({ account }: { account: string }) {
   const latest = groupRows((snapshot?.posted ?? []).map(row => ({
     ...row, publishAt: row.postedAt ?? row.publishAt,
   }))).slice(0, 3);
-  const empty = snapshot && !snapshot.drafts && !snapshot.approvals && !snapshot.totals.scheduled && !snapshot.totals.posted && !snapshot.totals.failed && !upcoming.length && !latest.length && snapshot.posted !== null;
+  const empty = isEmptyDashboard(snapshot);
 
   const renderGroup = (group: typeof upcoming[number]) => {
     const post = group.rows[0]!;
@@ -218,12 +237,24 @@ function DashboardBody({ account }: { account: string }) {
           <SectionBody className="workspace-paper grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0 py-5 sm:gap-x-8 sm:py-7">
             <div className="min-w-0">
               <h2 className="workspace-title text-xl sm:text-3xl">{connected.length ? 'You’re ready to post' : 'Write your first post'}</h2>
-              <p className="mt-2 max-w-prose text-body">{connected.length ? 'Choose where to post, check each version and pick a time.' : 'Your draft saves as you type. Connect accounts and tailor your post when you’re ready.'}</p>
+              <p className="mt-2 max-w-prose text-body">
+                {assistantConnected
+                  ? connected.length
+                    ? 'Write here or start a draft in your connected AI assistant. Review each version before posting.'
+                    : 'Write here or start a draft in your connected AI assistant. Connect social accounts when you’re ready.'
+                  : connected.length
+                    ? 'Choose where to post, check each version and pick a time.'
+                    : 'Your draft saves as you type. Connect accounts and tailor your post when you’re ready.'}
+              </p>
             </div>
             <FlightArt scene={connected.length ? 'calendar' : 'draft'} className="col-start-2 row-start-1 w-20 min-[360px]:w-24 sm:row-span-2 sm:w-48 lg:mr-5 lg:w-56" />
             <div className="col-span-2 mt-3 flex flex-wrap items-center gap-x-2 gap-y-1 sm:col-span-1 sm:mt-4">
               <Button asChild className="h-11"><Link href="/drafts/new"><Plus aria-hidden="true" />{connected.length ? 'Write your first post' : 'New post'}</Link></Button>
-              <Button asChild variant="ghost" className="h-11 max-sm:px-1"><Link href="/drafts/new?examples=1">See examples <ArrowRight aria-hidden="true" /></Link></Button>
+              <Button asChild variant="ghost" className="h-11 max-sm:px-1">
+                {assistantConnected
+                  ? <Link href="/approvals">Start a draft in chat <ArrowRight aria-hidden="true" /></Link>
+                  : <Link href="/drafts/new?examples=1">See examples <ArrowRight aria-hidden="true" /></Link>}
+              </Button>
             </div>
           </SectionBody>
         </Section>
@@ -235,7 +266,7 @@ function DashboardBody({ account }: { account: string }) {
             return (
               <Link key={label} className={`${metricBase} ${needsReview
                 ? 'col-span-full items-center border-not-posted-foreground/15 bg-not-posted px-3 py-2 text-not-posted-foreground hover:bg-not-posted/80 sm:px-4'
-                : 'flex-col items-center p-2.5 text-center sm:items-start sm:p-3 xl:flex-row xl:items-center xl:gap-3 xl:px-4'}`} href={href}>
+                : 'flex-col items-center px-1 py-2.5 text-center sm:items-start sm:p-3 xl:flex-row xl:items-center xl:gap-3 xl:px-4'}`} href={href}>
                 <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg sm:size-9 ${tone}`}><Icon className="size-4 sm:size-5" aria-hidden="true" /></span>
                 <span className="min-w-0 [overflow-wrap:anywhere]">
                   <span className={`${needsReview ? 'text-lg' : 'block text-2xl sm:text-3xl'} font-bold leading-none tabular-nums`}>{value?.toLocaleString() ?? '–'}</span>{' '}

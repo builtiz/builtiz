@@ -47,6 +47,10 @@ Finish one assistant end to end before you start the next.
 
 ### Using the shared connection guide
 
+Offer a verified provider shortcut first when available. The same `setupLink` record drives Settings and the guide. `setupAction` only passes the canonical hosted MCP address to a provider. Keep the manual address or command and an official help link accessible. Use the provider’s normal setup page on a self-hosted copy. Confirm a connection from Builtiz’s list of active grants. A click or clipboard result only describes the handoff.
+
+For Claude Code, check for Builtiz in `/mcp` on the same Claude account before adding a server. For ChatGPT, keep the address selectable if copying fails. For a general client, show optional JSON under its expected config key. Never include credentials or instruct the user to replace their entire file. Test the actual provider before enabling a new client or renewing its verification.
+
 Start with the configured MCP address or the relevant terminal command, a link to the provider's current setup documentation, then sign in and review Builtiz's permission request. New connections start with Drafts only. Show the current posting choices again when reconnecting. Reading saved templates and account groups starts off and can be allowed separately in Settings. Choosing Allow again turns this access off. A normal session renewal preserves it. Ask the shared read-only question about connected social accounts. An empty list is a valid signed-in answer. A sign-in request or error needs recovery. Give one first-draft prompt that explicitly asks to save without scheduling or posting, and name Approvals as the place to review it.
 
 For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.

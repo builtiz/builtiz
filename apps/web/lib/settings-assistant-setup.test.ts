@@ -34,12 +34,14 @@ describe('assistant setup in Settings', () => {
     expect(html).toContain('<details');
     expect(html).not.toMatch(/<details[^>]*\sopen(?:=|\s|>)/);
     expect(html).toMatch(/<summary[^>]*>Connect another AI assistant/);
-    expect(words).toContain(MCP_CHECK);
-    expect(html).toContain('<select');
-    expect(html).toContain('<option value="another">Another assistant</option>');
+    expect(html).toContain('role="group"');
+    expect(words).toContain('Which assistant do you use?');
+    expect(words).toContain('Another assistant');
+    expect(html).not.toContain('<select');
     for (const choice of choices) {
-      expect(html).toContain(`<option value="${choice.id}">${choice.name}</option>`);
+      expect(html).toContain(`>${choice.name}</button>`);
     }
+    expect(words).not.toContain(MCP_CHECK);
     expect(html).not.toContain('Grok Bot');
   });
 });

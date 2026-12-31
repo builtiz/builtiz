@@ -12,6 +12,7 @@ import { GuideSwitch } from '@/components/site/home-example';
 import { LaunchReminder, StartFreeLink } from '@/components/site/launch-button';
 import { FlightArt } from '@/components/flight-art';
 import { NetworkIcon } from '@/components/site/network-icon';
+import { setupAction } from '@/lib/assistant-step';
 import { assistantSample } from '@/lib/site-assistant-stories';
 import { preferred } from '@/lib/site-story-drafts';
 import { StoryExample, StoryPrompts } from '@/components/site/story-example';
@@ -181,6 +182,7 @@ function ExtraExample({ assistant }: Pick<StoryProps, 'assistant'>) {
 export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps) {
   const sample = assistantSample(assistant?.id);
   const configured = isMcpAddress(address);
+  const shortcut = setupAction(assistant?.setupLink, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const app = prelaunch ? null : appUrl;
   const launch = prelaunch && emailListOpen();
@@ -201,7 +203,11 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
             <p>{sample?.lead ?? (assistant ? `Ask ${assistant.name} for a draft for each network. Review and schedule in Builtiz.` : ASSISTANTS_WORDS.lead)}</p>
             <div className={styles.actions}>
               <a data-slot="button" data-main="" className={`${buttonVariants()} ${styles.exampleLink}`} href="#example">Try an example <ArrowDown size={19} aria-hidden="true" /></a>
-              <a className={styles.link} href={setup}>{!assistant && shown.length ? 'Choose an assistant' : 'See setup steps'}</a>
+              {assistant?.id === 'claude' && shortcut?.prefilled ? (
+                <a className={styles.link} href={shortcut.href} target="_blank" rel="noopener noreferrer">
+                  {shortcut.label} <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              ) : <a className={styles.link} href={setup}>{!assistant && shown.length ? 'Choose an assistant' : 'See setup steps'}</a>}
             </div>
             {configured && assistant ? <p className={styles.returning}>Already connected? <a href="#first-draft-title">Copy a draft request</a>.</p> : null}
             <div className={styles.free}>No sign-up needed to try the example. {assistant ? <Link href="/pricing">No extra AI fees from Builtiz.</Link> : null}<ClosedLine /></div>
@@ -216,7 +222,7 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
       ) : <Directory shown={shown} />}
       <nav className={styles.jumps} aria-label="In this guide">
         <a href="#example">Example</a>
-        <a href={configured ? '#setup' : '#unavailable'}>Setup</a>
+        <a href={configured ? '#setup' : '#unavailable'}>{assistant?.id === 'claude' && shortcut?.prefilled ? 'See setup steps' : 'Setup'}</a>
         <a href="#permissions">Permissions</a>
         <a href="#questions">FAQ</a>
       </nav>

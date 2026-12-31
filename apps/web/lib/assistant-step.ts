@@ -32,7 +32,7 @@ export interface PickerChoice {
   /** The assistant vendor’s own connection documentation. */
   sourceUrl?: string;
   /** The provider’s own setup screen, when it has a direct link. */
-  setupLink?: { href: string; label: string };
+  setupLink?: { href: string; label: string; action?: 'prefill-claude' | 'copy-and-open' | 'install-vscode'; reuse?: string };
   checkHint?: string;
 }
 
@@ -63,4 +63,40 @@ export function isMcpAddress(address: string): boolean {
   if (!URL.canParse(address)) return false;
   const url = new URL(address);
   return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+}
+
+// Only send the known public endpoint to an external setup dialog. Keep private and
+// self-hosted addresses on screen so the person can choose where to paste them.
+export function setupAction(link: PickerChoice['setupLink'], address: string) {
+  if (!link || !isMcpAddress(address)) return null;
+  const fallback = { href: link.href, label: link.label, copy: false, prefilled: false };
+  if (address !== 'https://app.builtiz.com/mcp') return fallback;
+  switch (link.action) {
+    case 'prefill-claude': {
+      const url = new URL(link.href);
+      url.searchParams.set('modal', 'add-custom-connector');
+      url.searchParams.set('connectorName', 'Builtiz');
+      url.searchParams.set('connectorUrl', address);
+      return { ...fallback, href: url.href, label: 'Add to Claude', prefilled: true };
+    }
+    case 'copy-and-open':
+      return { ...fallback, label: 'Copy address and open ChatGPT', copy: true };
+    case 'install-vscode': {
+      const config = { name: 'builtiz', type: 'http', url: address };
+      return { ...fallback, href: 'vscode:mcp/install?' + encodeURIComponent(JSON.stringify(config)), label: 'Add to VS Code', prefilled: true };
+    }
+    default:
+      return fallback;
+  }
+}
+
+/** Only offer examples for remote HTTP clients. Credentials are negotiated separately. */
+export function remoteSettings(address: string) {
+  if (!isMcpAddress(address)) return [];
+  const url = new URL(address);
+  if (url.search || url.hash) return [];
+  return [
+    { key: 'mcpServers', text: JSON.stringify({ mcpServers: { builtiz: { url: address } } }, null, 2) },
+    { key: 'servers', text: JSON.stringify({ servers: { builtiz: { type: 'http', url: address } } }, null, 2) },
+  ];
 }

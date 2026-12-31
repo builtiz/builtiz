@@ -58,6 +58,7 @@ import { listAssistants } from '@/lib/assistants';
 import { deleteWithUndo } from '@/lib/delete-draft';
 import { approvalsCounted, useDrafts } from '@/lib/drafts-store';
 import { refreshPostLists } from '@/lib/posts-store';
+import { readOnReturn } from '@/lib/read-on-return';
 import { rowWords, zoneSentence } from '@/lib/schedule-times';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -334,13 +335,29 @@ export function Approvals() {
     if (empty && behind) void load();
   }, [empty, behind, load]);
   useEffect(() => {
-    if (!empty) return;
+    if (!empty) {
+      setAssistants(undefined);
+      return;
+    }
     let live = true;
-    void listAssistants().then((answer) => live && setAssistants(answer.kind === 'ok' ? answer.value.map((one) => one.name) : null));
+    let asked = 0;
+    const read = async () => {
+      const mine = ++asked;
+      const answer = await listAssistants();
+      if (!live || mine !== asked) return;
+      setAssistants(answer.kind === 'ok' ? answer.value.map((one) => one.name) : null);
+    };
+    void read();
+    // The assistant can finish connecting while the empty screen is open. Keep the menu's own count refresh
+    // for newly saved drafts, but read grants here too. Once drafts arrive, these reads are no longer needed.
+    const stop = readOnReturn({ document, window }, () => void read());
+    const resumed = theSession().onSignedInAgain(() => void read());
     return () => {
       live = false;
+      stop();
+      resumed();
     };
-  }, [empty]);
+  }, [empty, account]);
 
   /** `from`: where the keyboard goes back to when the sheet closes; a menu item is gone by then, so its menu's button. */
   const chooseTime = (draft: ApprovalDraft, from?: HTMLElement | null) => {
@@ -435,7 +452,7 @@ export function Approvals() {
                 ) : undefined
               }
             >
-              {words.line ? <p className="max-w-card text-balance">{words.line}</p> : null}
+              <p role="status" className="max-w-card text-balance empty:sr-only">{words.line}</p>
               {hasAssistant ? <AssistantDraftRequest place="approvals" noSocialAccounts={accounts !== null && !accounts.some(account => account.state !== 'disconnected')} /> : null}
             </EmptyState>
           )}

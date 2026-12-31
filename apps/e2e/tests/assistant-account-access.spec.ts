@@ -308,24 +308,52 @@ for (const width of [375, 1280]) {
       Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (text: string) => { messages.push(text); } } });
       return messages;
     });
-    const address = page.getByRole('button', { name: 'Copy the address', exact: true });
-    await expect(address).toBeVisible();
-    await address.click();
-    const selector = page.getByRole('combobox', { name: 'Which assistant do you use?' });
-    if (await selector.count()) {
-      if (await selector.locator('option[value="claude-code"]').count()) {
-        await selector.selectOption('claude-code');
+    await expect(page.getByRole('heading', { name: 'Connect an AI assistant', exact: true })).toBeVisible();
+    const picker = page.getByRole('group', { name: 'Which assistant do you use?' });
+    if (await picker.count()) {
+      const code = picker.getByRole('button', { name: 'Claude Code', exact: true });
+      if (await code.count()) {
+        await code.click();
+        await expect(code).toHaveAttribute('aria-pressed', 'true');
+        await expect(page.getByText(/Already connected in Claude/)).toBeVisible();
         await expect(page.getByRole('link', { name: 'Official setup guide for Claude Code' })).toHaveAttribute('href', /^https:\/\/code\.claude\.com\//);
+        const terminal = page.getByText('Use the terminal instead', { exact: true });
+        if (await terminal.count()) await terminal.click();
         await expect(page.getByRole('button', { name: 'Copy command 2' })).toBeVisible();
       }
-      await selector.selectOption('another');
+      await picker.getByRole('button', { name: 'Another assistant' }).click();
       await expect(page.getByText('Follow your assistant’s own connection guide.', { exact: false })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Copy command 2' })).toHaveCount(0);
     }
+    const address = page.getByRole('button', { name: 'Copy the address', exact: true });
+    await expect(address).toBeVisible();
+    await address.click();
     await page.getByRole('button', { name: 'Copy the question', exact: true }).click();
     const [url, question] = await copies.jsonValue();
     expect(url).toMatch(/^https?:\/\/.+\/mcp$/);
     expect(question).toBe('Which social accounts do I have connected to Builtiz?');
+    await page.locator('summary').filter({ hasText: 'JSON for mcpServers' }).click();
+    await page.getByRole('button', { name: 'Copy the mcpServers example' }).click();
+    expect(JSON.parse((await copies.jsonValue())[2]!)).toEqual({ mcpServers: { builtiz: { url } } });
+    const chat = picker.getByRole('button', { name: 'ChatGPT', exact: true });
+    if (url === 'https://app.builtiz.com/mcp' && await chat.count()) {
+      await chat.click();
+      const open = page.getByRole('link', { name: /Copy address and open ChatGPT/ });
+      await expect(open).toHaveAttribute('href', 'https://chatgpt.com/plugins');
+      // Exercise the browser gesture without leaving the local test app.
+      await open.evaluate(element => element.addEventListener('click', event => event.preventDefault()));
+      await open.click();
+      await expect(page.getByText(/Address copied. Paste it into the custom MCP/)).toBeVisible();
+      expect((await copies.jsonValue())[3]).toBe(url);
+      await page.evaluate(() => {
+        navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
+      });
+      await open.click();
+      await expect(page.getByText(/Copy didn’t work. Select the address/)).toBeVisible();
+      await expect(address).toBeVisible();
+      await picker.getByRole('button', { name: 'Another assistant' }).click();
+      await expect(page.getByText(/Copy didn’t work/)).toHaveCount(0);
+    }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }

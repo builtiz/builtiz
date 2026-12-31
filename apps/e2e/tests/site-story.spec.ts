@@ -37,6 +37,16 @@ for (const width of [375, 1280]) {
       await page.goto(E2E.siteUrl + path);
       await page.getByRole('link', { name: 'See setup steps', exact: true }).click();
       await expect(page.locator('#connect-title')).toBeInViewport();
+      const fallback = page.locator('#connect summary').filter({ hasText: /Set up manually|Use the terminal instead/ });
+      if (await fallback.count()) {
+        const link = page.locator('#connect a').filter({ hasText: 'Add to Claude' });
+        if (await link.count()) {
+          const url = new URL((await link.getAttribute('href'))!);
+          expect(url.origin).toBe('https://claude.ai');
+          expect(url.searchParams.get('connectorUrl')).toBe('https://app.builtiz.com/mcp');
+        }
+        await fallback.click();
+      }
       await expect(page.locator('#connect pre').first()).toBeVisible();
       await page.getByRole('link', { name: 'Already connected?' }).click();
       await expect(page.locator('#check')).toBeInViewport();

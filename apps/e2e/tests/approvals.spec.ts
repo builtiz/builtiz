@@ -479,6 +479,103 @@ test.describe('Approvals', () => {
     expect(postsOf('Next batch')).toBe(0);
   });
 
+  test('Settings shows a new connection on return and offers a recheck if the lookup fails', async ({ page }) => {
+    const connected = {
+      id: ASSISTANT, name: 'Claude', address: 'claude.ai', canPost: true, canReadSavedContent: false,
+      socialAccountIds: [], connectedAt: new Date().toISOString(), lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+    };
+    let current: typeof connected[] = [];
+    let failed = false;
+    let emailBeforePosts = true;
+    await page.route('**/api/me', async (route) => {
+      const response = await route.fetch();
+      if (!response.ok()) return route.fulfill({ response });
+      await route.fulfill({ response, json: { ...(await response.json()), assistantPostEmails: emailBeforePosts } });
+    });
+    const writes: string[] = [];
+    await page.route('**/api/assistants', (route) => {
+      if (route.request().method() !== 'GET') writes.push(route.request().method());
+      return failed ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: current });
+    });
+    await page.setViewportSize({ width: 375, height: 844 });
+    await page.goto('/settings#ai-assistants');
+    const section = page.getByRole('region', { name: 'AI assistants', exact: true });
+    const copy = section.getByRole('button', { name: 'Copy request' });
+    await expect(section.getByRole('group', { name: 'Which assistant do you use?' })).toBeVisible();
+    await expect(copy).toHaveCount(0);
+
+    current = [connected];
+    emailBeforePosts = false; // The account setting changed during consent in the other tab.
+    // The grant becomes visible when the provider has collected its sign-in. A separate tool invocation has not happened.
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(copy).toBeVisible();
+    await expect(section.getByText('Claude is connected', { exact: true })).toBeVisible();
+    const emails = section.getByRole('switch', { name: 'Email me before an AI assistant posts' });
+    await expect(emails).toBeVisible();
+    await expect(emails).not.toBeChecked();
+    await expect(section.getByText('Not used yet', { exact: false }).filter({ visible: true })).toBeVisible();
+    await expect(section.locator('details').filter({ hasText: 'Connect another AI assistant' })).not.toHaveAttribute('open');
+
+    failed = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(section.getByText('The connections shown may have changed.', { exact: false })).toBeVisible();
+    await expect(copy).toBeVisible();
+    failed = false;
+    current = [];
+    await section.getByRole('button', { name: 'Check connections' }).click();
+    await expect(section.getByRole('group', { name: 'Which assistant do you use?' })).toBeVisible();
+    await expect(copy).toHaveCount(0);
+    await expect(section.getByText('Claude is connected', { exact: true })).toHaveCount(0);
+    expect(writes).toEqual([]);
+  });
+
+  test('empty Approvals discovers a grant on return even when an earlier lookup is still waiting', async ({ page }) => {
+    const connected = {
+      id: ASSISTANT, name: 'Claude', address: 'claude.ai', canPost: false,
+      socialAccountIds: [], connectedAt: new Date().toISOString(), lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+    };
+    let current: typeof connected[] = [];
+    let holdNext = false;
+    let held = false;
+    let released = false;
+    let release = () => {};
+    const oldReply = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route('**/api/assistants', async (route) => {
+      const snapshot = [...current];
+      if (holdNext) {
+        holdNext = false;
+        held = true;
+        await oldReply;
+        await route.fulfill({ json: snapshot });
+        released = true;
+        return;
+      }
+      await route.fulfill({ json: snapshot });
+    });
+    try {
+      await page.goto('/approvals');
+      const copy = page.getByRole('button', { name: 'Copy request' });
+      const connect = page.getByRole('link', { name: 'Connect an AI assistant' });
+      await expect(connect).toBeVisible();
+      holdNext = true;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect.poll(() => held, { timeout: 10_000 }).toBe(true);
+      current = [connected];
+      // Another return or the bounded follow-up can finish while the older response is waiting.
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(copy).toBeVisible();
+      await expect(page.getByText('Ask Claude to draft a post, then review it here.')).toBeVisible();
+      release();
+      await expect.poll(() => released).toBe(true);
+      await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      await expect(copy).toBeVisible();
+      await expect(connect).toHaveCount(0);
+    } finally {
+      release();
+    }
+  });
+
   test('with no assistants connected, the primary action opens the AI assistants settings section', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
@@ -491,7 +588,7 @@ test.describe('Approvals', () => {
     await connect.press('Enter');
     await expect(page).toHaveURL(/\/settings#ai-assistants$/);
     await expect(page.locator('#ai-assistants')).toBeInViewport();
-    await expect(page.getByRole('combobox', { name: 'Which assistant do you use?' })).toBeInViewport();
+    await expect(page.getByRole('group', { name: 'Which assistant do you use?' })).toBeInViewport();
   });
 
   test('a failed assistant lookup offers a quiet route to check connections', async ({ page }) => {

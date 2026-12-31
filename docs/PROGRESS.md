@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local assistant activation.** Settings and public guides share provider setup shortcuts. Settings rechecks the connection on return. The empty dashboard offers chat drafting when an assistant is connected. The [first-week report](activation-report.md) uses existing events. Live reporting, hosted signup through provider delivery and directory review are still pending. New clients stay hidden until verified.
+
 - **Assistant requests.** The guides show a different example for each verified client, plus requests for templates, photos, account groups, posting times and delivery checks. Connected users can copy a draft request in Settings and empty Approvals. The homepage moves directly from delivery results to available networks.
 
 - **Drafts during updates.** When an older server cannot save network versions or destinations, the editor keeps the same draft ID for another try. Posting setups show how many saved accounts are unavailable and ask again when the group changes. A setup cannot open an empty group or one whose availability could not be checked.

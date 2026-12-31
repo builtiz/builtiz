@@ -51,7 +51,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-12',
     checkHint: 'If Claude asks for authorization, choose “Reconnect”, approve access and ask again.',
     recovery: 'On a Team or Enterprise plan, ask your owner to enable access first.',
-    setupLink: { href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors' },
+    setupLink: { href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude' },
     step: { words: 'Choose "Add custom connector" and name it Builtiz. Paste this address. Select "OAuth", then choose "Sign in when needed" from the three-dot menu under Other options.', copy: ADDRESS },
     steps: [],
     source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-31' },
@@ -61,6 +61,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     name: 'Claude Code',
     lastTested: '2026-12-12',
     method: 'command',
+    setupLink: {
+      href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude',
+      reuse: 'Already connected in Claude? Sign in to Claude Code with the same Claude account and check /mcp for Builtiz. If it’s there, skip setup. Otherwise, you can add it in Claude for both apps.',
+    },
     checkHint: 'Start Claude Code and send this question.',
     recovery: 'Use `/mcp` in Claude Code to check the connection. If asked to sign in again, run `claude mcp login builtiz`.',
     step: { words: 'Run this command in your terminal to add Builtiz for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
@@ -93,6 +97,8 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'vs-code',
     name: 'VS Code',
+    // The install link is only exposed after the full client test. Keep lastTested null until then.
+    setupLink: { href: 'https://code.visualstudio.com/api/extension-guides/ai/mcp', label: 'VS Code setup', action: 'install-vscode' },
     // VS Code 1.151.0's bundled desktop CLI wrote editor-managed settings on 17 Dec. Copilot Global sign-in is untested.
     lastTested: null,
     step: {
@@ -132,7 +138,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-10',
     checkHint: 'Select @Builtiz in a new chat. If asked, choose “Continue to Builtiz”.',
     recovery: 'If you can’t add a server, check your plan and workspace permissions. If the sign-in request expired, start again from ChatGPT.',
-    setupLink: { href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins' },
+    setupLink: { href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins', action: 'copy-and-open' },
     step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth". Create and install the plugin.', copy: ADDRESS },
     steps: [],
     source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-31' },

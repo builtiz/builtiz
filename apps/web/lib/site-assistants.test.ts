@@ -196,10 +196,10 @@ describe('what every assistant needs before it can be shown', () => {
     const choices = pickerChoices(day('2026-12-31'));
     const chatgpt = choices.find((choice) => choice.id === 'chatgpt')!;
     const claude = choices.find((choice) => choice.id === 'claude')!;
-    expect(chatgpt.setupLink).toEqual({ href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins' });
+    expect(chatgpt.setupLink).toEqual({ href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins', action: 'copy-and-open' });
     expect(chatgpt.step.words).toContain('Create and install the plugin.');
     expect(chatgpt.checkHint).toContain('@Builtiz');
-    expect(claude.setupLink).toEqual({ href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors' });
+    expect(claude.setupLink).toEqual({ href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude' });
     expect(claude.step.words).toContain('the three-dot menu under Other options');
     expect(pickerChoices(day('2027-04-01'))).toEqual([]);
   });
