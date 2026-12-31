@@ -171,6 +171,26 @@ export function pricingStructuredData(origin: string): Record<string, unknown> {
   };
 }
 
+/** The docs' list, a guide in it, or the changelog: the page and where it sits (docs/site-guide.md, "Docs" and "Changelog"). */
+export function docsStructuredData(origin: string, href: '/docs' | '/docs/self-host' | '/changelog', name: string, checkedOn: string): Record<string, unknown> {
+  const url = `${origin}${href}`;
+  const isPartOf = { '@type': 'WebSite', name: SITE_NAME, url: `${origin}/` };
+  const trail = [{ name: SITE_NAME, item: `${origin}/` }, ...(href === '/docs/self-host' ? [{ name: 'Docs', item: `${origin}/docs` }] : []), { name, item: url }];
+  return {
+    '@context': 'https://schema.org',
+    '@graph': [
+      {
+        ...(href === '/docs/self-host' ? { '@type': 'TechArticle', headline: name, dateModified: checkedOn } : { '@type': href === '/docs' ? 'CollectionPage' : 'WebPage', name }),
+        '@id': url,
+        url,
+        description: SITE_SEO[href].description,
+        isPartOf,
+      },
+      { '@type': 'BreadcrumbList', itemListElement: trail.map((one, index) => ({ '@type': 'ListItem', position: index + 1, ...one })) },
+    ],
+  };
+}
+
 /**
  * A free tool's structured data: the tool itself (WebApplication, free, in any browser) and where it sits
  * (BreadcrumbList): the home page, then the tool. Its name and description are its search fields (lib/site-seo.ts).

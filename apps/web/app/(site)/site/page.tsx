@@ -26,6 +26,7 @@ import {
   networksAnswer,
   phaseFrom,
   PRODUCT_LINES,
+  PUBLISHED_RELEASE,
   soonAnswer,
 } from '@/lib/site-claims';
 import { demoNetworks } from '@/lib/site-demo';
@@ -102,6 +103,7 @@ export default function SiteHome() {
           availability={
             <div className="mb-3 text-body text-ink-secondary">
               {prelaunch ? <strong className="text-foreground">{HOME_WORDS.closed}{' '}</strong> : null}
+              {prelaunch && PUBLISHED_RELEASE ? <Link className="mr-3 inline-block font-semibold text-link underline underline-offset-4" href="/docs/self-host">{HOME_WORDS.ownCopy}</Link> : null}
               <a className="font-semibold text-link underline underline-offset-4" href="#account-types">Check networks and limits</a>
             </div>
           }
@@ -254,7 +256,9 @@ export default function SiteHome() {
           </h2>
           <Questions>
             {prelaunch ? (
-              <Question q={HOME_WORDS.now.q}>{emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}</Question>
+              <Question q={HOME_WORDS.now.q}>
+                {PUBLISHED_RELEASE ? <>{HOME_WORDS.now.ownCopy} <TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink>.</> : emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}
+              </Question>
             ) : null}
             {live.length > 0 ? (
               <Question q={HOME_WORDS.networksQ}>

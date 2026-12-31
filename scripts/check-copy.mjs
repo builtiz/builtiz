@@ -156,6 +156,10 @@ const NETWORK_PAGE_FILES = /^apps\/web\/(lib\/site-networks\.ts|app\/\(site\)\/s
 // (lib/site-seo.ts) are public pages too, with the keys `site.tools.page` and `site.seo.page`.
 const TOOL_PAGE_FILES = /^apps\/web\/(lib\/site-tools\.ts|app\/\(site\)\/site\/tools\/|components\/site\/mastodon-lookup\.tsx)/;
 const SEO_FILES = /^apps\/web\/lib\/site-seo\.ts$/;
+// The self-host page speaks to the person running the server (docs/ui-copy.md, "Where a technical word may appear"), with
+// the key `selfhost.page`. The changelog names the free skill for Claude, with the key `site.changelog.page`.
+const SELF_HOST_FILES = /^apps\/web\/(lib\/self-host-page\.ts|app\/\(site\)\/site\/docs\/self-host\/)/;
+const CHANGELOG_FILES = /^apps\/web\/(lib\/site-changelog\.ts|app\/\(site\)\/site\/changelog\/)/;
 // The AI assistant pages and the steps they share with Settings (lib/site-assistants.ts) name each assistant and quote
 // its labels and commands, with the key `site.assistants.page`.
 const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app\/\(site\)\/site\/assistants\/)/;
@@ -340,7 +344,7 @@ if (ts) {
     const src = parse(file, ts.ScriptKind.TSX);
     // The legal pages name the services Builtiz runs on, as a privacy policy must (docs/ui-copy.md, rule 10).
     const jsxPath = relative(root, file).split(sep).join('/');
-    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(jsxPath) ? 'site.tools.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
+    const jsxKey = LEGAL_FILES.test(jsxPath) ? 'site.legal.page' : NETWORK_PAGE_FILES.test(jsxPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(jsxPath) ? 'site.tools.page' : SELF_HOST_FILES.test(jsxPath) ? 'selfhost.page' : CHANGELOG_FILES.test(jsxPath) ? 'site.changelog.page' : ASSISTANT_PAGE_FILES.test(jsxPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(jsxPath) ? 'telegram.connect' : 'web';
     const visit = (n) => {
       const where = () => `${relative(root, file)}:${lineOf(src, n)}`;
       if (ts.isJsxText(n)) {
@@ -407,7 +411,7 @@ if (ts) {
     if (/\.(test|spec)\.ts$/.test(file) || file.endsWith('.d.ts') || !PEOPLE_FILES.test(relative(root, file))) continue;
     const src = parse(file, ts.ScriptKind.TS);
     const libPath = relative(root, file).split(sep).join('/');
-    const fileKey = EMAIL_FILES.test(libPath) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
+    const fileKey = EMAIL_FILES.test(libPath) ? 'email.text' : NETWORK_PAGE_FILES.test(libPath) ? 'site.networks.page' : TOOL_PAGE_FILES.test(libPath) ? 'site.tools.page' : SELF_HOST_FILES.test(libPath) ? 'selfhost.page' : CHANGELOG_FILES.test(libPath) ? 'site.changelog.page' : SEO_FILES.test(libPath) ? 'site.seo.page' : ASSISTANT_PAGE_FILES.test(libPath) ? 'site.assistants.page' : TELEGRAM_FILES.has(libPath) ? 'telegram.connect' : 'web';
     // The assistants' steps are shown in Settings too, so they are read a second time with Settings' key.
     const alsoKey = SETTINGS_STEP_FILES.test(libPath) ? 'settings.assistants.steps' : null;
     const visit = (n, inRefusals = false, whole = false, inEmail = false) => {

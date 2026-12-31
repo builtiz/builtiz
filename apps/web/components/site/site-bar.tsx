@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { BrandMark } from '@/components/brand-mark';
 import { footerGroups, type FooterLink } from '@/lib/site-map';
+import { PUBLISHED_RELEASE } from '@/lib/site-pages';
 import { BarLink } from './bar-link';
 import { LaunchButton } from './launch-button';
 import { SiteMark } from './site-mark';
@@ -76,6 +77,7 @@ export function SiteBar({ signInHref, launch, startHref }: {
                   <BarLink href="/tour" label="Tour" className={linkClass} />
                   <BarLink href="/compare" label="Compare" className={linkClass} />
                   <BarLink href="/pricing" label="Pricing" className={linkClass} />
+                  {PUBLISHED_RELEASE ? <BarLink href="/docs" label="Docs" className={linkClass} /> : null}
                 </div>
                 {groups.map(({ title, path, links }) => (
                   <div key={path} className={path === '/tools' ? 'col-span-2' : 'min-w-0'}>

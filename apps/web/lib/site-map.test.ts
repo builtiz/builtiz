@@ -4,9 +4,10 @@ import { describe, expect, it, vi } from 'vitest';
 import { ASSISTANTS, ASSISTANTS_HREF, shownAssistants } from './site-assistants';
 import { barLinks, footerGroups, pageMetadata, siteMap, sitemapPaths } from './site-map';
 import { NETWORKS_HREF, networkPages } from './site-networks';
-import { SITE_PAGES } from './site-pages';
+import { PUBLISHED_RELEASE, RELEASE_PAGES, SITE_PAGES, sitePages } from './site-pages';
 
 const web = join(__dirname, '..');
+const OUT = { version: '0.1.0', on: '2027-01-04' };
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
 // Tested on a set day, so a later walk (a new lastTested) leaves these tests as they are.
@@ -49,7 +50,7 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
   });
 
   it('refuses a page with no title or description, so none is drawn without them', () => {
-    expect(() => siteMap(day('2026-12-13'), { pages: [{ href: '/changelog', label: 'Changelog', group: 'builtiz' }] })).toThrow(/\/changelog has no title or description/);
+    expect(() => siteMap(day('2026-12-13'), { pages: [{ href: '/nope', label: 'Nope', group: 'builtiz' }] })).toThrow(/\/nope has no title or description/);
   });
 
   it('gives a page drawn today its metadata, and a page not drawn none', () => {
@@ -127,9 +128,9 @@ describe("the footer's groups", () => {
   });
 
   it('holds Builtiz, Networks, AI assistants, Free tools, Support and Legal, in that order, each from the list', () => {
-    const groups = footerGroups(siteMap(day('2026-12-13')));
+    const groups = footerGroups(siteMap(day('2026-12-13'), { pages: sitePages(null) }));
     expect(groups.map((group) => group.title)).toEqual(['Builtiz', 'Networks', 'AI assistants', 'Free tools', 'Support', 'Legal']);
-    expect(groups[0]!.links).toEqual(SITE_PAGES.filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label })));
+    expect(groups[0]!.links).toEqual(sitePages(null).filter((page) => page.group === 'builtiz').map(({ href, label }) => ({ href, label })));
     expect(groups[1]!.links[0]).toEqual({ href: NETWORKS_HREF, label: 'All networks' });
     // A network in review is in the sitemap, not the footer (decision 1A, 14 Dec 2026).
     expect(groups[1]!.links.slice(1)).toEqual(networkPages().filter((page) => !page.inReview).map((page) => ({ href: page.href, label: page.name, mark: { network: page.slug } })));
@@ -137,16 +138,42 @@ describe("the footer's groups", () => {
     expect(groups[5]!.links.map((link) => link.href)).toEqual(SITE_PAGES.filter((page) => page.group === 'legal').map((page) => page.href));
   });
 
-  it('links every page the sitemap lists but home and a network in review, and nothing else', () => {
+  it.each([null, OUT])('links every page the sitemap lists but home and a network in review, and nothing else (release %o)', (release) => {
     const on = day('2026-12-13');
-    const linked = footerGroups(siteMap(on)).flatMap((group) => group.links.map((link) => link.href));
+    const pages = sitePages(release);
+    const linked = footerGroups(siteMap(on, { pages })).flatMap((group) => group.links.map((link) => link.href));
     const review: string[] = networkPages().filter((page) => page.inReview).map((page) => page.href);
     expect(review).toEqual(['/networks/instagram', '/networks/youtube']);
-    expect(linked.sort()).toEqual(sitemapPaths(on).filter((path) => path !== '/' && !review.includes(path)).sort());
+    expect(linked.sort()).toEqual(sitemapPaths(on, { pages }).filter((path) => path !== '/' && !review.includes(path)).sort());
   });
 
   it('leaves out a group with no page, but always draws Builtiz, which holds Sign in', () => {
     const groups = footerGroups(siteMap(day('2027-03-12'), { networks: [], assistants: [], pages: [] }));
     expect(groups).toEqual([{ title: 'Builtiz', links: [] }, { title: 'AI assistants', links: [{ href: ASSISTANTS_HREF, label: 'All assistants' }] }]);
+  });
+});
+
+describe('the pages that wait for a release', () => {
+  const waiting = RELEASE_PAGES.map((page) => page.href);
+
+  it('are listed nowhere until one is out: not in the sitemap, the menus or the footer, and with no search fields', () => {
+    const map = siteMap(day('2026-12-31'), { pages: sitePages(null) });
+    expect(map.filter((page) => waiting.includes(page.href))).toEqual([]);
+    expect(footerGroups(map).flatMap((group) => group.links).filter((link) => /docs|changelog/.test(link.href))).toEqual([]);
+    for (const href of ['/docs', '/docs/self-host', '/changelog'] as const) expect(pageMetadata(href, day('2026-12-31'), { pages: sitePages(null) })).toEqual({});
+  });
+
+  it('are all listed once one is out, with Docs in the Product menu and no sixth place in the bar', () => {
+    const map = siteMap(day('2026-12-31'), { pages: sitePages(OUT) });
+    expect(map.map((page) => page.href)).toEqual(expect.arrayContaining(waiting));
+    const groups = footerGroups(map);
+    expect(groups.find((group) => group.title === 'Builtiz')!.links.at(-1)).toEqual({ href: '/docs', label: 'Docs' });
+    expect(groups.find((group) => group.title === 'Docs')!.links.map((link) => link.href)).toEqual(['/docs/self-host', '/changelog']);
+    expect(barLinks(map).map((link) => link.href)).not.toContain('/docs');
+  });
+
+  it('have their route in the site, and the release a full number and day', () => {
+    for (const href of waiting) expect(existsSync(join(web, 'app/(site)/site', href, 'page.tsx')), href).toBe(true);
+    if (PUBLISHED_RELEASE) expect(`${PUBLISHED_RELEASE.version} ${PUBLISHED_RELEASE.on}`).toMatch(/^\d+\.\d+\.\d+ \d{4}-\d{2}-\d{2}$/);
   });
 });

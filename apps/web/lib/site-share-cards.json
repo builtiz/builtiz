@@ -25,5 +25,8 @@
   "/pricing": ["Plans and pricing", "Find a plan for your social accounts", "Compare Free, Builder and Pro.", "Compare the plans", "Monthly post limits and connected accounts by plan"],
   "/tools/social-media-bio-generator": ["Free Profile Kit", "Format a bio for each network", "Edit and copy the versions you want to use.", "Sample bio", "Weekend photo walks and tips for new photographers."],
   "/tools/claude-launch-post-skill": ["Free Claude skill", "Launch posts from your own facts", "Get a different post for each network.", "Tell Claude", "Write launch posts for my new release.", "You get", "Posts for Bluesky, X and LinkedIn, and a follow-up."],
+  "/docs": ["Docs", "Find your way around Builtiz", "Short guides, one job each.", "Run your own copy", "Start Builtiz with Docker.", "Connect your accounts", "See what each network needs."],
+  "/docs/self-host": ["Docs", "Run your own copy", "Builtiz on your own computer, with Docker.", "Try it first", "Use a made-up account.", "Then for real", "Connect your own accounts and schedule posts."],
+  "/changelog": ["Changelog", "What is new in Builtiz", "Read what changed, newest first."],
   "/tools/mastodon-character-limit": ["Free Mastodon tool", "Check a server’s character limit", "Look up the limit before you write or schedule a post.", "Example server", "Enter a Mastodon server to see its limit."]
 }

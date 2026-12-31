@@ -135,6 +135,19 @@ export const SITE_SEO = {
     title: 'X post scheduler',
     description: `Schedule posts on X with a paid Builtiz plan. Connect in ${connectSteps('x')} and see how links count toward the character limit.`,
   },
+  // Drawn once a release is out (`RELEASE_PAGES` in lib/site-pages.ts).
+  '/docs': {
+    title: 'Docs',
+    description: 'Guides for Builtiz: run your own copy, connect a social account, set up an AI assistant and get help.',
+  },
+  '/docs/self-host': {
+    title: 'Run your own social post scheduler',
+    description: 'Run Builtiz on your own computer with Docker. Try it with a made-up account, then connect your own accounts and schedule posts.',
+  },
+  '/changelog': {
+    title: 'Changelog',
+    description: 'What is new in Builtiz, newest first. Read what changed and what you can do with it.',
+  },
   // The free tools (lib/site-tools.ts): the job, then "free" (docs/site-guide.md, "Free tool").
   '/tools/social-media-bio-generator': {
     title: 'Social media bio generator, free Profile Kit',
