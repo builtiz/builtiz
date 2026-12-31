@@ -4,16 +4,17 @@
 //
 //   check <version> <commit>     refuses unless the commit is on dev, its checks passed, and nothing else has the version
 //   build <version> <commit>     builds both images for this machine's processor
-//   save <version> <commit> <processor> <folder>   writes them to a file there, once they were tried
-//   collect <version> <commit> <folder>   takes every processor's images from their files, and builds one more image that
-//                                holds the source of every Debian package in them
+//   save <version> <commit> <processor> <folder>   writes them to a file there, once they were tried, beside the source of
+//                                every Debian package in them
+//   collect <version> <commit> <folder>   takes every processor's images and sources from there, and builds one more image
+//                                that holds each source once
 //   publish <version> <commit>   uploads the source, then the images, and gives each its version
 //   verify <version>             reads them as a stranger does, with no sign-in
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const IMAGES = { api: 'Dockerfile', web: 'Dockerfile.web' };
@@ -96,7 +97,8 @@ export function sourcesIn(status) {
   const found = new Set();
   for (const record of status.replace(/\n[ \t]+/g, ' ').split(/\n{2,}/)) {
     const field = (name) => record.match(new RegExp(`^${name}: (.+)$`, 'm'))?.[1].trim();
-    if (!/^\S+ \S+ installed$/.test(field('Status') ?? '')) continue;
+    // Removed, with at most its settings left. Any other state, half installed too, has files in the image.
+    if (!field('Package') || /(not-installed|config-files)$/.test(field('Status') ?? '')) continue;
     const [, name, version] = (field('Source') ?? field('Package')).match(/^(\S+)(?: \((\S+)\))?$/);
     found.add(`${name}=${version ?? field('Version')}`);
     for (const list of [field('Built-Using'), field('Static-Built-Using')]) {
@@ -104,14 +106,15 @@ export function sourcesIn(status) {
     }
   }
   if (found.size === 0) throw new Error('The image lists no Debian package.');
+  // They are handed to apt, so each must be a name and a version by Debian's rules, and never an option.
+  for (const one of found) if (!/^[a-z0-9][a-z0-9+.-]+=[0-9][A-Za-z0-9.+:~-]*$/.test(one)) throw new Error(`"${one}" is not a Debian source and version.`);
   return [...found].sort();
 }
 
 /**
  * Downloads the sources named on its input into /source, inside the base the API's image is built on, which has
- * Debian's lists and keys. Not inside our own image: this job may publish later, so nothing we built runs in it. apt
- * checks each file against those signed lists, and stops at a version it cannot find, naming it. Debian's live lists
- * drop a version once a newer one is out, so the dated copy that the base image says it was built from is asked too.
+ * Debian's lists and keys. apt checks each file against those signed lists. A
+ * version it cannot find stops it, and every such one is named. Debian's live lists drop a version once a newer one is out, so the dated copy that the base image says it was built from is asked too.
  */
 export const FETCH_SOURCE = `set -eu
 export LC_ALL=C
@@ -124,7 +127,12 @@ fi
 sed -i.bak 's/^Types: deb$/Types: deb-src/' debian.sources
 apt-get -o Acquire::Retries=3 update
 cd /source
-xargs apt-get -o Acquire::Retries=3 source --download-only --only-source < /wanted
+xargs apt-get -o Acquire::Retries=3 source --download-only --only-source -- < /wanted || {
+  while read -r one; do
+    apt-get source --print-uris --only-source -- "$one" > /dev/null 2>&1 || echo "No source for $one" >&2
+  done < /wanted
+  exit 1
+}
 `;
 
 /** The pinned base of an image. */
@@ -225,17 +233,6 @@ function mustBeFor(name, processor) {
   if (built !== processor) throw new Error(`${name} is for ${built}, not ${processor}.`);
 }
 
-function save(version, commit, processor, folder) {
-  if (!PROCESSORS.includes(processor)) throw new Error(`The processor is one of ${PROCESSORS.join(', ')}.`);
-  const parts = Object.keys(IMAGES).map((image) => {
-    mustBeFor(`${nameOf(image)}:${version}`, processor);
-    docker('tag', `${nameOf(image)}:${version}`, partOf(image, version, processor));
-    return partOf(image, version, processor);
-  });
-  mkdirSync(folder, { recursive: true });
-  docker('save', '-o', join(folder, FILE), ...parts);
-}
-
 /** dpkg's record in an image. Copied out, not run: the image may be for another processor. */
 function packageRecord(name, processor) {
   const folder = mkdtempSync(join(tmpdir(), 'builtiz-packages-'));
@@ -250,24 +247,47 @@ function packageRecord(name, processor) {
   }
 }
 
+const folderOf = (folder, processor) => join(folder, `images-${processor}`);
+
+function save(version, commit, processor, folder) {
+  if (!PROCESSORS.includes(processor)) throw new Error(`The processor is one of ${PROCESSORS.join(', ')}.`);
+  const parts = Object.keys(IMAGES).map((image) => {
+    mustBeFor(`${nameOf(image)}:${version}`, processor);
+    docker('tag', `${nameOf(image)}:${version}`, partOf(image, version, processor));
+    return partOf(image, version, processor);
+  });
+  const source = join(resolve(folderOf(folder, processor)), 'source');
+  mkdirSync(source, { recursive: true });
+  const wanted = [...new Set(parts.flatMap((part) => sourcesIn(packageRecord(part, processor))))].sort();
+  const base = baseOf(readFileSync(IMAGES.api, 'utf8'));
+  const { status } = spawnSync('docker', ['run', '--rm', '-i', '--user', 'root', '-v', `${source}:/source`, '--entrypoint', 'sh', base, '-c', FETCH_SOURCE],
+    { input: `${wanted.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
+  if (status !== 0) throw new Error('Debian did not give every source these images need. The lines above say why, and name what is missing.');
+  checkSources(source, wanted);
+  // Last, so that no file of the images exists without their source beside it.
+  docker('save', '-o', join(folderOf(folder, processor), FILE), ...parts);
+}
+
 function collect(version, commit, folder) {
   const byImage = {};
+  const source = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
   for (const processor of PROCESSORS) {
-    const file = join(folder, `images-${processor}`, FILE);
-    docker('load', '-i', file);
-    rmSync(file);
+    const from = folderOf(folder, processor);
+    docker('load', '-i', join(from, FILE));
+    rmSync(join(from, FILE));
     for (const image of Object.keys(IMAGES)) {
       const name = partOf(image, version, processor);
       mustBeFor(name, processor);
       byImage[`${image} ${processor}`] = sourcesIn(packageRecord(name, processor));
     }
+    // A source both processors need has the same files, so it is kept once.
+    for (const name of onlyFiles(join(from, 'source'))) copyFileSync(join(from, 'source', name), join(source, name));
+    rmSync(join(from, 'source'), { recursive: true });
   }
   const wanted = [...new Set(Object.values(byImage).flat())].sort();
-  const source = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
-  execFileSync('docker', ['run', '--rm', '-i', '--user', 'root', '-v', `${source}:/source`, '--entrypoint', 'sh', baseOf(readFileSync(IMAGES.api, 'utf8')), '-c', FETCH_SOURCE], { input: `${wanted.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
   checkSources(source, wanted);
   const bytes = readdirSync(source).reduce((sum, name) => sum + statSync(join(source, name)).size, 0);
-  console.log(`[release] the source of ${wanted.length} Debian packages is whole, ${Math.round(bytes / 1e6)} MB`);
+  console.log(`[release] the source of the Debian packages is whole: ${wanted.length} sources, ${Math.round(bytes / 1e6)} MB`);
   writeFileSync(join(source, 'SOURCES.txt'), sourceList(byImage));
   execFileSync('docker', ['build', '--provenance=false', '--platform', 'linux/amd64', '-t', `${nameOf('api')}:${sourceOf(version)}`, ...labels(version, commit, { title: 'Source of the Debian packages in the Builtiz images' }), '-f', '-', source],
     { input: 'FROM scratch\nCOPY . /source\n', stdio: ['pipe', 'inherit', 'inherit'] });

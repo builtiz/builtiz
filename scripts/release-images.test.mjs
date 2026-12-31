@@ -41,7 +41,8 @@ test('nothing is uploaded until every image was tried and every source is there'
   const text = file('.github/workflows/release-images.yml');
   const job = (name) => text.split(`\n  ${name}:\n`)[1].split(/\n  [a-z]+:\n/)[0];
   assert.doesNotMatch(job('build'), /docker login|GITHUB_TOKEN|release-images\.mjs publish/);
-  assert.match(job('build'), /self-host-smoke\.mjs --images --restore[^]*release-images\.mjs save /);
+  // `save` collects the sources, so a file of the images never leaves a build job without them.
+  assert.match(job('build'), /self-host-smoke\.mjs --images --restore[^]*release-images\.mjs save [^]*upload-artifact@/);
   assert.match(job('publish'), /^    needs: build$/m);
   assert.match(job('publish'), /release-images\.mjs collect [^]*docker login [^]*release-images\.mjs publish /);
 });
@@ -82,8 +83,9 @@ test('a second run publishes the source again unless the image it belongs to is 
   assert.deepEqual(await left('api:0.1.0-source', 'api:0.1.0'), ['web:0.1.0']);
 });
 
-test('the sources are fetched inside the pinned base, never inside an image we built', () => {
-  assert.match(file('Dockerfile'), new RegExp(`^FROM ${baseOf(file('Dockerfile'))} AS runtime$`, 'm'));
+test('the sources are fetched inside the pinned base that the images are built on', () => {
+  assert.match(baseOf(file('Dockerfile')), /\/node:22-slim@sha256:[0-9a-f]{64}$/);
+  assert.equal(baseOf(file('Dockerfile.web')), baseOf(file('Dockerfile')));
   assert.throws(() => baseOf('FROM node:22-slim AS runtime\n'), /no pinned base/);
 });
 
@@ -99,18 +101,25 @@ test('every installed package counts, by the source it was built from, and so do
     record('Package: libfoo1', 'Status: hold ok installed', 'Source: foo', 'Version: 1:2.0-1'),
     record('Package: libfoo-extra', 'Status: install ok installed', 'Source: foo', 'Version: 1:2.0-1'),
     record('Package: libslang2', 'Status: install ok installed', 'Source: slang2', 'Version: 2.3-1', 'Built-Using: unicode-data (= 15.0.0-1), other (= 1:3-1)', 'Static-Built-Using: rust-x (= 0.1-2)'),
+    record('Package: folded', 'Status: install ok half-configured', 'Version: 4-1', 'Built-Using: one (= 1-1),', ' two (= 2-1)'),
     record('Package: gone', 'Status: deinstall ok config-files', 'Version: 1-1'),
+    record('Package: never', 'Status: unknown ok not-installed'),
   ].join('\n\n') + '\n';
-  assert.deepEqual(sourcesIn(status), ['bash=5.2-1', 'foo=1:2.0-1', 'other=1:3-1', 'rust-x=0.1-2', 'slang2=2.3-1', 'tzdata=2026a-0', 'unicode-data=15.0.0-1']);
+  assert.deepEqual(sourcesIn(status), ['bash=5.2-1', 'folded=4-1', 'foo=1:2.0-1', 'one=1-1', 'other=1:3-1', 'rust-x=0.1-2', 'slang2=2.3-1', 'two=2-1', 'tzdata=2026a-0', 'unicode-data=15.0.0-1']);
   assert.throws(() => sourcesIn(''), /no Debian package/);
+  for (const source of ['-oDir::Etc=x', 'foo (-1)', 'foo (1 --x)']) assert.throws(() => sourcesIn(`Package: foo\nStatus: install ok installed\nVersion: 1\nSource: ${source}\n`), source);
 });
 
-/** Runs the fetch as the image does, with stand-ins for Debian's tools and a folder in place of the root. */
-function fetchSource(t, { wanted, status = 0, sources }) {
+/** Runs the fetch as the base image does, with a stand-in for apt that has every source but `gone`, and a folder in place of the root. */
+function fetchSource(t, { wanted, sources, gone = [], update = 0 }) {
   const root = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const name of ['bin', 'source', 'lists']) mkdirSync(join(root, name));
-  writeFileSync(join(root, 'bin/apt-get'), `#!/bin/sh\ncase " $* " in *" update "*) exit 0;; esac\nfor one in "$@"; do case "$one" in -o|Acquire*) ;; *=*) echo "$one" >> ${root}/asked;; esac; done\nexit ${status}\n`);
+  writeFileSync(join(root, 'bin/apt-get'), `#!/bin/sh
+echo "$*" >> ${root}/asked
+case " $* " in *" update "*) exit ${update};; esac
+for one in "$@"; do case " ${gone.join(' ')} " in *" $one "*) exit 100;; esac; done
+`);
   chmodSync(join(root, 'bin/apt-get'), 0o755);
   writeFileSync(join(root, 'lists/debian.sources'), sources);
   const script = FETCH_SOURCE.replaceAll('/etc/apt/sources.list.d', `${root}/lists`).replace(/(?<=\s)\/(wanted|source)\b/g, `${root}/$1`);
@@ -124,16 +133,25 @@ const DATED = '# http://snapshot.debian.org/archive/debian/20261218T000000Z\n';
 test('it asks Debian for exactly the versions wanted, from the live lists and the dated copy the base names', (t) => {
   const got = fetchSource(t, { wanted: ['ffmpeg=7:5.1-0+deb12u1', 'foo=1:2.0-1'], sources: `Types: deb\n${DATED}${LIVE}` });
   assert.equal(got.status, 0, got.stderr);
-  assert.deepEqual(got.asked, ['ffmpeg=7:5.1-0+deb12u1', 'foo=1:2.0-1']);
+  assert.equal(got.asked.length, 2);
+  assert.match(got.asked[1], / source --download-only --only-source -- ffmpeg=7:5\.1-0\+deb12u1 foo=1:2\.0-1$/);
   assert.equal(got.live, `Types: deb-src\n${DATED}${LIVE}`);
   assert.equal(got.dated, 'Types: deb-src\nURIs: http://snapshot.debian.org/archive/debian/20261218T000000Z\nCheck-Valid-Until: no\nSuites: bookworm\nSigned-By: /a/key.gpg\n');
 });
 
-test('a base that names no dated copy still works, and a version Debian does not have stops the release', (t) => {
+test('a base that names no dated copy still works', (t) => {
   const got = fetchSource(t, { wanted: ['foo=1:2.0-1'], sources: `Types: deb\n${LIVE}` });
   assert.equal(got.status, 0, got.stderr);
   assert.equal(got.dated, '');
-  assert.notEqual(fetchSource(t, { wanted: ['foo=9-9'], sources: `Types: deb\n${LIVE}`, status: 100 }).status, 0);
+});
+
+test('versions Debian does not have stop the release, each one named, and so do lists that cannot be read', (t) => {
+  const got = fetchSource(t, { wanted: ['bar=3', 'foo=9-9', 'zoo=8-8'], sources: `Types: deb\n${LIVE}`, gone: ['foo=9-9', 'zoo=8-8'] });
+  assert.notEqual(got.status, 0);
+  assert.equal(got.stderr, 'No source for foo=9-9\nNo source for zoo=8-8\n');
+  const unread = fetchSource(t, { wanted: ['bar=3'], sources: `Types: deb\n${LIVE}`, update: 100 });
+  assert.notEqual(unread.status, 0);
+  assert.equal(unread.asked.length, 1);
 });
 
 test('the sources must be whole, and match what the images hold: nothing missing, nothing else', (t) => {
@@ -141,7 +159,7 @@ test('the sources must be whole, and match what the images hold: nothing missing
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const put = (name, text) => writeFileSync(join(folder, name), text);
   const sum = (text) => createHash('sha256').update(text).digest('hex');
-  const dsc = (name, version, files) => put(`${name}_${version.replace(/^\d+:/, '')}.dsc`, `Hash: SHA512\n\nSource: ${name}\nVersion: ${version}\nChecksums-Sha256:\n${files.map(([one, text]) => ` ${sum(text)} ${text.length} ${one}\n`).join('')}Files:\n 0 0 x\n`);
+  const dsc = (name, version, files) => put(`${name}_${version.replace(/^\d+:/, '')}.dsc`, `Hash: SHA512\n\nSource: ${name}\nVersion: ${version}\nChecksums-Sha256:\n${files.map(([one, text]) => ` ${sum(text)} ${text.length} ${one}\n`).join('')}Files:\n 0 0 x\n\n-----BEGIN PGP SIGNATURE-----\nVersion: GnuPG v1\n\nabc=\n`);
   dsc('foo', '1:2.0-1', [['foo_2.0.orig.tar.xz', 'original'], ['foo_2.0-1.debian.tar.xz', 'changes']]);
   dsc('bar', '3', [['bar_3.tar.xz', 'bar']]);
   put('foo_2.0.orig.tar.xz', 'original');
