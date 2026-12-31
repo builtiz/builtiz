@@ -17,6 +17,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Words that arrive fast no longer make the Write screen fail.** Holding a key down on a slow computer could stop React with "Maximum update depth exceeded" (seen on 15 Dec): the composer set state after every keystroke. No words were lost in our tests (`apps/e2e/tests/fast-typing.spec.ts`).
 
+- **Five CodeQL findings.** The patterns that trim the end of links, @names, #tags and host names, and those that cut addresses and tokens out of Instagram's and Threads' refusals, were reworked. They give the same results as before.
+
 - **Emails the mail service does not take.** They are now reported to Sentry by a code of ours and never the service's words: a refusal, a refused sign-in, no answer, and (once the mail webhook is on) an email Resend took and then could not send, such as past its daily allowance. A failed send is reported at most once in ten minutes for each kind and process. Before, only our own caps were reported. Sentry's alert rules cover it (`docs/measurement-setup.md`, step 9). Not checked: how Resend answers once its daily allowance is used up.
 
 - **Emails to people.** Every email a person gets has one look, on a computer and a phone, with one button and the same words as plain text. "Your password changed" now links to the page that resets it. The copy check reads all of them; before, it never read the sign-in and restore emails. Click and open tracking must stay off for the sending domain (seen off on 28 Dec, with one real email), since the links hold secrets (`docs/architecture.md`). Not sent by any code yet: launch day (the people who left their email on builtiz.com).

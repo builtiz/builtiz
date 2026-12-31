@@ -9,7 +9,7 @@ import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNetworks } from '../src/networks/networks.js';
 import { readTokenKeys } from '../src/networks/secrets.js';
-import { MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
+import { hostName, MEDIA_PULL_WINDOW_MS, mediaAddress, mediaHostFromEnv, mediaHostRoute } from '../src/media/media-host.js';
 import { startStorageStandIn, type StorageStandIn } from '../src/media/storage-stand-in.js';
 import { createStorage, type Storage } from '../src/media/storage.js';
 import { ImagesRefused, imagesToSend } from '../src/media/send-media.js';
@@ -290,6 +290,13 @@ describe('MEDIA_HOST', () => {
     for (const wrong of ['https://media.builtiz.com', 'media.builtiz.com/', 'media.builtiz.com:443', 'media', 'media.builtiz.com/m']) {
       expect(() => mediaHostFromEnv(wrong), wrong).toThrow('MEDIA_HOST is a host name alone');
     }
+  });
+
+  it('leaves the dots at the end out of a host name', () => {
+    const started = performance.now();
+    expect(hostName(`${HOST}${'.'.repeat(60_000)}`)).toBe(HOST);
+    expect(hostName(`${'.'.repeat(60_000)}x`)).toBeNull();
+    expect(performance.now() - started).toBeLessThan(500);
   });
 });
 

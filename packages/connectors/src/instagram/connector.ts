@@ -127,12 +127,14 @@ function refusal(answer: HttpAnswer): { code?: number; subcode?: number; message
 export function scrubInstagram(words: string): string {
   return words
     .replace(/\b\d{5,30}\|[A-Za-z0-9_-]{16,}/g, '[app token]')
-    .replace(/\b(?:EAA|IG)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
+    // A token has small letters or digits; a name all in capitals has neither and stays.
+    .replace(/\b(?:EAA|IG)([A-Za-z0-9_-]{16,})/g, (word, rest: string) => (/[a-z0-9]/.test(rest) ? '[token]' : word))
     .replace(/\b[0-9a-f]{32}\b/gi, '[secret]')
     .replace(/\bhttps?:\/\/\S+/gi, '[address]')
     .replace(/\bhttps?%3A%2F%2F\S+/gi, '[address]')
-    .replace(/\S*\/m\/[0-9a-f-]{36}\/\S*/gi, '[address]')
-    .replace(/\S*post-images\S*/gi, '[address]');
+    // The whole word that holds one of our own addresses.
+    .replace(/(?<!\S)\S*\/m\/[0-9a-f-]{36}\/\S*/gi, '[address]')
+    .replace(/(?<!\S)\S*post-images\S*/gi, '[address]');
 }
 
 function detail(answer: HttpAnswer): string {

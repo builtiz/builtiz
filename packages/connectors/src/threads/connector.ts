@@ -140,13 +140,13 @@ function scrub(words: string): string {
   return words
     .replace(/TH\|[^|\s]*\|\S+/g, '[app token]')
     // A token has small letters or digits; Meta's own error names (`THREADS_API__…`) have neither and stay.
-    .replace(/\b(?:TH|EAA)(?=[A-Z_-]*[a-z0-9])[A-Za-z0-9_-]{16,}/g, '[token]')
+    .replace(/\b(?:TH|EAA)([A-Za-z0-9_-]{16,})/g, (word, rest: string) => (/[a-z0-9]/.test(rest) ? '[token]' : word))
     .replace(/\b[0-9a-f]{32}\b/gi, '[secret]')
     // An image's address holds a mark that stands for a key (`ContentMedia.url`): Meta may repeat it in its words.
     .replace(/\bhttps?:\/\/\S+/gi, '[address]')
-    // Also when repeated URL-encoded, or without its start.
+    // Also when repeated URL-encoded, or without its start (then the whole word goes).
     .replace(/\bhttps?%3A%2F%2F\S+/gi, '[address]')
-    .replace(/\S*post-images\S*/gi, '[address]');
+    .replace(/(?<!\S)\S*post-images\S*/gi, '[address]');
 }
 
 const failure = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 300);

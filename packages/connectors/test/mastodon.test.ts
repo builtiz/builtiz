@@ -611,6 +611,13 @@ describe('a hostile server', () => {
     expect(performance.now() - started).toBeLessThan(500);
   });
 
+  it('counts marks inside a link and after it', () => {
+    const started = performance.now();
+    expect(countMastodon(`https://a.example/${'!'.repeat(60_000)}x`)).toBe(23);
+    expect(countMastodon(`https://a.example/${'!?'.repeat(30_000)}`)).toBe(23 + 60_000);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
   it('does not tell someone to retry when a saved post has an unusable id', () => {
     expect(mastodonOutcome(answer(200, { id: '1/../2', url: 'https://social.example/@maya/1' }), new Date(), { server: 'social.example' })).toMatchObject({ kind: 'unknown', needsConfirmation: true });
   });

@@ -19,7 +19,7 @@ export const MASTODON_URL_CHARS = 23;
  * off here and counted as itself: where Mastodon keeps it in the link, this counts one more, never one fewer.
  */
 const LINK = /https?:\/\/[^\s<>"]+/giu;
-const LINK_TAIL = /[.,:;!?'")\]}>…]+$/u;
+const LINK_TAIL = /(?<![.,:;!?'")\]}>…])[.,:;!?'")\]}>…]+$/u;
 
 /**
  * A mention of someone on another server, `@name@server`: Mastodon counts only `@name`. The pattern is Mastodon's
