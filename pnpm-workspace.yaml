@@ -8,3 +8,6 @@ overrides:
   # esbuild's dev server answers any website). drizzle-kit 0.31.11 never loads that loader, and nothing here runs
   # esbuild's server, so this only clears the alert; drizzle-kit's own esbuild is already 0.25.
   "@esbuild-kit/core-utils>esbuild": "^0.25.12"
+  # Sentry's packages ask for glob 14, whose fixes are in 15.0.14 only (GHSA-ph72-6qx5-m2gq, GHSA-w4g8-mp59-hhc3). They
+  # use its `glob`, `Ignore` and `escape`, to choose source maps to upload, which nothing here does; 15 still has all three.
+  "@sentry/bundler-plugins>glob": "^15.0.14"
