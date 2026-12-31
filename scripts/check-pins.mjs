@@ -9,6 +9,7 @@
 // - `image:`, `container:`, `FROM`, `COPY --from=<image>`, `RUN --mount=…,from=<image>`, `docker://…` and an image named by its registry in a run step carry
 //   `name:tag@sha256:…`: the digest is what is pulled, and the tag is kept so Dependabot can offer the next one
 //   (in a run step, which Dependabot does not read, the digest alone will do).
+// Builtiz's own images in the Compose files carry their version alone: release-images.mjs never changes a published one.
 // What it cannot see: an image a run step names without its registry (`docker run postgres:17`), or one whose name
 // a script builds at run time. It fails when git lists no workflow or no Dockerfile.
 import { execFileSync } from 'node:child_process';
@@ -29,6 +30,9 @@ export function isPinnedFile(path) {
   return WORKFLOW.test(path) || DOCKERFILE.test(path) || COMPOSE.test(path);
 }
 
+/** Builtiz's own images in the Compose files, by version: their digest exists only after the commit that names them. */
+const OWN_IMAGE = /^ghcr\.io\/builtiz\/(?:api|web):\d+\.\d+\.\d+$/;
+
 const unquote = (value) => value.replace(/^(["'])(.*)\1$/, '$2');
 
 const ANY_DIGEST = /^[^\s@]+@sha256:[0-9a-f]{64}$/;
@@ -38,7 +42,7 @@ function image(value, what, tagToo = true) {
   return (tagToo ? WITH_DIGEST : ANY_DIGEST).test(value) ? null : `${what} "${value}" is not pinned by digest. Write it as name:tag@sha256:… (docker buildx imagetools inspect name:tag gives the digest).`;
 }
 
-function yamlLine(line) {
+function yamlLine(line, compose) {
   const found = [];
   // A YAML comment starts at a # that follows a space or begins the line.
   const [code, ...rest] = line.split(/(?:^|\s)#/);
@@ -61,6 +65,8 @@ function yamlLine(line) {
   // so one built from an expression (${{ matrix.image }}) fails: nothing here can tell what it pulls.
   const named = /^\s*(?:-\s*)?(?:image|container):\s*(\S.*?)\s*$/.exec(code);
   if (named) {
+    // `!reset null` (compose.*.build.yml) takes the image away.
+    if (compose && (OWN_IMAGE.test(unquote(named[1])) || named[1] === '!reset null')) return found;
     const problem = image(unquote(named[1]), 'The image');
     return problem ? [problem] : found;
   }
@@ -104,7 +110,7 @@ export function unpinned(path, text) {
   const lines = text.split('\n');
   const found = DOCKERFILE.test(path)
     ? dockerfileProblems(lines)
-    : lines.flatMap((line, index) => yamlLine(line).map((problem) => [index, problem]));
+    : lines.flatMap((line, index) => yamlLine(line, COMPOSE.test(path)).map((problem) => [index, problem]));
   return found.map(([index, problem]) => `${path}:${index + 1}: ${problem}`);
 }
 

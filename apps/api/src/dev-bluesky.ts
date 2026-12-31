@@ -1,4 +1,5 @@
-import { startBlueskyStandIn } from '@builtiz/connectors/testing';
+// Not `/testing`, which loads every stand-in: the image keeps this one only, for the demo (Dockerfile).
+import { startBlueskyStandIn } from '@builtiz/connectors/testing/bluesky';
 
 /**
  * A stand-in Bluesky server for local demos, so the whole path (connect,
