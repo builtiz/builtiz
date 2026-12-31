@@ -17,6 +17,7 @@ function page() {
       document.dispatchEvent(new Event('visibilitychange'));
     },
     focus: () => window.dispatchEvent(new Event('focus')),
+    pageShown: (persisted: boolean) => window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted })),
   };
 }
 
@@ -43,6 +44,21 @@ describe('readOnReturn: Settings reads its list again when the person comes back
     const read = vi.fn();
     readOnReturn(tab, read);
     tab.focus();
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a page restored from the browser back-forward cache and ignores a first page show', () => {
+    const tab = page();
+    const read = vi.fn();
+    const stop = readOnReturn(tab, read);
+    tab.pageShown(false);
+    expect(read).not.toHaveBeenCalled();
+    tab.pageShown(true);
+    tab.focus();
+    expect(read).toHaveBeenCalledTimes(1);
+    stop();
+    tab.pageShown(true);
+    vi.advanceTimersByTime(READ_AGAIN_MS);
     expect(read).toHaveBeenCalledTimes(1);
   });
 

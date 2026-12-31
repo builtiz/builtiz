@@ -396,3 +396,112 @@
   .cardList > li:only-child .cardArrow { margin: 0 0 0 auto; }
   .cardList > li:only-child .cardInfo { flex: 1; }
 }
+
+/* Network colors describe the destination. Builtiz actions and delivery states retain their own tokens. */
+.story [data-guide-network],
+.story[data-guide-network] {
+  --network-guide-ink: #414d74;
+  --network-guide-accent: #7487cf;
+  --network-guide-pale: #edf0fa;
+  --network-guide-wash: #dfe5fc;
+}
+.story [data-guide-network='linkedin'],
+.story[data-guide-network='linkedin'] {
+  --network-guide-ink: #0a548d;
+  --network-guide-accent: #0a66c2;
+  --network-guide-pale: #e8f3fc;
+  --network-guide-wash: #bddbf2;
+}
+.story [data-guide-network='bluesky'],
+.story[data-guide-network='bluesky'] {
+  --network-guide-ink: #075caa;
+  --network-guide-accent: #168af3;
+  --network-guide-pale: #e6f5ff;
+  --network-guide-wash: #b8e2fc;
+}
+.story [data-guide-network='mastodon'],
+.story[data-guide-network='mastodon'] {
+  --network-guide-ink: #443c91;
+  --network-guide-accent: #6356d8;
+  --network-guide-pale: #f0edff;
+  --network-guide-wash: #d8d2fe;
+}
+.story [data-guide-network='discord'],
+.story[data-guide-network='discord'] {
+  --network-guide-ink: #414bb0;
+  --network-guide-accent: #5865f2;
+  --network-guide-pale: #eef0ff;
+  --network-guide-wash: #cdd2ff;
+}
+.story [data-guide-network='telegram'],
+.story[data-guide-network='telegram'] {
+  --network-guide-ink: #0b6387;
+  --network-guide-accent: #229ed9;
+  --network-guide-pale: #e7f8ff;
+  --network-guide-wash: #c6eaf6;
+}
+.story [data-guide-network='x'],
+.story[data-guide-network='x'] {
+  --network-guide-ink: #21232b;
+  --network-guide-accent: #262b35;
+  --network-guide-pale: #f0f2f5;
+  --network-guide-wash: #d3d9df;
+}
+.story [data-guide-network='instagram'],
+.story[data-guide-network='instagram'] {
+  --network-guide-ink: #93365f;
+  --network-guide-accent: #c94b8c;
+  --network-guide-pale: #fff2f7;
+  --network-guide-wash: #f4cbe4;
+}
+.story [data-guide-network='youtube'],
+.story[data-guide-network='youtube'] {
+  --network-guide-ink: #a62626;
+  --network-guide-accent: #d73333;
+  --network-guide-pale: #fff1f1;
+  --network-guide-wash: #f6d1cf;
+}
+.story[data-guide-network] > .hero {
+  background: radial-gradient(ellipse at 87% 32%, white, transparent 63%), linear-gradient(128deg, var(--network-guide-pale), var(--network-guide-wash));
+}
+.story[data-guide-network='instagram'] > .hero {
+  background: radial-gradient(ellipse at 88% 30%, white, transparent 60%), linear-gradient(126deg, #fff0dc, var(--network-guide-pale) 52%, var(--network-guide-wash));
+}
+.story[data-guide-network='mastodon'] > .hero {
+  background: radial-gradient(ellipse at 86% 34%, #f8f5ff, transparent 58%), linear-gradient(125deg, #edf1fe, var(--network-guide-wash));
+}
+.identityMark {
+  display: grid;
+  place-items: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  flex: none;
+  background: white;
+  border: 1px solid color-mix(in srgb, var(--network-guide-accent) 25%, white);
+  border-radius: .75rem;
+  box-shadow: 0 4px 10px -7px var(--network-guide-ink);
+}
+.story[data-guide-network] .postStack::before {
+  background-image: radial-gradient(color-mix(in srgb, var(--network-guide-accent) 35%, transparent) 1px, transparent 1.4px);
+}
+.story[data-guide-network] .postStack::after { background: var(--network-guide-wash); }
+.story[data-guide-network] .setupSection { background: var(--network-guide-pale); }
+.story[data-guide-network] .stepNumber { background: var(--network-guide-wash); color: var(--network-guide-ink); }
+.story[data-guide-network] .capture {
+  background: radial-gradient(ellipse at 85% 0%, var(--network-guide-wash), transparent 60%), var(--network-guide-pale);
+}
+.story[data-guide-network] .finish { background: linear-gradient(118deg, var(--network-guide-pale), var(--network-guide-wash)); }
+.card[data-guide-network] .cardMark { background: var(--network-guide-pale); }
+.card[data-guide-network]:hover { border-color: var(--network-guide-accent); }
+.sampleSection[data-guide-network] { background: var(--network-guide-pale); }
+.sampleChoices button[aria-pressed='true'][data-guide-network] {
+  border-color: var(--network-guide-ink);
+  box-shadow: 0 2px 0 var(--network-guide-ink);
+  color: var(--network-guide-ink);
+  background: var(--network-guide-pale);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .sampleSection, .sampleChoices button { transition: background-color .2s ease, border-color .2s ease; }
+  .card[data-guide-network] .cardMark { transition: transform .18s ease; }
+  .card[data-guide-network]:hover .cardMark { transform: translateY(-2px); }
+}

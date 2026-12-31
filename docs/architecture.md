@@ -593,6 +593,14 @@ The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-c
 
 ## AI assistants
 
+The public guide and Settings use the same metadata for setup. `remoteSettings` serializes the public HTTP server address in the selected file format. It excludes addresses with credentials, query strings or fragments. Only the canonical hosted endpoint can be sent through a provider install link. The registry keeps unverified clients out of named navigation, setup and indexing.
+
+Settings reads the signed-in account’s assistant list on return and checks once more for delayed authorization. Repeated return signals coalesce. Reads started before a permission change cannot replace a newer result. Permission reviews retain their account selections. A connection means an active grant. Last use requires a tool call. A failed refresh leaves the last good list available with a retry.
+
+The empty dashboard checks for an assistant after its normal snapshot resolves. A connected assistant adds a link to begin a draft in Approvals, including when no network has been connected yet. This extra read does not gate writing. The [activation report](activation-report.md) separates the first connection, editor and assistant drafts, scheduling and confirmed delivery.
+
+The first draft request in Settings and empty Approvals only copies text. The user sends it in their assistant. When the menu reports a changed count, empty Approvals reloads to show the first draft. A list with drafts under review waits for an explicit refresh so the current selection stays stable.
+
 Built 4 Dec 2026 (the assistant slice, pull request 1 of 4: the sign-in base). An AI assistant (Claude, Claude Code, Codex, Grok Build, VS Code, Antigravity, and since 14 Dec Muse Code, Grok Bot and Grok) connects with OAuth 2.1, as the MCP specification (2026-07-28) asks. Better Auth's `mcp()` makes the API the authorization server, `jwt()` signs the access tokens, and `cimd()` reads an app's published description (a Client ID Metadata Document, through `@better-auth/cimd/node`, which refuses private addresses). Apps may also register themselves (Dynamic Client Registration), which Grok Build and Antigravity's remote agents need. The MCP server (`@modelcontextprotocol/server` 2.4.0, `legacy: 'stateless'` so hosts on the 2025 revisions work) answers `POST /mcp`. Since pull request 2 (4 Dec 2026) it has two free tools and the account tools (`apps/api/src/assistant-tools.ts`, below); an assistant drafts, and the person approves in Approvals. Since pull request 3 (4 Dec 2026) an assistant allowed to post schedules, posts now or unschedules after the person's yes in the chat (`apps/api/src/assistant-posting.ts`, "Posting from the chat" below).
 
 | Table | Holds |

@@ -188,7 +188,7 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
     const { marketingHeadline: headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
     expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
       headline: 'One draft. Many networks.',
-      subline: 'Share the news with your readers and the details with your crew. Write once, tailor each post and schedule them together.',
+      subline: 'Tailor your post for each network. Schedule all versions together and track delivery on each account.',
       weekTitle: 'See your whole week.',
       deliveryTitle: 'What happened to my post?',
       promisesTitle: 'How assistant access works',

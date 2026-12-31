@@ -5,19 +5,25 @@ for (const width of [375, 1280]) {
   test(`network shortcuts, sample delivery and assistant setup at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl + '/assistants');
-    const art = page.getByRole('group', { name: 'Jump to a network example' });
+    const example = page.locator('#example');
+    const preview = example.getByRole('group', { name: 'Choose a network' });
     const draft = page.locator('#story-draft-result');
-    const networkLinks = await art.getByRole('link').all();
-    expect(networkLinks.length).toBeGreaterThan(0);
-    for (const link of networkLinks) {
-      const hash = await link.getAttribute('href');
-      expect(hash).toMatch(/^#draft-[\w-]+$/);
-      await link.click();
-      const button = page.locator(hash!);
-      await expect(button).toBeInViewport();
+    for (const name of ['LinkedIn', 'Bluesky', 'Discord', 'Telegram', 'Mastodon', 'X']) {
+      const choice = preview.getByRole('button', { name, exact: true });
+      const network = name.toLowerCase();
+      const hash = '#draft-' + network;
+      await choice.click();
+      await expect(choice).toHaveAttribute('aria-pressed', 'true');
+      const button = page.locator(hash);
       await expect(button).toHaveAttribute('aria-pressed', 'true');
-      await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/' + hash!.slice(7));
+      await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/' + network + '?assistant=chatgpt');
+      await expect(page).toHaveURL(E2E.siteUrl + '/assistants' + hash);
+      await expect(button).toBeInViewport();
     }
+    await example.getByRole('button', { name: 'Choose assistant' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Claude', exact: true }).click();
+    await expect(example.getByRole('link', { name: 'Claude setup' })).toHaveAttribute('href', '/assistants/claude?network=x');
+    await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/x?assistant=claude');
     const journey = page.locator('#journey');
     if (width === 375) {
       await expect(journey).toBeHidden();
@@ -37,6 +43,16 @@ for (const width of [375, 1280]) {
       await page.goto(E2E.siteUrl + path);
       await page.getByRole('link', { name: 'See setup steps', exact: true }).click();
       await expect(page.locator('#connect-title')).toBeInViewport();
+      const fallback = page.locator('#connect summary').filter({ hasText: /Set up manually|Use the terminal instead/ });
+      if (await fallback.count()) {
+        const link = page.locator('#connect a').filter({ hasText: 'Add to Claude' });
+        if (await link.count()) {
+          const url = new URL((await link.getAttribute('href'))!);
+          expect(url.origin).toBe('https://claude.ai');
+          expect(url.searchParams.get('connectorUrl')).toBe('https://app.builtiz.com/mcp');
+        }
+        await fallback.click();
+      }
       await expect(page.locator('#connect pre').first()).toBeVisible();
       await page.getByRole('link', { name: 'Already connected?' }).click();
       await expect(page.locator('#check')).toBeInViewport();
@@ -46,6 +62,14 @@ for (const width of [375, 1280]) {
         await expect(page.locator('#weekly')).toBeVisible();
         await expect(page.locator('#weekly')).toBeInViewport();
       }
+      const tasks = page.getByRole('region', { name: 'What else can I ask?' });
+      await expect(tasks.getByText('Use a saved template', { exact: true })).toBeVisible();
+      await tasks.getByText('Check posting times', { exact: true }).click();
+      await expect(tasks.locator('#times')).toContainText('Don’t schedule anything.');
+      await tasks.getByText('Check a delivery', { exact: true }).click();
+      await expect(tasks.locator('#delivery')).toBeVisible();
+      await expect(tasks.locator('#times')).toBeHidden();
+      if (width === 375) await page.getByText('Prompts to copy', { exact: true }).click();
       await expect(page.locator('#prompts article').first()).toBeVisible();
       await expect(page.locator('main a[href="/pricing"]').first()).toBeVisible();
       await expect(page.locator('main table, main [id="plans"]')).toHaveCount(0);

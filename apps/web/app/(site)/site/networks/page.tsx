@@ -12,7 +12,7 @@ import { networkPages } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networksStructuredData } from '@/lib/site-structured-data';
 import { GuideCard } from '@/components/site/guide-card';
-import { StoryHeroArt } from '@/components/site/story-art';
+import { DraftPair } from '@/components/site/draft-pair';
 import { DirectoryExample } from './directory-example';
 import { DirectoryCatalog, NetworkCards } from './directory-catalog';
 import { directoryCard } from './directory-data';
@@ -42,7 +42,7 @@ export default function NetworksPage() {
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(networksStructuredData(siteOrigin(siteHost), pages)) }} /> : null}
       <article className={css.story}>
-        <header className={`${band.band} ${css.hero}`}>
+        <header className={`${band.band} ${css.hero} ${directory.directoryHero}`}>
           <div>
             <h1>One update. The right words for each audience.</h1>
             <p className={css.lead}>Share your news without starting from scratch for each audience. Explore account types, <TextLink href="/tools/social-post-checker">compare character limits</TextLink>, and try an example before you connect.</p>
@@ -52,7 +52,33 @@ export default function NetworksPage() {
               <a href="#examples" className={css.link}>Try an example</a>
             </div>
           </div>
-          <div className={css.art}><StoryHeroArt /></div>
+          {supported.length > 0 ? (
+            <div className={directory.guidePanel}>
+              <div className={directory.guidePanelHeading}>
+                <h2>Explore networks</h2>
+                <Image src="/brand/story/puffin.webp" alt="" width={960} height={960} unoptimized loading="eager" />
+              </div>
+              <nav aria-label="Network setup guides" className={directory.quickGuides}>
+                {supported.map(({ slug, name, href }) => (
+                  <Link key={slug} href={href} prefetch={false} className={directory.quickGuide} data-guide-network={slug}>
+                    <span className={directory.quickMark}><NetworkIcon network={slug} className="size-6 shrink-0" /></span>
+                    <span>{name}{slug === 'x' ? <small>Paid plan</small> : null}</span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </Link>
+                ))}
+              </nav>
+              <div className={directory.quickPanelFooter}>
+                <span>See a sample post</span>
+                <div role="group" aria-label="Jump to a network example">
+                  {supported.map(({ slug, name }) => (
+                    <a href={`#network-${slug}`} key={slug} aria-label={`Preview the ${name} account${slug === 'x' ? ' (paid plan)' : ''}`} data-guide-network={slug}>
+                      <NetworkIcon network={slug} className="size-5 shrink-0" />
+                    </a>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : null}
         </header>
         <DirectoryExample pages={supported.map(({ slug, name, destination, example, counts, line }) => ({ slug, name, destination, example, counts, line }))} />
 
@@ -72,6 +98,7 @@ export default function NetworksPage() {
           </section>
         ) : null}
 
+        <DraftPair />
         <section aria-labelledby="workflow" className={css.section}>
           <div className={css.sectionIntro}>
             <div><h2 id="workflow">Give the same news a different voice</h2><p>Choose a way to prepare and check your post before you schedule it.</p></div>

@@ -31,6 +31,8 @@ export interface PickerChoice {
   more: AssistantStep[];
   /** The assistant vendor’s own connection documentation. */
   sourceUrl?: string;
+  /** The provider’s own setup screen, when it has a direct link. */
+  setupLink?: { href: string; label: string; action?: 'prefill-claude' | 'copy-and-open' | 'install-vscode' | 'install-grok-build'; reuse?: string };
   checkHint?: string;
 }
 
@@ -51,6 +53,8 @@ export function stepWith(step: AssistantStep, address: string): AssistantStep {
 /** Shared by the public setup and Settings, even without a verified client. */
 export const MCP_REQUIREMENTS = 'Your assistant must support adding a remote connection and signing in through a browser.';
 export const MCP_ALLOW = 'Sign in to Builtiz, review the accounts and permissions, then choose Allow.';
+export const MCP_SAVED_ACCESS = 'Reading saved templates and account groups is off by default. Choosing Allow again turns this access off. You can turn it on in Settings under AI assistants.';
+export const MCP_REDISCOVER = 'If you’re missing tools you expect, start a new chat first.';
 export const MCP_CHECK = 'Which social accounts do I have connected to Builtiz?';
 export const MCP_RESULT = 'You’re connected if your assistant lists your accounts or says you haven’t connected any yet.';
 
@@ -59,4 +63,49 @@ export function isMcpAddress(address: string): boolean {
   if (!URL.canParse(address)) return false;
   const url = new URL(address);
   return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
+}
+
+// Only send the known public endpoint to an external setup dialog. Keep private and
+// self-hosted addresses on screen so the person can choose where to paste them.
+export function setupAction(link: PickerChoice['setupLink'], address: string) {
+  if (!link || !isMcpAddress(address)) return null;
+  const fallback = { href: link.href, label: link.label, copy: false, prefilled: false };
+  if (address !== 'https://app.builtiz.com/mcp') return fallback;
+  switch (link.action) {
+    case 'prefill-claude': {
+      const url = new URL(link.href);
+      url.searchParams.set('modal', 'add-custom-connector');
+      url.searchParams.set('connectorName', 'Builtiz');
+      url.searchParams.set('connectorUrl', address);
+      return { ...fallback, href: url.href, label: 'Add to Claude', prefilled: true };
+    }
+    case 'copy-and-open':
+      return { ...fallback, label: 'Copy address and open ChatGPT', copy: true };
+    case 'install-grok-build': {
+      // The vendor still uses the Cursor protocol. Only the canonical public address reaches it.
+      const config = encodeURIComponent(btoa(JSON.stringify({ url: address })));
+      return { ...fallback, href: `cursor://anysphere.cursor-deeplink/mcp/install?name=builtiz&config=${config}`, label: 'Add to Grok Build', prefilled: true };
+    }
+    case 'install-vscode': {
+      const config = { name: 'builtiz', type: 'http', url: address };
+      return { ...fallback, href: 'vscode:mcp/install?' + encodeURIComponent(JSON.stringify(config)), label: 'Add to VS Code', prefilled: true };
+    }
+    default:
+      return fallback;
+  }
+}
+
+/** Only offer examples for remote HTTP clients. Credentials are negotiated separately. */
+export function remoteSettings(address: string) {
+  if (!isMcpAddress(address)) return [];
+  const url = new URL(address);
+  if (url.search || url.hash) return [];
+  return [
+    { key: 'mcpServers', text: JSON.stringify({ mcpServers: { builtiz: { url: address } } }, null, 2) },
+    { key: 'servers', text: JSON.stringify({ servers: { builtiz: { type: 'http', url: address } } }, null, 2) },
+    { key: 'context_servers', text: JSON.stringify({ context_servers: { builtiz: { url: address } } }, null, 2) },
+    { key: 'mcpServers (httpUrl)', text: JSON.stringify({ mcpServers: { builtiz: { httpUrl: address } } }, null, 2) },
+    { key: 'mcp', text: JSON.stringify({ mcp: { builtiz: { type: 'remote', url: address } } }, null, 2) },
+    { key: 'mcp.servers', text: JSON.stringify({ mcp: { servers: { builtiz: { type: 'remote', url: address } } } }, null, 2) },
+  ];
 }

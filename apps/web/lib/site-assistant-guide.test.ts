@@ -1,6 +1,7 @@
 import { createElement } from 'react';
 import { renderedText } from './rendered-text.test-helper';
 import { CHOICES } from './assistants';
+import { assistantOrder } from './assistant-search';
 import { liveNetworks } from './site-claims';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,7 +77,7 @@ describe('assistant guides', () => {
     const siblings = html.split('aria-label="AI assistant guides"')[1]!.split('</nav>')[0]!;
     expect(siblings).toMatch(/<span aria-current="page"[^>]*>[\s\S]*?ChatGPT/);
     expect([...siblings.matchAll(/href="([^"]+)"/g)].map(([, href]) => href))
-      .toEqual(shownAssistants().filter(({ id }) => id !== 'chatgpt').map(({ id }) => `/assistants/${id}`));
+      .toEqual(assistantOrder(shownAssistants()).filter(({ id }) => id !== 'chatgpt').map(({ id }) => `/assistants/${id}`));
     expect(siblings).toContain('min-h-11');
   });
 
@@ -163,7 +164,8 @@ describe('assistant guides', () => {
       expect(steps).toContain(CHOICES[1].label);
       expect(steps).toContain(CHOICES[0].label);
       expect(steps).toContain('haven’t connected any yet');
-      expect(steps).toContain('Existing connections keep their permissions.');
+      expect(steps).toContain('If you reconnect, review your current posting access before choosing Allow again.');
+      expect(steps).toContain('Choosing Allow again turns this access off.');
       expect(steps).toContain('can’t schedule or post');
       const firstStep = steps.split('</li>')[0]!;
       expect(renderedText(firstStep)).toContain(setupText);

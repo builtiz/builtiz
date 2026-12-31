@@ -23,6 +23,7 @@ export interface Assistant {
   /** The steps after the first, in order, as the page shows them. */
   steps: AssistantStep[];
   source: StepSource;
+  setupLink?: PickerChoice['setupLink'];
   /** The input format and any short, verified exception to the shared setup. */
   method?: 'command' | 'lines';
   checkHint?: string;
@@ -41,7 +42,7 @@ export const TEST_DUE_DAYS = 75;
  * documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's and Claude's on 12 Dec, Antigravity's and the three
  * new ones' on 14 Dec). Claude, Claude Code, Codex and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted
  * copy (Register 9 Dec, 15 and 21), ChatGPT again on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, and
- * their steps follow those tests. The other nine are UNTESTED.
+ * their steps follow those tests. A null test date keeps a guide out of all public surfaces and Settings.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
@@ -50,20 +51,25 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-12',
     checkHint: 'If Claude asks for authorization, choose “Reconnect”, approve access and ask again.',
     recovery: 'On a Team or Enterprise plan, ask your owner to enable access first.',
-    step: { words: 'Choose "Add custom connector" and paste this address. Select "OAuth" and "Sign in when needed".', copy: ADDRESS },
+    setupLink: { href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude' },
+    step: { words: 'Choose "Add custom connector" and name it Builtiz. Paste this address. Select "OAuth", then choose "Sign in when needed" from the three-dot menu under Other options.', copy: ADDRESS },
     steps: [],
-    source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-30' },
+    source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-31' },
   },
   {
     id: 'claude-code',
     name: 'Claude Code',
     lastTested: '2026-12-12',
     method: 'command',
+    setupLink: {
+      href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude',
+      reuse: 'Already connected in Claude? Sign in to Claude Code with the same Claude account and check /mcp for Builtiz. If it’s there, skip setup. Otherwise, you can add it in Claude for both apps.',
+    },
     checkHint: 'Start Claude Code and send this question.',
-    recovery: 'If you change permissions, sign in again with `claude mcp login builtiz`.',
+    recovery: 'Use `/mcp` in Claude Code to check the connection. If asked to sign in again, run `claude mcp login builtiz`.',
     step: { words: 'Run this command in your terminal to add Builtiz for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
     steps: [{ words: 'Then run this command to sign in.', copy: 'claude mcp login builtiz' }],
-    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-30' },
+    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-31' },
   },
   {
     id: 'codex',
@@ -71,57 +77,76 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-11',
     method: 'command',
     checkHint: 'Open Codex and send this question.',
-    recovery: 'If Builtiz is already listed or permissions changed, run `codex mcp login builtiz` to sign in again.',
+    recovery: 'If Codex asks you to sign in again, run `codex mcp login builtiz`.',
     step: { words: 'Use Codex 0.147 or later. Run this command in your terminal to add Builtiz and sign in.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
     steps: [],
-    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-30' },
+    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-31' },
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    lastTested: null,
+    method: 'command',
+    step: { words: 'Run this command in your terminal using your OpenCode profile. Check the settings file OpenCode reports. A profile-level entry applies across projects.', copy: `opencode mcp add builtiz --url ${ADDRESS}` },
+    steps: [{ words: 'Run this command to sign in to Builtiz in your browser.', copy: 'opencode mcp auth builtiz' }],
+    checkHint: 'Open a new chat in OpenCode and ask this question.',
+    source: { url: 'https://opencode.ai/docs/mcp-servers/', readOn: '2026-12-31' },
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity',
+    lastTested: null,
+    step: {
+      words: 'Open Plugins in the sidebar. Choose "Add custom", then "Add MCP connector" and "Remote". Name it Builtiz and paste this address. Use a personal connection. If your workspace restricts custom connections, check with its owner.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'Under "Advanced", choose "OAuth" and "Streamable HTTP". Read the notice, tick the box and select "Add as plugin". Choose "Connect" on the plugin page if asked. Sign in to Builtiz and review access.', copy: null }],
+    checkHint: 'Open a new conversation with the Builtiz plugin enabled and ask this question.',
+    source: { url: 'https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors', readOn: '2026-12-31' },
   },
   {
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
+    setupLink: { href: 'https://docs.grok.com/build/agents-window/mcp/install-links', label: 'Grok Build setup', action: 'install-grok-build' },
     method: 'lines',
     // On 17 Dec, Grok's Terminal UI 2.0.21 read both .cursor/mcp.json files and preferred the project entry.
     // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
-    step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
+    step: { words: 'In the current Grok Build desktop app, open the Agents Window for your project. Use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Open Customize, then "MCPs", and find builtiz. If prompted to sign in to Builtiz, follow the prompt, choose what Grok Build may do, and press Allow.', copy: null }],
-    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-16' },
+    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-31' },
   },
   {
     id: 'vs-code',
     name: 'VS Code',
+    // The install link is only exposed after the full client test. Keep lastTested null until then.
+    setupLink: { href: 'https://code.visualstudio.com/api/extension-guides/ai/mcp', label: 'VS Code setup', action: 'install-vscode' },
     // VS Code 1.151.0's bundled desktop CLI wrote editor-managed settings on 17 Dec. Copilot Global sign-in is untested.
     lastTested: null,
     step: {
-      words: 'Open a local project folder in VS Code and select Copilot. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
+      words: 'Open a local project in the Microsoft VS Code desktop app with Copilot enabled. Select Copilot. Open the Command Palette and run "MCP: Add Server". Choose "HTTP (HTTP or Server-Sent Events)", paste this address and name it builtiz. Choose "Global", then "Copilot Global" to use it across your workspaces.',
       copy: ADDRESS,
     },
-    steps: [{ words: 'When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
-    source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-16' },
+    steps: [{ words: 'Review any server trust prompt. When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
+    source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-31' },
   },
   {
     id: 'antigravity',
-    method: 'lines',
-    name: 'Antigravity',
-    // UNTESTED. Re-read 14 Dec 2026 (antigravity.google/docs/mcp; Register 14 Dec, assistants 3: the page walks the
-    // Antigravity app, 2.0). The app, the editor and the agy command line share ~/.gemini/config/mcp_config.json (the
-    // 8 Dec steps named the editor's "View raw config" and an older file), and each signs in on its own. It signs in by
-    // itself to a server with dynamic registration or a client metadata document, returning to
-    // https://antigravity.google/oauth-callback, and the person pastes the code back. WAITS FOR THE WALK (read 14 Dec
-    // 2026 through a summary of the page, not word for word): "Customizations", "Installed", "MCP Servers",
-    // "Authenticate", "Copy to Clipboard", "Enter authorization code", "Submit".
+    name: 'Google Antigravity',
+    // https://antigravity.google/docs/cli/gcli-migration/
     lastTested: null,
+    method: 'command',
     step: {
-      words: 'In ~/.gemini/config/mcp_config.json, the file that lists your servers for Antigravity, add "builtiz" to "mcpServers" as below. Save the file.',
-      copy: `{ "mcpServers": { "builtiz": { "serverUrl": "${ADDRESS}" } } }`,
+      words: 'Install the Antigravity CLI and make sure agy runs in your terminal. Run this command to add Builtiz for all projects.',
+      copy: `agy mcp add --type http builtiz ${ADDRESS}`,
     },
     steps: [
-      { words: 'In the Antigravity app, open "Customizations", then "Installed". Under "MCP Servers", press "Authenticate" beside builtiz.', copy: null },
-      { words: 'Builtiz opens in your browser. Sign in, choose what Antigravity may do, and press Allow.', copy: null },
-      { words: 'Copy the code your browser shows next. Paste it into "Enter authorization code" in Antigravity, and press "Submit".', copy: null },
+      { words: 'Open the Antigravity CLI with agy and sign in to your Google account. Type /mcp, select Builtiz and choose "Authenticate".', copy: null },
+      { words: 'Sign in to Builtiz in your browser and choose what to allow. If prompted, paste the browser code into your Antigravity prompt.', copy: null },
     ],
-    source: { url: 'https://antigravity.google/docs/mcp', readOn: '2026-12-14' },
+    recovery: 'In the Antigravity app, open Plugins, then Installed. Under MCP Servers, choose Authenticate next to Builtiz. If MCP Servers is hidden, switch to the Software Engineering layout.',
+    source: { url: 'https://antigravity.google/docs/mcp/', readOn: '2026-12-31' },
   },
   // Added on 8 Dec 2026.
   {
@@ -130,9 +155,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-10',
     checkHint: 'Select @Builtiz in a new chat. If asked, choose “Continue to Builtiz”.',
     recovery: 'If you can’t add a server, check your plan and workspace permissions. If the sign-in request expired, start again from ChatGPT.',
-    step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth".', copy: ADDRESS },
+    setupLink: { href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins', action: 'copy-and-open' },
+    step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth". Create and install the plugin.', copy: ADDRESS },
     steps: [],
-    source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-30' },
+    source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-31' },
   },
   {
     // Windsurf's new name ("Devin Desktop is the new name for Windsurf", devin.ai/desktop, 8 Dec 2026).
@@ -151,18 +177,16 @@ export const ASSISTANTS: readonly Assistant[] = [
     source: { url: 'https://docs.devin.ai/desktop/cascade/mcp', readOn: '2026-12-08' },
   },
   {
-    id: 'gemini-cli',
-    method: 'command',
-    name: 'Gemini CLI',
-    // Gemini CLI 0.74.0 accepted a project config in a trusted folder on 16 Dec. Sign-in and drafts remain untested.
-    // Consumer sign-in ended on 18 Jun, including Pro and Ultra. See developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals.
+    id: 'gemini',
+    name: 'Gemini',
     lastTested: null,
-    step: { words: 'In a project you trust, run this command in your terminal. It adds Builtiz to this project.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
-    steps: [
-      { words: 'In Gemini CLI, type this to sign in to Builtiz in your browser.', copy: '/mcp auth builtiz' },
-      { words: 'Builtiz opens. Sign in, choose what Gemini CLI may do, and press Allow.', copy: null },
-    ],
-    source: { url: 'https://geminicli.com/docs/tools/mcp-server/', readOn: '2026-12-08' },
+    step: {
+      words: 'On a computer, open Gemini in English. Under Settings, choose "Connected Apps", then "Custom apps". Paste this address. Google currently requires a personal account with History on and a user aged 18 or older in the US.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'If you already added an app, choose "Add a custom app" first. Look under "Personal Intelligence" if you can’t find "Connected Apps".', copy: null }],
+    checkHint: 'After setup on the web, try the question in Gemini on your computer or phone.',
+    source: { url: 'https://support.google.com/gemini/answer/17209137', readOn: '2026-12-31' },
   },
   {
     id: 'zed',
@@ -170,11 +194,11 @@ export const ASSISTANTS: readonly Assistant[] = [
     // UNTESTED.
     lastTested: null,
     step: {
-      words: 'In Zed, open Settings, then AI, then MCP Servers. Press "Add Server", then "Add Remote Server", and paste this address.',
+      words: 'In the Zed editor, open Settings, then AI, then MCP Servers. Press "Add Server", then "Add Remote Server", and paste this address.',
       copy: ADDRESS,
     },
     steps: [{ words: 'Zed asks you to sign in. Sign in to Builtiz, choose what Zed may do, and press Allow.', copy: null }],
-    source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-08' },
+    source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-31' },
   },
   // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2).
   {
@@ -216,14 +240,107 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'grok',
     name: 'Grok',
-    // UNTESTED. xAI's chat, read 14 Dec 2026 (docs.grok.com/grok/connectors): "Go to grok.com/connectors. Click New
-    // Connector, then select Custom. Enter the MCP server URL and complete any required authentication." For all Grok
-    // users, on the web and the phone apps (grok.com/news/grok-connectors, 6 May 2026). WAITS FOR THE WALK: the form's
-    // other fields and how it signs in are not documented.
+    // The custom flow is documented. Browser sign-in and tool access need a real test.
     lastTested: null,
-    step: { words: 'Go to "grok.com/connectors". Press "New Connector", choose "Custom", and paste this address.', copy: ADDRESS },
-    steps: [{ words: 'Grok opens Builtiz to sign in. Sign in, choose what Grok may do, and press Allow.', copy: null }],
-    source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-14' },
+    step: { words: 'Open "grok.com/connectors" in a personal account. Choose "New Connector", then "Custom". Paste the Builtiz address below.', copy: ADDRESS },
+    steps: [{ words: 'Follow the sign-in prompt. Check that Builtiz opens and review the permissions. If your team manages connections, check with your workspace owner first.', copy: null }],
+    source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-31' },
+  },
+  {
+    id: 'mistral-vibe',
+    name: 'Mistral Vibe',
+    lastTested: null,
+    // Vibe Work on the web supports custom remote MCP with OAuth. Formerly Le Chat.
+    step: {
+      words: 'Open Vibe Work on the web with a personal account or permission to manage connections. Select "Connectors". Choose "Add Connector", then "Custom MCP Connector". Name the connection builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Connect". Sign in to Builtiz when asked and review its permissions.', copy: null },
+      { words: 'Keep approval prompts on for each tool in the connection settings.', copy: null },
+    ],
+    checkHint: 'Open a new Vibe Work chat and ask this question.',
+    source: { url: 'https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors', readOn: '2026-12-31' },
+  },
+  {
+    id: 'notion',
+    name: 'Notion Custom Agents',
+    lastTested: null,
+    // The Custom Agent reuses the credentials of whoever established the connection, including for other users.
+    step: {
+      words: 'Use a private Custom Agent on a Business or Enterprise plan with manual runs. Ask your workspace owner to enable custom MCP connections if needed. Open Settings, then "Tools & access". Choose "Add connection", then "Custom MCP server". Name it Builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Connect", then sign in to Builtiz when asked. Review and approve the permissions.', copy: null },
+      { words: 'Keep the agent private and run it manually. Anyone who can use a shared agent may use the connected account. Review the tools and keep "Always ask" on.', copy: null },
+    ],
+    checkHint: 'Ask this question in a manual chat with your private Custom Agent.',
+    source: { url: 'https://www.notion.com/help/mcp-connections-for-custom-agents', readOn: '2026-12-31' },
+  },
+  {
+    id: 'figma',
+    name: 'Figma Make',
+    lastTested: null,
+    step: {
+      words: 'Use a Professional, eligible Education, Organization or Enterprise plan and a file you can edit. From the Figma Make chat, open "Connectors", then "Manage". Under "Created by you", choose "Create", name it Builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Create", then "Connect". Use the default sign-in method and review access to Builtiz.', copy: null },
+      { words: 'Keep the connection personal. In "Manage", enable only the tools you need and select "Ask to run". Tools that can change data start disabled.', copy: null },
+    ],
+    checkHint: 'In a Figma Make chat, select the Builtiz connection and ask this question.',
+    source: { url: 'https://help.figma.com/hc/en-us/articles/38147204302743-Create-and-use-custom-MCP-connectors-in-the-Figma-agent-and-Figma-Make', readOn: '2026-12-31' },
+  },
+  {
+    id: 'replit',
+    name: 'Replit Agent',
+    lastTested: null,
+    step: {
+      words: 'Open Settings, then "Integrations", then "Manage integrations". Choose "Add custom". Select "Add personal MCP server" if available. Name it Builtiz and paste this address as the Base URL.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "OAuth". If your workspace requires a workspace connection, use individual account sign-in and limit who can use it. Choose "Finish" and sign in to Builtiz when asked.', copy: null },
+    ],
+    checkHint: 'Open Replit Agent and ask this question.',
+    recovery: 'Ask the workspace owner about custom MCP availability if the Add custom option is missing.',
+    source: { url: 'https://docs.replit.com/build/connect-via-mcp', readOn: '2026-12-31' },
+  },
+  {
+    id: 'qwen-code',
+    name: 'Qwen Code',
+    lastTested: null,
+    method: 'command',
+    step: {
+      words: 'Run this command from your local terminal in a project you trust. It adds Builtiz to Qwen Code for that project.',
+      copy: `qwen mcp add --scope project --transport http builtiz ${ADDRESS}`,
+    },
+    steps: [
+      { words: 'Open Qwen Code in the same project. Sign in to Qwen Code or use your existing AI connection.', copy: null },
+      { words: 'If Qwen asks for approval, review its address and approve it in the prompt. You can also run this command from the project folder and restart Qwen Code.', copy: 'qwen mcp approve builtiz' },
+      { words: 'Open /mcp to manage connections and sign in to Builtiz when asked.', copy: '/mcp' },
+    ],
+    checkHint: 'In Qwen Code, ask this question.',
+    recovery: 'If the connection is missing, check your workspace trust, sandbox settings and plan.',
+    source: { url: 'https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/', readOn: '2026-12-31' },
+  },
+  {
+    id: 'kimi-code',
+    name: 'Kimi Code CLI',
+    lastTested: null,
+    method: 'lines',
+    step: {
+      words: 'In a project you trust, open .kimi-code/mcp.json at the root of your repository. Add builtiz to the existing mcpServers and save the file.',
+      copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }`,
+    },
+    steps: [
+      { words: 'Open Kimi Code CLI in the same project and sign in to Kimi Code. Then type this to sign in to Builtiz in your browser and review the permissions.', copy: '/mcp-config login builtiz' },
+    ],
+    checkHint: 'Ask this question in Kimi Code CLI.',
+    recovery: 'Type /mcp in Kimi Code CLI to check the connection.',
+    source: { url: 'https://moonshotai.github.io/kimi-code/en/customization/mcp', readOn: '2026-12-31' },
   },
 ];
 
@@ -267,7 +384,7 @@ export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${
 
 /** Send only current, public records to the Settings client. */
 export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS): PickerChoice[] {
-  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, sourceUrl: one.source.url, ...(one.checkHint ? { checkHint: one.checkHint } : {}), step: one.step, more: one.steps }));
+  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, sourceUrl: one.source.url, ...(one.setupLink ? { setupLink: one.setupLink } : {}), ...(one.checkHint ? { checkHint: one.checkHint } : {}), step: one.step, more: one.steps }));
 }
 
 export const ASSISTANTS_WORDS = {

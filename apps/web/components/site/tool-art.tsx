@@ -1,6 +1,6 @@
 import Image from 'next/image';
 import { ArrowRight, Check, Crop, FileText, Link2, UserRound, ScanText, type LucideIcon } from 'lucide-react';
-import { AssistantLogo } from './assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
 import styles from './tools-story.module.css';
 

@@ -150,11 +150,47 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
 });
 
 describe('what every assistant needs before it can be shown', () => {
+  it('keeps documented integrations private until the connection has been tested', () => {
+    for (const id of ['grok', 'mistral-vibe', 'notion', 'figma', 'replit', 'qwen-code', 'kimi-code']) {
+      const assistant = ASSISTANTS.find((one) => one.id === id)!;
+      expect(assistant.lastTested, id).toBeNull();
+      expect(assistant.step.copy, id).toContain(ADDRESS);
+      expect(assistant.setupLink, id).toBeUndefined();
+    }
+    const notion = ASSISTANTS.find(({ id }) => id === 'notion')!;
+    expect(notion.step.words).toContain('manual runs');
+    expect(notion.steps.map(({ words }) => words).join(' ')).toContain('Anyone who can use a shared agent may use the connected account.');
+    const qwen = ASSISTANTS.find(({ id }) => id === 'qwen-code')!;
+    expect(qwen.step.copy).toContain('qwen mcp add --scope project --transport http builtiz');
+    const approval = qwen.steps.find(({ copy }) => copy === 'qwen mcp approve builtiz');
+    expect(approval?.words).toContain('If Qwen asks for approval');
+    expect(approval?.words).toContain('review its address');
+    expect(qwen.steps[0]?.words).toContain('Sign in to Qwen Code or use your existing AI connection');
+    const kimi = ASSISTANTS.find(({ id }) => id === 'kimi-code')!;
+    expect(kimi.steps[0]?.copy).toBe('/mcp-config login builtiz');
+    expect(kimi.steps[0]?.words).toContain('sign in to Kimi Code. Then');
+  });
+
+  it('keeps Gemini web separate and combines the former Gemini CLI with Antigravity', () => {
+    const antigravity = ASSISTANTS.find(({ id }) => id === 'antigravity')!;
+    expect(antigravity.name).toBe('Google Antigravity');
+    expect(antigravity.lastTested).toBeNull();
+    expect(ASSISTANTS.some(({ id }) => id === 'gemini-cli')).toBe(false);
+    expect(ASSISTANTS.find(({ id }) => id === 'gemini')?.name).toBe('Gemini');
+    expect(antigravity.method).toBe('command');
+    expect(stepWith(antigravity.step, 'https://app.builtiz.test/mcp').copy)
+      .toBe('agy mcp add --type http builtiz https://app.builtiz.test/mcp');
+    expect(antigravity.step.words).toContain('Install the Antigravity CLI');
+    expect(antigravity.steps.map(({ words }) => words).join(' ')).toContain('/mcp');
+    expect(antigravity.steps[0]?.words).toContain('sign in to your Google account');
+  });
+
   it('uses the Grok Build desktop project file with the Builtiz HTTP URL and a restart', () => {
     const grokBuild = ASSISTANTS.find((assistant) => assistant.id === 'grok-build')!;
     const address = 'https://app.builtiz.test/mcp';
     const setup = stepWith(grokBuild.step, address);
     expect(JSON.parse(setup.copy!)).toEqual({ mcpServers: { builtiz: { url: address } } });
+    expect(setup.words).toContain('Grok Build desktop app');
     expect(setup.words).toMatch(/\.cursor\/mcp\.json for this project.*Save the file and restart Grok Build/);
     expect(grokBuild.steps[0]?.words).toContain('If prompted to sign in to Builtiz');
   });
@@ -163,6 +199,15 @@ describe('what every assistant needs before it can be shown', () => {
     const vscode = ASSISTANTS.find((assistant) => assistant.id === 'vs-code')!;
     expect(vscode.step.copy).toBe(ADDRESS);
     expect(vscode.step.words).toContain('"Global", then "Copilot Global"');
+    expect(vscode.step.words).toContain('Microsoft VS Code desktop app with Copilot enabled');
+    expect(vscode.steps[0]?.words).toContain('Review any server trust prompt');
+  });
+
+  it('explains where OpenCode adds the connection and how to sign in', () => {
+    const opencode = ASSISTANTS.find(({ id }) => id === 'opencode')!;
+    expect(opencode.lastTested).toBeNull();
+    expect(opencode.step.words).toContain('A profile-level entry applies across projects');
+    expect(opencode.steps[0]?.copy).toBe('opencode mcp auth builtiz');
   });
 
   it('keeps unique public slugs and one source for each assistant', () => {
@@ -180,6 +225,7 @@ describe('what every assistant needs before it can be shown', () => {
       const enabled = { ...assistant, lastTested: '2026-12-08' };
       const [choice] = pickerChoices(day('2026-12-08'), [enabled]);
       expect(choice?.sourceUrl).toBe(assistant.source.url);
+      expect(choice?.setupLink).toEqual(assistant.setupLink);
       expect(choice?.step).toEqual(assistant.step);
       expect(choice?.more).toEqual(assistant.steps);
       expect(choice?.checkHint).toBe(assistant.checkHint);
@@ -189,6 +235,18 @@ describe('what every assistant needs before it can be shown', () => {
       }
     }
     expect(ASSISTANT_CAN[3]).toContain(dailyAssistantExample());
+  });
+
+  it('keeps direct setup links and copy instructions together for web assistants', () => {
+    const choices = pickerChoices(day('2026-12-31'));
+    const chatgpt = choices.find((choice) => choice.id === 'chatgpt')!;
+    const claude = choices.find((choice) => choice.id === 'claude')!;
+    expect(chatgpt.setupLink).toEqual({ href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins', action: 'copy-and-open' });
+    expect(chatgpt.step.words).toContain('Create and install the plugin.');
+    expect(chatgpt.checkHint).toContain('@Builtiz');
+    expect(claude.setupLink).toEqual({ href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude' });
+    expect(claude.step.words).toContain('the three-dot menu under Other options');
+    expect(pickerChoices(day('2027-04-01'))).toEqual([]);
   });
 
   it('rejects incomplete, non-web and credential-bearing setup addresses', () => {

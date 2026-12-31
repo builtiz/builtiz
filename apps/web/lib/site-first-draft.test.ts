@@ -35,7 +35,12 @@ describe('finding a setup guide', () => {
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="first-draft-title"'));
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
-    expect(html.split('id="assistants"')[0]).not.toMatch(/href="\/assistants\/[^"]+"/);
+    const hero = html.split('id="assistants"')[0]!;
+    expect(hero).toContain('data-assistant-mascot');
+    const featured = [...hero.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1]);
+    expect(featured).toHaveLength(Math.min(4, names.length));
+    expect(new Set(featured).size).toBe(featured.length);
+    expect(names.map((one) => one.id)).toEqual(expect.arrayContaining(featured));
     const labels = renderedText(setup);
     for (const { name } of names) expect(labels).toContain(name);
     expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
@@ -58,6 +63,15 @@ describe('finding a setup guide', () => {
     expect(matchingGuides(guides, '  CLAUDE ')).toEqual(guides.slice(1, 3));
     expect(matchingGuides(guides, 'chat gpt')).toEqual([guides[0]]);
     expect(matchingGuides(guides, 'VS-Code')).toEqual([guides[3]]);
+    const successor = { id: 'antigravity', name: 'Google Antigravity', link: null };
+    expect(matchingGuides([...guides, successor], 'Gemini CLI')).toEqual([successor]);
+    expect(matchingGuides(guides, 'Gemini CLI')).toEqual([]);
+    const chat = { ...successor, id: 'grok', name: 'Grok' };
+    const work = { ...successor, id: 'notion', name: 'Notion Custom Agents' };
+    const catalog = [chat, work, successor];
+    expect(matchingGuides(catalog, '', 'Chat')).toEqual([chat]);
+    expect(matchingGuides(catalog, '', 'Work apps')).toEqual([work]);
+    expect(matchingGuides(catalog, '', 'Coding')).toEqual([successor]);
     expect(matchingGuides(guides, 'unknown')).toEqual([]);
     expect(matchingGuides(guides, '')).toEqual(guides);
   });
@@ -146,7 +160,7 @@ describe('the first private draft', () => {
     expect(html).toContain('your assistant can’t schedule or post');
     expect(html).toContain('If you allow scheduling, your assistant can post to the accounts you select.');
     expect(html).toContain('Choose Create account');
-    expect(html).toContain('can’t see your chat');
+    expect(html).toContain('Builtiz can’t see what you agreed to in chat.');
     expect(html).toContain('Choose a sample topic');
     expect(html).toContain('id="draft-example"');
   });
@@ -168,6 +182,7 @@ describe('the first private draft', () => {
     expect(html).toContain('https://app.builtiz.test/mcp');
     expect(html).toContain('id="check"');
     expect(html).toContain('id="draft-example"');
+    expect(html).not.toContain('data-assistant-mascot');
     expect(html).not.toContain('Choose your assistant');
     expect(html).not.toMatch(/href="\/assistants\/|ItemList|ChatGPT|Claude Code|Codex/);
   });

@@ -6,6 +6,7 @@ import { ChevronDown, Ellipsis, Play } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AssistantDraftRequest } from '@/components/assistant-draft-request';
 import { EmptyState } from '@/components/empty-state';
 import { NetworkIcon } from '@/components/network-mark';
 import { ScheduleSheet } from '@/components/schedule-sheet-lazy';
@@ -57,6 +58,7 @@ import { listAssistants } from '@/lib/assistants';
 import { deleteWithUndo } from '@/lib/delete-draft';
 import { approvalsCounted, useDrafts } from '@/lib/drafts-store';
 import { refreshPostLists } from '@/lib/posts-store';
+import { readOnReturn } from '@/lib/read-on-return';
 import { rowWords, zoneSentence } from '@/lib/schedule-times';
 import { theSession } from '@/lib/session-store';
 import { shownName } from '@/lib/shown-name';
@@ -132,6 +134,8 @@ export function Approvals() {
     }
     const at = Date.now();
     setNow(at);
+    // An earlier batch confirmation no longer describes a new set of drafts.
+    if (list.value.drafts.length) setAllApproved(false);
     setDrafts(list.value.drafts);
     count(list.value.total);
     setAccounts(social);
@@ -147,8 +151,8 @@ export function Approvals() {
   }, [account, count]);
   useEffect(() => void load(), [load]);
   // The menu's count moved without this screen (drafts an assistant wrote meanwhile, read when the person came back,
-  // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps the rows by
-  // itself: Approve all sends only rows, and revisions, the person has had in front of them.
+  // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps rows under
+  // review by itself: Approve all sends only rows, and revisions, the person has had in front of them.
   const behind = drafts != null && listBehind(menuCount, total);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
@@ -325,14 +329,35 @@ export function Approvals() {
   // Only with nothing waiting: the empty screen offers to connect an AI assistant only when none is connected.
   const [assistants, setAssistants] = useState<string[] | null | undefined>(undefined);
   const empty = drafts !== undefined && drafts !== null && drafts.length === 0;
+  // A person who returns from their assistant should see the first saved draft as soon as the menu sees it.
+  // With no rows under review it is safe to refresh automatically. A nonempty list still waits for an explicit press.
   useEffect(() => {
-    if (!empty) return;
+    if (empty && behind) void load();
+  }, [empty, behind, load]);
+  useEffect(() => {
+    if (!empty) {
+      setAssistants(undefined);
+      return;
+    }
     let live = true;
-    void listAssistants().then((answer) => live && setAssistants(answer.kind === 'ok' ? answer.value.map((one) => one.name) : null));
+    let asked = 0;
+    const read = async () => {
+      const mine = ++asked;
+      const answer = await listAssistants();
+      if (!live || mine !== asked) return;
+      setAssistants(answer.kind === 'ok' ? answer.value.map((one) => one.name) : null);
+    };
+    void read();
+    // The assistant can finish connecting while the empty screen is open. Keep the menu's own count refresh
+    // for newly saved drafts, but read grants here too. Once drafts arrive, these reads are no longer needed.
+    const stop = readOnReturn({ document, window }, () => void read());
+    const resumed = theSession().onSignedInAgain(() => void read());
     return () => {
       live = false;
+      stop();
+      resumed();
     };
-  }, [empty]);
+  }, [empty, account]);
 
   /** `from`: where the keyboard goes back to when the sheet closes; a menu item is gone by then, so its menu's button. */
   const chooseTime = (draft: ApprovalDraft, from?: HTMLElement | null) => {
@@ -381,6 +406,7 @@ export function Approvals() {
   );
 
   const words = emptyWords(assistants);
+  const hasAssistant = Boolean(assistants?.length);
   return (
     <>
       {drafts === undefined ? (
@@ -419,14 +445,15 @@ export function Approvals() {
             <EmptyState
               title={words.title}
               action={
-                words.action ? (
+                words.action && !hasAssistant ? (
                   <Button variant={assistants === null ? 'secondary' : 'default'} asChild>
                     <Link href={words.action.href}>{words.action.label}</Link>
                   </Button>
                 ) : undefined
               }
             >
-              {words.line ? <p className="max-w-card text-balance">{words.line}</p> : null}
+              <p role="status" className="max-w-card text-balance empty:sr-only">{words.line}</p>
+              {hasAssistant ? <AssistantDraftRequest place="approvals" noSocialAccounts={accounts !== null && !accounts.some(account => account.state !== 'disconnected')} /> : null}
             </EmptyState>
           )}
         </Section>

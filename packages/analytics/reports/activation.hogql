@@ -1,0 +1,104 @@
+-- Mature rolling signup cohort. The result contains one aggregate row.
+-- Keep this source CTE in sync with the gated event catalogue in ../src/events.ts.
+WITH observations AS (
+    SELECT
+        distinct_id AS account_id,
+        toUnixTimestamp(timestamp) AS seconds,
+        properties.post_id AS post_id,
+        CASE
+            WHEN event = 'account_created' THEN 'signup'
+            WHEN event = 'social_account_connected' AND toString(properties.reconnected) IN ('false', '0') THEN 'social'
+            WHEN event = 'assistant_connected' THEN 'assistant'
+            WHEN event = 'draft_created' THEN 'editor_draft'
+            WHEN event = 'assistant_tool_called' AND properties.tool = 'create_draft'
+                AND properties.outcome = 'drafted' THEN 'assistant_draft'
+            WHEN event = 'post_scheduled' AND toString(properties.post_now) IN ('true', '1') THEN 'post_now'
+            WHEN event = 'post_scheduled' AND toString(properties.post_now) IN ('false', '0') THEN 'future_schedule'
+            WHEN event = 'post_posted' THEN 'posted'
+            ELSE 'other'
+        END AS milestone
+    FROM events
+    WHERE event IN (
+        'account_created', 'social_account_connected', 'assistant_connected', 'draft_created',
+        'assistant_tool_called', 'post_scheduled', 'post_posted'
+    )
+        AND coalesce(toString(person.properties.internal), '') NOT IN ('true', '1')
+        AND coalesce(properties.network, '') != 'fake'
+        AND timestamp >= now() - INTERVAL 35 DAY
+        AND timestamp < now()
+),
+-- By default, include signups between 35 and 7 days ago so everyone's first seven days have elapsed.
+cohort AS (
+    SELECT account_id, min(seconds) AS signed_up_at
+    FROM observations
+    WHERE milestone = 'signup'
+    GROUP BY account_id
+    HAVING min(seconds) <= toUnixTimestamp(now()) - 604800
+),
+timeline AS (
+    SELECT observations.account_id AS account_id, observations.seconds AS seconds,
+        observations.milestone AS milestone, observations.post_id AS post_id,
+        cohort.signed_up_at AS signed_up_at, cohort.signed_up_at + 604800 AS window_end
+    FROM observations
+    INNER JOIN cohort ON observations.account_id = cohort.account_id
+    WHERE observations.seconds >= cohort.signed_up_at
+        AND observations.seconds < cohort.signed_up_at + 604800
+),
+-- The end of each account's window acts as the marker for milestones never observed.
+firsts AS (
+    SELECT account_id, signed_up_at, window_end,
+        min(CASE WHEN milestone = 'social' THEN seconds ELSE window_end END) AS first_social,
+        min(CASE WHEN milestone = 'assistant' THEN seconds ELSE window_end END) AS first_assistant,
+        min(CASE WHEN milestone IN ('editor_draft', 'assistant_draft') THEN seconds ELSE window_end END) AS first_draft,
+        min(CASE WHEN milestone = 'editor_draft' THEN seconds ELSE window_end END) AS first_editor_draft,
+        min(CASE WHEN milestone = 'assistant_draft' THEN seconds ELSE window_end END) AS first_assistant_draft,
+        min(CASE WHEN milestone = 'future_schedule' THEN seconds ELSE window_end END) AS first_future_schedule,
+        min(CASE WHEN milestone = 'post_now' THEN seconds ELSE window_end END) AS first_post_now,
+        min(CASE WHEN milestone = 'posted' THEN seconds ELSE window_end END) AS first_posted
+    FROM timeline
+    GROUP BY account_id, signed_up_at, window_end
+),
+assistant_started AS (
+    SELECT DISTINCT timeline.account_id AS account_id
+    FROM timeline
+    INNER JOIN firsts ON timeline.account_id = firsts.account_id
+    WHERE timeline.milestone = 'assistant_draft' AND timeline.seconds >= firsts.first_assistant
+),
+-- A qualified schedule follows both a saved draft and a new social connection, in either order.
+-- Match the post ID when checking its delivery so an earlier or unrelated publication cannot complete the path.
+qualified_schedules AS (
+    SELECT timeline.account_id AS account_id, timeline.post_id AS post_id, min(timeline.seconds) AS scheduled_at
+    FROM timeline
+    INNER JOIN firsts ON timeline.account_id = firsts.account_id
+    WHERE timeline.milestone IN ('post_now', 'future_schedule')
+        AND timeline.seconds >= firsts.first_draft
+        AND timeline.seconds >= firsts.first_social
+    GROUP BY timeline.account_id, timeline.post_id
+),
+qualified_deliveries AS (
+    SELECT DISTINCT timeline.account_id AS account_id
+    FROM timeline
+    INNER JOIN qualified_schedules ON timeline.account_id = qualified_schedules.account_id
+        AND timeline.post_id = qualified_schedules.post_id
+    WHERE timeline.milestone = 'posted' AND timeline.seconds >= qualified_schedules.scheduled_at
+)
+SELECT
+    count(*) AS signups,
+    coalesce(sum(CASE WHEN first_social < window_end THEN 1 ELSE 0 END), 0) AS social_connected,
+    coalesce(sum(CASE WHEN first_assistant < window_end THEN 1 ELSE 0 END), 0) AS assistant_connected,
+    coalesce(sum(CASE WHEN first_social < window_end OR first_assistant < window_end THEN 1 ELSE 0 END), 0) AS either_connected,
+    coalesce(sum(CASE WHEN first_draft < window_end THEN 1 ELSE 0 END), 0) AS drafted,
+    coalesce(sum(CASE WHEN first_editor_draft < window_end THEN 1 ELSE 0 END), 0) AS editor_drafted,
+    coalesce(sum(CASE WHEN first_assistant_draft < window_end THEN 1 ELSE 0 END), 0) AS assistant_drafted,
+    coalesce(sum(CASE WHEN account_id IN (SELECT account_id FROM assistant_started) THEN 1 ELSE 0 END), 0) AS assistant_connected_then_drafted,
+    coalesce(sum(CASE WHEN first_draft < window_end AND first_social < window_end THEN 1 ELSE 0 END), 0) AS drafted_and_social_connected,
+    coalesce(sum(CASE WHEN first_draft < window_end AND first_social < first_draft THEN 1 ELSE 0 END), 0) AS social_first,
+    coalesce(sum(CASE WHEN first_social < window_end AND first_draft < first_social THEN 1 ELSE 0 END), 0) AS draft_first,
+    coalesce(sum(CASE WHEN first_draft < window_end AND first_social = first_draft THEN 1 ELSE 0 END), 0) AS same_second,
+    coalesce(sum(CASE WHEN first_future_schedule < window_end OR first_post_now < window_end THEN 1 ELSE 0 END), 0) AS scheduled_or_post_now,
+    coalesce(sum(CASE WHEN first_future_schedule < window_end THEN 1 ELSE 0 END), 0) AS future_scheduled,
+    coalesce(sum(CASE WHEN first_post_now < window_end THEN 1 ELSE 0 END), 0) AS post_now_requested,
+    coalesce(sum(CASE WHEN account_id IN (SELECT account_id FROM qualified_schedules) THEN 1 ELSE 0 END), 0) AS scheduled_after_both,
+    coalesce(sum(CASE WHEN first_posted < window_end THEN 1 ELSE 0 END), 0) AS posted,
+    coalesce(sum(CASE WHEN account_id IN (SELECT account_id FROM qualified_deliveries) THEN 1 ELSE 0 END), 0) AS completed_observed_path
+FROM firsts

@@ -258,7 +258,7 @@ export function NetworkSample({ slug }: { slug: Slug }) {
   if (!sample) return null;
   const name = RULES[slug].name;
   return (
-    <div className={css.card}>
+    <div className={css.card} data-sample-network={slug}>
       <fieldset className={css.experiment}>
         <legend className="sr-only">{name} example formats</legend>
         <div className={css.choices}>

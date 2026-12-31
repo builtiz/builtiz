@@ -2,7 +2,7 @@ import Link from 'next/link';
 import { networkPages } from '@/lib/site-networks';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import { NetworkIcon } from './network-icon';
-import { AssistantLogo } from './assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import css from './showcase.module.css';
 
 export function IntegrationLinks({ address, kind }: { address: string; kind: 'networks' | 'assistants' }) {

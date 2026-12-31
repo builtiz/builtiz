@@ -209,11 +209,8 @@ export const HOME_WORDS = {
   writingLead: 'Start in the Builtiz editor, or ask the assistant you already use to prepare a draft. Review and schedule in the same workspace.',
   writingTitle: 'Write your way.',
   headline: 'Write once, shaped for each network.',
-  purpose: 'Your guests need the start time. Your crew needs to arrive early. We built Builtiz so you can keep the details together and choose who sees each version.',
-  permissions: 'Check the permissions for each network before you connect. Each guide also explains how to disconnect.',
-  control: 'A draft has no posting time. If you use an assistant, choose “Drafts only” to keep scheduling in your hands.',
   marketingHeadline: HOME_HERO.join(' '),
-  subline: 'Share the news with your readers and the details with your crew. Write once, tailor each post and schedule them together.',
+  subline: 'Tailor your post for each network. Schedule all versions together and track delivery on each account.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026); the bar's Free tools menu lists them too. */
   freeTool: 'Free tool:',
   closed: 'New accounts aren’t open yet.',

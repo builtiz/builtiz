@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useState, useSyncExternalStore } from 'react';
 import type { Network } from '@builtiz/connectors/rules';
 import type { GuidePair } from '@/lib/guide-pairs';
-import { AssistantLogo } from './assistant-logo';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
 import css from './story-sections.module.css';
 

@@ -3,14 +3,22 @@ import Link from 'next/link';
 import { ArrowDown, ArrowUp, MessagesSquare } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
-import { AssistantLogo } from '@/components/site/assistant-logo';
+import { AssistantTasks } from '@/components/site/assistant-tasks';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { CopyText } from '@/components/site/copy-text';
 import { DraftExample } from '@/components/site/draft-example';
 import { GuideSwitch } from '@/components/site/home-example';
 import { LaunchReminder, StartFreeLink } from '@/components/site/launch-button';
+import { pricingStatus } from '@/lib/site-pricing';
+import { sampleChoices } from '@/components/site/draft-pair';
+import { DraftSelection } from '@/components/site/draft-selection';
+import { AssistantMascot, featuredGuides } from '@/components/site/assistant-mascot';
+import { PairPreview } from '@/components/site/pair-preview';
 import { FlightArt } from '@/components/flight-art';
 import { NetworkIcon } from '@/components/site/network-icon';
+import { setupAction } from '@/lib/assistant-step';
+import { assistantSample } from '@/lib/site-assistant-stories';
 import { preferred } from '@/lib/site-story-drafts';
 import { StoryExample, StoryPrompts } from '@/components/site/story-example';
 import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/site/story-sections';
@@ -34,13 +42,6 @@ type StoryProps = {
   appUrl?: string | null;
 };
 
-const descriptions: Record<string, string> = {
-  chatgpt: 'Turn a conversation into drafts for your social accounts.',
-  claude: 'Adapt a long article for each audience as you write.',
-  'claude-code': 'Turn release notes into drafts from your terminal.',
-  codex: 'Draft a launch post while you work on your project.',
-};
-
 function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>) {
   if (!shown.length) return null;
   return (
@@ -54,11 +55,11 @@ function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>
             id: one.id,
             name: one.name,
             link: (
-              <Link href={current ? '#setup' : assistantHref(one)}>
+              <Link prefetch={false} href={current ? '#setup' : assistantHref(one)}>
                 <span><AssistantLogo id={one.id} size="directory" /></span>
                 <div>
                   <h3>{one.name}</h3>
-                  <p>{descriptions[one.id] ?? 'Connect this assistant to your Builtiz account.'}</p>
+                  <p>{assistantSample(one.id)?.description ?? 'Connect this assistant to your Builtiz account.'}</p>
                   <strong>{current ? 'See setup ↑' : `Open ${one.name} guide →`}</strong>
                 </div>
               </Link>
@@ -177,33 +178,44 @@ function ExtraExample({ assistant }: Pick<StoryProps, 'assistant'>) {
 }
 
 export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps) {
+  const sample = assistantSample(assistant?.id);
   const configured = isMcpAddress(address);
+  const shortcut = setupAction(assistant?.setupLink, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const app = prelaunch ? null : appUrl;
   const launch = prelaunch && emailListOpen();
   const approvals = approvalsHref({ prelaunch, appUrl });
   const pair = firstDraftNetworks();
   const guides = shown.map((one) => ({ id: one.id, name: one.name, href: assistantHref(one) }));
+  const featured = assistant ? [] : featuredGuides(guides);
+  const choices = sampleChoices(assistant ? guides.filter(one => one.id === assistant.id) : guides);
   const setup = !configured ? '#unavailable' : !assistant && shown.length ? '#assistants' : '#setup';
   return (
+    <DraftSelection {...choices} guide>
     <article className={styles.story}>
-      <header className={styles.hero}>
+      <header className={styles.hero} data-assistant={assistant?.id}>
         <div className={styles.intro}>
           <div className={styles.copy}>
             <div className={styles.pair}>
               {assistant ? <><AssistantLogo id={assistant.id} size="directory" />{assistant.name}</> : <><MessagesSquare aria-hidden="true" /> AI assistants</>}
               <span>+</span><BrandIcon /> Builtiz
             </div>
-            <h1>{assistant ? 'Turn one prompt into social posts' : ASSISTANTS_WORDS.title}</h1>
-            <p>{assistant ? `Tell ${assistant.name} what’s new. Get a draft for each network, then review and schedule in Builtiz.` : ASSISTANTS_WORDS.lead}</p>
+            <h1>{sample?.title ?? (assistant ? 'Turn one prompt into social posts' : ASSISTANTS_WORDS.title)}</h1>
+            <p>{sample?.lead ?? (assistant ? `Ask ${assistant.name} for a draft for each network. Review and schedule in Builtiz.` : ASSISTANTS_WORDS.lead)}</p>
             <div className={styles.actions}>
               <a data-slot="button" data-main="" className={`${buttonVariants()} ${styles.exampleLink}`} href="#example">Try an example <ArrowDown size={19} aria-hidden="true" /></a>
-              <a className={styles.link} href={setup}>{!assistant && shown.length ? 'Choose an assistant' : 'See setup steps'}</a>
+              {assistant?.id === 'claude' && shortcut?.prefilled ? (
+                <a className={styles.link} href={shortcut.href} target="_blank" rel="noopener noreferrer">
+                  {shortcut.label} <span aria-hidden="true">↗</span><span className="sr-only"> (opens in a new tab)</span>
+                </a>
+              ) : <a className={styles.link} href={setup}>{!assistant && shown.length ? 'Choose an assistant' : 'See setup steps'}</a>}
             </div>
             {configured && assistant ? <p className={styles.returning}>Already connected? <a href="#first-draft-title">Copy a draft request</a>.</p> : null}
             <div className={styles.free}>No sign-up needed to try the example. {assistant ? <Link href="/pricing">No extra AI fees from Builtiz.</Link> : null}<ClosedLine /></div>
           </div>
-          <HeroArt />
+          {featured.length > 0 ? <AssistantMascot guides={featured} eager /> : assistant && choices.clients.length && choices.networks.length
+            ? <PairPreview mode="guide" paidAvailable={pricingStatus() === 'open'} />
+            : <HeroArt />}
         </div>
       </header>
       {assistant ? (
@@ -213,11 +225,14 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
       ) : <Directory shown={shown} />}
       <nav className={styles.jumps} aria-label="In this guide">
         <a href="#example">Example</a>
-        <a href={configured ? '#setup' : '#unavailable'}>Setup</a>
+        <a href={configured ? '#setup' : '#unavailable'}>{assistant?.id === 'claude' && shortcut?.prefilled ? 'See setup steps' : 'Setup'}</a>
         <a href="#permissions">Permissions</a>
         <a href="#questions">FAQ</a>
       </nav>
-      <div id="draft-example"><StoryExample assistant={assistant} /></div>
+      <div id="draft-example">
+        <StoryExample assistant={assistant} />
+        <AssistantTasks />
+      </div>
       <p className="mx-auto mt-5 w-[90%] text-center">
         <Link href="/use-cases" className={styles.link}>See examples for different audiences →</Link>
       </p>
@@ -269,5 +284,6 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
       </section>
       <a className={styles.back} href="#main">Back to top <ArrowUp size={16} aria-hidden="true" /></a>
     </article>
+    </DraftSelection>
   );
 }

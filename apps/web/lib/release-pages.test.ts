@@ -25,7 +25,7 @@ async function site(release: PublishedRelease | null) {
     import('../components/site/showcase'),
     import('../app/(site)/site/page'),
   ]);
-  const hero = () => renderToStaticMarkup(createElement(showcase.Showcase, { begin: () => {}, networks: liveNetworks().map((one) => one.network), prelaunch: true, hasDraft: false }));
+  const hero = () => renderToStaticMarkup(createElement(showcase.Showcase, { begin: () => {}, networks: liveNetworks().map((one) => one.network), prelaunch: true, aiAvailable: true, hasDraft: false }));
   return { docs, selfHost, changelog, feed, footer, bar, hero, home };
 }
 const OUT = { version: '0.1.0', on: '2027-01-04', checked: '2027-01-05' };
@@ -53,6 +53,8 @@ describe('before a release is out', () => {
     expect(feed.GET().status).toBe(404);
     const shell = renderToStaticMarkup(createElement(footer.SiteFooter)) + renderToStaticMarkup(createElement(bar.SiteBar, { signInHref: '/sign-in', launch: true, startHref: null }));
     expect(hero()).toContain('New accounts aren’t open yet.');
+    expect(hero()).toContain('href="#example"');
+    expect(hero()).toContain('href="#try-assistants"');
     const front = renderToStaticMarkup(createElement(home.default));
     expect(front).toContain('Not yet.');
     expect(shell + hero() + front).not.toMatch(/\/docs|\/changelog|open source|[Yy]our own copy/);
@@ -77,6 +79,8 @@ describe('once a release is out', () => {
   it('draws the docs list, the changelog and its feed, linked from the footer and the menus', async () => {
     const { docs, changelog, feed, footer, bar, hero, home } = await site(OUT);
     expect(hero()).toContain('href="/docs/self-host"');
+    expect(hero()).toContain('href="#example"');
+    expect(hero()).toContain('href="#try-assistants"');
     const front = renderToStaticMarkup(createElement(home.default));
     expect(front).toContain('Yes, on your own computer.');
     expect(front).not.toContain('Not yet.');

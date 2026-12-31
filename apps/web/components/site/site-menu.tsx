@@ -39,7 +39,7 @@ export function SiteMenu({ children, group }: { children: ReactNode; group?: { t
       if (element.open) element.open = false;
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.defaultPrevented || event.key !== 'Escape') return;
       clearTimeout(hoverTimer.current);
       if (!element.open) return;
       const restoreFocus = element.contains(document.activeElement);
@@ -123,7 +123,10 @@ export function SiteMenu({ children, group }: { children: ReactNode; group?: { t
       <div
         className={cn(
           'absolute top-full max-h-[calc(100dvh-5.5rem)] overflow-y-auto overscroll-contain rounded-2xl bg-card p-3 shadow-message ring-1 ring-foreground/10',
-          group ? 'right-0 mt-1 w-[17rem]' : 'inset-x-2 mx-auto max-w-[35rem]',
+          !group ? 'inset-x-2 mx-auto max-w-[40rem]'
+            : group.path === '/assistants' || group.path === '/networks'
+              ? 'inset-x-0 mx-auto w-[42rem] max-w-[calc(100%-2rem)]'
+              : 'right-0 mt-1 w-[17rem]',
         )}
         onClick={(event) => {
           // Also close when the visitor chooses the current page.
