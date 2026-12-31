@@ -1,6 +1,6 @@
 'use client';
 import Link from 'next/link';
-import type { PostNetwork } from '@builtiz/connectors/rules';
+import type { Network } from '@builtiz/connectors/rules';
 import { demoChannel } from '@/lib/demo-identity';
 import { Showcase, type DemoStart } from './showcase';
 
@@ -11,6 +11,7 @@ import { hasPreviewWork, readPreview } from '@/lib/site-preview';
 import { assistantOrder } from '@/lib/assistant-search';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
+import { GuidePickerList, GuidePickerMarks } from './guide-picker';
 import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';
 import { DemoHeader, DemoDestinations } from './demo-destinations';
@@ -468,32 +469,40 @@ export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksI
   const pair = assistant ? '/networks/' + choice.first : '/assistants/' + choice.assistant;
   const ordered = assistant ? assistantOrder(guides) : guides;
   const large = guides.length > 8;
-  const list = (
-    <ul className={large ? 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5' : assistant ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap' : 'flex flex-wrap gap-2'} role="list">
-      {ordered.map((guide) => {
-        const active = guide.id === id;
-        const contents = (
-          <>
-            {assistant ? <AssistantLogo id={guide.id} size="home" /> : <NetworkIcon network={guide.id as PostNetwork} className="size-5 shrink-0" />}
-            <span className="min-w-0 [overflow-wrap:anywhere]">
-              <span>{guide.name}</span>
-              {guide.availability ? <span className="block text-xs font-normal text-ink-secondary">{guide.availability}</span> : null}
-            </span>
-          </>
-        );
-        const shape = 'inline-flex h-full min-h-11 w-full items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-body';
-        return (
-          <li key={guide.id} className="min-w-0">
-            {active ? (
-              <span aria-current="page" className={`${shape} border-foreground font-bold`}>{contents}</span>
-            ) : (
-              <Link prefetch={false} href={guide.href + (assistant ? '' : originQuery)} className={`${shape} border-input-edge/40 font-medium hover:border-foreground hover:bg-accent`}>
-                {contents}
-              </Link>
-            )}
-          </li>
-        );
-      })}
+  const items = ordered.map(guide => ({
+    ...guide,
+    label: guide.name,
+    mark: assistant ? { assistant: guide.id } : { network: guide.id as Network },
+  }));
+  const renderGuide = (guide: typeof items[number], marks: ReactNode, shape: string) => {
+    const active = guide.id === id;
+    const contents = (
+      <>
+        {marks}
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          <span>{guide.name}</span>
+          {guide.availability && <span className="block text-xs font-normal text-ink-secondary">{guide.availability}</span>}
+        </span>
+      </>
+    );
+    const paidDescription = !assistant && guide.id === 'x' ? 'Requires a paid plan' : undefined;
+    return active ? (
+      <span aria-current="page" aria-description={paidDescription} className={`${shape} border-foreground font-bold`}>{contents}</span>
+    ) : (
+      <Link prefetch={false} href={guide.href + (assistant ? '' : originQuery)} aria-description={paidDescription} className={`${shape} border-input-edge/40 font-medium hover:border-foreground hover:bg-accent`}>
+        {contents}
+      </Link>
+    );
+  };
+  const list = large ? (
+    <GuidePickerList items={items} grouped={assistant} wide renderLink={renderGuide} />
+  ) : (
+    <ul className={assistant ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap' : 'flex flex-wrap gap-2'} role="list">
+      {items.map(guide => (
+        <li key={guide.id} className="min-w-0">
+          {renderGuide(guide, <GuidePickerMarks item={guide} />, 'inline-flex h-full min-h-11 w-full items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-body')}
+        </li>
+      ))}
     </ul>
   );
 
@@ -520,7 +529,7 @@ export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksI
         ) : null}
         {previous ? <Link href={'/' + group}>{assistant ? 'All assistants' : 'All networks'}</Link> : null}
       </nav>
-      <nav aria-label={assistant ? 'AI assistant guides' : 'Network guides'} className="mb-3">
+      <nav aria-label={assistant ? 'AI assistant guides' : 'Network guides'} className="mb-3 min-w-0 max-w-full">
         {large ? (
           <details key={id} className="group/guides">
             <summary className="mb-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-xl border border-input-edge/40 bg-card px-3 text-lead font-semibold hover:bg-accent [&::-webkit-details-marker]:hidden">

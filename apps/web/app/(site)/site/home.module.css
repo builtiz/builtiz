@@ -148,3 +148,14 @@
   background: transparent;
 }
 .assistantCards[data-compact] .assistantMark > * { width: 1.3rem; height: 1.3rem; }
+.assistantArea { scroll-margin-top: 5rem; margin-bottom: 3rem; }
+.assistantArea .assistantSection { margin: 0; background: none; padding: 2rem 1% 0; }
+.assistantArea .assistantAccess { background: var(--card); }
+@media (max-width: 37rem) {
+  .assistantArea .assistantCards { grid-template-columns: repeat(2,minmax(0,1fr)); gap: .5rem; }
+  .assistantArea .assistantCard { min-height: 3.125rem; padding: .55rem; font-size: .875rem; overflow-wrap: anywhere; }
+  .assistantArea .assistantMark { flex-basis: 1.5rem; height: 1.5rem; background: transparent; }
+  .assistantArea .assistantMark > * { width: 1.35rem; height: 1.35rem; }
+  .assistantArea .assistantArrow, .assistantArea .assistantCard strong + span { display: none; }
+}
+@media (max-width: 21rem) { .assistantArea .assistantCards { grid-template-columns: minmax(0,1fr); } }

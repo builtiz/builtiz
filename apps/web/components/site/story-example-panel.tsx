@@ -9,6 +9,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import type { liveNetworks } from '@/lib/site-claims';
 import { AssistantLogo } from '@/components/assistant-logo';
+import { useDraftSelection } from './draft-selection';
 import styles from './story-example.module.css';
 
 export type StoryNetwork = ReturnType<typeof liveNetworks>[number];
@@ -58,20 +59,25 @@ export function StoryCopy({ text, what, label = 'Copy' }: { text: string; what: 
   );
 }
 
-export function StoryExamplePanel({ assistant, networks, paidAvailable, sample }: StoryContentProps & { sample: Pick<AssistantStorySample, 'idea' | 'drafts'> }) {
+export function StoryExamplePanel({ assistant: original, networks, paidAvailable, sample: fallback }: StoryContentProps & { sample: Pick<AssistantStorySample, 'idea' | 'drafts'> }) {
+  const pair = useDraftSelection();
+  const assistant = pair?.client ?? original;
+  const sample = pair?.client?.sample ?? fallback;
   const choices = preferred.flatMap((network) => {
     const live = networks.find((item) => item.network === network);
     return live ? [{ ...live, network }] : [];
   });
   const hash = useSyncExternalStore(subscribeToHash, browserHash, serverHash);
   const interactive = useSyncExternalStore(subscribe, ready, pending);
-  const selected = choices.find(({ network }) => hash === `#draft-${network}`) ?? choices[0];
+  const selected = choices.find(({ network }) => hash === `#draft-${network}`) ?? choices.find(one => one.network === pair?.network?.id) ?? choices[0];
   if (!selected) return null;
   const draft = sample.drafts[selected.network];
   const prompt = `${sample.idea} Write a draft for ${selected.name}. Don’t schedule or post.`;
   const href = `/networks/${selected.network}${assistant ? `?assistant=${encodeURIComponent(assistant.id)}` : ''}`;
   function choose(network: ExampleNetwork) {
-    window.history.replaceState(null, '', `#draft-${network}`);
+    pair?.chooseNetwork(network);
+    if (window.location.hash === `#draft-${network}`) return;
+    window.history.replaceState(window.history.state, '', `#draft-${network}`);
     window.dispatchEvent(new Event('hashchange'));
   }
   return (

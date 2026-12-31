@@ -17,7 +17,7 @@ export function NetworkCards({ cards }: { cards: DirectoryCard[] }) {
     <ul className={css.cardList}>
       {cards.map((card) => (
         <li key={card.slug} id={`guide-${card.slug}`}>
-          <Link href={card.href} prefetch={false} className={css.card}>
+          <Link href={card.href} prefetch={false} className={css.card} data-guide-network={card.slug}>
             <span className={css.cardTop}>
               <span className={css.cardMark}><NetworkIcon network={card.slug} className="size-7 shrink-0" /></span>
               <strong>{card.name}</strong>

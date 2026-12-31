@@ -10,6 +10,10 @@ import { CopyText } from '@/components/site/copy-text';
 import { DraftExample } from '@/components/site/draft-example';
 import { GuideSwitch } from '@/components/site/home-example';
 import { LaunchReminder, StartFreeLink } from '@/components/site/launch-button';
+import { pricingStatus } from '@/lib/site-pricing';
+import { sampleChoices } from '@/components/site/draft-pair';
+import { DraftSelection } from '@/components/site/draft-selection';
+import { PairPreview } from '@/components/site/pair-preview';
 import { FlightArt } from '@/components/flight-art';
 import { NetworkIcon } from '@/components/site/network-icon';
 import { setupAction } from '@/lib/assistant-step';
@@ -182,10 +186,12 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
   const approvals = approvalsHref({ prelaunch, appUrl });
   const pair = firstDraftNetworks();
   const guides = shown.map((one) => ({ id: one.id, name: one.name, href: assistantHref(one) }));
+  const choices = sampleChoices(assistant ? guides.filter(one => one.id === assistant.id) : guides);
   const setup = !configured ? '#unavailable' : !assistant && shown.length ? '#assistants' : '#setup';
   return (
+    <DraftSelection {...choices} guide>
     <article className={styles.story}>
-      <header className={styles.hero}>
+      <header className={styles.hero} data-assistant={assistant?.id}>
         <div className={styles.intro}>
           <div className={styles.copy}>
             <div className={styles.pair}>
@@ -205,7 +211,9 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
             {configured && assistant ? <p className={styles.returning}>Already connected? <a href="#first-draft-title">Copy a draft request</a>.</p> : null}
             <div className={styles.free}>No sign-up needed to try the example. {assistant ? <Link href="/pricing">No extra AI fees from Builtiz.</Link> : null}<ClosedLine /></div>
           </div>
-          <HeroArt />
+          {choices.clients.length && choices.networks.length
+            ? <PairPreview mode={assistant ? 'guide' : 'directory'} paidAvailable={pricingStatus() === 'open'} />
+            : <HeroArt />}
         </div>
       </header>
       {assistant ? (
@@ -274,5 +282,6 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
       </section>
       <a className={styles.back} href="#main">Back to top <ArrowUp size={16} aria-hidden="true" /></a>
     </article>
+    </DraftSelection>
   );
 }

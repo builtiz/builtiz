@@ -1,3 +1,4 @@
+import { DraftPair } from '@/components/site/draft-pair';
 import { IntegrationLinks } from '@/components/site/integration-links';
 import Link from 'next/link';
 import Image from 'next/image';
@@ -113,12 +114,10 @@ export default function SiteHome() {
         <IntegrationLinks address={address} kind="networks" />
       </section>
 
-      <div className={css.storySection}><Capabilities /></div>
-
-      <div className={css.storySection}><NetworkExplorer /></div>
-
       {isMcpAddress(address) && (
-        <section aria-label={guides.length ? "Supported AI assistants" : "AI assistant connections"} className={css.assistantSection}>
+        <section id="try-assistants" className={css.assistantArea}>
+          <DraftPair home />
+          <section aria-label={guides.length ? "Supported AI assistants" : "AI assistant connections"} className={css.assistantSection}>
           <div className={css.assistantIntro}>
             <h2 id="home-ai-title" className={H2}>{HOME_WORDS.writingTitle}</h2>
             <p className={LEAD}>{HOME_WORDS.writingLead}</p>
@@ -157,8 +156,13 @@ export default function SiteHome() {
               </div>
             </div>
           </details>
+          </section>
         </section>
       )}
+
+      <div className={css.storySection}><Capabilities /></div>
+
+      <div className={css.storySection}><NetworkExplorer /></div>
 
       <section aria-labelledby="week" className={AFTER_DEMO}>
         <h2 id="week" className={H2}>

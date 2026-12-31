@@ -6,6 +6,7 @@ import { menuChoices } from '@/lib/guide-discovery';
 import { searchTerm } from '@/lib/assistant-search';
 import type { FooterLink } from '@/lib/site-map';
 import { BarLink } from './bar-link';
+import { GuidePickerList } from './guide-picker';
 import { SiteMark } from './site-mark';
 
 const subscribe = () => () => {};
@@ -123,15 +124,7 @@ export function MenuDirectory({ groups, mobile = false, children }: {
             <h2 className="px-2 font-semibold [overflow-wrap:anywhere]">{title}</h2>
             {hub && <DirectoryLink hub={hub} />}
           </div>}
-          <ul className={`grid grid-cols-2 gap-x-1 max-[19.5rem]:grid-cols-1 sm:gap-x-3 ${total > 4 && hub ? 'sm:grid-cols-3' : ''}`}>
-            {choices.map(({ href, label: name, mark }) => (
-              <li key={href} className="min-w-0">
-                <BarLink directory href={href} label={name} className={`${row} h-full max-sm:px-1 sm:min-h-12 sm:gap-3`}>
-                  {mark && <span className="grid size-5 shrink-0 place-items-center sm:size-6 [&>*]:size-full"><SiteMark mark={mark} /></span>}
-                </BarLink>
-              </li>
-            ))}
-          </ul>
+          <GuidePickerList items={choices} grouped={path === '/assistants' && total > 8} wide={total > 4 && Boolean(hub)} />
           {path === '/networks' && !filtering && <p className="mt-2 border-t border-border px-2 pt-3 text-sm text-ink-secondary">
             X requires a paid plan. See all networks for previews and availability.
           </p>}

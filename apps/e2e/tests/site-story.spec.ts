@@ -5,18 +5,20 @@ for (const width of [375, 1280]) {
   test(`network shortcuts, sample delivery and assistant setup at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(E2E.siteUrl + '/assistants');
-    const art = page.getByRole('group', { name: 'Jump to a network example' });
+    const hero = page.locator('[data-draft-pair]');
+    const preview = hero.getByRole('group', { name: 'Preview a network draft' });
     const draft = page.locator('#story-draft-result');
-    const networkLinks = await art.getByRole('link').all();
-    expect(networkLinks.length).toBeGreaterThan(0);
-    for (const link of networkLinks) {
-      const hash = await link.getAttribute('href');
-      expect(hash).toMatch(/^#draft-[\w-]+$/);
-      await link.click();
-      const button = page.locator(hash!);
-      await expect(button).toBeInViewport();
+    for (const name of ['LinkedIn', 'Bluesky', 'Discord', 'Telegram', 'Mastodon', 'X']) {
+      const choice = preview.getByRole('button', { name, exact: true });
+      const network = name.toLowerCase();
+      const hash = '#draft-' + network;
+      await choice.click();
+      await expect(choice).toHaveAttribute('aria-pressed', 'true');
+      const button = page.locator(hash);
       await expect(button).toHaveAttribute('aria-pressed', 'true');
-      await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/' + hash!.slice(7));
+      await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/' + network + '?assistant=chatgpt');
+      await hero.locator(`a[href="${hash}"]`).click();
+      await expect(button).toBeInViewport();
     }
     const journey = page.locator('#journey');
     if (width === 375) {

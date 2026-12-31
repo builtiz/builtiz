@@ -34,16 +34,16 @@ export function DirectoryExample({ pages }: { pages: Example[] }) {
   const page = pages.find(({ slug }) => currentHash === `#network-${slug}`) ?? pages[0];
   if (!page) return null;
   return (
-    <section className={css.sampleSection} id="examples" aria-labelledby="example-title">
+    <section className={css.sampleSection} data-guide-network={page.slug} id="examples" aria-labelledby="example-title">
       <h2 className={css.storyHeading} id="example-title">Find the right format for each network</h2>
       <p className={css.sampleIntro}>{currentHash === null ? 'Open a setup guide to see a sample post and its limits.' : 'Choose a destination to see a sample post and its limits.'}</p>
       <div className={css.sampleChoices} role="group" aria-label="Choose a network example">
         {pages.map(({ slug, name }) => {
           const label = <><NetworkIcon network={slug} className="size-5 shrink-0" />{name}</>;
           return currentHash === null ? (
-            <a key={slug} id={`network-${slug}`} href={`/networks/${slug}`}>{label}</a>
+            <a key={slug} data-guide-network={slug} id={`network-${slug}`} href={`/networks/${slug}`}>{label}</a>
           ) : (
-            <button key={slug} id={`network-${slug}`} type="button" aria-pressed={slug === page.slug} aria-controls="sample-post" onClick={() => selectNetwork(slug)}>
+            <button key={slug} data-guide-network={slug} id={`network-${slug}`} type="button" aria-pressed={slug === page.slug} aria-controls="sample-post" onClick={() => selectNetwork(slug)}>
               {label}
             </button>
           );
@@ -59,7 +59,7 @@ export function DirectoryExample({ pages }: { pages: Example[] }) {
         </div>
         <div className={css.samplePanel} id="sample-post">
           <div className={css.sampleCard}>
-            <div aria-live="polite">
+            <div aria-live="polite" key={page.slug} className={directory.sampleContent}>
               <div className={css.sampleHead}>
                 <NetworkIcon network={page.slug} className="size-9 shrink-0" />
                 <span><strong>{page.name}</strong><small>{page.destination}</small></span>

@@ -3,36 +3,28 @@
 import { Search } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { matchesAssistant } from '@/lib/assistant-search';
+import { ASSISTANT_CATEGORIES, assistantCategory, type AssistantCategory } from '@/lib/assistant-categories';
 import styles from './assistant-story.module.css';
+import compact from './guide-list.module.css';
 
 type Guide = { id: string; name: string; link: ReactNode };
 const subscribe = () => () => {};
 const ready = () => true;
 const pending = () => false;
 
-const categories = ['All', 'Chat', 'Work apps', 'Coding'] as const;
-type Category = typeof categories[number];
-
-function category(id: string): Category {
-  if (['chatgpt', 'claude', 'gemini', 'perplexity', 'mistral-vibe', 'grok'].includes(id)) return 'Chat';
-  if (['figma', 'notion'].includes(id)) return 'Work apps';
-  if (['codex', 'claude-code', 'vs-code', 'zed', 'grok-build', 'antigravity', 'replit', 'opencode', 'kimi-code', 'qwen-code'].includes(id)) return 'Coding';
-  return 'All';
-}
-
-export function matchingGuides(guides: Guide[], query: string, filter: Category = 'All') {
-  return guides.filter(guide => (filter === 'All' || category(guide.id) === filter) && matchesAssistant(guide, query));
+export function matchingGuides(guides: Guide[], query: string, filter: AssistantCategory = 'All') {
+  return guides.filter(guide => (filter === 'All' || assistantCategory(guide.id) === filter) && matchesAssistant(guide, query));
 }
 
 /** The server supplies only visible guides. Without scripts every link stays available. */
 export function GuideList({ guides }: { guides: Guide[] }) {
   const search = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Category>('All');
+  const [filter, setFilter] = useState<AssistantCategory>('All');
   const hydrated = useSyncExternalStore(subscribe, ready, pending);
   const searchable = guides.length > 8;
   const matches = matchingGuides(guides, query, filter);
-  const filters = categories.filter(key => key === 'All' || guides.some(guide => category(guide.id) === key));
+  const filters = ASSISTANT_CATEGORIES.filter(key => key === 'All' || guides.some(guide => assistantCategory(guide.id) === key));
   const reset = () => { setQuery(''); setFilter('All'); search.current?.focus(); };
   return (
     <>
@@ -60,7 +52,7 @@ export function GuideList({ guides }: { guides: Guide[] }) {
         {matches.length === 0 ? 'No matching guide. Try the general MCP setup below.' : query || filter !== 'All' ? `${matches.length} ${matches.length === 1 ? 'guide' : 'guides'} found` : ''}
       </p>
       {matches.length > 0 ? (
-        <ul className={searchable ? styles.catalog : 'mt-2'}>
+        <ul className={searchable ? `${styles.catalog} ${compact.catalog}` : 'mt-2'}>
           {matches.map(({ id, link }) => <li className="min-w-0" key={id}>{link}</li>)}
         </ul>
       ) : (

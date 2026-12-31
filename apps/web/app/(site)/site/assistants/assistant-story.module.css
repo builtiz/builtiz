@@ -338,3 +338,28 @@ main:has(> .story) {
 @media (min-width: 49rem) and (max-width: 60rem) {
   .directory .catalog { grid-template-columns: repeat(2,minmax(0,1fr)); }
 }
+
+/* The masthead carries the source color, the selected draft the destination. */
+.hero { --source: #d9e6ff; background: radial-gradient(ellipse at 83% 44%,var(--source),transparent 70%),linear-gradient(120deg,#fbfcff,#ebebff); }
+.hero[data-assistant='chatgpt'] { --source: #bbefdf; }
+.hero[data-assistant='claude'], .hero[data-assistant='claude-code'] { --source: #ffdcc7; }
+.hero[data-assistant='codex'], .hero[data-assistant='zed'], .hero[data-assistant='vs-code'] { --source: #c1dfff; }
+.hero[data-assistant='gemini'], .hero[data-assistant='antigravity'] { --source: #d7dbff; background: radial-gradient(ellipse at 85% 14%,#ffe1d2,transparent 46%),linear-gradient(130deg,#fbfcff,#d5dfff 66%,#d3f4ee); }
+.hero[data-assistant='perplexity'], .hero[data-assistant='kimi-code'] { --source: #afe8eb; }
+.hero[data-assistant='grok'], .hero[data-assistant='grok-build'], .hero[data-assistant='opencode'], .hero[data-assistant='notion'] { --source: #d2d9e6; }
+.hero[data-assistant='mistral-vibe'], .hero[data-assistant='replit'] { --source: #ffdfb0; }
+.hero[data-assistant='figma'], .hero[data-assistant='qwen-code'] { --source: #e6cbff; }
+.intro { gap: 4%; }
+@media (min-width: 48.76rem) and (max-width: 65rem) {
+  .copy h1 { font-size: clamp(2.55rem,5vw,3.25rem); }
+  .copy > p { font-size: 1.125rem; }
+  .actions { gap: .5rem 1rem; }
+}
+@media (max-width: 48.75rem) {
+  .copy h1 { font-size: clamp(2rem,9.4vw,3rem); margin: .75rem auto; }
+  .copy > p { font-size: 1rem; margin-bottom: .875rem; }
+  .actions { gap: .2rem 1rem; }
+  .exampleLink { min-height: 2.75rem; padding: .7rem .875rem; font-size: 1rem; }
+  .free { margin-top: .6rem; }
+  .intro { gap: 0; }
+}
