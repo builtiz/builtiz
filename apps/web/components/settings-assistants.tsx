@@ -4,10 +4,12 @@ import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@buil
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { CircleAlert, Copy, Ellipsis } from 'lucide-react';
+import { ChevronDown, CircleAlert, Copy, Ellipsis, Search } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
+import { AssistantDraftRequest } from '@/components/assistant-draft-request';
+import { AssistantLogo } from '@/components/assistant-logo';
 import { AssistantMark } from '@/components/assistant-mark';
 import { commandWords } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
@@ -24,8 +26,10 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
-import { NativeSelect } from '@/components/ui/native-select';
+import { AssistantConfig } from '@/components/assistant-config';
+import { AssistantLaunch } from '@/components/assistant-launch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ASSISTANTS_PROMISE,
@@ -53,7 +57,8 @@ import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_RESULT, stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS, remoteSettings, setupAction, stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { assistantOrder, matchesAssistant } from '@/lib/assistant-search';
 import { shownName } from '@/lib/shown-name';
 import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
@@ -76,6 +81,8 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [changeWarning, setChangeWarning] = useState<string | null>(null);
   const [asking, setAsking] = useState<Assistant | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const heading = useRef<HTMLDivElement>(null);
   // The button that opened a dialog, so the keyboard goes back to it when the dialog closes.
   const opener = useRef<HTMLElement | null>(null);
@@ -86,38 +93,93 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
     then();
   };
 
+  // Each list read supersedes older ones; a successful local change also invalidates reads already in flight.
+  // Return reads leave the account choices in an open permission review alone.
+  const assistantReads = useRef(0);
+  const fullReads = useRef(0);
+  const fullPending = useRef(false);
+  const emailSaves = useRef(0);
+  const reviewing = useRef(false);
+  const focusBeforeRead = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    // The first setup disappears once a grant arrives. If its focused control went with it, move focus to the heading.
+    const before = focusBeforeRead.current;
+    focusBeforeRead.current = null;
+    if (before && !before.isConnected && document.activeElement === document.body) heading.current?.focus();
+  }, [assistants]);
+  const receiveAssistants = useCallback((list: Awaited<ReturnType<typeof listAssistants>>) => {
+    setChecking(false);
+    const before = document.activeElement;
+    focusBeforeRead.current = before instanceof HTMLElement && heading.current?.parentElement?.contains(before) ? before : null;
+    if (list.kind === 'ok') {
+      setAssistants(list.value);
+      setRefreshFailed(false);
+    } else if (list.kind !== 'signed_out') {
+      // Keep a list the person has already read if a refresh fails. Offer another check without asking them to reconnect.
+      setAssistants((before) => before?.length ? before : null);
+      setRefreshFailed(true);
+    }
+  }, []);
   const load = useCallback(async () => {
+    const full = ++fullReads.current;
+    const mine = ++assistantReads.current;
+    const beforeEmails = emailSaves.current;
+    fullPending.current = true;
+    setChecking(true);
     const [list, accounts, me] = await Promise.all([
       listAssistants(),
       listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
       fetchMe().catch(() => null),
     ]);
-    setAssistants(list.kind === 'ok' ? list.value : null);
+    if (full !== fullReads.current) return null;
+    fullPending.current = false;
     setSocialAccounts(accounts);
-    setEmails(assistantPostEmailsOf(me));
+    if (beforeEmails === emailSaves.current) setEmails(assistantPostEmailsOf(me));
+    if (mine !== assistantReads.current) return null;
+    receiveAssistants(list);
     return list.kind === 'ok' ? list.value : null;
-  }, []);
-  useEffect(() => void load(), [load]);
+  }, [receiveAssistants]);
+  useEffect(() => {
+    void load();
+    return () => {
+      fullReads.current += 1;
+      assistantReads.current += 1;
+      fullPending.current = false;
+    };
+  }, [load]);
   useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
-  // A new assistant is listed once its app collects its sign-in, often while the person is in that app's tab or window:
-  // coming back to this one reads the list again (`lib/read-on-return.ts`), so the row is there without a reload. A
-  // Disconnect or Save made while the read was on its way wins: the read would bring back what it replaced.
-  const changes = useRef(0);
-  useEffect(
-    () =>
-      readOnReturn({ document, window }, async () => {
-        const before = changes.current;
-        const list = await listAssistants();
-        if (list.kind === 'ok' && changes.current === before) setAssistants(list.value);
-      }),
-    [],
-  );
+  // A new row appears only once the assistant has collected its sign-in. Check on return, then once more to
+  // allow for a provider finishing a little later. No repeat polling while the person works here.
+  const checkConnections = useCallback(async () => {
+    if (fullPending.current) return;
+    const mine = ++assistantReads.current;
+    const beforeEmails = emailSaves.current;
+    setChecking(true);
+    // Allow can also change the email setting or include social accounts connected in another tab.
+    const [list, accounts, me] = await Promise.all([
+      listAssistants(),
+      reviewing.current ? null : listSocialAccounts().then((answer) => answer.accounts).catch(() => null),
+      reviewing.current ? null : fetchMe().catch(() => null),
+    ]);
+    if (mine !== assistantReads.current) return;
+    if (!reviewing.current) {
+      if (accounts !== null) setSocialAccounts(accounts);
+      if (me !== null && beforeEmails === emailSaves.current) setEmails(assistantPostEmailsOf(me));
+    }
+    receiveAssistants(list);
+  }, [receiveAssistants]);
+  useEffect(() => readOnReturn({ document, window }, () => void checkConnections()), [checkConnections]);
+
+  const afterAssistantChange = () => {
+    assistantReads.current += 1;
+    setChecking(false);
+  };
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
     // Not found: already disconnected, from another tab or device. Either way it is gone.
     if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
-      changes.current += 1;
+      afterAssistantChange();
       setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
       say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
       heading.current?.focus();
@@ -131,6 +193,10 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
     : undefined;
   const linkedAssistant = target && linkedAccount ? assistants?.find(assistant => assistant.id === target.assistantId) : undefined;
   const editing = changing ?? linkedAssistant;
+  const permissionReviewOpen = Boolean(editing || asking);
+  useEffect(() => {
+    reviewing.current = permissionReviewOpen;
+  }, [permissionReviewOpen]);
   const targetedAccount = changing ? undefined : linkedAccount;
   const closeChange = () => {
     setChanging(null);
@@ -155,6 +221,9 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
         <SectionHeader title="AI assistants" />
       </div>
       <SectionBody>
+        <p role="status" className="text-body font-semibold [overflow-wrap:anywhere] empty:sr-only">
+          {refreshFailed ? '' : assistants?.length === 1 ? `${assistants[0]!.name} is connected` : assistants?.length ? `${assistants.length} AI assistants connected` : ''}
+        </p>
         {changeWarning ? <CardMessage tone="problem">{changeWarning}</CardMessage> : null}
         {target !== undefined && Array.isArray(assistants) && !linkedAssistant ? (
           socialAccounts === null && target && assistants.some(assistant => assistant.id === target.assistantId) ? (
@@ -174,13 +243,21 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
         ) : assistants === null ? (
           <CardMessage tone="problem">
             Builtiz couldn't load your AI assistants. Nothing was changed.{' '}
-            <Button variant="outline" size="sm" onClick={() => void load()}>
+            <Button variant="outline" size="sm" disabled={checking} onClick={() => void load()}>
               Try again
             </Button>
           </CardMessage>
         ) : (
           <>
-            {assistants.length > 0 ? <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE}</p> : null}
+            {refreshFailed ? (
+              <CardMessage tone="problem">Builtiz couldn't check your AI assistants. The connections shown may have changed.</CardMessage>
+            ) : null}
+            {assistants.length > 0 ? (
+              <>
+                <AssistantDraftRequest place="settings" noSocialAccounts={socialAccounts !== null && !socialAccounts.some(account => account.state !== 'disconnected')} />
+                <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE} {MCP_REDISCOVER}</p>
+              </>
+            ) : null}
             {assistants.length > 0 ? (
               <ul className="flex flex-col divide-y" aria-label="Your AI assistants">
                 {assistants.map((assistant) => (
@@ -205,10 +282,23 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             {postsTodayLine(assistants) ? <p className="border-t pt-3 text-body text-ink-secondary">{postsTodayLine(assistants)}</p> : null}
             {postsTodayLine(assistants) && emails !== null ? (
               <div className="border-t pt-3.5">
-                <EmailsSwitch on={emails} onSaved={setEmails} />
+                <EmailsSwitch on={emails} onSaved={(saved) => {
+                  emailSaves.current += 1;
+                  setEmails(saved);
+                }} />
               </div>
             ) : null}
-            <ConnectLine first={assistants.length === 0} choices={choices} />
+            <ConnectLine
+              first={assistants.length === 0}
+              choices={choices}
+              checking={checking}
+              onCheck={refreshFailed ? undefined : () => void load()}
+            />
+            {refreshFailed ? (
+              <Button variant="outline" size="sm" className="min-h-11 self-start" disabled={checking} onClick={() => void load()}>
+                {checking ? 'Checking…' : 'Check connections'}
+              </Button>
+            ) : null}
           </>
         )}
       </SectionBody>
@@ -225,7 +315,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             closeChange();
           }}
           onSaved={(saved) => {
-            changes.current += 1;
+            afterAssistantChange();
             setAssistants((list) => list?.map((other) => (other.id === saved.id ? saved : other)) ?? list);
             closeChange();
             const message = targetedAccount
@@ -288,13 +378,62 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
 }
 
 /** The general MCP connection, with optional help from a recently verified client's official documentation. */
-export function ConnectLine({ first, choices }: { first: boolean; choices: PickerChoice[] }) {
+export function ConnectLine({ first, choices, checking = false, onCheck }: {
+  first: boolean;
+  choices: PickerChoice[];
+  checking?: boolean;
+  onCheck?: () => void;
+}) {
   const [address, setAddress] = useState('');
   const [chosen, setChosen] = useState('');
+  const [query, setQuery] = useState('');
   const selectId = useId();
+  const resultsId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultListRef = useRef<HTMLDivElement>(null);
+  const stepRef = useRef<HTMLParagraphElement>(null);
+  const focusAfterChoice = useRef(false);
+  const searchable = choices.length > 8;
+  const another = { id: 'another', name: 'Another assistant' };
+  const choice = choices.find((one) => one.id === chosen);
+  const activeChoice = chosen === another.id ? another : choice;
+  const hasSelection = !!activeChoice;
+  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : choices;
+
   useEffect(() => {
     setAddress(serverAddress(window.location.origin));
   }, []);
+  useEffect(() => {
+    if (!focusAfterChoice.current) return;
+    focusAfterChoice.current = false;
+    if (hasSelection) stepRef.current?.focus();
+    else searchRef.current?.focus();
+  }, [chosen, hasSelection]);
+
+  const selectChoice = (id: string) => {
+    if (id === chosen) {
+      if (searchable) stepRef.current?.focus();
+      return;
+    }
+    focusAfterChoice.current = searchable;
+    setChosen(id);
+  };
+  const updateSearch = (value: string) => {
+    setQuery(value);
+    resultListRef.current?.scrollTo({ top: 0 });
+  };
+  const clearSearch = () => {
+    updateSearch('');
+    searchRef.current?.focus();
+  };
+  const choiceButton = ({ id, name }: { id: string; name: string }, className = '') => (
+    <Button key={id} type="button" variant={chosen === id ? 'secondary' : 'outline'}
+      className={`h-auto min-h-11 min-w-0 whitespace-normal px-2 py-2 leading-tight aria-pressed:ring-2 aria-pressed:ring-foreground aria-pressed:font-semibold ${className}`}
+      aria-pressed={chosen === id} onClick={() => selectChoice(id)}>
+      <AssistantLogo id={id} size="picker" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+    </Button>
+  );
   const copy = async (text: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -304,63 +443,127 @@ export function ConnectLine({ first, choices }: { first: boolean; choices: Picke
     }
   };
   const addressReady = isMcpAddress(address);
-  const choice = choices.find((one) => one.id === chosen);
   const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
-  return (
-    <div className={first ? 'flex flex-col gap-3' : 'flex flex-col gap-3 border-t pt-3'}>
-      <div>
-        <h3 className="text-body font-semibold">{first ? 'Connect an AI assistant' : 'Connect another AI assistant'}</h3>
-        <p className="mt-1 text-body text-ink-secondary">{MCP_REQUIREMENTS}</p>
-      </div>
-      <ol className="flex flex-col gap-3">
-        <li className="flex min-w-0 flex-col gap-1.5">
-          <p className="text-body font-semibold">1. Add Builtiz</p>
+  const prefilled = setupAction(choice?.setupLink, address)?.prefilled;
+  const manual = (
+    <div className="flex min-w-0 flex-col gap-2">
+      {choice ? steps.map(({ words, copy: value, download }, index) => (
+        <div key={index} className="space-y-1.5">
+          <p className="text-body text-ink-secondary">{words}</p>
+          {value ? (
+            <CopyLine text={value} what={value === address ? 'the address' : `command ${index + 1}`} onCopy={() => void copy(value, value === address ? 'address' : 'command')} />
+          ) : null}
+          {download ? <a href={download} download className="inline-flex min-h-11 items-center text-body font-medium text-link underline">{downloadLabel(download)}</a> : null}
+        </div>
+      )) : (
+        <>
+          <p className="text-body text-ink-secondary">{MCP_REQUIREMENTS}</p>
           <p className="text-body text-ink-secondary">Add Builtiz to your assistant using this address.</p>
-          {addressReady ? (
-            <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} />
-          ) : address ? (
-            <p className="text-body text-ink-secondary">The connection address is unavailable. Ask for help.</p>
-          ) : <Skeleton className="h-10 w-full" />}
-          {choices.length > 0 ? (
-            <div className="mt-1 flex min-w-0 flex-col gap-2 rounded-lg border border-input-edge/40 p-3">
-              <label htmlFor={selectId} className="text-body font-semibold">Which assistant do you use?</label>
-              <NativeSelect id={selectId} value={chosen} onChange={(event) => setChosen(event.target.value)} className="max-w-xs">
-                <option value="">Choose one</option>
-                {choices.map((one) => <option key={one.id} value={one.id}>{one.name}</option>)}
-                <option value="another">Another assistant</option>
-              </NativeSelect>
-              {choice ? (
-                <>
-                  {choice.sourceUrl ? <a href={choice.sourceUrl} target="_blank" rel="noreferrer" className="text-body font-medium text-link underline underline-offset-2">Official setup guide for {choice.name}</a> : null}
-                  {steps.map(({ words, copy: value }, index) => (
-                    <div key={index} className="space-y-1.5">
-                      <p className="text-body text-ink-secondary">{words}</p>
-                      {value && value !== address ? <CopyLine text={value} what={`command ${index + 1}`} onCopy={() => void copy(value, 'command')} /> : null}
-                    </div>
-                  ))}
-                  {steps.flatMap((step) => step.download ? [
-                    <a key={step.download} href={step.download} download className="self-start rounded-sm text-body font-medium text-link underline underline-offset-2 pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
-                      {downloadLabel(step.download)}
-                    </a>,
-                  ] : [])}
-                </>
-              ) : <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>}
-              <p role="status" className="sr-only">{choice ? `Setup help for ${choice.name} below.` : 'General setup instructions.'}</p>
+          {addressReady ? <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} /> : null}
+          <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>
+          <AssistantConfig formats={remoteSettings(address).map(({ key, text }) => ({
+            key, example: <CopyLine text={text} what={`the ${key} example`} onCopy={() => void copy(text, 'example')} />,
+          }))} />
+        </>
+      )}
+    </div>
+  );
+  const instructions = (
+    <div className="flex flex-col gap-3">
+      {choices.length ? (
+        <div role="group" aria-labelledby={selectId} className="flex min-w-0 flex-col gap-2">
+          <p id={selectId} className="text-body font-semibold">Which assistant do you use?</p>
+          {searchable && activeChoice ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {choiceButton(activeChoice, 'flex-1')}
+              <Button type="button" variant="ghost" className="min-h-11 text-link underline" onClick={() => selectChoice('')}>Change assistant</Button>
             </div>
-          ) : <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>}
+          ) : searchable ? (
+            <>
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-secondary" aria-hidden="true" />
+                  <Input ref={searchRef} type="search" aria-label="Search assistants" aria-controls={resultsId}
+                    className="min-h-11 pl-9" placeholder="Search assistants" value={query}
+                    onChange={(event) => updateSearch(event.target.value)} />
+                </div>
+                {query && <Button variant="ghost" type="button" className="min-h-11" onClick={clearSearch}>Clear search</Button>}
+              </div>
+              <p role="status" className="text-xs text-ink-secondary">
+                {matchingChoices.length === 0 ? 'No matching assistants. Try another name or use the general setup below.' :
+                  `${matchingChoices.length} ${matchingChoices.length === 1 ? 'assistant' : 'assistants'}`}
+              </p>
+              <div id={resultsId} ref={resultListRef} className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto p-1 [scrollbar-width:thin] max-[21rem]:grid-cols-1">
+                {matchingChoices.map((one) => choiceButton(one))}
+              </div>
+              {choiceButton(another)}
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {[...choices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
+            </div>
+          )}
+        </div>
+      ) : null}
+      {activeChoice || !choices.length ? (
+      <ol key={chosen} className="flex flex-col gap-3">
+        <li className="flex min-w-0 flex-col gap-2">
+          <p ref={stepRef} tabIndex={searchable ? -1 : undefined} className="scroll-mt-20 rounded-sm text-body font-semibold">1. Add Builtiz{choice ? ` to ${choice.name}` : ''}</p>
+          {!addressReady ? address ? (
+            <p className="text-body text-ink-secondary">The connection address is unavailable. Ask for help.</p>
+          ) : <Skeleton className="h-10 w-full" /> : null}
+          {choice?.setupLink ? <AssistantLaunch key={choice.id} provider={choice} address={address} /> : null}
+          {prefilled ? (
+            <details>
+              <summary className="min-h-11 cursor-pointer py-3 text-body font-medium text-link underline">
+                {choice?.id === 'claude-code' ? 'Use the terminal instead' : 'Set up manually'}
+              </summary>
+              {manual}
+            </details>
+          ) : manual}
+          {choice?.sourceUrl ? <a href={choice.sourceUrl} target="_blank" rel="noreferrer" className="inline-flex min-h-11 items-center self-start text-body font-medium text-link underline underline-offset-2">Official setup guide for {choice.name}</a> : null}
+          <p role="status" className="sr-only">{choice ? `Setup help for ${choice.name} below.` : 'General setup instructions.'}</p>
         </li>
         <li>
           <p className="text-body font-semibold">2. Approve access</p>
           <p className="mt-1 text-body text-ink-secondary">{MCP_ALLOW} New connections start with Drafts only.</p>
+          <p className="mt-1 text-body text-ink-secondary">{MCP_SAVED_ACCESS}</p>
         </li>
         <li className="flex min-w-0 flex-col gap-1.5">
           <p className="text-body font-semibold">3. Check your connection</p>
           {choice?.checkHint ? <p className="text-body text-ink-secondary">{choice.checkHint}</p> : null}
           <CopyLine text={MCP_CHECK} what="the question" onCopy={() => void copy(MCP_CHECK, 'question')} />
           <p className="text-body text-ink-secondary">{MCP_RESULT}</p>
+          {first ? <p className="text-body text-ink-secondary">{MCP_REDISCOVER}</p> : null}
         </li>
       </ol>
+      ) : null}
+      {onCheck ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="text-body text-ink-secondary">Builtiz checks for your connection when you come back.</p>
+          <Button type="button" variant="outline" size="sm" className="min-h-11" disabled={checking} onClick={onCheck}>
+            {checking ? 'Checking…' : 'Check connections'}
+          </Button>
+        </div>
+      ) : null}
+      {process.env.BUILTIZ_SITE_URL ? (
+        <a href={`${process.env.BUILTIZ_SITE_URL}/assistants`} className="self-start rounded-sm py-2 text-body font-semibold text-link underline pointer-coarse:min-h-11">All AI assistant guides</a>
+      ) : null}
     </div>
+  );
+  return first ? (
+    <div className="flex flex-col gap-3">
+      <h3 className="text-body font-semibold">Connect an AI assistant</h3>
+      {instructions}
+    </div>
+  ) : (
+    <details className="group border-t">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-2 text-body font-semibold hover:underline [&::-webkit-details-marker]:hidden">
+        Connect another AI assistant
+        <ChevronDown className="ml-auto size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      {instructions}
+    </details>
   );
 }
 
@@ -429,7 +632,9 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
       {row.reach?.kind === 'drafts' ? <p className="col-[2/-1] text-body text-ink-secondary">Drafts only</p> : null}
       {row.reach?.kind === 'line' ? <p className="col-[2/-1] text-body text-ink-secondary">{row.reach.words}</p> : null}
       {row.reach?.kind === 'accounts' ? <MayPostTo accounts={row.reach.accounts} /> : null}
-      {assistant.canReadSavedContent ? <p className="col-[2/-1] text-body text-ink-secondary">Can read saved templates and account groups</p> : null}
+      {assistant.canReadSavedContent ? <p className="col-[2/-1] text-body text-ink-secondary">Can read saved templates and account groups</p> : assistant.canReadSavedContent === false ? (
+        <p className="col-[2/-1] text-body text-ink-secondary">Access to saved templates and account groups is off. Use Change to allow it.</p>
+      ) : null}
       {row.problems.map((problem) => (
         <p key={problem} className="col-[2/-1] flex items-start gap-1.5 text-body text-ink-secondary">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-needs-you-foreground" aria-hidden="true" />

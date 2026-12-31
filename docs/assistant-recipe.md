@@ -1,6 +1,6 @@
 # Adding or re-checking an AI assistant
 
-As of 30 Dec 2026, local preview. Read this before adding an assistant to the public directory and Settings › AI assistants. Follow the phases in `docs/slice-recipe.md` and the public-page rules in `docs/site-guide.md`.
+As of 31 Dec 2026, local preview. Read this before adding an assistant to the public directory and Settings › AI assistants. Follow the phases in `docs/slice-recipe.md` and the public-page rules in `docs/site-guide.md`.
 
 The shared setup works with a compatible remote HTTP MCP client that can sign in through OAuth in a browser. The generic guide stays available even when no named client has current verification. Read the client's own documentation for setup, version, plan and workspace requirements. A named integration requires a current end-to-end test.
 
@@ -47,7 +47,25 @@ Finish one assistant end to end before you start the next.
 
 ### Using the shared connection guide
 
-Start with the configured MCP address or the relevant terminal command, a link to the provider's current setup documentation, then sign in and review Builtiz's permission request. New connections start with Drafts only. Existing connections retain their saved access. Reading saved templates and account groups is off by default and can be allowed separately in Settings. Ask the shared read-only question about connected social accounts. An empty list is a valid signed-in answer. A sign-in request or error needs recovery. Give one first-draft prompt that explicitly asks to save without scheduling or posting, and name Approvals as the place to review it.
+Offer a verified provider shortcut first when available. The same `setupLink` record drives Settings and the guide. `setupAction` only passes the canonical hosted MCP address to a provider. Keep the manual address or command and an official help link accessible. Use the provider’s normal setup page on a self-hosted copy. Confirm a connection from Builtiz’s list of active grants. A click or clipboard result only describes the handoff.
+
+For Claude Code, check for Builtiz in `/mcp` on the same Claude account before adding a server. For ChatGPT, keep the address selectable if copying fails. For a general client, show optional JSON under its expected config key. Never include credentials or instruct the user to replace their entire file. Test the actual provider before enabling a new client or renewing its verification.
+
+Start with the configured MCP address or the relevant terminal command, a link to the provider's current setup documentation, then sign in and review Builtiz's permission request. New connections start with Drafts only. Show the current posting choices again when reconnecting. Reading saved templates and account groups starts off and can be allowed separately in Settings. Choosing Allow again turns this access off. A normal session renewal preserves it. Ask the shared read-only question about connected social accounts. An empty list is a valid signed-in answer. A sign-in request or error needs recovery. Give one first-draft prompt that explicitly asks to save without scheduling or posting, and name Approvals as the place to review it.
+
+For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.
+
+For a new guide, check the category in `assistant-categories.ts`, search aliases in `assistant-search.ts`, and menu results in `guide-discovery.ts`. Check the same sample request and its network-specific wording in the homepage preview, both directories and the individual guides. Switch networks, follow the link back to the assistant and check that the same network stays selected. Test long names on a phone and check keyboard focus after closing the picker. Verify that the client appears in the correct filter and is reachable from the desktop and mobile menus without typing. Search only the clients already eligible for the surface. Keep eligibility and sign-in evidence separate for each product, even if several clients are tested in a single session.
+
+Check for a product rename before adding a second entry. Recheck the new client’s setup and eligibility independently. Keep a distinct web client if it still exists. Only match a former name in search when its successor is visible.
+
+Keep the original artwork and record its source. Use a product symbol in its published colors, including monochrome where appropriate. Store multi-layer artwork in `apps/web/public/brand/assistant-<id>.svg` or a local PNG. Check the directory, guide, navigation and Settings picker at phone, tablet and desktop widths. Never use a self-reported client name to assign a trusted logo to a grant or consent screen.
+
+For a new client, update its shared record, example in `site-assistant-stories.ts`, original permitted mark in `assistant-logos.ts`, and coverage of each affected surface. Check the homepage, navigation, guide switcher, Settings, FAQ, page metadata and sitemap at both ends of the verification window. The six examples in `remoteSettings` are file formats, independent of named integrations. Match the field in the client's own settings. In particular, `url` and `httpUrl` can select different transports and `mcp` and `mcp.servers` belong to different configuration versions.
+
+Verify the exact app and where it saves the connection. For example, check the settings file OpenCode reports and whether Qwen Code needs project approval before it can discover tools. Distinguish signing in to the assistant, trusting a server and allowing Builtiz access. Only show optional commands for the clients that need them. Check the guide, Settings and the homepage and directory links when a client becomes eligible or expires.
+
+A vendor directory listing has its own review process. A custom MCP server can be set up without a listing where the user's plan and workspace permit it. A marketplace listing, local install command or successful tool discovery alone does not establish working OAuth, saved drafts or delivery. Keep the provider's install handler separate from the server address. Use browser approval for the selected account and keep existing server entries intact.
 
 Named guides, named links and Settings entries appear only while `lastTested` is within 90 days, counted in UTC. `pnpm check:copy` warns from day 75. Keep the generic guide and address available on the configured site after the named verifications expire. Use the generic path to try another compatible client. An unnamed, untested or expired client receives no promise of compatibility.
 

@@ -456,7 +456,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       description:
         'Changes a draft at the revision you last read (get_draft). Send only what changes. If the draft changed after you read it, nothing is saved: read it again. Use attach_draft_media to reuse files from another draft. The person uploads new files in Builtiz. A scheduled post keeps its words until the person updates it in Builtiz.',
       inputSchema: z.strictObject({ id: z.string().uuid(), revision: z.number().int().min(1).max(2_147_483_647), ...words }, strictWrite),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Change a draft' },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: 'Change a draft' },
     },
     forAssistant('update_draft', async (assistant, args: DraftArgs & { id: string; revision: number }) => updateDraftFor(db, appUrl, assistant, args)),
   );
@@ -547,7 +547,7 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       description:
         'Moves one scheduled post back to drafts, so it does not post. Show the person the post, destination and scheduled time. Unschedule it only after they say yes in the chat. Only a post on a social account the person allowed for you. A post that is already posting or posted stays.',
       inputSchema: z.object({ id: z.string().uuid().describe('The post, from list_posts or get_draft.') }),
-      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, title: 'Unschedule a post' },
+      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: false, title: 'Unschedule a post' },
     },
     forAssistant('unschedule_post', async (assistant, args: { id: string }) => (mayPost(assistant) ? toResult(await unscheduleForAssistant(posting, assistant, args)) : refuse(ASK_FOR_MORE))),
   );

@@ -1,4 +1,5 @@
 import { NetworkSample, networkSampleDetails } from './network-sample';
+import { DraftPair } from '@/components/site/draft-pair';
 import { TrySample } from './try-sample';
 import { companion, guidePair, guideStory } from '@/lib/guide-pairs';
 import { CopyText } from '@/components/site/copy-text';
@@ -93,11 +94,11 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(networkPageStructuredData(siteOrigin(siteHost), page)) }} /> : null}
-      <article className={css.story}>
+      <article className={css.story} data-guide-network={page.slug}>
         <header className={`${band.band} ${css.hero}`}>
           <div>
             <div className={css.guideIdentity}>
-              <NetworkIcon network={page.slug} className="size-8 shrink-0" />
+              <span className={css.identityMark}><NetworkIcon network={page.slug} className="size-8 shrink-0" /></span>
               <span>{page.name}</span>
               <span>+</span>
               <Image src="/brand/icon.svg" alt="" width={32} height={32} unoptimized />
@@ -192,20 +193,24 @@ export default async function NetworkPage({ params }: { params: Promise<{ networ
                 <Link className={css.link} href={`/#write-${page.slug}`}>Try your own post</Link>
               </div>
               {story && siteMap().some(({ href }) => href === '/assistants') ? (
-                <div className={depth.prompt}>
-                  <div>
-                    <h3>Start in your AI assistant</h3>
-                    <p>Copy this request into your assistant. Review both versions before saving a draft in Builtiz.</p>
-                    <Link className={css.link} href="/assistants">Choose an assistant <ArrowRight size={17} aria-hidden="true" /></Link>
+                <details className={depth.promptDisclosure}>
+                  <summary className={css.link}>Copy a request for both versions <ChevronDown size={18} aria-hidden="true" /></summary>
+                  <div className={depth.prompt}>
+                    <div>
+                      <h3>Start in your AI assistant</h3>
+                      <p>Copy this request into your assistant. Review both versions before saving a draft in Builtiz.</p>
+                      <Link className={css.link} href="/assistants">Choose an assistant <ArrowRight size={17} aria-hidden="true" /></Link>
+                    </div>
+                    <div className={depth.promptText}>
+                      <CopyText inCard joined kind="message" what="the example request" text={`${story.brief} For ${page.name} — ${story.firstNote} For ${pair.second.name} — ${story.secondNote} Show me both here. Don’t save, schedule or post.`} />
+                    </div>
                   </div>
-                  <div className={depth.promptText}>
-                    <CopyText inCard joined kind="message" what="the example request" text={`${story.brief} For ${page.name} — ${story.firstNote} For ${pair.second.name} — ${story.secondNote} Show me both here. Don’t save, schedule or post.`} />
-                  </div>
-                </div>
+                </details>
               ) : null}
             </>
           ) : null}
         </section>
+        {!page.inReview ? <DraftPair network={page.slug} /> : null}
         {accounts ? (
           <p className="mt-3 text-lead">
             {xNotice ? <>If you already have access to X in Builtiz, <TextLink href={accounts}>open Social accounts</TextLink>.</>

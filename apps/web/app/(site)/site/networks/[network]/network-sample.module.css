@@ -94,3 +94,45 @@
   .choice span { padding-inline: .5rem; font-size: .9rem; }
   .words, .longWords summary { font-size: 1rem; }
 }
+
+/* Each card retains the actual sample rules and uses destination-specific visual cues. */
+.card[data-sample-network] {
+  border-top: 4px solid var(--network-guide-accent);
+  box-shadow: 0 14px 32px -22px var(--network-guide-ink), 0 4px 14px #25345e0c;
+}
+.card[data-sample-network] .choices { background: var(--network-guide-pale); }
+.card[data-sample-network] .choice input:checked + span { background: var(--network-guide-ink); color: white; }
+.card[data-sample-network] .choice input:not(:checked):hover + span { background: var(--network-guide-wash); }
+.card[data-sample-network] .identity {
+  padding-bottom: .7rem;
+  border-bottom: 1px solid var(--network-guide-wash);
+}
+.card[data-sample-network] .meter { background: var(--network-guide-pale); }
+.card[data-sample-network] .meter span:not([data-over=true]) { background: var(--network-guide-accent); }
+.card[data-sample-network='linkedin'] .seeMore { color: var(--network-guide-ink); }
+.card[data-sample-network='mastodon'] .longWords {
+  border-left: 3px solid var(--network-guide-accent);
+  padding-left: .8rem;
+}
+.card[data-sample-network='discord'] .words, .card[data-sample-network='telegram'] .longWords {
+  border-radius: .8rem;
+  background: var(--network-guide-pale);
+  padding: .8rem;
+}
+.card[data-sample-network='discord'] .words { border-top-left-radius: .2rem; }
+.card[data-sample-network='telegram'] .longWords { border-bottom-left-radius: .2rem; }
+.card[data-sample-network='telegram'] .captionPhoto { width: 100%; background: var(--network-guide-pale); }
+.card[data-sample-network='instagram'] .carouselFrame {
+  border-color: var(--network-guide-accent);
+  box-shadow: 0 4px 0 0 var(--network-guide-wash), 0 8px 0 -1px var(--network-guide-pale);
+}
+.card[data-sample-network='youtube'] .videoCover { background: var(--network-guide-pale); }
+@media (prefers-reduced-motion: no-preference) {
+  .choice span { transition: background-color .18s ease, color .18s ease; }
+  .experiment:has(.choice:first-child input:checked) .first,
+  .experiment:has(.choice:nth-child(2) input:checked) .second { animation: previewIn .22s ease both; }
+  @keyframes previewIn {
+    from { opacity: .6; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+}

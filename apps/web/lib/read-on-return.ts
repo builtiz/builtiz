@@ -11,7 +11,8 @@ export interface ReturnPage {
 
 /**
  * Calls `read` when the person comes back to the screen: its tab shown again, or its window focused again (another
- * app's window, a terminal say, leaves the tab visible, so only focus says it). Once at the return and once
+ * app's window, a terminal say, leaves the tab visible, so only focus says it), or after a back-forward cache
+ * restore. Once at the return and once
  * `READ_AGAIN_MS` later if they are still here (code review, 9 Dec). Answers the function that stops it.
  */
 export function readOnReturn(page: ReturnPage, read: () => void): () => void {
@@ -27,11 +28,17 @@ export function readOnReturn(page: ReturnPage, read: () => void): () => void {
       if (here()) read();
     }, READ_AGAIN_MS);
   };
+  // The browser can restore a page directly from its back-forward cache without a navigation or a reload.
+  const restored = (event: Event) => {
+    if ((event as PageTransitionEvent).persisted) back();
+  };
   page.document.addEventListener('visibilitychange', back);
   page.window.addEventListener('focus', back);
+  page.window.addEventListener('pageshow', restored);
   return () => {
     page.document.removeEventListener('visibilitychange', back);
     page.window.removeEventListener('focus', back);
+    page.window.removeEventListener('pageshow', restored);
     clearTimeout(later);
   };
 }

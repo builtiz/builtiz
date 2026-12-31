@@ -1,0 +1,84 @@
+.scene {
+  width: min(100%, 35rem);
+  aspect-ratio: 1.12;
+  position: relative;
+  margin-inline: auto;
+  isolation: isolate;
+  container-type: inline-size;
+  background: radial-gradient(ellipse, #edeafa, transparent 70%);
+}
+.scene::before, .scene::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+}
+.scene::before {
+  inset: 9% 1% 12%;
+  background-image: radial-gradient(#9eaedc85 1.25px, transparent 1.5px);
+  background-size: 1rem 1rem;
+  mask-image: radial-gradient(ellipse, #000, transparent 70%);
+}
+.scene::after {
+  inset: 15% 11%;
+  border: 3px dashed white;
+  border-radius: 50%;
+  transform: rotate(-18deg);
+}
+.puffin {
+  position: absolute;
+  width: 73%;
+  height: auto;
+  top: 49%;
+  left: 50%;
+  transform: translate(-50%, -48%);
+  filter: drop-shadow(0 12px 12px #2c354520);
+  pointer-events: none;
+}
+.guide {
+  position: absolute;
+  display: grid;
+  justify-items: center;
+  gap: .4rem;
+  max-width: 39%;
+  min-width: 2.75rem;
+  border-radius: .875rem;
+  text-align: center;
+  text-decoration: none;
+}
+.guide:nth-of-type(1) { left: 3%; top: 2%; --tilt: -9deg; }
+.guide:nth-of-type(2) { right: 3%; top: 2%; --tilt: 8deg; }
+.guide:nth-of-type(3) { left: 2%; bottom: 1%; --tilt: -6deg; }
+.guide:nth-of-type(4) { right: 0; bottom: 1%; --tilt: 7deg; }
+.tile {
+  display: grid;
+  place-items: center;
+  width: clamp(2.85rem, 15cqw, 5.125rem);
+  aspect-ratio: 1;
+  background: white;
+  border-radius: 22%;
+  border: 1px solid #22284612;
+  box-shadow: 0 4px 0 #dde0f0, 0 16px 22px #344b7219;
+  transform: rotate(var(--tilt));
+}
+.tile > :is(img,svg) { width: 54%; height: 54%; }
+.label {
+  font-size: clamp(.8125rem, 3.3cqw, 1rem);
+  line-height: 1.15;
+  font-weight: 700;
+  background: #fffffff2;
+  color: var(--foreground);
+  padding: .28rem .5rem;
+  border-radius: .875rem;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.guide:is(:hover,:focus-visible) .label { text-decoration: underline; text-underline-offset: .15em; }
+@media (prefers-reduced-motion: no-preference) {
+  .tile { transition: transform .18s ease-out; }
+  .guide:is(:hover,:focus-visible) .tile { transform: translateY(-4px); }
+}
+@container (max-width: 19rem) {
+  .puffin { width: 66%; }
+  .label { padding-inline: .25rem; }
+}

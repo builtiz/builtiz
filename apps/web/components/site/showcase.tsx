@@ -53,9 +53,12 @@ export function Showcase({ begin, prelaunch, networks, hasDraft, heroArt, aiAvai
             <PenLine size={16} aria-hidden="true" />{hasDraft ? 'Resume editing' : 'Write your own'}
           </button>
         </div>
-        {aiAvailable && <a href="#example" className={css.aiLink}>
-          <MessageCircle size={17} aria-hidden="true" /> Try an AI draft example
-        </a>}
+        {aiAvailable && <div className={css.discover}>
+          <a href="#example" className={css.aiLink}>
+            <MessageCircle size={17} aria-hidden="true" /> Try an AI draft example
+          </a>
+          <a href="#try-assistants" className={css.aiLink}>Choose your assistant <span aria-hidden="true">↓</span></a>
+        </div>}
         <div className={css.disclosure}>Nothing will be posted.{prelaunch && ' New accounts aren’t open yet.'}</div>
         <noscript>
           <p id="example" className="scroll-mt-24">

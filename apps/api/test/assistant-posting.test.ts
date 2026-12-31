@@ -123,7 +123,7 @@ async function untilWaitingOnALock(): Promise<void> {
 const livePosts = (draftId: string) => handle.db.select().from(posts).where(and(eq(posts.draftId, draftId), sql`${posts.status} <> 'canceled'`));
 
 describe('the tool list', () => {
-  it('lists the three posting tools with titles; schedule and post now are marked destructive; none says it is safe to repeat', async () => {
+  it('lists the three posting tools with titles; all are marked destructive; none says it is safe to repeat', async () => {
     const { claude } = await ready();
     const { message } = await rpc(claude.token, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; description?: string; annotations?: Record<string, unknown> }>;
@@ -132,13 +132,12 @@ describe('the tool list', () => {
       expect(byName.get(name)?.title, name).toBeTruthy();
       expect(byName.get(name)?.annotations?.idempotentHint, name).toBeUndefined();
       expect(byName.get(name)?.annotations?.readOnlyHint, name).toBe(false);
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
     }
     // The host must ask. The API receives the post details, never evidence of a chat reply.
     for (const name of ['schedule_post', 'post_now', 'unschedule_post']) {
       expect(byName.get(name)?.description).toContain('only after they say yes in the chat');
     }
-    expect(byName.get('schedule_post')?.annotations?.destructiveHint).toBe(true);
-    expect(byName.get('post_now')?.annotations?.destructiveHint).toBe(true);
   });
 });
 

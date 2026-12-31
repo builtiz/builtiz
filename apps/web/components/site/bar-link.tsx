@@ -6,8 +6,8 @@ import type { ReactNode } from 'react';
 import { currentPlace } from '@/lib/site-bar';
 
 /** Mark the visitor's current place in the server-rendered disclosure and after navigation. */
-export function BarLink({ href, label, className, directory = false, children }: {
-  href: string; label: string; className: string; directory?: boolean; children?: ReactNode;
+export function BarLink({ href, label, className, directory = false, children, description }: {
+  href: string; label: string; className: string; directory?: boolean; children?: ReactNode; description?: string;
 }) {
   const path = usePathname() ?? '';
   const current = currentPlace(path, href);
@@ -20,6 +20,7 @@ export function BarLink({ href, label, className, directory = false, children }:
     <Link
       href={href}
       prefetch={directory ? false : null}
+      aria-description={description}
       aria-current={directory && current !== 'page' ? undefined : current}
       className={className}
     >

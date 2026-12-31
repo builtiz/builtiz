@@ -130,6 +130,7 @@ test('a phone visitor returns to the same local kit without leaking it into a ne
     has: page.locator('summary').getByText('Menu', { exact: true }),
   });
   await menu.locator('summary').click();
+  await menu.getByRole('button', { name: 'Free tools', exact: true }).click();
   await menu.getByRole('link', { name: 'Social media bio generator' }).click();
   await expect(page).toHaveURL(address);
   await expect(description).toHaveValue('');
