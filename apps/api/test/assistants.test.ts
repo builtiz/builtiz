@@ -1167,6 +1167,55 @@ describe('Disconnect', () => {
   });
 });
 
+describe('saved-content access during an API rollout', () => {
+  it('clears the permission on a legacy Allow even when created_at stays the same, but keeps it during renewal and Settings edits', async () => {
+    const ada = await api.person();
+    const destination = await socialAccount(ada);
+    const { clientId, accessToken, refreshToken } = await connect(ada, { canPost: true, socialAccountIds: [destination] });
+    const [assistant] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const path = `/api/assistants/${assistant.id}/access`;
+    const savedContent = (await ada.agent.patch(path).send({ expectedAccess: assistant, canReadSavedContent: true }).expect(200)).body;
+    expect(savedContent.canReadSavedContent).toBe(true);
+    const listTemplates = (token: string) => callMcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'list_post_templates', arguments: {} } });
+    expect((await listTemplates(accessToken).expect(200)).text).toContain('You have no saved templates. Nothing was changed.');
+
+    // Keep the grant through automatic renewal and last-used updates, and an ordinary posting edit.
+    const renewed = await server().post('/api/auth/oauth2/token').type('form').send({
+      grant_type: 'refresh_token', refresh_token: refreshToken!, client_id: clientId, resource: TEST_MCP_URL,
+    }).expect(200);
+    expect((await listTemplates(renewed.body.access_token).expect(200)).text).toContain('You have no saved templates. Nothing was changed.');
+    const edited = (await ada.agent.patch(path).send({ expectedAccess: savedContent, canPost: false, socialAccountIds: [] }).expect(200)).body;
+    expect(edited).toMatchObject({ canPost: false, canReadSavedContent: true });
+    const [before] = await handle.db.select().from(assistants).where(eq(assistants.id, assistant.id));
+    expect(before!.connectedAt).not.toBeNull();
+
+    // The older API uses the same UPDATE on browser and device Allow and omits the new permission. It preserves
+    // created_at when the connection holds a key. Checking only for a changed timestamp would miss this write.
+    const [legacy] = await handle.db.update(assistants).set({
+      canPost: before!.canPost, name: before!.name, clientAddress: before!.clientAddress, userId: before!.userId,
+      createdAt: sql`case when "assistants"."connected_at" is not null then "assistants"."created_at" else now() end`,
+    }).where(eq(assistants.id, assistant.id)).returning();
+    expect(legacy).toMatchObject({ createdAt: before!.createdAt, canReadSavedContent: false });
+    const denied = await listTemplates(renewed.body.access_token).expect(200);
+    expect(denied.text).toContain('"isError":true');
+    expect(denied.text).toContain('needs permission to read saved templates and account groups');
+    const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(current.canReadSavedContent).toBe(false);
+
+    // The owner can deliberately grant access again. A modern Allow also starts it off.
+    await ada.agent.patch(path).send({ expectedAccess: current, canReadSavedContent: true }).expect(200);
+    expect((await listTemplates(renewed.body.access_token).expect(200)).text).toContain('You have no saved templates. Nothing was changed.');
+    const query = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: REDIRECT,
+      code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'again', scope: 'offline_access drafts posts',
+      resource: TEST_MCP_URL, prompt: 'consent' });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    const [after] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(after.canReadSavedContent).toBe(false);
+  });
+});
+
 describe('stale assistant consent after a Settings edit', () => {
   it('requires a reviewed owner and does not reuse a first-time approval after connecting and disconnecting', async () => {
     const ada = await api.person();

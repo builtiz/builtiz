@@ -239,7 +239,9 @@ export class DraftsController {
    * Saves a new draft. The caller may send its own `id` (a UUID): sending the
    * same request again then answers the first draft instead of making a second.
    */
-  @Post()
+  // Older handlers silently ignore versions and destinations on the plain route.
+  // A distinct route lets a newer web app require the whole write in one request.
+  @Post(['', 'with-targets'])
   async create(@Req() request: object, @Body() body: unknown, @Res({ passthrough: true }) response: { status(code: number): unknown }): Promise<Draft> {
     const { fields, title, text } = parseContent(body);
     const { id, socialAccountIds } = fields;

@@ -1175,6 +1175,8 @@ export interface SavedChoice {
   name: string;
   /** In the order they were chosen. */
   socialAccountIds: string[];
+  /** Accounts left out of socialAccountIds. Older API versions omit this count. */
+  unavailableCount?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -1191,6 +1193,8 @@ export function isSavedChoice(value: unknown): value is SavedChoice {
     isText(value.name) &&
     Array.isArray(value.socialAccountIds) &&
     value.socialAccountIds.every(isText) &&
+    (value.unavailableCount === undefined || (typeof value.unavailableCount === 'number' &&
+      Number.isSafeInteger(value.unavailableCount) && value.unavailableCount >= 0)) &&
     isText(value.createdAt) &&
     isText(value.updatedAt)
   );

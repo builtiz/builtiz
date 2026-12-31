@@ -63,6 +63,22 @@ describe('creating and reading a draft', () => {
     expect(texts.map((t) => [t.networkFamily, t.text])).toEqual([['short', 'hello']]);
   });
 
+  it('saves versions and destinations atomically on the dedicated route and preserves later edits on retry', async () => {
+    const [place] = await handle.db.insert(socialAccounts).values({
+      accountId: me.accountId, network: 'bluesky', networkAccountId: `did:plc:${randomUUID()}`, handle: 'draft.example',
+    }).returning();
+    const input = { id: randomUUID(), text: 'Release', versions: { bluesky: 'New today' }, socialAccountIds: [place!.id] };
+    const path = '/api/drafts/with-targets';
+    const first = await http().post(path).send(input).expect(201);
+    expect(first.body).toMatchObject({ ...input, posts: [] });
+    await http().patch(`/api/drafts/${input.id}`).send({ revision: first.body.revision, text: 'Later edit' }).expect(200);
+    const retry = await http().post(path).send(input).expect(200);
+    expect(retry.body).toMatchObject({ ...input, text: 'Later edit', posts: [] });
+    const rejected = { ...input, id: randomUUID(), socialAccountIds: [randomUUID()] };
+    await http().post(path).send(rejected).expect(400);
+    await http().get(`/api/drafts/${rejected.id}`).expect(404);
+  });
+
   it('creates a fresh unscheduled draft with selected accounts and keeps the first choices on a retry', async () => {
     const [place] = await handle.db.insert(socialAccounts).values({
       accountId: me.accountId, network: 'bluesky', networkAccountId: `did:plc:${randomUUID()}`, handle: 'setup.example',

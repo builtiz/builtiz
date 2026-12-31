@@ -79,8 +79,18 @@ export const readDraft = async (id: string, account?: string | null) => readAs(a
  * when the API already had a draft with this id, so its text may differ from the one sent.
  */
 export async function createDraft(draft: { id: string; title: string; text: string; versions?: Partial<Record<SocialNetwork, string>>; socialAccountIds?: readonly string[] }, account?: string | null): Promise<{ draft: Draft; existed: boolean }> {
-  const response = await send('', { method: 'POST', body: JSON.stringify(draft) }, account);
-  return { draft: await readAs(response, isDraft), existed: response.status === 200 };
+  // Never retry a detailed write through the plain route. An older server could
+  // accept the words and silently discard the network versions or accounts.
+  const detailed = draft.versions !== undefined || draft.socialAccountIds !== undefined;
+  try {
+    const response = await send(detailed ? '/with-targets' : '', { method: 'POST', body: JSON.stringify(draft) }, account);
+    return { draft: await readAs(response, isDraft), existed: response.status === 200 };
+  } catch (error) {
+    // A previous request could have succeeded on another instance. Preserve its
+    // ID for the next attempt instead of treating a missing route as a refusal.
+    if (detailed && error instanceof ApiProblem && [404, 405, 501].includes(error.status)) throw new ApiProblem(503);
+    throw error;
+  }
 }
 /**
  * Saves the words. `versions` goes only when a network's own words changed: its words, or null to post the shared

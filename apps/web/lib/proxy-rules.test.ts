@@ -54,6 +54,9 @@ describe('what the proxy passes on', () => {
   it('passes on the drafts calls, and nothing else under drafts', () => {
     expect(forwarded('GET', 'drafts')).toBe('/api/drafts');
     expect(forwarded('POST', 'drafts')).toBe('/api/drafts');
+    expect(planCall(call('POST', 'drafts/with-targets'))).toEqual({ kind: 'forward', path: '/api/drafts/with-targets', hasBody: true, search: 'none' });
+    expect(forwarded('GET', 'drafts/with-targets')).toBe('refused 404');
+    expect(forwarded('POST', 'drafts/with-targets/extra')).toBe('refused 404');
     expect(forwarded('GET', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);
     expect(forwarded('PATCH', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);
     expect(forwarded('DELETE', `drafts/${ID}`)).toBe(`/api/drafts/${ID}`);

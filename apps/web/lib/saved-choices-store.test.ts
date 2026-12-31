@@ -15,7 +15,7 @@ vi.mock('./saved-choices-api', () => ({
   saveChoice: async (id: string, body: { name: string; socialAccountIds: string[] }, account?: string | null) => {
     if (failNext) throw new Error('offline');
     saved.push({ id, body, account });
-    return choice(id, body.name, body.socialAccountIds);
+    return { ...choice(id, body.name, body.socialAccountIds), unavailableCount: 0 };
   },
   deleteSavedChoice: async (id: string) => {
     if (failNext) throw new Error('offline');
@@ -67,6 +67,18 @@ describe('which chip is the current choice', () => {
 });
 
 describe('a saved choice whose accounts were disconnected', () => {
+  it('explains what Undo can bring back for a partial group', () => {
+    expect(store.deletedWords({ name: 'Launch', unavailableCount: 1 })).toContain('Undo restores only the available accounts.');
+    expect(store.deletedWords({ name: 'Launch', unavailableCount: 0 })).toBe('Deleted the account group Launch.');
+  });
+
+  it('counts accounts omitted by the API as well as accounts disconnected since the read', () => {
+    const partial = { ...choice('a', 'Launch', ['sky', 'li']), unavailableCount: 1 };
+    expect(store.missingSavedAccounts(partial, ['sky', 'li'])).toBe(1);
+    expect(store.missingSavedAccounts(partial, ['sky'])).toBe(2);
+    expect(store.missingSavedAccounts(choice('b', 'Older API', ['sky', 'li']), ['sky'])).toBe(1);
+  });
+
   it('chooses only the accounts it can still choose, and is hidden when none is left', () => {
     const accounts = [acc('sky', 'bluesky', 'disconnected'), acc('li', 'linkedin', 'needs_reconnecting')];
     const shown = store.shownChoices([choice('a', 'Launch', ['sky', 'li']), choice('b', 'Gone', ['sky', 'old'])], accounts);
@@ -152,6 +164,16 @@ describe('the list in memory', () => {
     expect(store.readForTest().choices.map((one) => one.name)).toEqual(['Launch', 'Mine', 'Both']);
     expect(made.id).toBeTruthy();
     expect(listed).toHaveLength(1);
+  });
+
+  it('uses the API count after undo, since the saved response describes the restored group', async () => {
+    store.subscribeForTest(() => undefined);
+    const partial = { ...choice('a', 'Launch', ['sky']), unavailableCount: 1 };
+    listed[0]!.answer([partial]);
+    await settle();
+    await store.removeSavedChoice(partial);
+    await store.restoreSavedChoice(partial, 0);
+    expect(store.readForTest().choices[0]).toMatchObject({ id: partial.id, socialAccountIds: ['sky'], unavailableCount: 0 });
   });
 
   it('a delete that fails puts the chip back in its place', async () => {

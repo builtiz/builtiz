@@ -51,6 +51,11 @@ export function liveIds(ids: readonly string[], accounts: readonly Account[]): s
   return [...new Set(ids)].filter((id) => accounts.some((account) => account.id === id && account.state !== 'disconnected'));
 }
 
+/** Some saved accounts were omitted by the API, and others might have disconnected since the read. */
+export function missingSavedAccounts(choice: Pick<SavedChoice, 'socialAccountIds' | 'unavailableCount'>, ids: readonly string[]): number {
+  return (choice.unavailableCount ?? 0) + choice.socialAccountIds.length - ids.length;
+}
+
 /** The chips, in the order they were saved. A choice whose accounts were all disconnected since is hidden. */
 export function shownChoices(choices: readonly Pick<SavedChoice, 'id' | 'name' | 'socialAccountIds'>[], accounts: readonly Account[]): ShownChoice[] {
   return choices.map((choice) => ({ id: choice.id, name: choice.name, ids: liveIds(choice.socialAccountIds, accounts) })).filter((choice) => choice.ids.length > 0);
@@ -116,7 +121,8 @@ export function choiceSummary(ids: readonly string[], accounts: readonly Account
 /** After a press on a chip. */
 export const sameAsLastPostWords = (line: string) => `This post now goes to ${line}, the same as your last post.`;
 export const savedAsWords = (name: string) => `Saved as ${name}. One press chooses these accounts again.`;
-export const deletedWords = (name: string) => `Deleted the saved choice ${name}.`;
+export const deletedWords = ({ name, unavailableCount }: Pick<SavedChoice, 'name' | 'unavailableCount'>) =>
+  `Deleted the account group ${name}.${unavailableCount ? ' Undo restores only the available accounts.' : ''}`;
 export const NOT_SAVED = "Builtiz couldn't save this choice. Nothing was changed.";
 export const NOT_DELETED = "Builtiz couldn't delete this choice. It is still saved.";
 
@@ -189,7 +195,9 @@ export async function restoreSavedChoice(choice: SavedChoice, at: number): Promi
   const owner = state.owner;
   putBack(choice, at);
   try {
-    await calls().saveChoice(choice.id, { name: choice.name, socialAccountIds: choice.socialAccountIds }, owner);
+    const saved = await calls().saveChoice(choice.id, { name: choice.name, socialAccountIds: choice.socialAccountIds }, owner);
+    // The API can only restore the IDs that were still available when the choice was read.
+    if (state.owner === owner) set({ ...state, choices: state.choices.map(one => one === choice ? saved : one) });
   } catch (problem) {
     if (state.owner === owner) set({ ...state, choices: state.choices.filter((one) => one.id !== choice.id) });
     throw problem;

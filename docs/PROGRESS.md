@@ -4,6 +4,9 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Drafts during updates.** When an older server cannot save network versions or destinations, the editor keeps the same draft ID for another try. Posting setups show how many saved accounts are unavailable and ask again when the group changes. A setup cannot open an empty group or one whose availability could not be checked.
+- **Assistant reapproval.** Apply migrations through 0056 before serving the update. The database turns off saved-content access on explicit reapproval, including from the previous API. Automatic renewal and regular posting permission edits preserve the choice.
+
 - **Local publishing fixes.** Opening posting times or setups waits for the latest saved choices. A newly saved setup opens on the first try, even if the database returned the same fields in a different order. The editor keeps keyboard focus where the writer put it while it loads. Dashboard captures wait for the sample week to finish loading.
 
 - **Local publishing workflow review.** Start with a sample preview or bring demo versions into an unscheduled draft. The dashboard prioritizes work that needs attention. Check the account and time before approving, see upcoming posts by account, and start a follow-up from delivery history or Analytics. Save a template, account group and preferred times together. Calendar suggests weekly times. Plan & billing shows current usage and reset dates. Migration 0055 stores account preferences. Signup, checkout and delivery permissions are unchanged.

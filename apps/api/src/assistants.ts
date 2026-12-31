@@ -453,7 +453,9 @@ export async function allowAssistant(
       id = live.id;
       // An app that never collected its sign-in starts again from this Allow: its new code has the full time.
       const allowedAt = sql`case when ${mayHoldKey} then "assistants"."created_at" else now() end`;
-      // Every explicit Allow starts optional saved-content access off. Ordinary token renewal does not use this path.
+      // Every explicit Allow starts optional saved-content access off. Migration 0056 also enforces this
+      // for older writers that set created_at without the saved-content column. Keep created_at in this update
+      // even when allowedAt is unchanged. Ordinary token renewal does not use this path.
       await tx
         .update(assistants)
         .set({ canPost: input.canPost, canReadSavedContent: false, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })

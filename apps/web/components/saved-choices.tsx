@@ -19,6 +19,7 @@ import {
   lastPostIds,
   liveIds,
   loadSavedChoices,
+  missingSavedAccounts,
   NOT_DELETED,
   NOT_SAVED,
   removeSavedChoice,
@@ -78,7 +79,7 @@ export function useSavedChoiceRail({
       if (!original || store.owner !== currentAccount()) return;
       const ids = liveIds(original.socialAccountIds, accounts);
       if (!ids.length || sameIds(ids, chosen)) return;
-      const missing = original.socialAccountIds.length - ids.length;
+      const missing = missingSavedAccounts(original, ids);
       choose(ids, nowGoesTo(lineFor(ids)) + (missing > 0 ? ` ${missing} account${missing === 1 ? ' is' : 's are'} unavailable in this group.` : ''));
     },
     [accounts, choose, chosen, lineFor, store.choices, store.owner],
@@ -96,7 +97,7 @@ export function useSavedChoiceRail({
       return;
     }
     if (currentAccount() !== owner) return;
-    say(deletedWords(choice.name), {
+    say(deletedWords(choice), {
       tone: 'done',
       id,
       undo: () => { if (currentAccount() === owner) void restoreSavedChoice(choice, at).catch(() => failureToast(NOT_SAVED)); },
@@ -150,15 +151,16 @@ export function useSavedChoiceRail({
           <Chip detail={`${last.length} ${last.length === 1 ? 'account' : 'accounts'}`} pressed={sameIds(last, chosen)} label="Last post" title={`The same as your last post · ${choiceSummary(last, accounts)}`} onPress={() => !sameIds(last, chosen) && choose(last, sameAsLastPostWords(lineFor(last)))} />
         ) : null}
         {choices.map((choice) => {
-          const originalCount = store.choices.find((one) => one.id === choice.id)?.socialAccountIds.length ?? choice.ids.length;
+          const original = store.choices.find(one => one.id === choice.id);
+          const missing = original ? missingSavedAccounts(original, choice.ids) : 0;
           return (
             <Chip
               key={choice.id}
               id={choice.id}
               pressed={current?.id === choice.id}
               label={choice.name}
-              detail={`${choice.ids.length} ${choice.ids.length === 1 ? 'account' : 'accounts'}${originalCount > choice.ids.length ? ' available' : ''}`}
-              title={`${choice.name} · ${choiceSummary(choice.ids, accounts)}`}
+              detail={missing > 0 ? `${choice.ids.length} of ${choice.ids.length + missing} available` : `${choice.ids.length} ${choice.ids.length === 1 ? 'account' : 'accounts'}`}
+              title={`${choice.name} · ${choiceSummary(choice.ids, accounts)}${missing > 0 ? ` · ${missing} unavailable` : ''}`}
               onPress={() => onChoice(choice)}
               onDelete={current?.id === choice.id && full ? () => void onDelete(full) : undefined}
             />

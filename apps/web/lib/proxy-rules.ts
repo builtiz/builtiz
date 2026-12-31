@@ -154,6 +154,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   // The editor's lists: people found for the letters after @, and the person's own tags (docs/architecture.md, "Names and tags").
   if (area === 'name-suggestions' && rest.length === 0) return method === 'POST' ? { kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' } : NOT_FOUND;
   if (area === 'tags' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/tags', hasBody: false, search: 'none' } : NOT_FOUND;
+  if (area === 'drafts' && rest.length === 1 && rest[0] === 'with-targets') {
+    return method === 'POST' ? { kind: 'forward', path: '/api/drafts/with-targets', hasBody: true, search: 'none' } : draftNotFound(method);
+  }
   if (area === 'drafts' && rest.length === 1 && rest[0] === 'schedule-many') {
     return method === 'POST' ? { kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' } : draftNotFound(method);
   }

@@ -97,7 +97,7 @@ test('shows only confirmed publishing history for the signed-in customer', async
     const dialog = page.getByRole('dialog', { name: 'Draft a follow-up' });
     await expect(dialog.getByRole('checkbox', { name: /Keep the previous accounts/ })).toBeDisabled();
     await expect(dialog.getByRole('checkbox', { name: /Keep network versions/ })).toBeChecked();
-    const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/drafts' && response.request().method() === 'POST');
+    const created = page.waitForResponse(response => new URL(response.url()).pathname === '/api/drafts/with-targets' && response.request().method() === 'POST');
     await dialog.getByRole('button', { name: 'Create follow-up draft' }).click();
     const saved = await created;
     expect(saved.status()).toBe(201);

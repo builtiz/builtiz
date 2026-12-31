@@ -121,7 +121,7 @@ function resolveSetup(setup: PublishingSetup, sources: Sources) {
   const template = sources.templates.find(item => item.id === setup.templateId);
   const group = sources.groups.find(item => item.id === setup.groupId);
   const accounts = (group?.socialAccountIds ?? []).map(id => sources.accounts.find(account => account.id === id));
-  if (!template || !group || !accounts.length || accounts.some(account => account?.state !== 'connected')) return null;
+  if (!template || !group || group.unavailableCount === undefined || !accounts.length || accounts.some(account => account?.state !== 'connected')) return null;
   return { template, group, accounts: accounts as SocialAccount[] };
 }
 
@@ -226,6 +226,7 @@ export function PublishingSetups({ owner, zone, createNew }: {
       const resolved = current ? resolveSetup(current, fresh) : null;
       const unchanged = current && resolved && sameSetup(current, setup) &&
         resolved.template.text === shown.template.text && resolved.group.name === shown.group.name &&
+        resolved.group.unavailableCount === shown.group.unavailableCount &&
         JSON.stringify(resolved.group.socialAccountIds) === JSON.stringify(shown.group.socialAccountIds);
       if (!unchanged || !resolved) {
         setSources(fresh);
@@ -271,7 +272,9 @@ export function PublishingSetups({ owner, zone, createNew }: {
   }
 
   const selected = prefs.value?.setups.find(setup => setup.id === selectedId);
+  const selectedGroup = sources?.groups.find(group => group.id === selected?.groupId);
   const resolved = selected && sources ? resolveSetup(selected, sources) : null;
+  const unavailable = resolved?.group.unavailableCount ?? 0;
   const ready = !!prefs.value && !!sources;
   const duplicate = prefs.value?.setups.some(setup => setup.id !== editingId && setup.name.toLowerCase() === name.trim().toLowerCase());
   const canSave = ready && !!name.trim() && !!templateId && !!groupId && !duplicate &&
@@ -306,9 +309,19 @@ export function PublishingSetups({ owner, zone, createNew }: {
               <p className="text-sm font-semibold">{resolved.group.name}</p>
               <ul className="text-sm grid gap-1">{resolved.accounts.map(account => <li key={account.id} className="break-words">{RULES[account.network].name} · {shownName(account)}</li>)}</ul>
               <p className="text-xs text-ink-secondary">{selected.slots.length ? slotSummary(selected.slots) : 'Uses your usual posting times'}</p>
-              <Button disabled={busy} onClick={() => void start(selected)}>{attempts.current.has(selected.id) ? 'Try opening draft again' : 'Open new draft'}</Button>
+              {unavailable > 0 ? <p id="setup-availability" className="text-sm text-not-posted-foreground">
+                {unavailable === 1 ? '1 saved account is unavailable and will be left out.' : `${unavailable} saved accounts are unavailable and will be left out.`} Reconnect missing accounts to include them.
+              </p> : null}
+              <Button aria-describedby={unavailable > 0 ? 'setup-availability' : undefined} disabled={busy} onClick={() => void start(selected)}>
+                {attempts.current.has(selected.id) ? 'Try opening draft again' : unavailable > 0 ? `Open with ${resolved.accounts.length} ${resolved.accounts.length === 1 ? 'account' : 'accounts'}` : 'Open new draft'}
+              </Button>
               <p className="text-xs text-ink-secondary">Review the words, accounts and time before posting.</p>
-            </> : <p className="text-sm text-not-posted-foreground">A template or account is unavailable. Edit this setup or reconnect the account.</p>}
+            </> : selectedGroup && selectedGroup.unavailableCount === undefined ? <>
+              <p className="text-sm text-not-posted-foreground">Builtiz could not check every saved account. Try loading this setup again.</p>
+              <Button variant="outline" disabled={busy} onClick={() => void refreshSources()}>Try again</Button>
+            </> : selectedGroup && !selectedGroup.socialAccountIds.length && (selectedGroup.unavailableCount ?? 0) > 0 ? (
+              <p className="text-sm text-not-posted-foreground">All accounts in this group are unavailable. Reconnect an account or choose another group.</p>
+            ) : <p className="text-sm text-not-posted-foreground">A template or account is unavailable. Edit this setup or reconnect the account.</p>}
           </section> : null}
           <section className="grid gap-3 border-t pt-4" aria-label={editingId ? 'Edit posting setup' : 'Create posting setup'}>
             <h3 className="text-sm font-semibold">{editingId ? 'Edit setup' : 'Create a setup'}</h3>
