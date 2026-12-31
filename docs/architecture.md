@@ -593,6 +593,8 @@ The rules are plain code with tests (`lib/social-accounts.ts`, `social-account-c
 
 ## AI assistants
 
+The public guide and Settings use the same metadata for setup. `remoteSettings` serializes the public HTTP server address in the selected file format. It excludes addresses with credentials, query strings or fragments. Only the canonical hosted endpoint can be sent through a provider install link. The registry keeps unverified clients out of named navigation, setup and indexing.
+
 Settings reads the signed-in account’s assistant list on return and checks once more for delayed authorization. Repeated return signals coalesce. Reads started before a permission change cannot replace a newer result. Permission reviews retain their account selections. A connection means an active grant. Last use requires a tool call. A failed refresh leaves the last good list available with a retry.
 
 The empty dashboard checks for an assistant after its normal snapshot resolves. A connected assistant adds a link to begin a draft in Approvals, including when no network has been connected yet. This extra read does not gate writing. The [activation report](activation-report.md) separates the first connection, editor and assistant drafts, scheduling and confirmed delivery.

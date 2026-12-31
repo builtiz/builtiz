@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local MCP setup.** The public guide and Settings offer six JSON formats. Candidate guides for OpenCode, Perplexity, Grok Build, Gemini, Gemini CLI, VS Code and Zed have distinct examples. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
+
 - **Local assistant activation.** Settings and public guides share provider setup shortcuts. Settings rechecks the connection on return. The empty dashboard offers chat drafting when an assistant is connected. The [first-week report](activation-report.md) uses existing events. Live reporting, hosted signup through provider delivery and directory review are still pending. New clients stay hidden until verified.
 
 - **Assistant requests.** The guides show a different example for each verified client, plus requests for templates, photos, account groups, posting times and delivery checks. Connected users can copy a draft request in Settings and empty Approvals. The homepage moves directly from delivery results to available networks.

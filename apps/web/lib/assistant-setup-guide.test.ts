@@ -10,7 +10,7 @@ import { ASSISTANTS } from './site-assistants';
 const address = 'https://app.builtiz.test/mcp';
 
 describe('shared assistant setup and recovery', () => {
-  for (const id of ['chatgpt', 'claude', 'claude-code', 'codex']) {
+  for (const { id } of ASSISTANTS) {
     it(`uses the setup record for ${id} and distinguishes posting from saved access`, () => {
       const assistant = ASSISTANTS.find((one) => one.id === id)!;
       const html = renderToStaticMarkup(createElement(Setup, { assistant, address }));

@@ -37,13 +37,6 @@ type StoryProps = {
   appUrl?: string | null;
 };
 
-const descriptions: Record<string, string> = {
-  chatgpt: 'Turn a conversation into drafts for your social accounts.',
-  claude: 'Adapt a long article for each audience as you write.',
-  'claude-code': 'Turn release notes into drafts from your terminal.',
-  codex: 'Explain a fix to customers while you work on your project.',
-};
-
 function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>) {
   if (!shown.length) return null;
   return (
@@ -61,7 +54,7 @@ function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>
                 <span><AssistantLogo id={one.id} size="directory" /></span>
                 <div>
                   <h3>{one.name}</h3>
-                  <p>{descriptions[one.id] ?? 'Connect this assistant to your Builtiz account.'}</p>
+                  <p>{assistantSample(one.id)?.description ?? 'Connect this assistant to your Builtiz account.'}</p>
                   <strong>{current ? 'See setup ↑' : `Open ${one.name} guide →`}</strong>
                 </div>
               </Link>

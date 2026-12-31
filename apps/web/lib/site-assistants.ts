@@ -42,7 +42,7 @@ export const TEST_DUE_DAYS = 75;
  * documentation on 8 Dec 2026 (Codex's again on 11 Dec, Claude Code's and Claude's on 12 Dec, Antigravity's and the three
  * new ones' on 14 Dec). Claude, Claude Code, Codex and ChatGPT were tested by the founder on 9 Dec 2026 against the hosted
  * copy (Register 9 Dec, 15 and 21), ChatGPT again on 10 Dec, Codex on 11 Dec and Claude Code and Claude on 12 Dec, and
- * their steps follow those tests. The other nine are UNTESTED.
+ * their steps follow those tests. A null test date keeps a guide out of all public surfaces and Settings.
  */
 export const ASSISTANTS: readonly Assistant[] = [
   {
@@ -83,16 +83,39 @@ export const ASSISTANTS: readonly Assistant[] = [
     source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-31' },
   },
   {
+    id: 'opencode',
+    name: 'OpenCode',
+    lastTested: null,
+    method: 'command',
+    step: { words: 'Run this command to add Builtiz. Check where OpenCode saves the settings. Some versions share them across projects.', copy: `opencode mcp add builtiz --url ${ADDRESS}` },
+    steps: [{ words: 'Run this command to sign in to Builtiz in your browser.', copy: 'opencode mcp auth builtiz' }],
+    checkHint: 'Open a new chat in OpenCode and ask this question.',
+    source: { url: 'https://opencode.ai/docs/mcp-servers/', readOn: '2026-12-31' },
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity',
+    lastTested: null,
+    step: {
+      words: 'For a personal connection, choose "Add custom", then "Add MCP connector". Name it Builtiz and paste this address. Availability depends on your plan and workspace settings.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'Under "Advanced", choose "OAuth" and "Streamable HTTP". Select "Add as plugin" and sign in when asked.', copy: null }],
+    checkHint: 'Open a new conversation with the Builtiz plugin enabled and ask this question.',
+    source: { url: 'https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors', readOn: '2026-12-31' },
+  },
+  {
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
     id: 'grok-build',
     name: 'Grok Build',
+    setupLink: { href: 'https://docs.grok.com/build/agents-window/mcp/install-links', label: 'Grok Build setup', action: 'install-grok-build' },
     method: 'lines',
     // On 17 Dec, Grok's Terminal UI 2.0.21 read both .cursor/mcp.json files and preferred the project entry.
     // This guide targets the desktop Agents Window. Sign-in and drafts there are still untested.
     lastTested: null,
     step: { words: 'In the Grok Build Agents Window, use .cursor/mcp.json for this project. Add the "builtiz" entry under "mcpServers". Keep any existing entries. Save the file and restart Grok Build.', copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }` },
     steps: [{ words: 'Open Customize, then "MCPs", and find builtiz. If prompted to sign in to Builtiz, follow the prompt, choose what Grok Build may do, and press Allow.', copy: null }],
-    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-16' },
+    source: { url: 'https://docs.grok.com/build/agents-window/mcp', readOn: '2026-12-31' },
   },
   {
     id: 'vs-code',
@@ -106,7 +129,7 @@ export const ASSISTANTS: readonly Assistant[] = [
       copy: ADDRESS,
     },
     steps: [{ words: 'When Copilot asks you to sign in to Builtiz, follow the prompt, choose what it may do, and press Allow.', copy: null }],
-    source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-16' },
+    source: { url: 'https://code.visualstudio.com/docs/agent-customization/mcp-servers', readOn: '2026-12-31' },
   },
   {
     id: 'antigravity',
@@ -160,18 +183,30 @@ export const ASSISTANTS: readonly Assistant[] = [
     source: { url: 'https://docs.devin.ai/desktop/cascade/mcp', readOn: '2026-12-08' },
   },
   {
+    id: 'gemini',
+    name: 'Gemini',
+    lastTested: null,
+    step: {
+      words: 'On a computer, open Gemini in English. Under Settings, choose "Connected Apps", then "Custom apps". Paste this address. Google currently requires a personal account with History on and a user aged 18 or older in the US.',
+      copy: ADDRESS,
+    },
+    steps: [{ words: 'If you already added an app, choose "Add a custom app" first. Look under "Personal Intelligence" if you can’t find "Connected Apps".', copy: null }],
+    checkHint: 'After setup on the web, try the question in Gemini on your computer or phone.',
+    source: { url: 'https://support.google.com/gemini/answer/17209137', readOn: '2026-12-31' },
+  },
+  {
     id: 'gemini-cli',
     method: 'command',
     name: 'Gemini CLI',
     // Gemini CLI 0.74.0 accepted a project config in a trusted folder on 16 Dec. Sign-in and drafts remain untested.
     // Consumer sign-in ended on 18 Jun, including Pro and Ultra. See developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals.
     lastTested: null,
-    step: { words: 'In a project you trust, run this command in your terminal. It adds Builtiz to this project.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
+    step: { words: 'Check that your organization or plan includes Gemini CLI. Run this command in a project you trust.', copy: `gemini mcp add --transport http builtiz ${ADDRESS}` },
     steps: [
       { words: 'In Gemini CLI, type this to sign in to Builtiz in your browser.', copy: '/mcp auth builtiz' },
       { words: 'Builtiz opens. Sign in, choose what Gemini CLI may do, and press Allow.', copy: null },
     ],
-    source: { url: 'https://geminicli.com/docs/tools/mcp-server/', readOn: '2026-12-08' },
+    source: { url: 'https://geminicli.com/docs/tools/mcp-server/', readOn: '2026-12-31' },
   },
   {
     id: 'zed',
@@ -183,7 +218,7 @@ export const ASSISTANTS: readonly Assistant[] = [
       copy: ADDRESS,
     },
     steps: [{ words: 'Zed asks you to sign in. Sign in to Builtiz, choose what Zed may do, and press Allow.', copy: null }],
-    source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-08' },
+    source: { url: 'https://zed.dev/docs/ai/mcp', readOn: '2026-12-31' },
   },
   // Added on 14 Dec 2026 (Register 14 Dec, assistants 1 and 2).
   {

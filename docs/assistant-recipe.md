@@ -55,6 +55,10 @@ Start with the configured MCP address or the relevant terminal command, a link t
 
 For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.
 
+For a new client, update its shared record, example in `site-assistant-stories.ts`, original permitted mark in `assistant-logos.ts`, and coverage of each affected surface. Check the homepage, navigation, guide switcher, Settings, FAQ, page metadata and sitemap at both ends of the verification window. The six examples in `remoteSettings` are file formats, independent of named integrations. Match the field in the client's own settings. In particular, `url` and `httpUrl` can select different transports and `mcp` and `mcp.servers` belong to different configuration versions.
+
+A vendor directory listing has its own review process. A custom MCP server can be set up without a listing where the user's plan and workspace permit it. A marketplace listing, local install command or successful tool discovery alone does not establish working OAuth, saved drafts or delivery. Keep the provider's install handler separate from the server address. Use browser approval for the selected account and keep existing server entries intact.
+
 Named guides, named links and Settings entries appear only while `lastTested` is within 90 days, counted in UTC. `pnpm check:copy` warns from day 75. Keep the generic guide and address available on the configured site after the named verifications expire. Use the generic path to try another compatible client. An unnamed, untested or expired client receives no promise of compatibility.
 
 Add or update regression coverage of the shared record, copied values, official links, permissions, connection check, first draft and both signup states. Include the all-expired and no-match cases. Local rendering and the official docs cannot establish real client compatibility or renew a verification date.

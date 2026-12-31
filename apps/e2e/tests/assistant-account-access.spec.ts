@@ -332,9 +332,23 @@ for (const width of [375, 1280]) {
     const [url, question] = await copies.jsonValue();
     expect(url).toMatch(/^https?:\/\/.+\/mcp$/);
     expect(question).toBe('Which social accounts do I have connected to Builtiz?');
-    await page.locator('summary').filter({ hasText: 'JSON for mcpServers' }).click();
+    await page.locator('summary').filter({ hasText: 'Use a JSON file' }).click();
     await page.getByRole('button', { name: 'Copy the mcpServers example' }).click();
     expect(JSON.parse((await copies.jsonValue())[2]!)).toEqual({ mcpServers: { builtiz: { url } } });
+    const format = page.getByRole('combobox', { name: 'Settings format' });
+    const alternatives = [
+      ['servers', { servers: { builtiz: { type: 'http', url } } }],
+      ['context_servers', { context_servers: { builtiz: { url } } }],
+      ['mcpServers (httpUrl)', { mcpServers: { builtiz: { httpUrl: url } } }],
+      ['mcp', { mcp: { builtiz: { type: 'remote', url } } }],
+      ['mcp.servers', { mcp: { servers: { builtiz: { type: 'remote', url } } } }],
+    ] as const;
+    for (const [key, expected] of alternatives) {
+      await format.selectOption(key);
+      await page.getByRole('button', { name: `Copy the ${key} example`, exact: true }).click();
+      expect(JSON.parse((await copies.jsonValue()).at(-1)!)).toEqual(expected);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
     const chat = picker.getByRole('button', { name: 'ChatGPT', exact: true });
     if (url === 'https://app.builtiz.com/mcp' && await chat.count()) {
       await chat.click();
@@ -344,7 +358,7 @@ for (const width of [375, 1280]) {
       await open.evaluate(element => element.addEventListener('click', event => event.preventDefault()));
       await open.click();
       await expect(page.getByText(/Address copied. Paste it into the custom MCP/)).toBeVisible();
-      expect((await copies.jsonValue())[3]).toBe(url);
+      expect((await copies.jsonValue()).at(-1)).toBe(url);
       await page.evaluate(() => {
         navigator.clipboard.writeText = async () => { throw new DOMException('Denied', 'NotAllowedError'); };
       });

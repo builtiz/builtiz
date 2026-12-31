@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -238,5 +238,21 @@ describe("the assistants' test days in the copy check (step 7)", () => {
   it('refuses a CHECK_COPY_TODAY that is not a day, rather than printing "NaN days"', () => {
     const result = check({}, '2026-13-45');
     expect(result.failed).toBe(true);
+  });
+});
+
+describe('Perplexity settings labels', () => {
+  it('keeps the exact quoted labels in the guide and flags those words in general copy', () => {
+    const path = 'apps/web/lib/site-assistants.ts';
+    const source = readFileSync(join(repo, path), 'utf8');
+    const quoted = check({ [path]: source + `
+export const tip = 'Choose "Add MCP connector", then "Streamable HTTP".';
+` });
+    expect(quoted.errors).toEqual([]);
+    const plain = check({ [path]: source + `
+export const tip = 'Add a connector with Streamable HTTP.';
+` });
+    expect(plain.errors.some(line => line.includes('"connector"'))).toBe(true);
+    expect(plain.errors.some(line => line.includes('"HTTP"'))).toBe(true);
   });
 });

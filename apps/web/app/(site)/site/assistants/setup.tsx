@@ -1,5 +1,6 @@
 import { ArrowUpRight, LockKeyhole } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { AssistantConfig } from '@/components/assistant-config';
 import { AssistantLaunch } from '@/components/assistant-launch';
 import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
@@ -54,15 +55,9 @@ export function Setup({ assistant, address }: { assistant?: Assistant; address: 
                 <div>{manual}</div>
               </details>
             ) : manual}
-            {!assistant ? remoteSettings(address).map(({ key, text }) => (
-              <details key={key} className={styles.details}>
-                <summary>JSON for <code>{key}</code></summary>
-                <div>
-                  <p>Use this only if your assistant expects this format. Add the Builtiz entry and keep your other entries.</p>
-                  <CopyText inCard joined showLabel kind="lines" text={text} what={`the ${key} example`} />
-                </div>
-              </details>
-            )) : null}
+            {!assistant ? <AssistantConfig formats={remoteSettings(address).map(({ key, text }) => ({
+              key, example: <CopyText inCard joined showLabel kind="lines" text={text} what={`the ${key} example`} />,
+            }))} /> : null}
             {assistant ? (
               <a href={assistant.source.url} target="_blank" rel="noopener noreferrer" className={`${styles.officialLink} ${TEXT_LINK}`}>
                 {assistant.name} setup instructions <ArrowUpRight aria-hidden="true" className="size-4" /><span className="sr-only"> (opens in a new tab)</span>

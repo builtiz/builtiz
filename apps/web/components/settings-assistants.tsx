@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { AssistantConfig } from '@/components/assistant-config';
 import { AssistantLaunch } from '@/components/assistant-launch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -414,13 +415,9 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
           <p className="text-body text-ink-secondary">Add Builtiz to your assistant using this address.</p>
           {addressReady ? <CopyLine text={address} what="the address" onCopy={() => void copy(address, 'address')} /> : null}
           <p className="text-body text-ink-secondary">Follow your assistant’s own connection guide. Compatibility may vary.</p>
-          {remoteSettings(address).map(({ key, text }) => (
-            <details key={key}>
-              <summary className="min-h-11 cursor-pointer py-3 text-body font-medium text-link underline">JSON for <code>{key}</code></summary>
-              <p className="mb-2 text-body text-ink-secondary">Use this only if your assistant expects this format. Add the Builtiz entry and keep your other entries.</p>
-              <CopyLine text={text} what={`the ${key} example`} onCopy={() => void copy(text, 'example')} />
-            </details>
-          ))}
+          <AssistantConfig formats={remoteSettings(address).map(({ key, text }) => ({
+            key, example: <CopyLine text={text} what={`the ${key} example`} onCopy={() => void copy(text, 'example')} />,
+          }))} />
         </>
       )}
     </div>

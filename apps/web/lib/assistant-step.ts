@@ -32,7 +32,7 @@ export interface PickerChoice {
   /** The assistant vendor’s own connection documentation. */
   sourceUrl?: string;
   /** The provider’s own setup screen, when it has a direct link. */
-  setupLink?: { href: string; label: string; action?: 'prefill-claude' | 'copy-and-open' | 'install-vscode'; reuse?: string };
+  setupLink?: { href: string; label: string; action?: 'prefill-claude' | 'copy-and-open' | 'install-vscode' | 'install-grok-build'; reuse?: string };
   checkHint?: string;
 }
 
@@ -81,6 +81,11 @@ export function setupAction(link: PickerChoice['setupLink'], address: string) {
     }
     case 'copy-and-open':
       return { ...fallback, label: 'Copy address and open ChatGPT', copy: true };
+    case 'install-grok-build': {
+      // The vendor still uses the Cursor protocol. Only the canonical public address reaches it.
+      const config = encodeURIComponent(btoa(JSON.stringify({ url: address })));
+      return { ...fallback, href: `cursor://anysphere.cursor-deeplink/mcp/install?name=builtiz&config=${config}`, label: 'Add to Grok Build', prefilled: true };
+    }
     case 'install-vscode': {
       const config = { name: 'builtiz', type: 'http', url: address };
       return { ...fallback, href: 'vscode:mcp/install?' + encodeURIComponent(JSON.stringify(config)), label: 'Add to VS Code', prefilled: true };
@@ -98,5 +103,9 @@ export function remoteSettings(address: string) {
   return [
     { key: 'mcpServers', text: JSON.stringify({ mcpServers: { builtiz: { url: address } } }, null, 2) },
     { key: 'servers', text: JSON.stringify({ servers: { builtiz: { type: 'http', url: address } } }, null, 2) },
+    { key: 'context_servers', text: JSON.stringify({ context_servers: { builtiz: { url: address } } }, null, 2) },
+    { key: 'mcpServers (httpUrl)', text: JSON.stringify({ mcpServers: { builtiz: { httpUrl: address } } }, null, 2) },
+    { key: 'mcp', text: JSON.stringify({ mcp: { builtiz: { type: 'remote', url: address } } }, null, 2) },
+    { key: 'mcp.servers', text: JSON.stringify({ mcp: { servers: { builtiz: { type: 'remote', url: address } } } }, null, 2) },
   ];
 }
