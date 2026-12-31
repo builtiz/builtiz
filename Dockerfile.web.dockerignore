@@ -1,0 +1,7 @@
+**/node_modules
+**/dist
+**/.next
+.git
+# At any depth: Next.js reads apps/web/.env* at build and would put a developer's values into the image.
+**/.env
+**/.env.*

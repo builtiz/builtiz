@@ -1,0 +1,22 @@
+# The web app for a self-hosted copy (compose.self-host.yml). The hosted copy's web app runs on Vercel and never uses
+# this file. The API, the worker and the video worker have their own: Dockerfile.
+# The same base as there, pinned by digest for the same reasons.
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS build
+WORKDIR /app
+RUN corepack enable
+COPY . .
+# Next.js sends its maker anonymous build statistics unless told not to. A self-hosted copy sends nothing.
+ENV NEXT_TELEMETRY_DISABLED=1
+RUN pnpm install --frozen-lockfile --filter @builtiz/web... \
+ && BUILTIZ_STANDALONE=1 pnpm --filter @builtiz/web run build
+
+FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3001
+WORKDIR /app
+# A user of its own, not the API's `node`: it cannot read the keys the API and the worker use (self-host/secrets.mjs).
+COPY --from=build --chown=1001:1001 /app/apps/web/.next/standalone ./
+COPY --from=build --chown=1001:1001 /app/apps/web/.next/static apps/web/.next/static
+COPY --from=build --chown=1001:1001 /app/apps/web/public apps/web/public
+USER 1001:1001
+EXPOSE 3001
+CMD ["node", "apps/web/server.js"]

@@ -9,15 +9,26 @@ Builtiz helps solo builders market what they ship. Write a post once; Builtiz sh
 
 **Status:** early development, not open to sign-ups yet. The hosted copy posts to Bluesky, Discord, LinkedIn, Mastodon, Telegram and X; Threads is built and not open yet: Builtiz's own account is connected in Meta's tester mode, and it opens to others after Meta's review. YouTube and Instagram are built and not open yet: Builtiz is getting ready to ask Google and Meta to check how it uses them, and has asked for neither review yet; until they approve, only Builtiz's test accounts can connect them. See `docs/PROGRESS.md`.
 
-Builtiz is open source under the [GNU Affero General Public License v3.0](LICENSE). [Run a local copy](docs/self-host.md) to create the first account, save a draft and try scheduled delivery with a local simulator. The Dockerfile builds the backend and workers. The web app runs separately.
+Builtiz is open source under the [GNU Affero General Public License v3.0](LICENSE). [Run your own copy](docs/self-host.md) with one command, or try it first with a made-up Bluesky and no real account.
 
 Most of this code is written with AI assistance (Claude) and reviewed by the maintainer.
 
-## Run it locally
+## Run your own copy
 
-Needs Node 22.22.0 or later in the 22.x series, pnpm 10 (`corepack enable`) and Docker.
+You need Docker with Compose 2.24.4 or later, and about 10 GB of free disk. To try Builtiz with a made-up Bluesky, no keys and no real account:
 
-Follow the [self-host quickstart](docs/self-host.md) for the database, API, worker and web app. Docker Compose starts PostgreSQL only. Use a dedicated database, keep the first setup code private and configure the web app’s `API_URL` explicitly.
+```bash
+git clone https://github.com/builtiz/builtiz.git
+cd builtiz
+docker compose -f compose.demo.yml up -d --build
+docker compose -f compose.demo.yml logs api | grep "enter this code"
+```
+
+Then open http://localhost:3002/set-up and enter the code. To post to your own accounts, use `compose.self-host.yml` in place of `compose.demo.yml` and port 3001. It starts Postgres, the API, the worker and the web app, makes its own keys, and can be reached only from your machine until you change that. [The guide](docs/self-host.md) covers settings, your own address, backups, restores and updates.
+
+## Develop
+
+Needs Node 22.22.0 or later in the 22.x series, pnpm 10 (`corepack enable`) and Docker. `docker-compose.yml` starts an empty Postgres for development and tests, and nothing else.
 
 ### Development tests
 
@@ -31,7 +42,7 @@ Browser tests (Playwright): `pnpm e2e`, after `pnpm build`. They need Postgres o
 
 A new copy lets one person create an account, and then closes sign-ups by itself (`SIGNUPS=first-person`, the default). That first account needs a one-time code, so a stranger who finds the address first cannot become the owner:
 
-1. Set `APP_URL` and `BETTER_AUTH_SECRET` in the API’s environment. See [the quickstart](docs/self-host.md) for a local example.
+1. With `compose.self-host.yml` there is nothing to set. Without it, set `APP_URL` and `BETTER_AUTH_SECRET` in the API’s environment.
 2. Start the API. With nobody signed up yet, it writes a line to its log that ends with the code.
 3. Enter the code on the set-up screen, then create the account.
 
@@ -45,7 +56,7 @@ A post can carry one video on YouTube and, as a Reel, on Instagram; no other net
 
 ### Social accounts
 
-Set `TOKEN_KEYS` (`.env.example` says how) to connect social accounts. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
+Social accounts need `TOKEN_KEYS`: `compose.self-host.yml` makes it; otherwise `.env.example` says how. Bluesky needs nothing more. LinkedIn needs a LinkedIn app of your own for posting, with its two values in `LINKEDIN_POSTING_CLIENT_ID` and `LINKEDIN_POSTING_CLIENT_SECRET`; `.env.example` lists the steps and the return address to give it.
 
 Mastodon is built, offered and checked on a real server. X is built, offered once its two values below are set, and checked on real X. Threads is built and tested against a stand-in, and its live check ran on real Threads on 29 Nov 2026 (`docs/connectors.md` has what it answered); it is offered once its Meta app values are set, to every account or, with `THREADS_OFFERED=accounts`, only to the account ids in `THREADS_ACCOUNTS`. Telegram is built and checked on a real bot, and offered once `TELEGRAM_OFFERED` is `on`, with no other values of yours: each person brings their own bot. Discord is built and checked on a real server; it is offered once its two values are set and `DISCORD_OFFERED` is `on`. YouTube is built and checked against a stand-in; once its Google values are set, `YOUTUBE_OFFERED=accounts` offers it only to the account ids in `YOUTUBE_ACCOUNTS`, and `on` to everyone (unset is off). Instagram is built and tested against a stand-in, and a first post from the hosted copy reached real Instagram on 15 Dec 2026; once `INSTAGRAM_APP_ID`, `INSTAGRAM_APP_SECRET` and `INSTAGRAM_CONFIG_ID` (a Facebook Login for Business configuration) are set, `INSTAGRAM_OFFERED` gates it the same way, with `INSTAGRAM_ACCOUNTS`.
 
