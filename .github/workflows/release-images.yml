@@ -70,6 +70,7 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
+      - run: node scripts/ci-base-image.mjs
       - run: node scripts/release-images.mjs build "$VERSION" "$COMMIT"
       - run: node scripts/self-host-smoke.mjs --images --restore
       - run: node scripts/release-images.mjs save "$VERSION" "$COMMIT" "$PROCESSOR" images

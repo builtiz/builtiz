@@ -80,7 +80,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm build
       - run: pnpm test:rest
-      - run: node --test scripts/ci-postgres.test.mjs scripts/ci-image.test.mjs
+      - run: node --test scripts/ci-postgres.test.mjs scripts/ci-image.test.mjs scripts/ci-base-image.test.mjs
 
   api-tests:
     # The API's tests against real Postgres: about 10 minutes one file at a time, because every file shares one
@@ -347,4 +347,5 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: node scripts/ci-base-image.mjs
       - run: node scripts/self-host-smoke.mjs --restore
