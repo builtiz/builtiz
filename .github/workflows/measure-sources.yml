@@ -42,8 +42,10 @@ jobs:
       - name: Publish to this machine's own registry, with a stand-in for the other processor
         if: matrix.processor == 'amd64'
         run: |
+          docker image rm -f "$BASE" > /dev/null
           docker pull -q --platform linux/arm64 "$BASE"
           for image in api web; do docker tag "$BASE" "localhost:5000/builtiz/$image:0.0.0"; done
+          docker image rm "$BASE" > /dev/null
           docker pull -q --platform linux/amd64 "$BASE"
           node scripts/release-images.mjs save 0.0.0 "$COMMIT" arm64 images
           docker image rm $(docker image ls -q 'localhost:5000/builtiz/*' | sort -u) -f > /dev/null
