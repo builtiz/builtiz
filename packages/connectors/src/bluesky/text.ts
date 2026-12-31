@@ -22,10 +22,15 @@ function span(text: string, start: number, end: number): Span {
   return { byteStart: bytesBefore(text, start), byteEnd: bytesBefore(text, end) };
 }
 
+// Punctuation at the end of an address, a handle and a hashtag, all of it at once.
+const ADDRESS_TAIL = /(?<![.,;:!?])[.,;:!?]+$/;
+const HANDLE_TAIL = /(?<![.-])[.-]+$/;
+const TAG_TAIL = /(?<!\p{P})\p{P}+$/u;
+
 /** Cuts punctuation that ends a sentence, not an address: one trailing mark, and a `)` with no `(` before it. */
 function trimAddress(value: string): string {
-  let out = value.replace(/[.,;:!?]+$/, '');
-  if (out.endsWith(')') && !out.includes('(')) out = out.slice(0, -1).replace(/[.,;:!?]+$/, '');
+  let out = value.replace(ADDRESS_TAIL, '');
+  if (out.endsWith(')') && !out.includes('(')) out = out.slice(0, -1).replace(ADDRESS_TAIL, '');
   return out;
 }
 
@@ -59,7 +64,7 @@ export function findMarks(text: string): Mark[] {
   // Mentions: @ and a handle, which always has a dot.
   const mention = /(^|[\s(])@([a-z0-9][a-z0-9.-]*\.[a-z][a-z0-9-]*)/giu;
   for (const match of text.matchAll(mention)) {
-    const handle = match[2]!.replace(/[.-]+$/, '');
+    const handle = match[2]!.replace(HANDLE_TAIL, '');
     if (!handle.includes('.')) continue;
     const start = match.index + match[1]!.length;
     const end = start + 1 + handle.length;
@@ -71,7 +76,7 @@ export function findMarks(text: string): Mark[] {
   // Hashtags: # and a word that is not only digits, at most 64 characters.
   const tag = /(^|\s)[#＃]([^\s#＃]+)/gu;
   for (const match of text.matchAll(tag)) {
-    const word = match[2]!.replace(/[\p{P}]+$/u, '');
+    const word = match[2]!.replace(TAG_TAIL, '');
     if (!word || /^\d+$/.test(word) || Array.from(word).length > 64) continue;
     const start = match.index + match[1]!.length;
     const end = start + 1 + word.length;

@@ -89,6 +89,22 @@ describe('links, mentions and hashtags in a post', () => {
     const found = findMarks('@a.com https://b.com/#x #tag a.com');
     for (let i = 1; i < found.length; i += 1) expect(found[i]!.byteStart).toBeGreaterThanOrEqual(found[i - 1]!.byteEnd);
   });
+
+  it.each([
+    ['a link', `https://a.com/${'!'.repeat(60_000)}x`, 'link'],
+    ['a link in brackets', `https://a.com/${'!'.repeat(60_000)}x)`, 'link'],
+    ['a mention', `@a.com${'-'.repeat(60_000)}x`, 'mention'],
+  ])('reads %s with marks inside it', (_what, text, kind) => {
+    const started = performance.now();
+    expect(marks(text)).toMatchObject([{ kind, shown: text.replace(')', '') }]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
+
+  it('leaves a hashtag that is too long alone', () => {
+    const started = performance.now();
+    expect(marks(`#a${'!'.repeat(60_000)}x`)).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(500);
+  });
 });
 
 describe('what a page says about itself', () => {

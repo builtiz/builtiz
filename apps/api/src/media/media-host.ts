@@ -60,7 +60,8 @@ export function hostName(value: string | undefined): string | null {
     .trim()
     .toLowerCase()
     .replace(/:\d*$/, '')
-    .replace(/\.+$/, '');
+    // The dots a full host name may end with.
+    .replace(/(?<!\.)\.+$/, '');
   return HOST_NAME.test(name) ? name : null;
 }
 
