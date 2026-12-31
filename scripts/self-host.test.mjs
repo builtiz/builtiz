@@ -53,7 +53,12 @@ test('only its owner can read a key file, and nobody can write one', (t) => {
 test('a database whose keys are gone stops the start and gets no new keys', (t) => {
   const place = folders(t);
   writeFileSync(join(place.database, 'PG_VERSION'), '17\n');
-  assert.throws(() => prepare(place), /its keys are gone/);
+  assert.throws(() => prepare(place), (error) => {
+    assert.match(error.message, /its keys are gone/);
+    // The section it sends people to is in the guide.
+    assert.ok(file('docs/self-host.md').includes(`### ${/See "([^"]+)"/.exec(error.message)[1]}\n`));
+    return true;
+  });
   assert.deepEqual(readdirSync(place.dir), []);
 });
 

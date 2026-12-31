@@ -38,7 +38,7 @@ export function prepare({ dir, database, newTokenKey, owners = { root: 0, postgr
   if (isNew) {
     // New keys cannot open an old database, and would make every connected account unreadable.
     if (existsSync(join(database, 'PG_VERSION'))) {
-      throw new Error('This copy has a database but its keys are gone, so nothing was started and nothing was changed. See "Restore" in docs/self-host.md.');
+      throw new Error('This copy has a database but its keys are gone, so nothing was started and nothing was changed. Do not remove its volumes. See "If only the keys are gone" in docs/self-host.md.');
     }
     const keys = { databasePassword: hex(), proxySecret: hex(), signInSecret: hex(), tokenKeys: newTokenKey() };
     put(dir, MASTER, JSON.stringify(keys), owners.root);

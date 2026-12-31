@@ -2,7 +2,7 @@
 #
 #   docker compose -f compose.demo.yml up -d --build
 #
-# It is a copy of its own (its own name, port and data), and it never reads .env, so no real key reaches it. Never put
+# It is a copy of its own (its own name, port and data), and no container gets your .env, so no real key reaches it. Never put
 # it on a network: outside production mode Builtiz may call addresses inside your own network.
 name: builtiz-demo
 

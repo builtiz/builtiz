@@ -35,6 +35,8 @@ docker compose -f compose.demo.yml up -d --build
    docker compose -f compose.demo.yml logs api | grep "enter this code"
    ```
 
+   If it shows more than one line, use the last: each start makes a new code.
+
 2. **Create your account.** Open http://localhost:3002/set-up and enter the code. Then choose any email, such as `builder@example.test`, and a password of 10 characters or more. Nothing is sent to the address. Sign-ups close after this account.
 3. **Connect the made-up Bluesky.** Open Social accounts in the menu and choose Bluesky. The handle is `demo.bsky.social` and the app password is `abcd-efgh-ijkl-mnop`. Never enter a real password here.
 4. **Post.** Write something, choose the account and press Post now. The post shows as Posted within a minute. Its link to Bluesky opens nothing, because the post is only in the simulator.
@@ -77,7 +79,7 @@ It is its own copy, with its own data. Nothing you did in the demo is in it.
 
 ### Settings
 
-Every setting is optional. Put the ones you want in a file named `.env` in the `builtiz` folder, then run the start command again. [`.env.example`](../.env.example) explains each one. The most useful:
+Every setting is optional. Put the ones you want in a file named `.env` in the `builtiz` folder, then run the start command again. [`.env.example`](../.env.example) explains each one, except the two ports below. The most useful:
 
 | To | Set |
 | --- | --- |
@@ -179,7 +181,7 @@ A backup is a moment in the past: a post that went out after it is waiting again
    - Look at `BETTER_AUTH_SECRET` and at `TOKEN_KEYS`, one at a time. If the line has a value, keep it: it was the one in use. If the line is missing or empty, put in that line from `generated-keys.env`. Each name must be there once, with a value.
    - Add the line `PUBLISHING_PAUSED=on`.
 
-   Save it in the `builtiz` folder and run `chmod 600 .env`. Both keys must stay there from now on. Git ignores that file: never add it to a commit.
+   Save it in the `builtiz` folder and run `chmod 600 .env`. Both keys must stay there from now on, so they are also in the settings of the API's and the worker's containers, where anyone who can use Docker on the machine can read them. Git ignores that file: never add it to a commit.
 3. Start Postgres alone:
 
    ```bash
@@ -216,6 +218,33 @@ A backup is a moment in the past: a post that went out after it is waiting again
 
 What the hosted copy does, and why, is in [Backups and restore](backup-and-restore.md).
 
+### If only the keys are gone
+
+If the log of `secrets` says that this copy has a database but its keys are gone, your posts and drafts are still there. **Do not run `down --volumes`:** it would delete them. Save the database first. This starts Postgres alone on your data, with no network:
+
+```bash
+docker compose -f compose.self-host.yml down
+```
+
+```bash
+docker run -d --name builtiz-rescue --network none -v builtiz-self-host_database:/var/lib/postgresql/data postgres:17
+```
+
+Wait a few seconds, then save it:
+
+```bash
+(umask 077 && docker exec builtiz-rescue pg_dump -U postgres -Fc builtiz > ~/builtiz-backups/builtiz-$(date -u +%Y-%m-%dT%H-%M-%SZ).dump)
+```
+
+If that shows an error, delete the file it made, wait and try again. Once it works, stop that Postgres:
+
+```bash
+docker rm -f builtiz-rescue
+```
+
+- **You saved the keys:** follow [Restore](#restore) from step 1 with this file and your saved keys.
+- **You did not:** the accounts you connected cannot be read by anyone, and Builtiz does not start on this data with new keys as it is. Keep the file and leave the volumes alone. Then ask in [an issue](https://github.com/builtiz/builtiz/issues), without attaching the file.
+
 ## Update
 
 Back up first. An update can change the database, and there is no way back to the older version without a restore.
@@ -233,5 +262,5 @@ The database is updated before the new version starts. A post that is being sent
 ## Good to know
 
 - **Do not run the tests against a copy you keep.** They empty the tables they use. Development has its own Postgres, in `docker-compose.yml`.
-- **Changing a key** that encrypts your accounts: `.env.example` says how, under `TOKEN_KEYS`. The command there is `docker compose -f compose.self-host.yml exec api node apps/api/dist/rekey.js`.
+- **Changing a key** that encrypts your accounts: `.env.example` says how, under `TOKEN_KEYS`, with commands for development. Here, `docker compose -f compose.self-host.yml exec api node apps/api/dist/keygen.js` makes a key and shows it on the screen, and `docker compose -f compose.self-host.yml exec api node apps/api/dist/rekey.js` moves your accounts to it. The old key to keep after the new one is the one in use: the value in `.env`, or, if that has none, the one in `generated-keys.env`.
 - **What it sends out:** posts and what they need, to the networks you connect. No statistics and no error reports.

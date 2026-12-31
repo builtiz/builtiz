@@ -4,14 +4,14 @@
 // again. CI's `self-host` job runs it. It needs Docker only.
 //
 //   node scripts/self-host-smoke.mjs             the demo
-//   node scripts/self-host-smoke.mjs --restore   then also the real copy (compose.self-host.yml): the guide's backup,
-//                                                all its data and keys removed, and the guide's restore. It writes a
-//                                                .env file while it runs, so it refuses where there is one.
+//   node scripts/self-host-smoke.mjs --restore   then also the real copy (compose.self-host.yml): a backup, the keys
+//                                                lost, all its data removed, and a restore. It writes a .env file
+//                                                while it runs, so it refuses where there is one.
 //
 // Each is a copy of its own (names and port below), removed with its data at the end. A copy you keep is not touched.
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { existsSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { connect } from 'node:net';
 import { networkInterfaces } from 'node:os';
 
@@ -75,6 +75,17 @@ const answers = (host, port) => new Promise((resolve) => {
   socket.once('connect', () => done(true)).once('error', () => done(false)).once('timeout', () => done(false));
 });
 
+/** Whether a service's own user can open a file. */
+const opens = (service, path) => spawnSync('docker', compose('exec', '-T', service, 'cat', path), { env, stdio: 'ignore' }).status === 0;
+
+/** `down` deletes the logs with the containers, so this runs before each one too. `more` holds keys from elsewhere (.env). */
+function noKeyInLogs(when, more = '') {
+  const logs = read('logs', '--no-log-prefix');
+  // The values alone, without the `NAME=` before them: a leak would not carry it.
+  const keys = (read('exec', '-T', 'api', 'cat', '/secrets/keys.env', '/secrets/api.json') + more).match(/[0-9a-zA-Z+/]{40,}/g);
+  check(logs.includes('[secrets]') && keys.length >= 4 && keys.every((key) => !logs.includes(key)), `no key is in the logs ${when}`);
+}
+
 const signUps = async () => (await call('GET', 'sign-in-options')).signUps;
 
 async function firstAccount() {
@@ -82,6 +93,8 @@ async function firstAccount() {
   await until('the web app', 120, signUps);
 
   check((await signUps()) === 'set_up', 'a new copy asks for the set-up code');
+  const refused = await call('POST', 'auth/sign-up/email', { email, password, name: '' }).then(() => '', (error) => error.message);
+  check(refused.includes('needs_setup_code'), 'without the code nobody can create the first account');
   const code = await until('the set-up code in the log', 30, async () => /enter this code: (\S+)/.exec(read('logs', '--no-log-prefix', 'api'))?.[1]);
   await call('POST', 'setup', { code });
   await call('POST', 'auth/sign-up/email', { email, password, name: '' });
@@ -90,6 +103,8 @@ async function firstAccount() {
   account = (await call('GET', 'me')).accountId;
   check(Boolean(account), 'the first account is created and signed in');
   check((await signUps()) === 'closed', 'sign-ups close after the first account');
+  const others = ['all.json', 'api.json', 'keys.env', 'postgres-password'];
+  check(opens('web', '/secrets/web.env') && !others.some((name) => opens('web', `/secrets/${name}`)), 'the web app can read its own key file and no other');
 }
 
 async function demo() {
@@ -110,9 +125,11 @@ async function demo() {
   const published = read('ps', '--format', 'json').trim().split('\n').flatMap((line) => (JSON.parse(line).Publishers ?? []).filter((one) => one.PublishedPort));
   check(published.length > 0 && published.every((one) => one.URL === '127.0.0.1' && String(one.PublishedPort) === PORT), 'nothing but the web app is published, on 127.0.0.1');
   const outside = Object.values(networkInterfaces()).flat().filter((one) => one.family === 'IPv4' && !one.internal).map((one) => one.address);
+  if (outside.length === 0) say('skipped: this machine has no other address to try the port on');
   for (const address of outside) check(!(await answers(address, PORT)), 'the machine\'s other addresses do not answer on the port');
 
   // `down` removes every container, so only what the volumes hold comes back.
+  noKeyInLogs('of the first start');
   run('down');
   run('up', '-d');
   await until('the web app after the restart', 120, signUps);
@@ -121,13 +138,30 @@ async function demo() {
   await until('the connected account', 30, async () => (await call('GET', 'social-accounts')).accounts.some((one) => one.id === bluesky.id));
   check((await signUps()) === 'closed', 'after a restart sign-ups stay closed');
 
-  const logs = read('logs', '--no-log-prefix');
-  // The values alone, without the `NAME=` before them: a leak would not carry it.
-  const keys = read('exec', '-T', 'api', 'cat', '/secrets/keys.env', '/secrets/api.json').match(/[0-9a-zA-Z+/]{40,}/g);
-  check(keys.length >= 4 && keys.every((key) => !logs.includes(key)), 'no key is in the logs');
+  noKeyInLogs('after a restart');
 }
 
-/** docs/self-host.md, "Back up" and "Restore", with the same commands. */
+/** docs/self-host.md, "If only the keys are gone": the start is refused, and the data can still be saved. */
+async function keysGone(words) {
+  run('down');
+  execFileSync('docker', ['volume', 'rm', `${project}_secrets`]);
+  check(spawnSync('docker', compose('up', '-d'), { env, stdio: 'ignore' }).status !== 0, 'a copy whose keys are gone does not start');
+  const rescue = `${project}-rescue`;
+  const image = /image: (postgres:\S+)/.exec(readFileSync(file, 'utf8'))[1];
+  try {
+    execFileSync('docker', ['run', '-d', '--name', rescue, '--network', 'none', '-v', `${project}_database:/var/lib/postgresql/data`, image]);
+    const saved = await until('the rescued database', 60, async () => execFileSync('docker', ['exec', rescue, 'pg_dump', '-U', 'postgres', '-Fc', 'builtiz'], { maxBuffer: 256 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }));
+    const rows = execFileSync('docker', ['exec', '-i', rescue, 'pg_restore', '--data-only', '-f', '-'], { input: saved, encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
+    check(rows.includes(words), 'the drafts of a copy whose keys are gone can still be saved');
+  } finally {
+    spawnSync('docker', ['rm', '-f', rescue], { stdio: 'ignore' });
+  }
+}
+
+/**
+ * docs/self-host.md, "Back up" and "Restore", in the same order. Not covered: the guide's way of copying the key file, the
+ * pause, the settling with `--confirm`, and a connected account.
+ */
 async function restore() {
   await firstAccount();
   const words = 'Words worth a backup.';
@@ -135,6 +169,8 @@ async function restore() {
   const dump = execFileSync('docker', compose('exec', '-T', 'postgres', 'pg_dump', '-U', 'postgres', '-Fc', 'builtiz'), { env, maxBuffer: 256 * 1024 * 1024 });
   const keys = read('exec', '-T', 'api', 'cat', '/secrets/keys.env');
   const at = new Date().toISOString();
+  noKeyInLogs('of the real copy');
+  await keysGone(words);
 
   run('down', '--volumes');
   writeFileSync('.env', keys, { mode: 0o600, flag: 'wx' });
@@ -153,6 +189,7 @@ async function restore() {
   const old = /^TOKEN_KEYS=(.+)$/m.exec(keys)[1];
   const used = read('exec', '-T', 'worker', 'node', '-e', 'console.log(process.env.TOKEN_KEYS)').trim();
   check(used === old, 'after a restore the worker uses the key that encrypted the connected accounts');
+  noKeyInLogs('after a restore', keys);
 }
 
 /** One copy, from its first start to its removal. Its own made-up data goes with it, by its own name. */
