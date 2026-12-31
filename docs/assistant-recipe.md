@@ -1,6 +1,6 @@
 # Adding or re-checking an AI assistant
 
-As of 30 Dec 2026, local preview. Read this before adding an assistant to the public directory and Settings › AI assistants. Follow the phases in `docs/slice-recipe.md` and the public-page rules in `docs/site-guide.md`.
+As of 31 Dec 2026, local preview. Read this before adding an assistant to the public directory and Settings › AI assistants. Follow the phases in `docs/slice-recipe.md` and the public-page rules in `docs/site-guide.md`.
 
 The shared setup works with a compatible remote HTTP MCP client that can sign in through OAuth in a browser. The generic guide stays available even when no named client has current verification. Read the client's own documentation for setup, version, plan and workspace requirements. A named integration requires a current end-to-end test.
 
@@ -47,7 +47,9 @@ Finish one assistant end to end before you start the next.
 
 ### Using the shared connection guide
 
-Start with the configured MCP address or the relevant terminal command, a link to the provider's current setup documentation, then sign in and review Builtiz's permission request. New connections start with Drafts only. Existing connections retain their saved access. Reading saved templates and account groups is off by default and can be allowed separately in Settings. Ask the shared read-only question about connected social accounts. An empty list is a valid signed-in answer. A sign-in request or error needs recovery. Give one first-draft prompt that explicitly asks to save without scheduling or posting, and name Approvals as the place to review it.
+Start with the configured MCP address or the relevant terminal command, a link to the provider's current setup documentation, then sign in and review Builtiz's permission request. New connections start with Drafts only. Show the current posting choices again when reconnecting. Reading saved templates and account groups starts off and can be allowed separately in Settings. Choosing Allow again turns this access off. A normal session renewal preserves it. Ask the shared read-only question about connected social accounts. An empty list is a valid signed-in answer. A sign-in request or error needs recovery. Give one first-draft prompt that explicitly asks to save without scheduling or posting, and name Approvals as the place to review it.
+
+For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.
 
 Named guides, named links and Settings entries appear only while `lastTested` is within 90 days, counted in UTC. `pnpm check:copy` warns from day 75. Keep the generic guide and address available on the configured site after the named verifications expire. Use the generic path to try another compatible client. An unnamed, untested or expired client receives no promise of compatibility.
 

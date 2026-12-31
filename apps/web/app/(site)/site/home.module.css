@@ -127,20 +127,3 @@
 
 /* Keep the two text links readable even over the darkest part of the lilac gradient. */
 .assistantIntro a { color: var(--foreground); }
-
-.promise {
-  display: grid;
-  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
-  gap: clamp(1.5rem,5vw,5rem);
-  padding: clamp(1.25rem,4vw,3.5rem);
-  border-radius: 1.75rem;
-  background: linear-gradient(125deg,#fff0dd,#fff8ef);
-  margin-bottom: clamp(2rem,5vw,4rem);
-}
-.promise h3 { font-size: 1.35rem; line-height: 1.25; }
-.promise a + h3 { margin-top: 1rem; }
-.promise p { margin-block: .6rem; color: #444653; line-height: 1.5; }
-.promise a { display: inline-flex; align-items: center; min-height: 2.75rem; }
-@media (max-width: 44rem) {
-  .promise { grid-template-columns: 1fr; gap: .8rem; }
-}

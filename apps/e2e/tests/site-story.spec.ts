@@ -46,6 +46,14 @@ for (const width of [375, 1280]) {
         await expect(page.locator('#weekly')).toBeVisible();
         await expect(page.locator('#weekly')).toBeInViewport();
       }
+      const tasks = page.getByRole('region', { name: 'What else can I ask?' });
+      await expect(tasks.getByText('Use a saved template', { exact: true })).toBeVisible();
+      await tasks.getByText('Check posting times', { exact: true }).click();
+      await expect(tasks.locator('#times')).toContainText('Don’t schedule anything.');
+      await tasks.getByText('Check a delivery', { exact: true }).click();
+      await expect(tasks.locator('#delivery')).toBeVisible();
+      await expect(tasks.locator('#times')).toBeHidden();
+      if (width === 375) await page.getByText('Prompts to copy', { exact: true }).click();
       await expect(page.locator('#prompts article').first()).toBeVisible();
       await expect(page.locator('main a[href="/pricing"]').first()).toBeVisible();
       await expect(page.locator('main table, main [id="plans"]')).toHaveCount(0);

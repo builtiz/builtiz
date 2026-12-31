@@ -146,7 +146,7 @@ describe('the first private draft', () => {
     expect(html).toContain('your assistant can’t schedule or post');
     expect(html).toContain('If you allow scheduling, your assistant can post to the accounts you select.');
     expect(html).toContain('Choose Create account');
-    expect(html).toContain('can’t see your chat');
+    expect(html).toContain('Builtiz can’t see what you agreed to in chat.');
     expect(html).toContain('Choose a sample topic');
     expect(html).toContain('id="draft-example"');
   });

@@ -2,7 +2,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ConnectLine } from '../components/settings-assistants';
-import { MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_RESULT } from './assistant-step';
+import { MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS } from './assistant-step';
 import { pickerChoices } from './site-assistants';
 import { renderedText } from './rendered-text.test-helper';
 
@@ -20,14 +20,20 @@ describe('assistant setup in Settings', () => {
     expect(words).toContain('New connections start with Drafts only.');
     expect(words).toContain(MCP_CHECK);
     expect(words).toContain(MCP_RESULT);
+    expect(words).toContain(MCP_SAVED_ACCESS);
+    expect(words).toContain(MCP_REDISCOVER);
+    expect(html).not.toContain("<details");
     expect(html).not.toContain('<select');
   });
 
-  it('keeps general steps visible with optional help for verified assistants and any other client', () => {
+  it('offers connected accounts optional setup for another assistant in a closed disclosure', () => {
     const choices = pickerChoices(new Date('2026-12-13T12:00:00Z'));
     const html = renderToStaticMarkup(createElement(ConnectLine, { first: false, choices }));
     const words = renderedText(html);
     expect(words).toContain('Connect another AI assistant');
+    expect(html).toContain('<details');
+    expect(html).not.toMatch(/<details[^>]*\sopen(?:=|\s|>)/);
+    expect(html).toMatch(/<summary[^>]*>Connect another AI assistant/);
     expect(words).toContain(MCP_CHECK);
     expect(html).toContain('<select');
     expect(html).toContain('<option value="another">Another assistant</option>');

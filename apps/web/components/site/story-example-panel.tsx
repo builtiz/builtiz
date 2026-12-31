@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { ArrowUpRight, Check, Copy, MessageCircle } from 'lucide-react';
-import { sampleDrafts, preferred, type ExampleNetwork } from '@/lib/site-story-drafts';
+import type { AssistantStorySample } from '@/lib/site-assistant-stories';
+import { preferred, type ExampleNetwork } from '@/lib/site-story-drafts';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import type { liveNetworks } from '@/lib/site-claims';
@@ -57,7 +58,7 @@ export function StoryCopy({ text, what, label = 'Copy' }: { text: string; what: 
   );
 }
 
-export function StoryExamplePanel({ assistant, networks, paidAvailable }: StoryContentProps) {
+export function StoryExamplePanel({ assistant, networks, paidAvailable, sample }: StoryContentProps & { sample: Pick<AssistantStorySample, 'idea' | 'drafts'> }) {
   const choices = preferred.flatMap((network) => {
     const live = networks.find((item) => item.network === network);
     return live ? [{ ...live, network }] : [];
@@ -66,8 +67,8 @@ export function StoryExamplePanel({ assistant, networks, paidAvailable }: StoryC
   const interactive = useSyncExternalStore(subscribe, ready, pending);
   const selected = choices.find(({ network }) => hash === `#draft-${network}`) ?? choices[0];
   if (!selected) return null;
-  const draft = sampleDrafts[selected.network];
-  const prompt = `Announce dark mode in our writing app. Mention Settings and ask for feedback. Write a ${selected.name} draft. Don’t schedule or post.`;
+  const draft = sample.drafts[selected.network];
+  const prompt = `${sample.idea} Write a draft for ${selected.name}. Don’t schedule or post.`;
   const href = `/networks/${selected.network}${assistant ? `?assistant=${encodeURIComponent(assistant.id)}` : ''}`;
   function choose(network: ExampleNetwork) {
     window.history.replaceState(null, '', `#draft-${network}`);

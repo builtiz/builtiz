@@ -23,6 +23,7 @@ export interface Assistant {
   /** The steps after the first, in order, as the page shows them. */
   steps: AssistantStep[];
   source: StepSource;
+  setupLink?: PickerChoice['setupLink'];
   /** The input format and any short, verified exception to the shared setup. */
   method?: 'command' | 'lines';
   checkHint?: string;
@@ -50,9 +51,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-12',
     checkHint: 'If Claude asks for authorization, choose “Reconnect”, approve access and ask again.',
     recovery: 'On a Team or Enterprise plan, ask your owner to enable access first.',
-    step: { words: 'Choose "Add custom connector" and paste this address. Select "OAuth" and "Sign in when needed".', copy: ADDRESS },
+    setupLink: { href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors' },
+    step: { words: 'Choose "Add custom connector" and name it Builtiz. Paste this address. Select "OAuth", then choose "Sign in when needed" from the three-dot menu under Other options.', copy: ADDRESS },
     steps: [],
-    source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-30' },
+    source: { url: 'https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp', readOn: '2026-12-31' },
   },
   {
     id: 'claude-code',
@@ -60,10 +62,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-12',
     method: 'command',
     checkHint: 'Start Claude Code and send this question.',
-    recovery: 'If you change permissions, sign in again with `claude mcp login builtiz`.',
+    recovery: 'Use `/mcp` in Claude Code to check the connection. If asked to sign in again, run `claude mcp login builtiz`.',
     step: { words: 'Run this command in your terminal to add Builtiz for all your projects.', copy: `claude mcp add --transport http --scope user builtiz ${ADDRESS}` },
     steps: [{ words: 'Then run this command to sign in.', copy: 'claude mcp login builtiz' }],
-    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-30' },
+    source: { url: 'https://code.claude.com/docs/en/mcp', readOn: '2026-12-31' },
   },
   {
     id: 'codex',
@@ -71,10 +73,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-11',
     method: 'command',
     checkHint: 'Open Codex and send this question.',
-    recovery: 'If Builtiz is already listed or permissions changed, run `codex mcp login builtiz` to sign in again.',
+    recovery: 'If Codex asks you to sign in again, run `codex mcp login builtiz`.',
     step: { words: 'Use Codex 0.147 or later. Run this command in your terminal to add Builtiz and sign in.', copy: `codex mcp add builtiz --url ${ADDRESS}` },
     steps: [],
-    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-30' },
+    source: { url: 'https://learn.chatgpt.com/docs/extend/mcp?surface=cli', readOn: '2026-12-31' },
   },
   {
     // Cursor's new name: its site said "Cursor is now Grok Build" on 8 Dec 2026.
@@ -130,9 +132,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     lastTested: '2026-12-10',
     checkHint: 'Select @Builtiz in a new chat. If asked, choose “Continue to Builtiz”.',
     recovery: 'If you can’t add a server, check your plan and workspace permissions. If the sign-in request expired, start again from ChatGPT.',
-    step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth".', copy: ADDRESS },
+    setupLink: { href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins' },
+    step: { words: 'In a web browser, add a custom MCP server named Builtiz. Paste this address and choose "OAuth". Create and install the plugin.', copy: ADDRESS },
     steps: [],
-    source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-30' },
+    source: { url: 'https://developers.openai.com/api/docs/guides/custom-mcp-server', readOn: '2026-12-31' },
   },
   {
     // Windsurf's new name ("Devin Desktop is the new name for Windsurf", devin.ai/desktop, 8 Dec 2026).
@@ -267,7 +270,7 @@ export function assistantHref(assistant: Pick<Assistant, 'id'>): `/assistants/${
 
 /** Send only current, public records to the Settings client. */
 export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS): PickerChoice[] {
-  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, sourceUrl: one.source.url, ...(one.checkHint ? { checkHint: one.checkHint } : {}), step: one.step, more: one.steps }));
+  return shownAssistants(day, all).map((one) => ({ id: one.id, name: one.name, sourceUrl: one.source.url, ...(one.setupLink ? { setupLink: one.setupLink } : {}), ...(one.checkHint ? { checkHint: one.checkHint } : {}), step: one.step, more: one.steps }));
 }
 
 export const ASSISTANTS_WORDS = {

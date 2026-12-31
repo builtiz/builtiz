@@ -180,6 +180,7 @@ describe('what every assistant needs before it can be shown', () => {
       const enabled = { ...assistant, lastTested: '2026-12-08' };
       const [choice] = pickerChoices(day('2026-12-08'), [enabled]);
       expect(choice?.sourceUrl).toBe(assistant.source.url);
+      expect(choice?.setupLink).toEqual(assistant.setupLink);
       expect(choice?.step).toEqual(assistant.step);
       expect(choice?.more).toEqual(assistant.steps);
       expect(choice?.checkHint).toBe(assistant.checkHint);
@@ -189,6 +190,18 @@ describe('what every assistant needs before it can be shown', () => {
       }
     }
     expect(ASSISTANT_CAN[3]).toContain(dailyAssistantExample());
+  });
+
+  it('keeps direct setup links and copy instructions together for web assistants', () => {
+    const choices = pickerChoices(day('2026-12-31'));
+    const chatgpt = choices.find((choice) => choice.id === 'chatgpt')!;
+    const claude = choices.find((choice) => choice.id === 'claude')!;
+    expect(chatgpt.setupLink).toEqual({ href: 'https://chatgpt.com/plugins', label: 'Open ChatGPT Plugins' });
+    expect(chatgpt.step.words).toContain('Create and install the plugin.');
+    expect(chatgpt.checkHint).toContain('@Builtiz');
+    expect(claude.setupLink).toEqual({ href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors' });
+    expect(claude.step.words).toContain('the three-dot menu under Other options');
+    expect(pickerChoices(day('2027-04-01'))).toEqual([]);
   });
 
   it('rejects incomplete, non-web and credential-bearing setup addresses', () => {

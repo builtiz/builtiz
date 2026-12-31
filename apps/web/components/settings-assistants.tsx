@@ -4,10 +4,11 @@ import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@buil
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { CircleAlert, Copy, Ellipsis } from 'lucide-react';
+import { ChevronDown, CircleAlert, Copy, Ellipsis } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
+import { AssistantDraftRequest } from '@/components/assistant-draft-request';
 import { AssistantMark } from '@/components/assistant-mark';
 import { commandWords } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
@@ -53,7 +54,7 @@ import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
-import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_RESULT, stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS, stepWith, type PickerChoice } from '@/lib/assistant-step';
 import { shownName } from '@/lib/shown-name';
 import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
@@ -180,7 +181,12 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
           </CardMessage>
         ) : (
           <>
-            {assistants.length > 0 ? <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE}</p> : null}
+            {assistants.length > 0 ? (
+              <>
+                <AssistantDraftRequest place="settings" noSocialAccounts={socialAccounts !== null && !socialAccounts.some(account => account.state !== 'disconnected')} />
+                <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE} {MCP_REDISCOVER}</p>
+              </>
+            ) : null}
             {assistants.length > 0 ? (
               <ul className="flex flex-col divide-y" aria-label="Your AI assistants">
                 {assistants.map((assistant) => (
@@ -306,12 +312,9 @@ export function ConnectLine({ first, choices }: { first: boolean; choices: Picke
   const addressReady = isMcpAddress(address);
   const choice = choices.find((one) => one.id === chosen);
   const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
-  return (
-    <div className={first ? 'flex flex-col gap-3' : 'flex flex-col gap-3 border-t pt-3'}>
-      <div>
-        <h3 className="text-body font-semibold">{first ? 'Connect an AI assistant' : 'Connect another AI assistant'}</h3>
-        <p className="mt-1 text-body text-ink-secondary">{MCP_REQUIREMENTS}</p>
-      </div>
+  const instructions = (
+    <div className="flex flex-col gap-3">
+      <p className="text-body text-ink-secondary">{MCP_REQUIREMENTS}</p>
       <ol className="flex flex-col gap-3">
         <li className="flex min-w-0 flex-col gap-1.5">
           <p className="text-body font-semibold">1. Add Builtiz</p>
@@ -331,6 +334,7 @@ export function ConnectLine({ first, choices }: { first: boolean; choices: Picke
               </NativeSelect>
               {choice ? (
                 <>
+                  {choice.setupLink ? <a href={choice.setupLink.href} target="_blank" rel="noreferrer" className="text-body font-medium text-link underline underline-offset-2">{choice.setupLink.label}</a> : null}
                   {choice.sourceUrl ? <a href={choice.sourceUrl} target="_blank" rel="noreferrer" className="text-body font-medium text-link underline underline-offset-2">Official setup guide for {choice.name}</a> : null}
                   {steps.map(({ words, copy: value }, index) => (
                     <div key={index} className="space-y-1.5">
@@ -352,15 +356,34 @@ export function ConnectLine({ first, choices }: { first: boolean; choices: Picke
         <li>
           <p className="text-body font-semibold">2. Approve access</p>
           <p className="mt-1 text-body text-ink-secondary">{MCP_ALLOW} New connections start with Drafts only.</p>
+          <p className="mt-1 text-body text-ink-secondary">{MCP_SAVED_ACCESS}</p>
         </li>
         <li className="flex min-w-0 flex-col gap-1.5">
           <p className="text-body font-semibold">3. Check your connection</p>
           {choice?.checkHint ? <p className="text-body text-ink-secondary">{choice.checkHint}</p> : null}
           <CopyLine text={MCP_CHECK} what="the question" onCopy={() => void copy(MCP_CHECK, 'question')} />
           <p className="text-body text-ink-secondary">{MCP_RESULT}</p>
+          {first ? <p className="text-body text-ink-secondary">{MCP_REDISCOVER}</p> : null}
         </li>
       </ol>
+      {process.env.BUILTIZ_SITE_URL ? (
+        <a href={`${process.env.BUILTIZ_SITE_URL}/assistants`} className="self-start rounded-sm py-2 text-body font-semibold text-link underline pointer-coarse:min-h-11">All AI assistant guides</a>
+      ) : null}
     </div>
+  );
+  return first ? (
+    <div className="flex flex-col gap-3">
+      <h3 className="text-body font-semibold">Connect an AI assistant</h3>
+      {instructions}
+    </div>
+  ) : (
+    <details className="group border-t">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md py-2 text-body font-semibold hover:underline [&::-webkit-details-marker]:hidden">
+        Connect another AI assistant
+        <ChevronDown className="ml-auto size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      {instructions}
+    </details>
   );
 }
 
@@ -429,7 +452,9 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
       {row.reach?.kind === 'drafts' ? <p className="col-[2/-1] text-body text-ink-secondary">Drafts only</p> : null}
       {row.reach?.kind === 'line' ? <p className="col-[2/-1] text-body text-ink-secondary">{row.reach.words}</p> : null}
       {row.reach?.kind === 'accounts' ? <MayPostTo accounts={row.reach.accounts} /> : null}
-      {assistant.canReadSavedContent ? <p className="col-[2/-1] text-body text-ink-secondary">Can read saved templates and account groups</p> : null}
+      {assistant.canReadSavedContent ? <p className="col-[2/-1] text-body text-ink-secondary">Can read saved templates and account groups</p> : assistant.canReadSavedContent === false ? (
+        <p className="col-[2/-1] text-body text-ink-secondary">Access to saved templates and account groups is off. Use Change to allow it.</p>
+      ) : null}
       {row.problems.map((problem) => (
         <p key={problem} className="col-[2/-1] flex items-start gap-1.5 text-body text-ink-secondary">
           <CircleAlert className="mt-0.5 size-4 shrink-0 text-needs-you-foreground" aria-hidden="true" />

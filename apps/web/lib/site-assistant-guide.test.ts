@@ -163,7 +163,8 @@ describe('assistant guides', () => {
       expect(steps).toContain(CHOICES[1].label);
       expect(steps).toContain(CHOICES[0].label);
       expect(steps).toContain('haven’t connected any yet');
-      expect(steps).toContain('Existing connections keep their permissions.');
+      expect(steps).toContain('If you reconnect, review your current posting access before choosing Allow again.');
+      expect(steps).toContain('Choosing Allow again turns this access off.');
       expect(steps).toContain('can’t schedule or post');
       const firstStep = steps.split('</li>')[0]!;
       expect(renderedText(firstStep)).toContain(setupText);

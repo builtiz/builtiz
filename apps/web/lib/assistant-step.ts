@@ -31,6 +31,8 @@ export interface PickerChoice {
   more: AssistantStep[];
   /** The assistant vendor’s own connection documentation. */
   sourceUrl?: string;
+  /** The provider’s own setup screen, when it has a direct link. */
+  setupLink?: { href: string; label: string };
   checkHint?: string;
 }
 
@@ -51,6 +53,8 @@ export function stepWith(step: AssistantStep, address: string): AssistantStep {
 /** Shared by the public setup and Settings, even without a verified client. */
 export const MCP_REQUIREMENTS = 'Your assistant must support adding a remote connection and signing in through a browser.';
 export const MCP_ALLOW = 'Sign in to Builtiz, review the accounts and permissions, then choose Allow.';
+export const MCP_SAVED_ACCESS = 'Reading saved templates and account groups is off by default. Choosing Allow again turns this access off. You can turn it on in Settings under AI assistants.';
+export const MCP_REDISCOVER = 'If you’re missing tools you expect, start a new chat first.';
 export const MCP_CHECK = 'Which social accounts do I have connected to Builtiz?';
 export const MCP_RESULT = 'You’re connected if your assistant lists your accounts or says you haven’t connected any yet.';
 

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant requests.** The guides show a different example for each verified client, plus requests for templates, photos, account groups, posting times and delivery checks. Connected users can copy a draft request in Settings and empty Approvals. The homepage moves directly from delivery results to available networks.
+
 - **Drafts during updates.** When an older server cannot save network versions or destinations, the editor keeps the same draft ID for another try. Posting setups show how many saved accounts are unavailable and ask again when the group changes. A setup cannot open an empty group or one whose availability could not be checked.
 - **Assistant reapproval.** Apply migrations through 0056 before serving the update. The database turns off saved-content access on explicit reapproval, including from the previous API. Automatic renewal and regular posting permission edits preserve the choice.
 

@@ -851,6 +851,7 @@
         "apps/web/app/(app)/approvals/page.tsx",
         "apps/web/components/top-bar.tsx",
         "apps/web/components/approvals.tsx",
+        "apps/web/components/assistant-draft-request.tsx",
         "apps/web/components/youtube-fields.tsx",
         "apps/web/lib/approvals.ts",
         "apps/web/components/section.tsx",

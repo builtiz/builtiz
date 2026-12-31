@@ -409,6 +409,76 @@ test.describe('Approvals', () => {
     expect(await action.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   });
 
+  test('a connected writer can copy a request, return to Approvals and see the first draft', async ({ page }, info) => {
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } },
+    }));
+    const copy = page.getByRole('button', { name: 'Copy request' });
+    const request = page.getByRole('textbox', { name: 'Start a draft in chat' });
+    for (const width of [1280, 820, 375]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/settings#ai-assistants');
+      await expect(copy).toBeVisible();
+      const section = page.getByRole('region', { name: 'AI assistants', exact: true });
+      const another = section.locator('details').filter({ hasText: 'Connect another AI assistant' });
+      await expect(another.locator('summary').first()).toBeVisible();
+      await expect(another).not.toHaveAttribute('open');
+      await section.scrollIntoViewIfNeeded();
+      await expect(request).toHaveValue(/Save one draft.*Don’t schedule or post\./);
+      await copy.press('Enter');
+      await expect(page.locator('html')).toHaveAttribute('data-copied', await request.inputValue());
+      await expect(page.getByText('Copied. Paste it in your chat.')).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await section.screenshot({ path: info.outputPath(`connected-settings-${width}.png`), animations: 'disabled' });
+      await page.getByRole('link', { name: 'Open Approvals' }).click();
+      await expect(page).toHaveURL(/\/approvals$/);
+      await expect(copy).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Manage assistant access' })).toHaveAttribute('href', '/settings#ai-assistants');
+      await expect(page.getByRole('link', { name: 'New post' })).toBeVisible();
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`connected-approvals-${width}.png`), fullPage: true, animations: 'disabled' });
+    }
+    await page.evaluate(() => Object.defineProperty(navigator.clipboard, 'writeText', { value: async () => { throw Error('Unavailable'); } }));
+    await copy.click();
+    await expect(request).toBeFocused();
+    await expect(page.getByText('Copy the selected request and paste it into your connected AI assistant.')).toBeVisible();
+    const account = sql('select id from accounts order by created_at limit 1');
+    const title = 'First draft from chat';
+    const id = sql(`insert into drafts (account_id, title, assistant_id) values ('${account}', '${title}', '${ASSISTANT}') returning id`).split('\n')[0]!;
+    ids.set(title, id);
+    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'A first draft to review.')`);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(row(page, title)).toBeVisible();
+    await expect(copy).toHaveCount(0);
+    sql(`update drafts set deleted_at = now() where id = '${id}'`);
+  });
+
+  test('deleting a newly arrived draft clears the previous batch confirmation', async ({ page }) => {
+    const account = sql('select id from accounts order by created_at limit 1');
+    const existing = [...ids.values()].map((id) => `'${id}'`).join(', ');
+    sql(`update drafts set deleted_at = now() where id in (${existing})`);
+    const arrive = (title: string) => {
+      const id = sql(`insert into drafts (account_id, title, assistant_id, proposed_publish_at) values ('${account}', '${title}', '${ASSISTANT}', now() + interval '1 day') returning id`).split('\n')[0]!;
+      ids.set(title, id);
+      sql(`insert into draft_texts (draft_id, text) values ('${id}', 'One new update.')`);
+      sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${id}', '${SKY}')`);
+    };
+    arrive('First batch');
+    await page.goto('/approvals');
+    await expect(approveAll(page)).toHaveText('Approve & schedule 1');
+    await approveAll(page).click();
+    await expect(page.getByText('You approved every draft. They are in Scheduled.')).toBeVisible();
+
+    arrive('Next batch');
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(row(page, 'Next batch')).toBeVisible();
+    await deleteRow(page, 'Next batch');
+    await expect(page.getByText('No drafts to review')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Copy request' })).toBeVisible();
+    await expect(page.getByText('You approved every draft. They are in Scheduled.')).toHaveCount(0);
+    expect(postsOf('Next batch')).toBe(0);
+  });
+
   test('with no assistants connected, the primary action opens the AI assistants settings section', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));

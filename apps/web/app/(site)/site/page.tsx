@@ -202,21 +202,6 @@ export default function SiteHome() {
         </section>
       ) : null}
 
-      <section className={css.promise} aria-labelledby="why-builtiz">
-        <div>
-          <h2 className={H2} id="why-builtiz">Why we built Builtiz</h2>
-          <p className={LEAD}>{HOME_WORDS.purpose}</p>
-        </div>
-        <div>
-          <h3>You choose the accounts</h3>
-          <p>{HOME_WORDS.permissions}</p>
-          <TextLink href="/networks">Review account access</TextLink>
-          <h3>You choose when to post</h3>
-          <p>{HOME_WORDS.control}</p>
-          <TextLink href="/tour#demo">Try it with sample accounts</TextLink>
-        </div>
-      </section>
-
       <section aria-labelledby="account-types" className={SECTION}>
         <div className="grid items-start gap-6 lg:grid-cols-2 lg:gap-16">
           <div>

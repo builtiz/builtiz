@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { ArrowDown, ArrowUp, MessagesSquare } from 'lucide-react';
 import { buttonVariants } from '@/components/ui/button';
 import { BlueskyMark, DiscordMark } from '@/components/network-mark';
+import { AssistantTasks } from '@/components/site/assistant-tasks';
 import { AssistantLogo } from '@/components/site/assistant-logo';
 import { ClosedLine } from '@/components/site/closed-line';
 import { CopyText } from '@/components/site/copy-text';
@@ -11,6 +12,7 @@ import { GuideSwitch } from '@/components/site/home-example';
 import { LaunchReminder, StartFreeLink } from '@/components/site/launch-button';
 import { FlightArt } from '@/components/flight-art';
 import { NetworkIcon } from '@/components/site/network-icon';
+import { assistantSample } from '@/lib/site-assistant-stories';
 import { preferred } from '@/lib/site-story-drafts';
 import { StoryExample, StoryPrompts } from '@/components/site/story-example';
 import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/site/story-sections';
@@ -38,7 +40,7 @@ const descriptions: Record<string, string> = {
   chatgpt: 'Turn a conversation into drafts for your social accounts.',
   claude: 'Adapt a long article for each audience as you write.',
   'claude-code': 'Turn release notes into drafts from your terminal.',
-  codex: 'Draft a launch post while you work on your project.',
+  codex: 'Explain a fix to customers while you work on your project.',
 };
 
 function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>) {
@@ -177,6 +179,7 @@ function ExtraExample({ assistant }: Pick<StoryProps, 'assistant'>) {
 }
 
 export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps) {
+  const sample = assistantSample(assistant?.id);
   const configured = isMcpAddress(address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const app = prelaunch ? null : appUrl;
@@ -194,8 +197,8 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
               {assistant ? <><AssistantLogo id={assistant.id} size="directory" />{assistant.name}</> : <><MessagesSquare aria-hidden="true" /> AI assistants</>}
               <span>+</span><BrandIcon /> Builtiz
             </div>
-            <h1>{assistant ? 'Turn one prompt into social posts' : ASSISTANTS_WORDS.title}</h1>
-            <p>{assistant ? `Tell ${assistant.name} what’s new. Get a draft for each network, then review and schedule in Builtiz.` : ASSISTANTS_WORDS.lead}</p>
+            <h1>{sample?.title ?? (assistant ? 'Turn one prompt into social posts' : ASSISTANTS_WORDS.title)}</h1>
+            <p>{sample?.lead ?? (assistant ? `Ask ${assistant.name} for a draft for each network. Review and schedule in Builtiz.` : ASSISTANTS_WORDS.lead)}</p>
             <div className={styles.actions}>
               <a data-slot="button" data-main="" className={`${buttonVariants()} ${styles.exampleLink}`} href="#example">Try an example <ArrowDown size={19} aria-hidden="true" /></a>
               <a className={styles.link} href={setup}>{!assistant && shown.length ? 'Choose an assistant' : 'See setup steps'}</a>
@@ -217,7 +220,10 @@ export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps
         <a href="#permissions">Permissions</a>
         <a href="#questions">FAQ</a>
       </nav>
-      <div id="draft-example"><StoryExample assistant={assistant} /></div>
+      <div id="draft-example">
+        <StoryExample assistant={assistant} />
+        <AssistantTasks />
+      </div>
       <p className="mx-auto mt-5 w-[90%] text-center">
         <Link href="/use-cases" className={styles.link}>See examples for different audiences →</Link>
       </p>
