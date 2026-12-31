@@ -1,0 +1,38 @@
+name: Measure sources
+# Temporary: removed before this pull request is ready. Publishes and uploads nothing.
+on:
+  pull_request:
+    paths: ['.github/workflows/measure-sources.yml']
+permissions:
+  contents: read
+jobs:
+  measure:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { processor: amd64, machine: ubuntu-24.04 }
+          - { processor: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha }}
+      PROCESSOR: ${{ matrix.processor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - run: df -h / && node scripts/release-images.mjs build 0.0.0 "$COMMIT"
+      - run: node scripts/release-images.mjs save 0.0.0 "$COMMIT" "$PROCESSOR" "images/images-$PROCESSOR" && ls -l images/*
+      # This machine has one processor's images, so only that one is collected.
+      - run: sed -i "s/^export const PROCESSORS = .*/export const PROCESSORS = ['$PROCESSOR'];/" scripts/release-images.mjs
+      - name: Collect
+        run: time node scripts/release-images.mjs collect 0.0.0 "$COMMIT" images
+      - name: Read it as the licence page says
+        run: |
+          docker create --platform linux/amd64 --name builtiz-source ghcr.io/builtiz/api:0.0.0-source none
+          docker cp builtiz-source:/source builtiz-source
+          docker rm builtiz-source
+          ls builtiz-source | wc -l; du -sm builtiz-source; wc -l builtiz-source/SOURCES.txt; cat builtiz-source/SOURCES.txt
+          docker image ls; df -h /
