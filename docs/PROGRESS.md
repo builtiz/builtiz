@@ -39,13 +39,13 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Files for visitors to the repo.** `CONTRIBUTING.md` (issues welcome, code by invitation), `SECURITY.md` (private reports), `CODE_OF_CONDUCT.md` and two issue forms. The README has a CI badge and a license badge. No release is tagged yet, and the contributor agreement is not written.
 
+- **Docs and changelog, ready but hidden.** `/docs`, `/docs/self-host` and `/changelog` (with its feed) are built. They answer not found, and nothing links to them, until `PUBLISHED_RELEASE` names a published release (the last step in `docs/releases/README.md`).
+
 - **Payment help.** The hosted app explains where to check a past payment when someone visits Checkout without a transaction. Pricing, terms, privacy, refunds and support are available before sign-in. Opening this page does not start a payment.
 
 - **Scheduling checks.** Instagram counts the 24-hour window beginning at the new post as well as windows starting earlier. The Post now message uses the remaining time before the earliest saved posting time and stops offering Undo when that time arrives.
 
 - **Run it yourself with one command.** `compose.demo.yml` starts a copy with a made-up Bluesky; `compose.self-host.yml` starts one for real accounts ([the guide](self-host.md)). Each makes its own keys, keeps its data across restarts and answers only on the same machine. CI's `self-host` job starts both from a clean clone, posts once, restarts, and restores a backup; it first passed on 31 Dec. The guide's own backup and restore commands have not been run word for word. `.github/workflows/release-images.yml` publishes a release's images, by hand (`docs/releases/README.md`); it has not run yet, and refuses until the Compose files name a version. No release is tagged: `docs/releases/v0.1.0-draft.md` holds draft notes. Open for the founder: when to tag v0.1.0 and on which branch, and whether the public docs page and listings point to the guide.
-
-- **Docs and changelog, ready but hidden.** `/docs`, `/docs/self-host` and `/changelog` (with its feed) are built. They answer not found, and nothing links to them, until `PUBLISHED_RELEASE` names a published release (the last step in `docs/releases/README.md`).
 
 - **One private invitation.** While registration is closed, an operator can opt in to one email invitation for a Free account. The feature is off by default. A pending link can be withdrawn and expires after 24 hours. A completed invitation cannot be used again. See [the operator steps](private-signup.md).
 - **Account deletion.** Migration 0052 adds a durable pause. Confirming a verified single-owner request stops new schedules and sends before billing or other checks can delay deletion. The app explains what is paused and links to support. An earlier send can still arrive and must be checked. Read [the rollout and recovery steps](account-deletion.md) before using the command.

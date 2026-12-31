@@ -7,7 +7,7 @@ import { NETWORKS_HREF, networkPages } from './site-networks';
 import { PUBLISHED_RELEASE, RELEASE_PAGES, SITE_PAGES, sitePages } from './site-pages';
 
 const web = join(__dirname, '..');
-const OUT = { version: '0.1.0', on: '2027-01-04' };
+const OUT = { version: '0.1.0', on: '2027-01-04', checked: '2027-01-05' };
 const day = (iso: string) => new Date(`${iso}T12:00:00Z`);
 const claude = ASSISTANTS.find((one) => one.id === 'claude')!;
 // Tested on a set day, so a later walk (a new lastTested) leaves these tests as they are.

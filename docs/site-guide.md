@@ -292,7 +292,7 @@ The home page gives the free allowance and the lowest paid price for X. While ch
 
 **One switch:** `PUBLISHED_RELEASE` in `lib/site-pages.ts`, the newest release anyone can download and its day. While it is null, `/docs`, `/docs/self-host`, `/changelog` and the feed answer not found, and no menu, footer line, home link or sitemap line names them. Setting it is the last step of a release (`docs/releases/README.md`).
 
-**Search:** title "{Task}, Builtiz" (the same template); TechArticle and BreadcrumbList; linked from the assistant pages and the footer.
+**Search:** title "{Task}, Builtiz" (the same template); TechArticle and BreadcrumbList; linked from the Product menu, the footer and, before launch, the home page.
 
 **Tests:** `self-host-page.test.ts` fails when a command on the page is not in the guide's section of the same name, or when that section changed since the page was last read against it (`readFrom`). CI's `self-host` job runs the guide's way of starting a copy. `release-pages.test.ts` draws every page with the switch off and on.
 

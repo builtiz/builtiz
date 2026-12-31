@@ -86,7 +86,7 @@ export function sitemapPaths(day: Date = new Date(), lists?: Partial<SiteLists>)
 
 /**
  * The links at the right of the site's top bar, in order: each list page ("Networks", then "AI assistants"), then the site's own pages under Builtiz, never a legal page or a free tool, which only the footer lists.
- * The order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1 (docs/site-guide.md, "Navigation").
+ * Docs is in the Product menu, not a place of its own (docs/site-guide.md, "Navigation").
  */
 export function barLinks(map: readonly SitePage[] = siteMap()): { href: string; label: string }[] {
   return map.filter((page) => page.all !== undefined || (page.group === 'builtiz' && ['/pricing', '/tour', '/compare'].includes(page.href))).map(({ href, label }) => ({ href, label }));

@@ -79,6 +79,7 @@ export function selfHostSections({ version }: Pick<PublishedRelease, 'version'>)
             { title: 'Post.', text: 'Write something, choose the account and press Post now. Check where it goes, then confirm. Wait until the post says Posted. Its link to Bluesky opens nothing.' },
           ],
         },
+        { text: 'Your drafts and posts stay when you stop the demo. The made-up Bluesky forgets everything, so connect its account again after a restart.' },
         { text: 'Keep the demo on your own computer. Never open it to a network.' },
         { text: 'To stop the demo and keep your data:' },
         { command: 'docker compose -f compose.demo.yml down', what: 'the command that stops the demo' },
@@ -93,7 +94,7 @@ export function selfHostSections({ version }: Pick<PublishedRelease, 'version'>)
         { command: 'docker compose -f compose.self-host.yml up -d', what: 'the command that starts your copy' },
         { text: 'Get its set-up code:' },
         { command: 'docker compose -f compose.self-host.yml logs api | grep "enter this code"', what: 'the command that shows the set-up code of your copy' },
-        { text: 'Open `http://localhost:3001/set-up`, enter the code and create your account. Then connect your own social accounts.' },
+        { text: 'Open `http://localhost:3001/set-up`, enter the code and create your account. Then connect Bluesky or Mastodon. Other networks need settings first, and the full guide lists them.' },
         { text: 'Use `localhost` in the address, not `127.0.0.1`. Builtiz answers only at the address it was given.' },
       ],
     },
@@ -154,7 +155,8 @@ export function guideHref({ version }: Pick<PublishedRelease, 'version'>, headin
 export const ISSUES_HREF = 'https://github.com/builtiz/builtiz/issues';
 
 /**
- * Differences that are right for now, because the guide on `dev` already speaks of the next release. Each names that
- * release and says why the published one is not touched. The site's release number cannot move while one is left.
+ * Sections where the guide on `dev` already speaks of the next release, while this page and the guide it links to speak
+ * of the published one (`after`). Each says why. Publishing the next release fails the test until the page is changed
+ * and the entry is taken off.
  */
-export const WAITING: readonly { section: string; forVersion: string; why: string }[] = [];
+export const WAITING: readonly { section: string; after: string; why: string }[] = [];

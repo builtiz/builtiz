@@ -114,7 +114,7 @@ describe('search fields', () => {
   });
 
   it('ships a distinct 1200 by 630 image for every public marketing page', () => {
-    const marketing = siteMap(new Date(), { pages: sitePages({ version: '0.1.0', on: '2027-01-01' }) }).filter((page) => page.group !== 'legal' && page.group !== 'support');
+    const marketing = siteMap(new Date(), { pages: sitePages({ version: '0.1.0', on: '2027-01-01', checked: '2027-01-01' }) }).filter((page) => page.group !== 'legal' && page.group !== 'support');
     const urls = new Set<string>();
     for (const page of marketing) {
       const image = shareImage(page.href);

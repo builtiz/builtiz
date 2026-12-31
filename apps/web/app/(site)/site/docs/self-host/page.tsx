@@ -25,11 +25,11 @@ export default function SelfHostPage() {
   if (!release) notFound();
   return (
     <>
-      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(docsStructuredData(siteOrigin(siteHost), '/docs/self-host', TITLE, release.on)) }} /> : null}
+      {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(docsStructuredData(siteOrigin(siteHost), '/docs/self-host', TITLE, release.checked)) }} /> : null}
       <DocsPage
         title={TITLE}
         lead="Run all of Builtiz on your own computer with Docker. Try it with a made-up account, or post to your own."
-        checked={{ on: release.on, release: `v${release.version}` }}
+        checked={{ on: release.checked, release: `v${release.version}` }}
         sections={[
           ...selfHostSections(release).map(({ id, title, blocks }) => ({ id, title, body: <DocsBlocks blocks={blocks} /> })),
           {

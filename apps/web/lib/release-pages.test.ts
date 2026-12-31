@@ -15,7 +15,7 @@ async function site(release: PublishedRelease | null) {
     const real = await original<typeof import('./site-pages')>();
     return { ...real, PUBLISHED_RELEASE: release, SITE_PAGES: real.sitePages(release) };
   });
-  const [docs, selfHost, changelog, feed, footer, bar, showcase] = await Promise.all([
+  const [docs, selfHost, changelog, feed, footer, bar, showcase, home] = await Promise.all([
     import('../app/(site)/site/docs/page'),
     import('../app/(site)/site/docs/self-host/page'),
     import('../app/(site)/site/changelog/page'),
@@ -23,15 +23,18 @@ async function site(release: PublishedRelease | null) {
     import('../components/site/site-footer'),
     import('../components/site/site-bar'),
     import('../components/site/showcase'),
+    import('../app/(site)/site/page'),
   ]);
   const hero = () => renderToStaticMarkup(createElement(showcase.Showcase, { begin: () => {}, networks: liveNetworks().map((one) => one.network), prelaunch: true, hasDraft: false }));
-  return { docs, selfHost, changelog, feed, footer, bar, hero };
+  return { docs, selfHost, changelog, feed, footer, bar, hero, home };
 }
-const OUT = { version: '0.1.0', on: '2027-01-04' };
+const OUT = { version: '0.1.0', on: '2027-01-04', checked: '2027-01-05' };
 
 vi.mock('next/navigation', () => ({ usePathname: () => '/', notFound: () => { throw new Error('This page is not found'); } }));
 
 // Vite gives a picture's address only; Next gives its size too. The changelog's picture is not what is tested here.
+vi.mock('../components/site/numbers-font', () => ({ numbersFont: { variable: '' } }));
+vi.mock('next/image', () => ({ default: ({ alt }: { alt: string }) => createElement('img', { alt }) }));
 vi.mock('../components/site/guide-image', () => ({ GuideImage: ({ capture }: { capture: string }) => createElement('img', { alt: capture }) }));
 
 afterEach(() => {
@@ -42,7 +45,7 @@ afterEach(() => {
 
 describe('before a release is out', () => {
   it('answers not found for each page and the feed, and links to none of them', async () => {
-    const { docs, selfHost, changelog, feed, footer, bar, hero } = await site(null);
+    const { docs, selfHost, changelog, feed, footer, bar, hero, home } = await site(null);
     for (const page of [docs, selfHost, changelog]) {
       expect(() => renderToStaticMarkup(createElement(page.default))).toThrow('This page is not found');
       expect(page.metadata).toEqual({});
@@ -50,7 +53,9 @@ describe('before a release is out', () => {
     expect(feed.GET().status).toBe(404);
     const shell = renderToStaticMarkup(createElement(footer.SiteFooter)) + renderToStaticMarkup(createElement(bar.SiteBar, { signInHref: '/sign-in', launch: true, startHref: null }));
     expect(hero()).toContain('New accounts aren’t open yet.');
-    expect(shell + hero()).not.toMatch(/\/docs|\/changelog|open source/);
+    const front = renderToStaticMarkup(createElement(home.default));
+    expect(front).toContain('Not yet.');
+    expect(shell + hero() + front).not.toMatch(/\/docs|\/changelog|open source|[Yy]our own copy/);
   });
 });
 
@@ -63,15 +68,18 @@ describe('once a release is out', () => {
     expect(html.match(/<pre/g)).toHaveLength(9);
     expect(html).toContain('/blob/v0.1.0/docs/self-host.md#restore');
     expect(html).not.toContain('/blob/dev/');
-    expect(text).toContain('January 4, 2027, on v0.1.0');
+    expect(text).toContain('January 5, 2027, on v0.1.0');
     expect(html).toContain('"@type":"TechArticle"');
     // Each contents link leads to a section on the page.
     for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) expect(html).toContain(`id="${id}"`);
   });
 
   it('draws the docs list, the changelog and its feed, linked from the footer and the menus', async () => {
-    const { docs, changelog, feed, footer, bar, hero } = await site(OUT);
+    const { docs, changelog, feed, footer, bar, hero, home } = await site(OUT);
     expect(hero()).toContain('href="/docs/self-host"');
+    const front = renderToStaticMarkup(createElement(home.default));
+    expect(front).toContain('Yes, on your own computer.');
+    expect(front).not.toContain('Not yet.');
     expect(renderToStaticMarkup(createElement(docs.default))).toContain('href="/docs/self-host"');
     const list = renderToStaticMarkup(createElement(changelog.default));
     expect(list).toContain('id="run-your-own-copy"');

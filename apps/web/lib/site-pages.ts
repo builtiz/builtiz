@@ -4,15 +4,17 @@
  */
 
 /**
- * The newest release anyone can download, and the day it was released: `{ version: '0.1.0', on: '2027-01-04' }`. Null
+ * The newest release anyone can download: `{ version: '0.1.0', on: '2027-01-04', checked: '2027-01-04' }`. Null
  * until its tag and both images are public, so no page speaks of a release nobody can get. It draws the docs, the
- * changelog and its feed, and every link to them. Set it only after docs/releases/README.md's last step, once the
+ * changelog and its feed, and every link to them. Setting it is the last step of docs/releases/README.md, once the
  * commands on /docs/self-host have been run on that release (docs/site-guide.md, "Docs").
  */
 export interface PublishedRelease {
   version: string;
-  /** `YYYY-MM-DD`. */
+  /** The day it was released, `YYYY-MM-DD`. */
   on: string;
+  /** The day the commands on /docs/self-host were last run on it, `YYYY-MM-DD`. */
+  checked: string;
 }
 export const PUBLISHED_RELEASE: PublishedRelease | null = null as PublishedRelease | null;
 

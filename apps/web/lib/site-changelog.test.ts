@@ -5,7 +5,7 @@ import { siteMap } from './site-map';
 import { PUBLISHED_RELEASE, sitePages } from './site-pages';
 import { NETWORKS, RULES } from '@builtiz/connectors/rules';
 
-const out = { version: '0.1.0', on: '2027-01-04' };
+const out = { version: '0.1.0', on: '2027-01-04', checked: '2027-01-04' };
 const entries = changelogEntries(PUBLISHED_RELEASE ?? out);
 
 describe('the changelog', () => {
@@ -35,7 +35,7 @@ describe('the changelog', () => {
 
   it('keeps the first release on its own day when a later one is out', () => {
     if (PUBLISHED_RELEASE && PUBLISHED_RELEASE.version !== '0.1.0') expect(FIRST_RELEASE_DAY).not.toBeNull();
-    expect(changelogEntries(out)[0]).toMatchObject({ id: 'run-your-own-copy', on: FIRST_RELEASE_DAY ?? '2027-01-04' });
+    expect(changelogEntries(out).find((entry) => entry.id === 'run-your-own-copy')!.on).toBe(FIRST_RELEASE_DAY ?? '2027-01-04');
   });
 
   it('writes a feed with one item for each entry, and nothing that breaks it', () => {
