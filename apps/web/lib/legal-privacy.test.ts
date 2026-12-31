@@ -7,7 +7,7 @@ import { LegalPage } from '../components/site/legal-page';
 describe('privacy policy', () => {
   it('shows the effective date and normal public metadata', () => {
     const html = renderToStaticMarkup(createElement(PrivacyPage));
-    expect(html).toContain('Effective <time dateTime="2026-12-30">December 30, 2026</time>');
+    expect(html).toContain('Effective <time dateTime="2026-12-31">December 31, 2026</time>');
     expect(html).not.toContain('Proposed update');
     expect(metadata.title).toBe('Privacy policy');
     expect(metadata.robots).not.toEqual({ index: false });

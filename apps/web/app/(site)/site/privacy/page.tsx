@@ -570,7 +570,7 @@ export default function PrivacyPage() {
     <LegalPage
       art="privacy"
       title="Privacy policy"
-      effective="2026-12-30"
+      effective="2026-12-31"
       summary={{
         title: 'In short',
         body: (
