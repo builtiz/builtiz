@@ -3,20 +3,27 @@
 // thing that runs this; docs/releases/README.md says how to release). Each step is one word:
 //
 //   check <version> <commit>     refuses unless the commit is on dev, its checks passed, and nothing else has the version
-//   build <version> <commit>     builds both images for this machine's processor, and a third that holds FFmpeg's source
-//   push <version> <commit> <processor>   uploads them as <version>-<processor>
-//   join <version> <commit>      gives <version> to both processors' images at once
+//   build <version> <commit>     builds both images for this machine's processor
+//   save <version> <commit> <processor> <folder>   writes them to a file there, once they were tried
+//   collect <version> <commit> <folder>   takes every processor's images from their files, and builds one more image that
+//                                holds the source of every Debian package in them
+//   publish <version> <commit>   uploads the source, then the images, and gives each its version
 //   verify <version>             reads them as a stranger does, with no sign-in
 import { execFileSync, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const IMAGES = { api: 'Dockerfile', web: 'Dockerfile.web' };
 export const PROCESSORS = ['amd64', 'arm64'];
 const REPOSITORY = 'builtiz/builtiz';
 export const nameOf = (image) => `ghcr.io/builtiz/${image}`;
-/** What a version publishes, FFmpeg's source first: the API's image is never out without it. */
-export const published = (version) => [['api', `${version}-source`], ['api', version], ['web', version]];
+/** The one image that holds the Debian source of both images, for every processor. */
+export const sourceOf = (version) => `${version}-source`;
+/** What a version publishes, the source first: no image is ever out without it. */
+export const published = (version) => [['api', sourceOf(version)], ['api', version], ['web', version]];
 /** The jobs in ci.yml that a push to dev must have passed. `names` runs on pull requests only. */
 export const CHECKS = ['check', 'api-tests-done', 'e2e', 'secrets', 'image', 'self-host'];
 
@@ -82,45 +89,76 @@ async function alreadyOut(image, version, commit) {
 }
 
 /**
- * Downloads the Debian source of FFmpeg and of every package that came with it, at the version the image holds. The
- * API's image has FFmpeg under the GPL, whose source must be there for whoever gets the image (docs/image-licences.md).
- * apt checks each file against Debian's signed lists. Any version it cannot find stops the release.
+ * The Debian sources an image's packages were built from, each as name=version, read from dpkg's own record in the
+ * image. `Built-Using` names a source whose parts are inside a package without being installed: it counts too.
  */
-export const FETCH_SOURCE = `set -eu
-export LC_ALL=C
-dpkg-query -W -f '\${Package} \${source:Package}=\${source:Version}\\n' | sort > /after
-comm -13 /before /after | cut -d ' ' -f 2 | sort -u > /wanted
-grep -q '^ffmpeg=' /wanted || { echo 'The image has no FFmpeg of its own' >&2; exit 1; }
-sed -i.bak 's/^Types: deb$/Types: deb deb-src/' /etc/apt/sources.list.d/debian.sources
-apt-get update
-mkdir /source
-cd /source
-xargs apt-get source --download-only --only-source < /wanted
-while IFS='=' read -r name version; do
-  grep -qFx "Version: $version" "\${name}_\${version#*:}.dsc" || { echo "No source for $name $version" >&2; exit 1; }
-done < /wanted
-cp /wanted SOURCES.txt
-`;
-
-/** The image of that source: what the API's image has and its base does not, so FFmpeg and what it brought. */
-export function sourceDockerfile(dockerfile, image) {
-  const base = dockerfile.match(/^FROM (\S+) AS runtime$/m)?.[1];
-  if (!base) throw new Error('The Dockerfile names no base for its runtime stage.');
-  return `FROM ${base} AS base
-RUN LC_ALL=C dpkg-query -W -f '\${Package} \${source:Package}=\${source:Version}\\n' | LC_ALL=C sort > /before
-FROM ${image} AS fetch
-USER root
-COPY --from=base /before /before
-RUN <<'EOF'
-${FETCH_SOURCE}EOF
-FROM scratch
-COPY --from=fetch /source /source
-`;
+export function sourcesIn(status) {
+  const found = new Set();
+  for (const record of status.replace(/\n[ \t]+/g, ' ').split(/\n{2,}/)) {
+    const field = (name) => record.match(new RegExp(`^${name}: (.+)$`, 'm'))?.[1].trim();
+    if (!/^\S+ \S+ installed$/.test(field('Status') ?? '')) continue;
+    const [, name, version] = (field('Source') ?? field('Package')).match(/^(\S+)(?: \((\S+)\))?$/);
+    found.add(`${name}=${version ?? field('Version')}`);
+    for (const list of [field('Built-Using'), field('Static-Built-Using')]) {
+      for (const [, other, its] of (list ?? '').matchAll(/(\S+) \(= (\S+)\)/g)) found.add(`${other}=${its}`);
+    }
+  }
+  if (found.size === 0) throw new Error('The image lists no Debian package.');
+  return [...found].sort();
 }
 
 /**
- * What is left to publish, by whether each image is out. The source follows its image: while the image is not out, a
- * second run has built both again, perhaps with a newer FFmpeg, so the source of the first run must not stay.
+ * Downloads the sources named on its input into /source, inside the API's image, which has Debian's lists and keys. apt
+ * checks each file against those signed lists, and stops at a version it cannot find, naming it. Debian's live lists
+ * drop a version once a newer one is out, so the dated copy that the base image says it was built from is asked too.
+ */
+export const FETCH_SOURCE = `set -eu
+export LC_ALL=C
+cat > /wanted
+cd /etc/apt/sources.list.d
+if grep -q '^# http://snapshot.debian.org/' debian.sources; then
+  awk '/^Types:/ { print "Types: deb-src"; next } /^URIs:/ { next }
+    /^# http:\\/\\/snapshot\\.debian\\.org\\// { print "URIs: " $2; print "Check-Valid-Until: no"; next } { print }' debian.sources > snapshot.sources
+fi
+sed -i.bak 's/^Types: deb$/Types: deb-src/' debian.sources
+apt-get -o Acquire::Retries=3 update
+cd /source
+xargs apt-get -o Acquire::Retries=3 source --download-only --only-source < /wanted
+`;
+
+/** Throws unless the folder holds the source of every name=version wanted, whole, and nothing else. */
+export function checkSources(folder, wanted) {
+  const here = new Set(readdirSync(folder));
+  const expected = new Set();
+  const found = new Set();
+  for (const file of [...here].filter((name) => name.endsWith('.dsc'))) {
+    const text = readFileSync(join(folder, file), 'utf8');
+    found.add(`${text.match(/^Source: (\S+)$/m)?.[1]}=${text.match(/^Version: (\S+)$/m)?.[1]}`);
+    expected.add(file);
+    const listed = [...(text.match(/^Checksums-Sha256: *\n((?: .+\n)+)/m)?.[1] ?? '').matchAll(/^ ([0-9a-f]{64}) \d+ (\S+)$/gm)];
+    if (listed.length === 0) throw new Error(`${file} lists no files.`);
+    for (const [, sum, name] of listed) {
+      expected.add(name);
+      if (!here.has(name)) throw new Error(`${file} needs ${name}, which is missing.`);
+      if (createHash('sha256').update(readFileSync(join(folder, name))).digest('hex') !== sum) throw new Error(`${name} is not the file that ${file} names.`);
+    }
+  }
+  const missing = wanted.filter((one) => !found.has(one));
+  if (missing.length > 0) throw new Error(`No source for ${missing.join(', ')}.`);
+  const extra = [...[...found].filter((one) => !wanted.includes(one)), ...[...here].filter((name) => !expected.has(name))];
+  if (extra.length > 0) throw new Error(`No image holds a package built from ${extra.join(', ')}.`);
+}
+
+/** SOURCES.txt: each source once, with the images that hold a package built from it. */
+export function sourceList(byImage) {
+  const wanted = [...new Set(Object.values(byImage).flat())].sort();
+  return wanted.map((one) => `${one}  ${Object.keys(byImage).filter((image) => byImage[image].includes(one)).join(', ')}\n`).join('');
+}
+
+/**
+ * What is left to publish, by whether each image is out. The source follows the API's image: while that is not out, a
+ * second run has built it again, perhaps with a newer FFmpeg, so the source of the first run must not stay. Once it is
+ * out, that source also covers a web image built again: it holds the pinned base's packages and installs none.
  */
 export async function unpublished(version, out) {
   const left = [];
@@ -145,39 +183,91 @@ async function check(version, commit) {
   for (const [image, tag] of published(version)) await alreadyOut(image, tag, commit);
 }
 
-function build(version, commit) {
-  if (git('rev-parse', 'HEAD') !== commit) throw new Error('This checkout is not the commit to release.');
-  const labels = {
+function labels(version, commit, more) {
+  const all = {
     source: `https://github.com/${REPOSITORY}`,
     revision: commit,
     version,
     documentation: `https://github.com/${REPOSITORY}/blob/v${version}/docs/self-host.md`,
+    ...more,
   };
-  const labelled = (more) => Object.entries({ ...labels, ...more }).flatMap(([key, value]) => ['--label', `org.opencontainers.image.${key}=${value}`]);
+  return Object.entries(all).flatMap(([key, value]) => ['--label', `org.opencontainers.image.${key}=${value}`]);
+}
+
+function build(version, commit) {
+  if (git('rev-parse', 'HEAD') !== commit) throw new Error('This checkout is not the commit to release.');
   for (const [image, dockerfile] of Object.entries(IMAGES)) {
-    docker('build', '--provenance=false', '-t', `${nameOf(image)}:${version}`, '-f', dockerfile, ...labelled({ title: `Builtiz ${image}`, licenses: 'AGPL-3.0-only' }), '.');
+    docker('build', '--provenance=false', '-t', `${nameOf(image)}:${version}`, '-f', dockerfile, ...labels(version, commit, { title: `Builtiz ${image}`, licenses: 'AGPL-3.0-only' }), '.');
   }
-  const api = `${nameOf('api')}:${version}`;
-  execFileSync('docker', ['build', '--provenance=false', '-t', `${api}-source`, ...labelled({ title: 'Source of FFmpeg in the Builtiz api image' }), '-'],
-    { input: sourceDockerfile(readFileSync(IMAGES.api, 'utf8'), api), stdio: ['pipe', 'inherit', 'inherit'] });
 }
 
-async function push(version, commit, processor) {
+/** A processor's part of an image. */
+const partOf = (image, version, processor) => `${nameOf(image)}:${version}-${processor}`;
+const FILE = 'images.tar';
+
+function mustBeFor(name, processor) {
+  const built = execFileSync('docker', ['image', 'inspect', '--format', '{{.Architecture}}', name], { encoding: 'utf8' }).trim();
+  if (built !== processor) throw new Error(`${name} is for ${built}, not ${processor}.`);
+}
+
+function save(version, commit, processor, folder) {
   if (!PROCESSORS.includes(processor)) throw new Error(`The processor is one of ${PROCESSORS.join(', ')}.`);
-  // Started again after it was published: what is out stays, its parts too.
-  for (const [image, tag] of await unpublished(version, (image, tag) => alreadyOut(image, tag, commit))) {
-    const local = `${nameOf(image)}:${tag}`;
-    const built = execFileSync('docker', ['image', 'inspect', '--format', '{{.Architecture}}', local], { encoding: 'utf8' }).trim();
-    if (built !== processor) throw new Error(`${local} is for ${built}, not ${processor}.`);
-    docker('tag', local, `${local}-${processor}`);
-    docker('push', `${local}-${processor}`);
+  const parts = Object.keys(IMAGES).map((image) => {
+    mustBeFor(`${nameOf(image)}:${version}`, processor);
+    docker('tag', `${nameOf(image)}:${version}`, partOf(image, version, processor));
+    return partOf(image, version, processor);
+  });
+  mkdirSync(folder, { recursive: true });
+  docker('save', '-o', join(folder, FILE), ...parts);
+}
+
+/** dpkg's record in an image. Copied out, not run: the image may be for another processor. */
+function packageRecord(name, processor) {
+  const folder = mkdtempSync(join(tmpdir(), 'builtiz-packages-'));
+  const container = execFileSync('docker', ['create', '--platform', `linux/${processor}`, name], { encoding: 'utf8' }).trim();
+  try {
+    docker('cp', `${container}:/var/lib/dpkg/status`, join(folder, 'status'));
+    return readFileSync(join(folder, 'status'), 'utf8');
+  } finally {
+    docker('rm', container);
+    rmSync(folder, { recursive: true });
   }
 }
 
-async function join(version, commit) {
-  // A run that stopped partway is started again: what is out stays as it is.
+function collect(version, commit, folder) {
+  const byImage = {};
+  for (const processor of PROCESSORS) {
+    const file = join(folder, `images-${processor}`, FILE);
+    docker('load', '-i', file);
+    rmSync(file);
+    for (const image of Object.keys(IMAGES)) {
+      const name = partOf(image, version, processor);
+      mustBeFor(name, processor);
+      byImage[`${image} ${processor}`] = sourcesIn(packageRecord(name, processor));
+    }
+  }
+  const wanted = [...new Set(Object.values(byImage).flat())].sort();
+  const source = mkdtempSync(join(tmpdir(), 'builtiz-source-'));
+  const fetcher = partOf('api', version, process.arch === 'arm64' ? 'arm64' : 'amd64');
+  execFileSync('docker', ['run', '--rm', '-i', '--user', 'root', '-v', `${source}:/source`, '--entrypoint', 'sh', fetcher, '-c', FETCH_SOURCE], { input: `${wanted.join('\n')}\n`, stdio: ['pipe', 'inherit', 'inherit'] });
+  checkSources(source, wanted);
+  const bytes = readdirSync(source).reduce((sum, name) => sum + statSync(join(source, name)).size, 0);
+  console.log(`[release] the source of ${wanted.length} Debian packages is whole, ${Math.round(bytes / 1e6)} MB`);
+  writeFileSync(join(source, 'SOURCES.txt'), sourceList(byImage));
+  execFileSync('docker', ['build', '--provenance=false', '--platform', 'linux/amd64', '-t', `${nameOf('api')}:${sourceOf(version)}`, ...labels(version, commit, { title: 'Source of the Debian packages in the Builtiz images' }), '-f', '-', source],
+    { input: 'FROM scratch\nCOPY . /source\n', stdio: ['pipe', 'inherit', 'inherit'] });
+}
+
+async function publish(version, commit) {
+  // A run that stopped partway is started again: what is out stays as it is, its parts too.
   for (const [image, tag] of await unpublished(version, (image, tag) => alreadyOut(image, tag, commit))) {
-    docker('buildx', 'imagetools', 'create', '-t', `${nameOf(image)}:${tag}`, ...PROCESSORS.map((processor) => `${nameOf(image)}:${tag}-${processor}`));
+    if (tag === sourceOf(version)) {
+      docker('push', `${nameOf(image)}:${tag}`);
+      continue;
+    }
+    const parts = PROCESSORS.map((processor) => partOf(image, version, processor));
+    for (const part of parts) docker('push', part);
+    docker('buildx', 'imagetools', 'create', '-t', `${nameOf(image)}:${tag}`, ...parts);
   }
 }
 
@@ -186,6 +276,10 @@ function verify(version) {
     const name = `${nameOf(image)}:${tag}`;
     const { status, stdout } = spawnSync('docker', ['buildx', 'imagetools', 'inspect', name, '--format', '{{json .Manifest}}'], { encoding: 'utf8' });
     if (status !== 0) throw new Error(`Nobody can download ${name} without signing in. If it is new, an owner of the organization makes the package public in its settings, then runs this job again.`);
+    if (tag === sourceOf(version)) {
+      console.log(`[release] anyone can download ${name}`);
+      continue;
+    }
     const found = (JSON.parse(stdout).manifests ?? []).map((one) => one.platform?.architecture);
     for (const processor of PROCESSORS) if (!found.includes(processor)) throw new Error(`${name} has nothing for ${processor}.`);
     console.log(`[release] anyone can download ${name}, for ${PROCESSORS.join(' and ')}`);
@@ -193,13 +287,13 @@ function verify(version) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const [step, version, commit, processor] = process.argv.slice(2);
-  const steps = { check, build, push, join, verify };
+  const [step, version, commit, ...rest] = process.argv.slice(2);
+  const steps = { check, build, save, collect, publish, verify };
   try {
     if (!Object.hasOwn(steps, step ?? '')) throw new Error(`The step is one of ${Object.keys(steps).join(', ')}.`);
     if (!isVersion(version)) throw new Error('The version is three numbers, such as 0.1.0, with no "v".');
     if (step !== 'verify' && !isCommit(commit)) throw new Error('The commit is its full 40 characters.');
-    await steps[step](version, commit, processor);
+    await steps[step](version, commit, ...rest);
   } catch (error) {
     console.error(`[release] ${error.message}`);
     process.exit(1);

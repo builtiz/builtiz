@@ -53,7 +53,7 @@ jobs:
 
   build:
     # Each processor on a machine of its own kind. The images are tried as a stranger runs them, a restore included,
-    # and only then uploaded. The sign-in comes after the build, so nothing the build runs can use it.
+    # and handed to the next job as a file. Nothing is published here, and nothing here could publish.
     needs: ready
     strategy:
       matrix:
@@ -64,7 +64,6 @@ jobs:
     timeout-minutes: 60
     permissions:
       contents: read
-      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -72,19 +71,23 @@ jobs:
           ref: ${{ inputs.commit }}
       - run: node scripts/release-images.mjs build "$VERSION" "$COMMIT"
       - run: node scripts/self-host-smoke.mjs --images --restore
-      - name: Sign in to the registry
+      - run: node scripts/release-images.mjs save "$VERSION" "$COMMIT" "$PROCESSOR" images
         env:
-          GITHUB_TOKEN: ${{ github.token }}
-        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - run: node scripts/release-images.mjs push "$VERSION" "$COMMIT" "$PROCESSOR"
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
           PROCESSOR: ${{ matrix.processor }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: images-${{ matrix.processor }}
+          path: images
+          if-no-files-found: error
+          compression-level: 1
+          retention-days: 1
 
   publish:
+    # Collects the source of every Debian package in the images from Debian, and stops if any is missing. The sign-in
+    # comes after that: until every image and every source is here and checked, nothing can be uploaded.
     needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
     permissions:
       contents: read
       packages: write
@@ -93,11 +96,15 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ inputs.commit }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: images
+      - run: node scripts/release-images.mjs collect "$VERSION" "$COMMIT" images
       - name: Sign in to the registry
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-      - run: node scripts/release-images.mjs join "$VERSION" "$COMMIT"
+      - run: node scripts/release-images.mjs publish "$VERSION" "$COMMIT"
         env:
           GITHUB_TOKEN: ${{ github.token }}
 
