@@ -13,7 +13,8 @@ import { fileURLToPath } from 'node:url';
 
 export const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 
-/** Never a reason to deploy: no build reads a Markdown file (the test greps the sources for one). */
+/** Never a reason to deploy: no code reads a Markdown file (the test greps the sources for one). Both images copy
+ * `docs/image-licences.md`, so the hosted copy may hold an older one until its next deploy; a release builds afresh. */
 export const IGNORED = ['**/*.md'];
 
 /** What every pnpm install and TypeScript build in this repo reads from the root. */
@@ -27,7 +28,7 @@ export const TARGETS = {
   image: {
     package: '@builtiz/api',
     services: ['builtiz-api', 'builtiz-worker', 'builtiz-video-worker'],
-    root: [...ROOT_FOR_ALL, 'Dockerfile', '.dockerignore', 'render.yaml', 'certs/**'],
+    root: [...ROOT_FOR_ALL, 'Dockerfile', '.dockerignore', 'render.yaml', 'LICENSE', 'certs/**'],
   },
   web: { package: '@builtiz/web', services: [], root: [...ROOT_FOR_ALL, '.nvmrc'] },
 };

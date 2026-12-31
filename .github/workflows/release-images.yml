@@ -1,0 +1,116 @@
+name: Release images
+
+# Publishes the images of one numbered release to GitHub's container registry, for amd64 and arm64.
+# Started by hand only, before the release is tagged: a tag then never points at images that do not exist, and a build
+# that fails leaves no tag behind. No push, tag or pull request starts it. How to release: docs/releases/README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: The version, with no "v", such as 0.1.0. The Compose files in the commit must name it.
+        required: true
+        type: string
+      commit:
+        description: The full commit on dev to release. Its checks must have passed.
+        required: true
+        type: string
+
+permissions: {}
+
+# One release at a time, and never stopped halfway by the next.
+concurrency:
+  group: release-images
+  cancel-in-progress: false
+
+env:
+  VERSION: ${{ inputs.version }}
+  COMMIT: ${{ inputs.commit }}
+
+jobs:
+  ready:
+    # Not named "check": it runs on dev's newest commit too, and would be read there as CI's own check.
+    # Stops a start from the wrong branch by mistake. It does not stop a person who can write to this repository and
+    # changes this file on a branch of their own: only who has write access does.
+    if: github.repository == 'builtiz/builtiz' && github.ref == 'refs/heads/dev'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Sign in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: node scripts/release-images.mjs check "$VERSION" "$COMMIT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  build:
+    # Each processor on a machine of its own kind. The images are tried as a stranger runs them, a restore included,
+    # and only then uploaded. The sign-in comes after the build, so nothing the build runs can use it.
+    needs: ready
+    strategy:
+      matrix:
+        include:
+          - { processor: amd64, machine: ubuntu-24.04 }
+          - { processor: arm64, machine: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - run: node scripts/release-images.mjs build "$VERSION" "$COMMIT"
+      - run: node scripts/self-host-smoke.mjs --images --restore
+      - name: Sign in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: node scripts/release-images.mjs push "$VERSION" "$COMMIT" "$PROCESSOR"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PROCESSOR: ${{ matrix.processor }}
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - name: Sign in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - run: node scripts/release-images.mjs join "$VERSION" "$COMMIT"
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+
+  verify:
+    # No sign-in here, as for a stranger. It fails the first time, until an owner makes the two packages public.
+    needs: publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ inputs.commit }}
+      - run: node scripts/release-images.mjs verify "$VERSION"

@@ -84,6 +84,8 @@ updates:
       # Production runs Postgres 17; a new major moves production, CI and this file together, by hand.
       - dependency-name: "postgres"
         update-types: ["version-update:semver-major"]
+      # Builtiz's own images: the release's pull request sets their version (docs/releases/README.md).
+      - dependency-name: "builtiz/*"
     groups:
       docker-compose:
         patterns: ["*"]
