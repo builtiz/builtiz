@@ -237,7 +237,7 @@ As of 19 Dec 2026; a line added later carries its own date. Built one thin slice
 
 ## Done
 
-- **31 Dec · Links to the home page's editor.** From another page, every link to the editor (the footer's "Try the editor", the menus, the network and assistant guides) kept the old page's scroll and landed far below it. They now land on it, as a direct visit does (`apps/e2e/tests/site-editor-link.spec.ts`). Not changed: after opening the editor and scrolling down, leaving and coming Back returns to the editor, not to the place left.
+- **31 Dec · Links to the home page's editor.** From another page, every link to the editor (the footer's "Try the editor", the menus, the network and assistant guides) kept the old page's scroll and landed far below it. Those links now land on it, as a direct visit does (`apps/e2e/tests/site-editor-link.spec.ts`). With JavaScript off, they open the top of the page, where the note about JavaScript is in view. Not changed: after opening the editor and scrolling down, leaving and coming Back can return to the editor, not to the place left.
 
 - **29 Dec · CI image builds (#359).** If the only final build error reports a 429 on a HEAD or GET request for the pinned Node manifest during Amazon ECR metadata lookup, CI retries once on Docker Hub with the same digest. A refusal there fails the build. Render still uses ECR.
 

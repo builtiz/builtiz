@@ -4,11 +4,13 @@ import { E2E } from '../ports.mjs';
 /** The editor's title sits below the sticky bar, as it does on a direct visit, and the first thing to use is in view. */
 async function expectAtEditor(page: Page, firstControl: Locator) {
   const title = page.locator('#example').getByRole('heading', { level: 1 });
-  await expect.poll(async () => {
+  await expect(async () => {
     const bar = await page.getByRole('banner').boundingBox();
     const box = await title.boundingBox();
-    return bar && box ? box.y - (bar.y + bar.height) : -Infinity;
-  }).toBeGreaterThanOrEqual(0);
+    const gap = bar && box ? box.y - (bar.y + bar.height) : -Infinity;
+    expect(gap).toBeGreaterThanOrEqual(0);
+    expect(gap).toBeLessThan(40);
+  }).toPass({ timeout: 10_000 });
   await expect(title).toBeInViewport({ ratio: 1 });
   await expect(firstControl).toBeInViewport();
 }
@@ -33,6 +35,7 @@ for (const [width, height] of [[375, 812], [1280, 800]] as const) {
       await expect(page).toHaveURL(`${E2E.siteUrl}/#write`);
       await expectAtEditor(page, editor(page));
 
+      // With the editor already open, the browser goes to the text box itself, a little below the title.
       await link.click();
       await expect(editor(page)).toBeInViewport({ ratio: 1 });
     });
