@@ -12,7 +12,7 @@ export function IntegrationLinks({ address, kind }: { address: string; kind: 'ne
       {kind === 'networks' && <section aria-label="Posting networks">
         <h2>Schedule posts on</h2>
         <div className={css.items}>
-          {networkPages().filter(page => !page.inReview).slice(0, 8).map(page => (
+          {networkPages().filter(page => !page.inReview).map(page => (
             <Link key={page.slug} href={page.href}>
               <span><NetworkIcon network={page.slug} className="size-7" /></span>
               <span>{page.name}{page.slug === 'x' && ' (paid)'}</span>
@@ -25,7 +25,7 @@ export function IntegrationLinks({ address, kind }: { address: string; kind: 'ne
         <h2>Optional AI assistance</h2>
         <p className="mt-1 text-body text-ink-secondary">Draft in the assistant you already use, or write directly in Builtiz.</p>
         {rows.length > 0 ? <div className={css.items}>
-          {rows.slice(0, 6).map(row => (
+          {rows.map(row => (
             <Link key={row.id} href={row.href}>
               <span><AssistantLogo id={row.id} size="directory" /></span>
               <span>{row.name}</span>

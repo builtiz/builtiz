@@ -127,3 +127,24 @@
 
 /* Keep the two text links readable even over the darkest part of the lilac gradient. */
 .assistantIntro a { color: var(--foreground); }
+
+/* Keep the full directory scannable as more clients become available. */
+.assistantCards[data-compact] {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: .35rem;
+}
+.assistantCards[data-compact] .assistantCard {
+  min-height: 3rem;
+  padding: .4rem .55rem;
+  gap: .5rem;
+  border-radius: .75rem;
+  font-size: .875rem;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+.assistantCards[data-compact] .assistantMark {
+  height: 1.5rem;
+  flex-basis: 1.5rem;
+  background: transparent;
+}
+.assistantCards[data-compact] .assistantMark > * { width: 1.3rem; height: 1.3rem; }

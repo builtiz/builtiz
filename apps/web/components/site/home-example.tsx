@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle, ChevronDown } from 'lucide-react';
 import { CopyText } from './copy-text';
 import { hasPreviewWork, readPreview } from '@/lib/site-preview';
-import { featuredAssistants } from '@/lib/guide-discovery';
+import { assistantOrder } from '@/lib/assistant-search';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
 import { TEXT_LINK } from './text-link';
@@ -466,10 +466,36 @@ export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksI
   const preview = assistant ? apps.includes(id as App) : nets.includes(id as Net);
   const label = assistant ? assistants[id as App] : networks[id as Net];
   const pair = assistant ? '/networks/' + choice.first : '/assistants/' + choice.assistant;
-  // Keep the row compact as the directories grow. Always keep the current guide in the row.
-  const visibleGuides = assistant ? featuredAssistants(guides, 6).slice() : guides.slice(0, 8);
-  const current = guides.find((guide) => guide.id === id);
-  if (current && !visibleGuides.includes(current)) visibleGuides[visibleGuides.length - 1] = current;
+  const ordered = assistant ? assistantOrder(guides) : guides;
+  const large = guides.length > 8;
+  const list = (
+    <ul className={large ? 'grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5' : assistant ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap' : 'flex flex-wrap gap-2'} role="list">
+      {ordered.map((guide) => {
+        const active = guide.id === id;
+        const contents = (
+          <>
+            {assistant ? <AssistantLogo id={guide.id} size="home" /> : <NetworkIcon network={guide.id as PostNetwork} className="size-5 shrink-0" />}
+            <span className="min-w-0 [overflow-wrap:anywhere]">
+              <span>{guide.name}</span>
+              {guide.availability ? <span className="block text-xs font-normal text-ink-secondary">{guide.availability}</span> : null}
+            </span>
+          </>
+        );
+        const shape = 'inline-flex h-full min-h-11 w-full items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-body';
+        return (
+          <li key={guide.id} className="min-w-0">
+            {active ? (
+              <span aria-current="page" className={`${shape} border-foreground font-bold`}>{contents}</span>
+            ) : (
+              <Link prefetch={false} href={guide.href + (assistant ? '' : originQuery)} className={`${shape} border-input-edge/40 font-medium hover:border-foreground hover:bg-accent`}>
+                {contents}
+              </Link>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
 
   return (
     <>
@@ -495,35 +521,15 @@ export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksI
         {previous ? <Link href={'/' + group}>{assistant ? 'All assistants' : 'All networks'}</Link> : null}
       </nav>
       <nav aria-label={assistant ? 'AI assistant guides' : 'Network guides'} className="mb-3">
-        <ul className={assistant ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap' : 'flex flex-wrap gap-2'} role="list">
-          {visibleGuides.map((guide) => {
-            const active = guide.id === id;
-            const contents = (
-              <>
-                {assistant ? <AssistantLogo id={guide.id} size="home" /> : <NetworkIcon network={guide.id as PostNetwork} className="size-5 shrink-0" />}
-                <span className="min-w-0">
-                  <span>{guide.name}</span>
-                  {guide.availability ? <span className="block text-xs font-normal text-ink-secondary">{guide.availability}</span> : null}
-                </span>
-              </>
-            );
-            const shape = 'inline-flex h-full min-h-11 w-full items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-body';
-            return (
-              <li key={guide.id} className="min-w-0">
-                {active ? (
-                  <span aria-current="page" className={`${shape} border-foreground font-bold`}>{contents}</span>
-                ) : (
-                  <Link href={guide.href + (assistant ? '' : originQuery)} className={`${shape} border-input-edge/40 font-medium hover:border-foreground hover:bg-accent`}>
-                    {contents}
-                  </Link>
-                )}
-              </li>
-            );
-          })}
-          {guides.length > visibleGuides.length && !previous ? (
-            <li><Link href={'/' + group} className="inline-flex min-h-11 items-center gap-1 px-2 text-body font-semibold underline underline-offset-4">All {group} <ArrowRight aria-hidden="true" size={16} /></Link></li>
-          ) : null}
-        </ul>
+        {large ? (
+          <details key={id} className="group/guides">
+            <summary className="mb-2 flex min-h-11 w-fit cursor-pointer list-none items-center gap-2 rounded-xl border border-input-edge/40 bg-card px-3 text-lead font-semibold hover:bg-accent [&::-webkit-details-marker]:hidden">
+              {assistant ? 'Switch assistant' : 'Switch network'}
+              <ChevronDown aria-hidden="true" className="size-4 group-open/guides:rotate-180" />
+            </summary>
+            {list}
+          </details>
+        ) : list}
       </nav>
     </>
   );

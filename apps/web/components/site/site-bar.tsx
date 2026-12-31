@@ -52,14 +52,9 @@ export function SiteBar({ signInHref, launch, startHref }: {
             </SiteMenu>
           </li>
           {groups.map(({ title, path, links }) => (
-            <li key={path} className="relative hidden lg:block">
+            <li key={path} className={path === '/tools' ? 'relative hidden lg:block' : 'hidden lg:block'}>
               <SiteMenu group={{ title, path }}>
                 {path === '/tools' ? <Destinations links={links} /> : <MenuDirectory groups={[{ title, path, links }]} />}
-                {path === '/networks' && (
-                  <p className="mt-2 border-t border-border px-2 pt-3 text-sm text-ink-secondary">
-                    X requires a paid plan. See all networks for previews and availability.
-                  </p>
-                )}
               </SiteMenu>
             </li>
           ))}
@@ -68,15 +63,14 @@ export function SiteBar({ signInHref, launch, startHref }: {
           </li>
           <li className="lg:hidden">
             <SiteMenu>
-              <div className="grid grid-cols-2 gap-x-1 gap-y-3">
-                <div className="col-span-2 flex flex-wrap border-b border-border pb-1">
+              <MenuDirectory mobile groups={groups}>
+                <div className="flex flex-wrap justify-between border-b border-border pb-1">
                   <BarLink href="/" label="Home" className={linkClass} />
                   <BarLink href="/tour" label="Tour" className={linkClass} />
                   <BarLink href="/compare" label="Compare" className={linkClass} />
                   <BarLink href="/pricing" label="Pricing" className={linkClass} />
                 </div>
-                <MenuDirectory mobile groups={groups} />
-              </div>
+              </MenuDirectory>
             </SiteMenu>
           </li>
           <li><a href={signInHref} className={`${linkClass} min-w-11 justify-center whitespace-nowrap max-sm:px-1`}>Sign in</a></li>

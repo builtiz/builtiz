@@ -251,6 +251,7 @@ test("keeps this entry's private drafts through delayed and hash lookups, then s
     has: page.locator('summary').getByText('Menu', { exact: true }),
   });
   await menu.locator('summary').click();
+  await menu.getByRole('button', { name: 'Free tools', exact: true }).click();
   await menu.getByRole('link', { name: 'Mastodon character limit' }).click();
   await expect(page).toHaveURL(new RegExp('/tools/mastodon-character-limit$'));
   await expect(server).not.toHaveValue(finalServer);

@@ -99,6 +99,7 @@ test('the assistant guide opens its actual photo walk pair and Free tools return
 
   const menu = page.getByRole('banner').locator('details').filter({ hasText: 'Menu' });
   await menu.locator('summary').click();
+  await menu.getByRole('button', { name: 'Free tools', exact: true }).click();
   await menu.getByRole('link', { name: 'Compare two posts' }).click();
   const field = example.getByRole('textbox', { name: 'Type your own post' });
   await expect(field).toBeVisible();
@@ -109,6 +110,7 @@ test('the assistant guide opens its actual photo walk pair and Free tools return
   await expect(example.getByText('Sample audience: Photo walk crew')).toHaveCount(0);
   await example.getByRole('button', { name: 'Use an AI assistant' }).click();
   await menu.locator('summary').click();
+  await menu.getByRole('button', { name: 'Free tools', exact: true }).click();
   await menu.getByRole('link', { name: 'Compare two posts' }).click();
   await expect(field).toHaveValue('My own photo walk announcement.');
 });

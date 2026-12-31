@@ -16,7 +16,7 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { isMcpAddress } from '@/lib/assistant-step';
 import { serverAddress } from '@/lib/assistants';
-import { featuredAssistants } from '@/lib/guide-discovery';
+import { assistantOrder } from '@/lib/assistant-search';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import {
   emailListOpen,
@@ -127,15 +127,15 @@ export default function SiteHome() {
               {guides.length > 0 && <TextLink href="#example">Try a sample with AI</TextLink>}
             </div>
           </div>
-          <div className={css.assistantCards}>
-            {featuredAssistants(guides, 4).map((guide) => (
-              <Link key={guide.id} href={guide.href} className={css.assistantCard}>
+          <div className={css.assistantCards} data-compact={guides.length > 4 || undefined}>
+            {assistantOrder(guides).map((guide) => (
+              <Link key={guide.id} href={guide.href} prefetch={false} className={css.assistantCard}>
                 <span className={css.assistantMark}><AssistantLogo id={guide.id} size="directory" /></span>
                 <span>
                   <strong>{guide.name}</strong>
-                  <span className="block text-sm text-ink-secondary">Connection guide</span>
+                  {guides.length <= 4 && <span className="block text-sm text-ink-secondary">Connection guide</span>}
                 </span>
-                <ArrowRight size={18} className={css.assistantArrow} aria-hidden="true" />
+                {guides.length <= 4 && <ArrowRight size={18} className={css.assistantArrow} aria-hidden="true" />}
               </Link>
             ))}
             <Link href="/assistants" className={css.allAssistants}>
