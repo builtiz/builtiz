@@ -236,7 +236,7 @@ export const HOME_WORDS = {
   /** The link beside `closed`, once a release is out: until sign-ups open, a copy of your own is the only way in. */
   ownCopy: 'Run your own copy',
   /** Asked only before launch; the answer offers the form below while the email list is open. */
-  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.', ownCopy: 'Yes, on your own computer. New accounts on builtiz.com aren’t open yet.' },
+  now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.', ownCopy: 'Yes, on your own computer. New accounts on builtiz.com aren’t open yet.', orList: 'Or leave your email below, and Builtiz emails you when they open.' },
   networksQ: 'Which networks does Builtiz post on?',
   asksQ: 'Will Builtiz post without asking?',
   /** True while the demo sends nothing: it runs on the composer's rules in the browser (site-claims.test.ts reads demo.tsx). */

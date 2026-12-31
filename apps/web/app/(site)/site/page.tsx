@@ -257,7 +257,7 @@ export default function SiteHome() {
           <Questions>
             {prelaunch ? (
               <Question q={HOME_WORDS.now.q}>
-                {PUBLISHED_RELEASE ? <>{HOME_WORDS.now.ownCopy} <TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink>.</> : emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}
+                {PUBLISHED_RELEASE ? <>{HOME_WORDS.now.ownCopy} <TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink>.{emailList ? ` ${HOME_WORDS.now.orList}` : null}</> : emailList ? HOME_WORDS.now.withList : HOME_WORDS.now.withoutList}
               </Question>
             ) : null}
             {live.length > 0 ? (

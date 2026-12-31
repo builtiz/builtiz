@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { GuideImage } from '@/components/site/guide-image';
 import { longDate } from '@/components/site/legal-page';
 import { ReferenceHeader } from '@/components/site/reference-header';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK, STEP } from '@/components/site/site-pieces';
-import { TEXT_LINK, TextLink } from '@/components/site/text-link';
-import { phaseFrom } from '@/lib/site-claims';
+import { HOME_WORDS, phaseFrom } from '@/lib/site-claims';
 import { changelogEntries } from '@/lib/site-changelog';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
@@ -44,7 +44,7 @@ export default function ChangelogPage() {
       <ReferenceHeader art="puffin" title="Changelog">
         <p className={LEAD}>
           What is new in Builtiz, newest first.
-          {phaseFrom(process.env.SIGNUPS) === 'prelaunch' ? <> New accounts aren’t open yet, so you need <TextLink href="/docs/self-host">your own copy</TextLink> to use the app.</> : null}
+          {phaseFrom(process.env.SIGNUPS) === 'prelaunch' ? <> New accounts aren’t open yet, so you need <Link href="/docs/self-host" className="font-semibold text-foreground underline underline-offset-4 hover:decoration-2">your own copy</Link> to use the app.</> : null}
         </p>
         <a href={FEED} className={`mt-2 ${STANDALONE_LINK}`}>Follow by RSS</a>
       </ReferenceHeader>
@@ -54,10 +54,15 @@ export default function ChangelogPage() {
             <p className="text-body leading-9 text-ink-secondary"><time dateTime={on}>{longDate(on)}</time></p>
             <div className="min-w-0">
               <h2 id={`${id}-title`} className={H2_REFERENCE}>{title}</h2>
-              <p className={`mt-3 ${STEP}`}>{text}</p>
+              <p className={`mt-3 max-w-[38rem] ${STEP}`}>{text}</p>
               {/* A place on another page is a full page load: moving inside the app, the home page's editor ends up above the screen. */}
-              {link ? <p className="mt-2">{link.href.includes('#') ? <a href={link.href} className={TEXT_LINK}>{link.label}</a> : <TextLink href={link.href}>{link.label}</TextLink>}</p> : null}
-              {PICTURES[id] ? <div className="mt-5">{PICTURES[id]}</div> : null}
+              {link ? <p className="mt-2">{link.href.includes('#') ? <a href={link.href} className={STANDALONE_LINK}>{link.label}</a> : <Link href={link.href} className={STANDALONE_LINK}>{link.label}</Link>}</p> : null}
+              {PICTURES[id] ? (
+                <figure className="mt-5">
+                  <div className="rounded-panel ring-1 ring-input-edge/40">{PICTURES[id]}</div>
+                  <figcaption className="mt-3 text-body text-ink-secondary">{HOME_WORDS.weekCaption}</figcaption>
+                </figure>
+              ) : null}
             </div>
           </section>
         ))}

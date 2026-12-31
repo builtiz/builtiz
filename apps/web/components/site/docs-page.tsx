@@ -1,9 +1,11 @@
+import { ChevronDown } from 'lucide-react';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { CopyText } from './copy-text';
 import { LegalTable, longDate } from './legal-page';
 import { ReferenceHeader } from './reference-header';
 import { H2_REFERENCE, LEAD, STANDALONE_LINK, STEP } from './site-pieces';
+import { TEXT_LINK } from './text-link';
 import type { SelfHostBlock } from '@/lib/self-host-page';
 
 interface DocsSection {
@@ -40,9 +42,10 @@ export function DocsPage({ title, lead, checked, sections }: {
         <Link href="/docs" className={`mt-2 ${STANDALONE_LINK}`}>All docs</Link>
       </ReferenceHeader>
       <div className="mx-auto grid w-[90%] max-w-6xl grid-cols-[minmax(0,1fr)] pt-6 pb-20 sm:pt-10 lg:grid-cols-[minmax(14rem,18rem)_minmax(0,42.5rem)] lg:gap-x-16 lg:pb-28">
-        <details className="rounded-2xl border border-input-edge/40 bg-card px-5 shadow-card lg:hidden">
-          <summary className="flex min-h-12 cursor-pointer items-center rounded-sm text-lead font-semibold">
-            <span aria-hidden="true" className="mr-2">+</span>On this page
+        <details className="group/contents rounded-2xl border border-input-edge/40 bg-card px-5 shadow-card lg:hidden">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between rounded-sm text-lead font-semibold [&::-webkit-details-marker]:hidden">
+            On this page
+            <ChevronDown aria-hidden="true" className="size-5 group-open/contents:rotate-180" />
           </summary>
           <nav aria-label="On this page" className="pb-3">{list}</nav>
         </details>
@@ -66,16 +69,16 @@ export function DocsPage({ title, lead, checked, sections }: {
   );
 }
 
-/** Text with the parts between backticks drawn as code, which a page's translator leaves as they are. */
+/** Text with the parts between backticks drawn as code, which a page's translator leaves as they are. An address is a link. */
 function words(text: string): ReactNode {
-  return text.split('`').map((part, index) => (index % 2 ? <code key={index} translate="no" className="rounded bg-secondary px-1 py-0.5 font-mono text-[0.9em] [overflow-wrap:anywhere]">{part}</code> : part));
+  return text.split('`').map((part, index) => (index % 2 ? part.startsWith('http://') ? <a key={index} href={part} translate="no" className={`${TEXT_LINK} [overflow-wrap:anywhere]`}>{part}</a> : <code key={index} translate="no" className="rounded bg-secondary px-1 py-0.5 font-mono text-[0.9em] [overflow-wrap:anywhere]">{part}</code> : part));
 }
 
 /** What a guide's section holds, from its data. */
 export function DocsBlocks({ blocks }: { blocks: SelfHostBlock[] }) {
   return blocks.map((block, index) => {
     if ('text' in block) return <p key={index} className={STEP}>{words(block.text)}</p>;
-    if ('warning' in block) return <p key={index} className="rounded-2xl bg-[#fff3ec] p-5 text-title leading-7 font-semibold">{words(block.warning)}</p>;
+    if ('warning' in block) return <p key={index} className="rounded-2xl bg-needs-you p-5 text-title leading-7 font-semibold text-needs-you-foreground">{words(block.warning)}</p>;
     if ('command' in block) return <div key={index}><CopyText kind="command" inCard text={block.command} what={block.what} /></div>;
     if ('bullets' in block) {
       return (
@@ -95,7 +98,7 @@ export function DocsBlocks({ blocks }: { blocks: SelfHostBlock[] }) {
       <ol key={index} className="flex list-decimal flex-col gap-5 pl-6 marker:font-semibold">
         {block.steps.map((step) => (
           <li key={step.title} className="pl-1 text-title leading-7">
-            <h3 className="font-semibold">{step.title}</h3>
+            <h3 className="text-step font-semibold">{step.title}</h3>
             <p className="[overflow-wrap:anywhere]">{words(step.text)}</p>
             {step.command ? <div className="mt-3"><CopyText kind="command" inCard text={step.command} what={step.what ?? 'the command'} /></div> : null}
           </li>

@@ -37,7 +37,7 @@ const SHIPPED: readonly ChangelogEntry[] = [
     on: '2026-12-18',
     title: 'Try a schedule without signing in',
     text: 'Write a post on the home page, pick a time and see it for each network. Nothing is posted.',
-    link: { href: '/#write', label: 'Try it' },
+    link: { href: '/#write', label: 'Try a schedule' },
   },
   {
     id: 'profile-kit',

@@ -64,7 +64,7 @@ export function selfHostSections({ version }: Pick<PublishedRelease, 'version'>)
           steps: [
             {
               title: 'Get the set-up code.',
-              text: 'Only someone who can read the log can create the first account. If you see more than one code, use the last.',
+              text: 'Only someone who can read the log can create the first account. The first start downloads Builtiz, so it can take a while. If no code shows, wait a minute and run this again. If you see more than one, use the last.',
               command: 'docker compose -f compose.demo.yml logs api | grep "enter this code"',
               what: 'the command that shows the set-up code',
             },
@@ -81,6 +81,7 @@ export function selfHostSections({ version }: Pick<PublishedRelease, 'version'>)
         },
         { text: 'Your drafts and posts stay when you stop the demo. The made-up Bluesky forgets everything, so connect its account again after a restart.' },
         { text: 'Keep the demo on your own computer. Never open it to a network.' },
+        { text: 'If a step fails, use the commands under "Is it working?" with `compose.demo.yml` as the file.' },
         { text: 'To stop the demo and keep your data:' },
         { command: 'docker compose -f compose.demo.yml down', what: 'the command that stops the demo' },
       ],
@@ -95,6 +96,7 @@ export function selfHostSections({ version }: Pick<PublishedRelease, 'version'>)
         { text: 'Get its set-up code:' },
         { command: 'docker compose -f compose.self-host.yml logs api | grep "enter this code"', what: 'the command that shows the set-up code of your copy' },
         { text: 'Open `http://localhost:3001/set-up`, enter the code and create your account. Then connect Bluesky or Mastodon. Other networks need settings first, and the full guide lists them.' },
+        { text: 'Keep your password safe. Until you set up email in the settings, Builtiz cannot send you a link to choose a new one.' },
         { text: 'Use `localhost` in the address, not `127.0.0.1`. Builtiz answers only at the address it was given.' },
       ],
     },

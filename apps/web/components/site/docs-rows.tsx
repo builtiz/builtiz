@@ -10,12 +10,12 @@ export function DocsRows({ rows }: { rows: { href: string; label: string; about:
         const Arrow = away ? ArrowUpRight : ArrowRight;
         return (
           <li key={label} className="border-t border-input-edge/30">
-            <Link href={href} prefetch={false} className="group flex items-center gap-4 rounded-sm py-4">
+            <Link href={href} prefetch={false} className="group flex items-center gap-4 rounded-sm py-4 active:bg-accent">
               <span className="min-w-0 flex-1">
                 <span className="block text-title font-semibold underline underline-offset-4 group-hover:decoration-2">{label}{away ? <span className="sr-only"> on GitHub</span> : null}</span>
                 <span className="mt-1 block text-lead leading-6 text-ink-secondary">{about}</span>
               </span>
-              <Arrow aria-hidden="true" className="size-5 shrink-0 text-ink-secondary" />
+              <Arrow aria-hidden="true" className="size-5 shrink-0 text-ink-secondary group-hover:text-foreground motion-safe:transition-transform motion-safe:group-hover:translate-x-1" />
             </Link>
           </li>
         );

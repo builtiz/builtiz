@@ -57,7 +57,7 @@ export function Showcase({ begin, prelaunch, networks, hasDraft, heroArt, aiAvai
         {aiAvailable && <a href="#example" className={css.aiLink}>
           <MessageCircle size={17} aria-hidden="true" /> Try an AI draft example
         </a>}
-        <div className={css.disclosure}>Nothing will be posted.{prelaunch && ' New accounts aren’t open yet.'}{prelaunch && PUBLISHED_RELEASE ? <>{' '}<TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink></> : null}</div>
+        <div className={css.disclosure}>Nothing will be posted.{prelaunch && ' New accounts aren’t open yet.'}{prelaunch && PUBLISHED_RELEASE ? <>{' '}<span className="whitespace-nowrap"><TextLink href="/docs/self-host">{HOME_WORDS.ownCopy}</TextLink></span></> : null}</div>
         <noscript>
           <p id="example" className="scroll-mt-24">
             <span id="write" className="scroll-mt-24" />
