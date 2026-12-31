@@ -9,6 +9,7 @@
       "@builtiz/analytics/testing": ["../../packages/analytics/src/testing.ts"],
       "@builtiz/analytics": ["../../packages/analytics/src/index.ts"],
       "@builtiz/connectors/telegram-chat": ["../../packages/connectors/src/telegram/chat.ts"],
+      "@builtiz/connectors/testing/bluesky": ["../../packages/connectors/src/testing/bluesky-stand-in.ts"],
       "@builtiz/connectors/testing": ["../../packages/connectors/src/testing/index.ts"],
       "@builtiz/connectors/rules": ["../../packages/connectors/src/rules.ts"],
       "@builtiz/connectors": ["../../packages/connectors/src/index.ts"],

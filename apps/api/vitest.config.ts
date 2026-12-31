@@ -11,6 +11,7 @@ export default defineConfig({
       '@builtiz/analytics/testing': fromRoot('../../packages/analytics/src/testing.ts'),
       '@builtiz/analytics': fromRoot('../../packages/analytics/src/index.ts'),
       '@builtiz/connectors/telegram-chat': fromRoot('../../packages/connectors/src/telegram/chat.ts'),
+      '@builtiz/connectors/testing/bluesky': fromRoot('../../packages/connectors/src/testing/bluesky-stand-in.ts'),
       '@builtiz/connectors/testing': fromRoot('../../packages/connectors/src/testing/index.ts'),
       '@builtiz/connectors/rules': fromRoot('../../packages/connectors/src/rules.ts'),
       '@builtiz/connectors': fromRoot('../../packages/connectors/src/index.ts'),
