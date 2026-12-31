@@ -1,0 +1,21 @@
+.scene {
+  position: relative;
+  aspect-ratio: 8 / 5;
+  pointer-events: none;
+  user-select: none;
+  isolation: isolate;
+}
+.scene .sky, .scene .puffin, .scene .prop {
+  position: absolute;
+  margin: 0;
+  height: auto;
+}
+.scene .sky { width: 100%; inset: 0; }
+.scene .puffin { width: 64%; right: 4%; top: -1%; }
+.scene .prop {
+  left: 5%;
+  top: 23%;
+  width: 37%;
+  transform: rotate(-9deg);
+  filter: drop-shadow(0 5px 3px #34468924);
+}

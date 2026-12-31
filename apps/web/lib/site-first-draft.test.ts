@@ -3,7 +3,7 @@ import { GuideList, matchingGuides } from '../app/(site)/site/assistants/guide-l
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ASSISTANT_PAGES } from './site-assistant-pages';
+import { MCP_CHECK } from './assistant-step';
 import { ASSISTANTS, shownAssistants } from './site-assistants';
 import { CLOSED_WORDS } from './site-claims';
 import { sampleTopics } from './site-draft-examples';
@@ -31,13 +31,13 @@ describe('finding a setup guide', () => {
   it('lists the same public names in the grid and structured data before the demo', async () => {
     const html = await directory('open');
     const names = shownAssistants(walked).sort((a, b) => a.name.localeCompare(b.name, 'en'));
-    const setup = html.split('id="setup"')[1]!.split('</ul>')[0]!;
-    expect(html.indexOf('id="first-draft-title"')).toBeLessThan(html.indexOf('id="setup"'));
-    expect(html.indexOf('id="setup"')).toBeLessThan(html.indexOf('id="draft-example"'));
+    const setup = html.split('id="assistants"')[1]!.split('</ul>')[0]!;
+    expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="first-draft-title"'));
+    expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="draft-example"'));
     expect(setup).not.toContain('type="search"');
+    expect(html.split('id="assistants"')[0]).not.toMatch(/href="\/assistants\/[^"]+"/);
     const labels = renderedText(setup);
-    expect(labels).toContain('Web · 3 steps');
-    expect(labels).toContain('Terminal · 2 steps');
+    for (const { name } of names) expect(labels).toContain(name);
     expect([...setup.matchAll(/href="\/assistants\/([^"]+)"/g)].map((match) => match[1])).toEqual(names.map((one) => one.id));
     const graph = JSON.parse(html.split('application/ld+json">')[1]!.split('</script>')[0]!)['@graph'];
     const list = graph.find((entry: { '@type': string }) => entry['@type'] === 'CollectionPage').mainEntity;
@@ -70,17 +70,13 @@ describe('the first private draft', () => {
   ] as const)('offers generic setup separately from verified guides when signup is %s', async (phase, configured, expected) => {
     vi.stubEnv('NEXT_PUBLIC_MCP_URL', configured);
     const html = await directory(phase);
-    const setup = html.split('<details id="other-assistants"')[1]!.split('</details>')[0]!;
-    expect(setup).not.toMatch(/^[^>]*\sopen(?:[\s=>]|$)/);
-    expect(setup).toContain('Using another AI assistant?');
-    expect(setup).toContain('Compatibility may vary.');
-    expect(setup).toContain('remote MCP');
+    const setup = html.split('id="other-assistants"')[1]!.split('id="first-draft-title"')[0]!;
     expect(setup).toContain(expected);
+    expect(setup).toContain('remote MCP');
     expect(setup).toContain('the Builtiz MCP address');
-    expect(setup).toContain('without signing in to Builtiz');
-    expect(setup).toContain('Use Builtiz to preview the post ‘Hello’.');
-    expect(setup).toContain('sign in to Builtiz in your browser');
-    expect(setup).toContain('choose what your assistant can do');
+    expect(setup).toContain(MCP_CHECK);
+    expect(setup).toContain('Nothing is saved or posted.');
+    expect(html).toContain('Use Builtiz to preview the post ‘Hello’.');
     expect(html.indexOf('id="other-assistants"')).toBeGreaterThan(html.indexOf('</ul>'));
     for (const assistant of ASSISTANTS.filter((a) => !a.lastTested)) {
       expect(html).not.toContain(`/assistants/${assistant.id}`);
@@ -89,7 +85,7 @@ describe('the first private draft', () => {
 
   it.each(['open', 'closed'] as const)('separates free writing skills and previews from saving a draft with signup %s', async (phase) => {
     const html = await directory(phase);
-    const answer = html.split('Can I try it without a Builtiz account?')[1]!.split('</dd>')[0]!;
+    const answer = html.split('Can I try it without a Builtiz account?')[1]!.split(/<\/(?:dd|details)>/)[0]!;
     expect(answer).toContain('href="/tools/social-media-bio-generator#skills"');
     expect(answer).not.toContain('Connecting an assistant to Builtiz requires an account.');
     expect(answer).toContain('preview a post without signing in to Builtiz');
@@ -131,7 +127,7 @@ describe('the first private draft', () => {
     expect(html).not.toContain(CLOSED_WORDS);
     expect(html).toContain('No social account needed.');
     expect(html).toContain('One draft, two versions');
-    const demo = html.split('id="draft-example"')[1]!.split('</section>')[0]!;
+    const demo = html.split('id="draft-topics"')[1]!.split('</section>')[0]!;
     const [visible, optional] = demo.split(/<details(?![^>]*\bopen\b)[^>]*>/);
     const release = sampleTopics(liveNetworkNames())[0]!;
     expect(visible).toContain('Your update');
@@ -145,9 +141,8 @@ describe('the first private draft', () => {
     expect(optional).toContain('Don’t schedule or post.');
     expect(optional).toContain('the message for your assistant');
     expect(html).toContain('href="https://app.builtiz.test/approvals"');
-    expect(html).toContain('Read both versions in your chat.');
-    expect(html).toContain('Choose &quot;Drafts only&quot; before you press Allow.');
-    expect(html).toContain('can read posts and drafts in Builtiz and edit drafts.');
+    expect(html).toContain('Choose “Drafts only” when you connect.');
+    expect(html).toContain('read posts and drafts in Builtiz and edit drafts.');
     expect(html).toContain('your assistant can’t schedule or post');
     expect(html).toContain('If you allow scheduling, your assistant can post to the accounts you select.');
     expect(html).toContain('Choose Create account');
@@ -156,11 +151,25 @@ describe('the first private draft', () => {
     expect(html).toContain('id="draft-example"');
   });
 
-  it.each(['open', 'closed'] as const)('shows the Settings steps as a plain paragraph with signup %s', async (phase) => {
-    const html = await directory(phase);
-    const sample = html.split('id="try"')[1]!.split('</section>')[0]!;
-    expect(sample).not.toMatch(/<details|<summary|aria-expanded=|<p[^>]*\bhidden\b/);
-    expect(sample).toMatch(/<p[^>]*>Already connected\?[^<]*Settings[^<]*AI assistants[^<]*Change[^<]*Drafts only[^<]*Save changes\.<\/p>/);
+  it('renders the complete interactive discovery guide and links to pricing without duplicating its plan table', async () => {
+    const html = await directory('open');
+    for (const id of ['example', 'draft-example', 'draft-topics', 'first-draft-title', 'setup', 'features', 'networks', 'prompts', 'journey', 'permissions', 'how', 'questions', 'finish']) {
+      expect(html.match(new RegExp(`\\sid="${id}"`, 'g')), id).toHaveLength(1);
+    }
+    expect(html).toContain('href="/pricing"');
+    expect(html).not.toMatch(/id="(?:pricing|plans)"|<table\b|\$29\b|\$49\b/);
+  });
+
+  it('keeps a usable setup when no client is currently verified', async () => {
+    await directory('open');
+    vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+    const { default: page } = await import('../app/(site)/site/assistants/page');
+    const html = renderToStaticMarkup(createElement(page));
+    expect(html).toContain('https://app.builtiz.test/mcp');
+    expect(html).toContain('id="check"');
+    expect(html).toContain('id="draft-example"');
+    expect(html).not.toContain('Choose your assistant');
+    expect(html).not.toMatch(/href="\/assistants\/|ItemList|ChatGPT|Claude Code|Codex/);
   });
 
   it('gives both audiences the same facts, with a different voice', () => {
@@ -188,12 +197,11 @@ describe('the first private draft', () => {
     expect(assistantsStructuredData('https://builtiz.test', shownAssistants(walked))['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
   });
 
-  it('lets people check every listed connection without saving a draft', () => {
-    expect(shownAssistants(walked).length).toBeGreaterThan(0);
-    for (const assistant of shownAssistants(walked)) {
-      const setup = ASSISTANT_PAGES[assistant.id]!.connect!;
-      expect(setup.steps.filter((step) => step.kind === 'allow'), assistant.id).toHaveLength(1);
-      expect(setup.tryIt.prompt, assistant.id).toBe('Which social accounts do I have connected to Builtiz?');
-    }
+  it('lets people verify access without saving a draft', async () => {
+    const html = await directory('open');
+    expect(MCP_CHECK).toBe('Which social accounts do I have connected to Builtiz?');
+    expect(html).toContain(MCP_CHECK);
+    expect(html.indexOf('id="draft-example"')).toBeLessThan(html.indexOf(MCP_CHECK));
+    expect(html.indexOf(MCP_CHECK)).toBeLessThan(html.indexOf('id="draft-topics"'));
   });
 });

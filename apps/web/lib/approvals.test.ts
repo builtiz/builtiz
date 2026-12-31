@@ -55,10 +55,10 @@ describe('Approve all', () => {
   });
 
   it('names its button and says why a press did nothing', () => {
-    expect(approveLabel(1, 1)).toBe('Approve 1');
-    expect(approveLabel(30, 30)).toBe('Approve all 30');
-    expect(approveLabel(2, 5)).toBe('Approve 2');
-    expect(approveLabel(0, 5)).toBe('Approve all');
+    expect(approveLabel(1, 1)).toBe('Approve & schedule 1');
+    expect(approveLabel(30, 30)).toBe('Approve & schedule all 30');
+    expect(approveLabel(2, 5)).toBe('Approve & schedule 2');
+    expect(approveLabel(0, 5)).toBe('Approve & schedule');
     expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
     expect(nothingReady({ ready: 2, skipped: 2, needing: 0, out: 0 })).toBe('You skipped every draft. Nothing was scheduled.');
     expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 0 })).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
@@ -405,7 +405,7 @@ describe('what "Show all" holds that two lines do not', () => {
 
 describe('the empty screen', () => {
   it('offers to connect an AI assistant only when none is connected', () => {
-    expect(emptyWords([])).toEqual({ title: 'No drafts to review', line: 'Connect an AI assistant to review its drafts here before scheduling them.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } });
+    expect(emptyWords([])).toEqual({ title: 'No drafts to review', line: 'Drafts from your assistant appear here for review. You can write your own posts in Write.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } });
     expect(emptyWords(null).action).toEqual({ label: 'Check connections', href: '/settings#ai-assistants' });
     expect(emptyWords(['Claude Code'])).toEqual({ title: 'No drafts to review', line: 'Ask Claude Code to draft a post, then review it here.', action: { label: 'New post', href: '/drafts/new' } });
     expect(emptyWords(['Claude Code', 'ChatGPT']).line).toBe('Ask one of your AI assistants to draft a post, then review it here.');

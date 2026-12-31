@@ -18,3 +18,5 @@ export function sourcesHash(capture, shared, root = '') {
 export function fileHash(path) {
   return createHash('sha256').update(readFileSync(path)).digest('hex');
 }
+
+export { withCaptureSources } from '../apps/web/lib/capture-sources.mjs';

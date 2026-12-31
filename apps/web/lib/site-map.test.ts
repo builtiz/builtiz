@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ASSISTANTS, ASSISTANTS_HREF, shownAssistants } from './site-assistants';
 import { barLinks, footerGroups, pageMetadata, siteMap, sitemapPaths } from './site-map';
 import { NETWORKS_HREF, networkPages } from './site-networks';
@@ -26,10 +26,22 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
     ]);
   });
 
-  it('draws a list page only while it has a page to list, and hides an assistant 90 days after its test', () => {
-    expect(siteMap(day('2026-12-13'), { networks: [], assistants: [] }).map((page) => page.href)).toEqual(['/', ...SITE_PAGES.map((page) => page.href)]);
+  it('keeps the MCP guide available while hiding named assistant pages 90 days after their tests', () => {
+    expect(siteMap(day('2026-12-13'), { networks: [], assistants: [] }).map((page) => page.href)).toEqual(['/', ASSISTANTS_HREF, ...SITE_PAGES.map((page) => page.href)]);
     expect(sitemapPaths(day('2027-03-11'), shownOn('2027-03-11')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([ASSISTANTS_HREF, '/assistants/claude']);
-    expect(sitemapPaths(day('2027-03-12'), shownOn('2027-03-12')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([]);
+    expect(sitemapPaths(day('2027-03-12'), shownOn('2027-03-12')).filter((path) => path.startsWith(ASSISTANTS_HREF))).toEqual([ASSISTANTS_HREF]);
+  });
+
+  it.each(['https://', 'https://user:pass@example.invalid/mcp', 'ftp://example.invalid'])('keeps only the general guide for an invalid connection address', (address) => {
+    vi.stubEnv('NEXT_PUBLIC_MCP_URL', address);
+    try {
+      const at = day('2026-12-13');
+      expect(sitemapPaths(at, { assistants: [claude] }).filter(path => path.startsWith(ASSISTANTS_HREF))).toEqual([ASSISTANTS_HREF]);
+      expect(pageMetadata('/assistants/claude', at, { assistants: [claude] })).toEqual({});
+      expect(pageMetadata('/assistants', at).alternates?.canonical).toBe(ASSISTANTS_HREF);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   it('refuses two pages at one address, so no link is listed twice', () => {
@@ -44,7 +56,7 @@ describe('the one list of pages (the 13 Dec site audit)', () => {
     expect(pageMetadata('/pricing', day('2026-12-13')).alternates?.canonical).toBe('/pricing');
     expect(pageMetadata('/assistants/claude', day('2026-12-13'), shownOn('2026-12-13')).title).toEqual({ absolute: 'Builtiz in Claude: draft and schedule posts' });
     expect(pageMetadata('/assistants/claude', day('2027-03-12'), shownOn('2027-03-12'))).toEqual({});
-    expect(pageMetadata('/assistants', day('2027-03-12'), shownOn('2027-03-12'))).toEqual({});
+    expect(pageMetadata('/assistants', day('2027-03-12'), shownOn('2027-03-12')).alternates?.canonical).toBe(ASSISTANTS_HREF);
     expect(pageMetadata('/assistants/nope', day('2026-12-13'))).toEqual({});
   });
 
@@ -64,6 +76,7 @@ describe("the site bar's links", () => {
   it('leads with Networks while a network page is drawn, then the Builtiz pages, never a legal page', () => {
     expect(bar({ assistants: [] })).toEqual([
       { href: NETWORKS_HREF, label: 'Networks' },
+      { href: ASSISTANTS_HREF, label: 'AI assistants' },
       { href: '/pricing', label: 'Pricing' },
     ]);
   });
@@ -80,14 +93,14 @@ describe("the site bar's links", () => {
     ]);
   });
 
-  it('shows AI assistants from the assistants tested within 90 days: tested 10 Dec 2026, shown that day, not on 10 Mar 2027', () => {
+  it('keeps the AI assistants menu when the last named test lapses', () => {
     const tested = testedOn('2026-12-10');
-    expect(barLinks(siteMap(day('2026-12-10'), shownOn('2026-12-10', tested))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing']);
-    expect(barLinks(siteMap(day('2027-03-10'), shownOn('2027-03-10', tested))).map((link) => link.label)).toEqual(['Networks', 'Pricing']);
+    expect(barLinks(siteMap(day('2026-12-10'), shownOn('2026-12-10', tested))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing', 'Product tour', 'Compare tools']);
+    expect(barLinks(siteMap(day('2027-03-10'), shownOn('2027-03-10', tested))).map((link) => link.label)).toEqual(['Networks', 'AI assistants', 'Pricing', 'Product tour', 'Compare tools']);
   });
 
-  it('leaves Networks and AI assistants out when neither has a page, so no link leads to a missing page', () => {
-    expect(bar({ networks: [], assistants: [] })).toEqual([{ href: '/pricing', label: 'Pricing' }]);
+  it('keeps the general AI assistants link when no networks or named assistants are listed', () => {
+    expect(bar({ networks: [], assistants: [] })).toEqual([{ href: ASSISTANTS_HREF, label: 'AI assistants' }, { href: '/pricing', label: 'Pricing' }]);
   });
 
   it('leads with Networks today: six networks are live (9 Dec 2026)', () => {
@@ -134,6 +147,6 @@ describe("the footer's groups", () => {
 
   it('leaves out a group with no page, but always draws Builtiz, which holds Sign in', () => {
     const groups = footerGroups(siteMap(day('2027-03-12'), { networks: [], assistants: [], pages: [] }));
-    expect(groups).toEqual([{ title: 'Builtiz', links: [] }]);
+    expect(groups).toEqual([{ title: 'Builtiz', links: [] }, { title: 'AI assistants', links: [{ href: ASSISTANTS_HREF, label: 'All assistants' }] }]);
   });
 });

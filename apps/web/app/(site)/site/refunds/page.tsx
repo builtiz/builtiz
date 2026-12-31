@@ -71,6 +71,7 @@ export default function RefundsPage() {
 
   return (
     <LegalPage
+      art="refunds"
       title="Refund policy"
       effective="2026-12-11"
       summary={{

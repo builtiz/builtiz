@@ -1,0 +1,146 @@
+.storySection {
+  margin-block: 0 3rem;
+}
+
+.assistantSection {
+  display: grid;
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  align-items: center;
+  column-gap: 3.25rem;
+  row-gap: 1.25rem;
+  border-radius: 2rem;
+  padding: 2.5rem;
+  margin-bottom: 4.5rem;
+  background:
+    radial-gradient(ellipse at 100% 0%, #e3dbff, transparent 70%),
+    linear-gradient(135deg, #fbfaff, #ebeefb);
+}
+
+.assistantIntro p {
+  margin-top: .9rem;
+  max-width: 34ch;
+}
+.assistantCards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .75rem;
+}
+.assistantCard {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+  min-height: 5.35rem;
+  padding: .7rem 1rem;
+  border: 1px solid #313a5a22;
+  border-radius: 1rem;
+  background: var(--card);
+  transition: border-color .16s, box-shadow .16s;
+}
+.assistantCard:hover {
+  border-color: var(--ink-secondary);
+  box-shadow: var(--shadow-card);
+}
+.assistantCard > span:not(.assistantMark) { min-width: 0; }
+.assistantMark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 2.75rem;
+  height: 2.75rem;
+  border-radius: .75rem;
+  background: #f3f3f6;
+}
+.assistantArrow {
+  flex: none;
+  margin-left: auto;
+  color: var(--ink-secondary);
+}
+.allAssistants {
+  grid-column: 1/-1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: .5rem;
+  min-height: 2.75rem;
+  text-decoration: underline;
+  text-underline-offset: .25em;
+  font-weight: 650;
+}
+.allAssistants:hover { color: var(--link); }
+.assistantAccess {
+  grid-column: 1/-1;
+  background: #ffffffa6;
+  border: 1px solid #313a5a22;
+  border-radius: 1rem;
+  padding-inline: 1.25rem;
+}
+.launchPanel {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0,.85fr);
+  align-items: center;
+  gap: 2rem;
+  padding: 2.5rem 3rem;
+  border-radius: 2rem;
+  background:
+    radial-gradient(ellipse at 100% 15%, #dddafa, transparent 70%),
+    linear-gradient(115deg, #f7f6ff, #e8efff);
+  box-shadow: var(--shadow-card);
+}
+.launchContent {
+  min-width: 0;
+  max-width: 35rem;
+}
+.launchArt {
+  width: min(100%, 22rem);
+  height: auto;
+  object-fit: contain;
+  justify-self: center;
+}
+@media (max-width: 65rem) {
+  .assistantSection { gap: 1.25rem; padding: 1.5rem; }
+  .assistantCard { padding: .6rem; gap: .5rem; }
+}
+@media (max-width: 52rem) {
+  .storySection { margin-bottom: 2rem; }
+  .assistantSection {
+    grid-template-columns: minmax(0, 1fr);
+    margin-bottom: 3rem;
+  }
+  .assistantIntro p { max-width: 55ch; }
+  .launchPanel {
+    grid-template-columns: minmax(0, 1fr);
+    gap: .75rem;
+    padding: 1.5rem;
+    justify-items: center;
+  }
+  .launchArt { width: min(100%, 13rem); }
+}
+@media (max-width: 34rem) {
+  .assistantSection { padding: 1.1rem; border-radius: 1.4rem; }
+  .assistantCards { grid-template-columns: minmax(0, 1fr); }
+  .assistantCard { min-height: 4rem; padding: .75rem; }
+  .assistantAccess { padding-inline: .85rem; }
+  .launchPanel { padding: 1.3rem; border-radius: 1.4rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .assistantCard { transition: none; }
+}
+
+/* Keep the two text links readable even over the darkest part of the lilac gradient. */
+.assistantIntro a { color: var(--foreground); }
+
+.promise {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr);
+  gap: clamp(1.5rem,5vw,5rem);
+  padding: clamp(1.25rem,4vw,3.5rem);
+  border-radius: 1.75rem;
+  background: linear-gradient(125deg,#fff0dd,#fff8ef);
+  margin-bottom: clamp(2rem,5vw,4rem);
+}
+.promise h3 { font-size: 1.35rem; line-height: 1.25; }
+.promise a + h3 { margin-top: 1rem; }
+.promise p { margin-block: .6rem; color: #444653; line-height: 1.5; }
+.promise a { display: inline-flex; align-items: center; min-height: 2.75rem; }
+@media (max-width: 44rem) {
+  .promise { grid-template-columns: 1fr; gap: .8rem; }
+}

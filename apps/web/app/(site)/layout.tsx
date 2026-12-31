@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { Figtree, Fredoka } from 'next/font/google';
 import type { ReactNode } from 'react';
+import css from './site-actions.module.css';
 import { SiteBar } from '@/components/site/site-bar';
 import { SiteAnalytics } from '@/components/site/site-analytics';
 import { SiteFooter } from '@/components/site/site-footer';
@@ -58,7 +59,7 @@ export default function SiteLayout({ children }: { children: ReactNode }) {
   return (
     <div data-site="" className={`${display.variable} ${text.variable} flex min-h-dvh flex-col font-site`}>
       <SiteBar signInHref={signInHref} launch={launch} startHref={startHref} />
-      <main id="main" className="mx-auto w-full max-w-site flex-1 px-4 sm:px-6">
+      <main id="main" className={`mx-auto w-full max-w-site flex-1 px-4 sm:px-6 ${launch || startHref ? css.withEntry : ''}`}>
         {children}
       </main>
       <SiteFooter />

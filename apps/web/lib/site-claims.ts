@@ -205,10 +205,17 @@ export function closedLine({ prelaunch, emailList }: { prelaunch: boolean; email
  * The home page's own words, here so the copy check reads every sentence and a test can pin the claims (the 13 Dec site
  * audit found them typed in the page, out of both). Its numbers and network names come from the lists above.
  */
+export const HOME_HERO = ['One draft.', 'Many networks.'] as const;
+
 export const HOME_WORDS = {
+  writingLead: 'Start in the Builtiz editor, or ask the assistant you already use to prepare a draft. Review and schedule in the same workspace.',
+  writingTitle: 'Write your way.',
   headline: 'Write once, shaped for each network.',
-  marketingHeadline: 'One update. A different post for each network.',
-  subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
+  purpose: 'Your guests need the start time. Your crew needs to arrive early. We built Builtiz so you can keep the details together and choose who sees each version.',
+  permissions: 'Check the permissions for each network before you connect. Each guide also explains how to disconnect.',
+  control: 'A draft has no posting time. If you use an assistant, choose “Drafts only” to keep scheduling in your hands.',
+  marketingHeadline: HOME_HERO.join(' '),
+  subline: 'Share the news with your readers and the details with your crew. Write once, tailor each post and schedule them together.',
   /** Before each free tool's name, beside the networks it is for (decided 9 Dec 2026); the bar's Free tools menu lists them too. */
   freeTool: 'Free tool:',
   closed: 'New accounts aren’t open yet.',
@@ -226,7 +233,7 @@ export const HOME_WORDS = {
   weekCaption: 'The Calendar in Builtiz, with sample posts.',
   weekEnlarge: 'Enlarge the Calendar screenshot',
   deliveryTitle: 'What happened to my post?',
-  promisesTitle: 'You choose who can post',
+  promisesTitle: 'How assistant access works',
   questionsTitle: 'Questions',
   /** Asked only before launch; the answer offers the form below while the email list is open. */
   now: { q: 'Can I use Builtiz now?', withList: 'Not yet. Leave your email below, and Builtiz emails you when it opens.', withoutList: 'Not yet. New accounts open at launch.' },

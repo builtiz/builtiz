@@ -233,9 +233,17 @@ for (const deferred of [false, true]) {
         if (route.request().method() === 'PATCH') sql(`update posts set publish_at = '${earlier}' where id = '${post}'`);
         await route.continue();
       });
+      // Exercise the hydrated editor, as in the destination-change cases above. The temporary text box can
+      // otherwise be replaced while Playwright is filling it and make this timing-dependent test ambiguous.
+      const edit = page.getByRole('textbox', { name: 'Text', exact: true });
+      await expect(edit).toHaveAttribute('contenteditable', 'true');
+      await expect(edit).toHaveText('The new version is out.');
       const saved = page.waitForResponse(r => r.url().endsWith(`/api/drafts/${draft}`) && r.request().method() === 'PATCH');
-      await page.getByRole('textbox', { name: 'Text', exact: true }).fill('An edited release.');
-      expect((await saved).ok()).toBe(true);
+      await edit.fill('An edited release.');
+      await expect(edit).toHaveText('An edited release.');
+      const answer = await saved;
+      expect(answer.status(), `First autosave must succeed (retry-after: ${answer.headers()['retry-after'] ?? 'none'}).`).toBe(200);
+      expect(sql(`select text from draft_texts where draft_id = '${draft}'`)).toBe('An edited release.');
       await expect(page.getByText(/check the accounts and their current times/i).last()).toBeVisible();
       await expect(update).toBeDisabled();
       await page.getByRole('link', { name: 'Calendar', exact: true }).click();

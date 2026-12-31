@@ -26,7 +26,7 @@ import { signOutAtNetwork, type Networks } from './networks/social-accounts.js';
  * 2. The stored network sign-ins are read and locked (a refresh in progress is waited for). Without
  *    `TOKEN_KEYS` they could not be ended at the network, so the command refuses, in the dry run too. Then every
  *    row is deleted: the account and what hangs on it (drafts,
- *    posts, social accounts and their sign-ins, saved choices, sign-in starts), its people with their devices,
+ *    posts, social accounts and their sign-ins, saved choices, post templates, sign-in starts), its people with their devices,
  *    sign-in methods and waiting links, and the address on the launch list.
  * 3. The account's id and the time go in `deleted_accounts`, so a restore from an older backup deletes it again.
  * 4. Its video uploads in parts still open in storage are stopped, so the parts already sent go now, not after
@@ -581,6 +581,8 @@ async function deleteRows(tx: TxDatabase, account: string | null, userIds: strin
         (select count(*) from social_account_secrets s join social_accounts a on a.id = s.social_account_id where a.account_id = ${accountId}) as social_account_secrets,
         (select count(*) from connect_starts where account_id = ${accountId}) as connect_starts,
         (select count(*) from saved_choices where account_id = ${accountId}) as saved_choices,
+        (select count(*) from publishing_preferences where account_id = ${accountId}) as publishing_preferences,
+        (select count(*) from post_templates where account_id = ${accountId}) as post_templates,
         (select count(*) from assistants where account_id = ${accountId}) as assistants,
         (select count(*) from assistant_social_accounts x join assistants a on a.id = x.assistant_id where a.account_id = ${accountId}) as assistant_social_accounts,
         (select count(*) from assistant_actions where account_id = ${accountId}) as assistant_actions,

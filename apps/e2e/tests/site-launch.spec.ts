@@ -35,7 +35,9 @@ for (const size of sizes) {
   test.describe(`at ${size.width} px`, () => {
     test.use({ viewport: { width: size.width, height: size.height } });
 
-    test('the bar\'s "Email me at launch", pressed on a page with no form, puts the cursor in the field on the home page', async ({ page }) => {
+    test('the bar\'s "Email me at launch", pressed on a page with no form, puts the cursor in the field on the home page', async ({ page, traffic }) => {
+      // Observe real navigation errors with the same local analytics stand-in as the other public pages.
+      void traffic;
       const errors = watchErrors(page);
       await page.goto(`${E2E.siteUrl}/networks`);
       await expect(page.locator('#early-access-email')).toHaveCount(0);

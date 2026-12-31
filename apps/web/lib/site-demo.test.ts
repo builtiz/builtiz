@@ -246,7 +246,7 @@ describe('editor links', () => {
 
 describe('example picker', () => {
   it('starts with a photo walk that fits on every preview and offers the long example separately', () => {
-    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone', 'workshop', 'map']);
+    expect(DEMO_MOMENTS.map((moment) => moment.id)).toEqual(['event', 'release', 'fix', 'launch', 'milestone', 'workshop', 'newsletter', 'map']);
     expect(DEMO_MOMENTS[0]!.text).toBe(SAMPLE_POST);
     expect(DEMO_MOMENTS[1]).toMatchObject({ label: 'Test limits', text: LIMITS_SAMPLE_POST });
     expect(demoOverview(demoStates(SAMPLE_POST)).line).toBe('Fits all 7 previews.');

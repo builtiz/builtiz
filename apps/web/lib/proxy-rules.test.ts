@@ -24,12 +24,31 @@ describe('what the proxy passes on', () => {
   it('only reads the current plan and starts a same-origin checkout through the app', () => {
     expect(planCall(call('GET', 'plan'))).toEqual({ kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' });
     expect(planCall(call('POST', 'plan/checkout'))).toEqual({ kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' });
+    expect(planCall(call('GET', 'plan/usage'))).toEqual({ kind: 'forward', path: '/api/plan/usage', hasBody: false, search: 'none' });
+    expect(forwarded('POST', 'plan/usage')).toBe('refused 404');
     expect(forwarded('POST', 'plan')).toBe('refused 404');
     expect(forwarded('GET', 'plan/checkout')).toBe('refused 404');
     expect(forwarded('POST', 'plan/checkout/other')).toBe('refused 404');
     expect(forwarded('POST', 'plan/checkout', { origin: 'https://other.test' })).toBe('refused 403');
     expect(forwarded('POST', 'plan/checkout', { clientHeader: null })).toBe('refused 403');
     expect(forwarded('POST', 'plan/checkout', { contentType: 'text/plain' })).toBe('refused 415');
+  });
+
+  it('forwards only reads and replacements of the current account’s publishing preferences', () => {
+    expect(forwarded('GET', 'publishing-preferences')).toBe('/api/publishing-preferences');
+    expect(forwarded('PUT', 'publishing-preferences')).toBe('/api/publishing-preferences');
+    expect(forwarded('POST', 'publishing-preferences')).toBe('refused 404');
+    expect(forwarded('GET', 'publishing-preferences/other')).toBe('refused 404');
+  });
+
+  it('passes only the named post template calls', () => {
+    expect(forwarded('GET', 'post-templates')).toBe('/api/post-templates');
+    expect(forwarded('PUT', `post-templates/${ID}`)).toBe(`/api/post-templates/${ID}`);
+    expect(forwarded('DELETE', `post-templates/${ID}`)).toBe(`/api/post-templates/${ID}`);
+    expect(forwarded('POST', 'post-templates')).toBe('refused 404');
+    expect(forwarded('GET', `post-templates/${ID}`)).toBe('refused 404');
+    expect(forwarded('PUT', 'post-templates/not-an-id')).toBe('refused 404');
+    expect(forwarded('DELETE', `post-templates/${ID}/anything`)).toBe('refused 404');
   });
 
   it('passes on the drafts calls, and nothing else under drafts', () => {

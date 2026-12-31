@@ -12,6 +12,7 @@
  */
 import type { Metadata } from 'next';
 import type { Network } from '@builtiz/connectors/rules';
+import { isMcpAddress } from './assistant-step';
 import { ASSISTANTS_HREF, assistantHref, shownAssistants, type Assistant } from './site-assistants';
 import { NETWORKS_HREF, networkPages, type ShownNetworkPage } from './site-networks';
 import { SITE_PAGES } from './site-pages';
@@ -52,7 +53,9 @@ function seoOf(href: string): PageSeo {
 /** Every page drawn on `day`, in the sitemap's order. Two pages at one address stop the build. */
 export function siteMap(day: Date = new Date(), lists?: Partial<SiteLists>): SitePage[] {
   const networks = lists?.networks ?? networkPages();
-  const assistants = lists?.assistants ?? shownAssistants(day);
+  // When a site host is configured APP_URL is valid. An explicit override must also be a usable MCP address.
+  const override = process.env.NEXT_PUBLIC_MCP_URL?.trim();
+  const assistants = override && !isMcpAddress(override) ? [] : (lists?.assistants ?? shownAssistants(day));
   const pages = lists?.pages ?? SITE_PAGES;
   const map: SitePage[] = [
     { href: '/', group: 'home', label: 'Home', seo: seoOf('/') },
@@ -63,12 +66,9 @@ export function siteMap(day: Date = new Date(), lists?: Partial<SiteLists>): Sit
           ...networks.map((page): SitePage => ({ href: page.href, group: 'networks', label: page.name, mark: { network: page.slug }, seo: seoOf(page.href), ...(page.inReview ? { inReview: true as const } : {}) })),
         ]
       : []),
-    ...(assistants.length > 0
-      ? [
-          { href: ASSISTANTS_HREF, group: 'assistants', label: 'AI assistants', all: 'All assistants', seo: seoOf(ASSISTANTS_HREF) } as const,
-          ...assistants.map((one): SitePage => ({ href: assistantHref(one), group: 'assistants', label: one.name, mark: { assistant: one.id }, seo: assistantSeo(one.name) })),
-        ]
-      : []),
+    // The general MCP guide works independently of the latest named compatibility checks.
+    { href: ASSISTANTS_HREF, group: 'assistants', label: 'AI assistants', all: 'All assistants', seo: seoOf(ASSISTANTS_HREF) },
+    ...assistants.map((one): SitePage => ({ href: assistantHref(one), group: 'assistants', label: one.name, mark: { assistant: one.id }, seo: assistantSeo(one.name) })),
     ...pages.map((page): SitePage => ({ href: page.href, group: page.group, label: page.label, seo: seoOf(page.href) })),
   ];
   const seen = new Set<string>();
@@ -85,12 +85,11 @@ export function sitemapPaths(day: Date = new Date(), lists?: Partial<SiteLists>)
 }
 
 /**
- * The links at the right of the site's top bar, in order: each list page ("Networks", then "AI assistants" while one is
- * shown), then the site's own pages under Builtiz, never a legal page or a free tool, which only the footer lists.
+ * The links at the right of the site's top bar, in order: each list page ("Networks", then "AI assistants"), then the site's own pages under Builtiz, never a legal page or a free tool, which only the footer lists.
  * The order Networks, AI assistants, Pricing, Docs is Register 10 Dec, 1 (docs/site-guide.md, "Navigation").
  */
 export function barLinks(map: readonly SitePage[] = siteMap()): { href: string; label: string }[] {
-  return map.filter((page) => page.all !== undefined || (page.group === 'builtiz' && page.href !== '/use-cases')).map(({ href, label }) => ({ href, label }));
+  return map.filter((page) => page.all !== undefined || (page.group === 'builtiz' && ['/pricing', '/tour', '/compare'].includes(page.href))).map(({ href, label }) => ({ href, label }));
 }
 
 /** One link in the footer, with its mark when it is a network's or an assistant's page. */
@@ -120,7 +119,7 @@ export function footerGroups(map: readonly SitePage[] = siteMap()): { title: str
 
 /**
  * A page's metadata, from its line in the map: its title and description, its one address, and its link card. A page
- * not drawn on `day` (an assistant whose test lapsed, `/assistants` with none shown) has none: it answers the site's
+ * not drawn on `day` (a named assistant whose test lapsed) has none: it answers the site's
  * not-found, which brings its own.
  */
 export function pageMetadata(href: SitePath | `/networks/${string}` | `/assistants/${string}`, day: Date = new Date(), lists?: Partial<SiteLists>): Metadata {

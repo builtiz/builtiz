@@ -1,0 +1,68 @@
+.facts, .pair {
+  display: grid;
+  gap: 1rem;
+}
+.facts {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 1rem;
+}
+.fact {
+  background: #f0f2fc;
+  border-radius: 1.125rem;
+  display: flex;
+  gap: clamp(.75rem,1.5vw,1.25rem);
+  align-items: center;
+  padding: clamp(1rem,2vw,1.5rem);
+}
+.fact:nth-child(2) { background: #fdf0e3; }
+.fact:nth-child(3) { background: #e1f5ed; }
+.fact img { width: clamp(3rem,5vw,4.5rem); }
+.fact dt { font-size: .94rem; color: #42475b; }
+.fact dd { margin-top: .25rem; font-weight: 650; line-height: 1.4; }
+.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block: 1.5rem; }
+.pair > figure { display: flex; flex-direction: column; }
+.note {
+  margin-top: auto;
+  padding-top: 1.2rem;
+  font-weight: 550;
+  color: #444759;
+}
+.prompt {
+  display: grid;
+  align-items: center;
+  gap: 1.25rem;
+  grid-template-columns: minmax(0,1fr) minmax(0,1.35fr);
+  padding: clamp(1rem,3vw,2rem);
+  background: #e5ecff;
+  border-radius: 1.25rem;
+  margin-top: 1.6rem;
+}
+.prompt h3 { font-size: 1.5rem; line-height: 1.15; margin-bottom: .75rem; }
+.promptText { min-width: 0; background: white; border-radius: 1rem; padding: .75rem; }
+@media (max-width: 62rem) {
+  .fact { flex-direction: column; align-items: start; }
+}
+@media (max-width: 48rem) {
+  .facts, .pair, .prompt { grid-template-columns: minmax(0,1fr); }
+  .facts { gap: .5rem; }
+  .fact { flex-direction: row; align-items: center; padding: .875rem 1rem; }
+}
+
+.storyLabel { display: flex; align-items: center; gap: .7rem; margin-top: 1rem; }
+.storyLabel strong, .storyLabel small { display: block; }
+.storyLabel small { color: var(--ink-secondary); font-size: .9rem; }
+.storyMark {
+  display: grid;
+  place-items: center;
+  width: 2.6rem;
+  height: 2.6rem;
+  flex: none;
+  border-radius: .8rem;
+  color: #4e4180;
+  background: #e7e1fa;
+  font: 650 1.35rem var(--font-fredoka), var(--font-figtree), sans-serif;
+}
+.storyMark[data-accent=blue] { color: #2e5594; background: #dceaff; }
+.storyMark[data-accent=green] { color: #285b44; background: #e1f5ed; }
+.storyMark[data-accent=sand] { color: #783c22; background: #fdf0e3; }
+.storyMark[data-accent=rose] { color: #8b4261; background: #f9e3ed; }

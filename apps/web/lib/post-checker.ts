@@ -9,11 +9,13 @@ export function isCheckNetwork(network: string): network is CheckNetwork {
   return (CHECK_NETWORKS as readonly string[]).includes(network);
 }
 
+type CheckEdit = { text: string; basedOn: string };
+
 export type CheckState = {
   source: string;
   selected: readonly [CheckNetwork, CheckNetwork];
-  edits: Partial<Record<CheckNetwork, string>>;
-  restored: Partial<Record<CheckNetwork, string>>;
+  edits: Partial<Record<CheckNetwork, CheckEdit>>;
+  restored: Partial<Record<CheckNetwork, CheckEdit>>;
 };
 
 export const EMPTY_CHECK: CheckState = {
@@ -27,12 +29,28 @@ export const hasCheckWork = (state: CheckState): boolean =>
   state.source !== '' || Object.keys(state.edits).length > 0 || Object.keys(state.restored).length > 0;
 
 export function versionText(state: CheckState, network: CheckNetwork): string {
-  return state.edits[network] ?? state.source;
+  return state.edits[network]?.text ?? state.source;
 }
 
 /** Editing one version leaves every other version alone, including those hidden by the network picker. */
 export function editVersion(state: CheckState, network: CheckNetwork, text: string): CheckState {
-  return { ...state, edits: { ...state.edits, [network]: text }, restored: { ...state.restored, [network]: undefined } };
+  return {
+    ...state,
+    edits: { ...state.edits, [network]: { text, basedOn: state.edits[network]?.basedOn ?? state.source } },
+    restored: { ...state.restored, [network]: undefined },
+  };
+}
+
+export function versionNeedsReview(state: CheckState, network: CheckNetwork): boolean {
+  const edit = state.edits[network];
+  return edit !== undefined && edit.basedOn !== state.source;
+}
+
+/** Accept the version for the current original without discarding its independent wording. */
+export function keepVersion(state: CheckState, network: CheckNetwork): CheckState {
+  const edit = state.edits[network];
+  if (!edit || !versionNeedsReview(state, network)) return state;
+  return { ...state, edits: { ...state.edits, [network]: { ...edit, basedOn: state.source } } };
 }
 
 export function restoreVersion(state: CheckState, network: CheckNetwork): CheckState {
@@ -44,7 +62,8 @@ export function restoreVersion(state: CheckState, network: CheckNetwork): CheckS
 
 export function undoRestore(state: CheckState, network: CheckNetwork): CheckState {
   const previous = state.restored[network];
-  return previous === undefined ? state : editVersion(state, network, previous);
+  if (previous === undefined) return state;
+  return { ...state, edits: { ...state.edits, [network]: previous }, restored: { ...state.restored, [network]: undefined } };
 }
 
 /** A duplicate selection is refused because each panel represents a different network. */
@@ -60,7 +79,7 @@ export function exampleCheck(state: CheckState, example: Sample): CheckState {
   if (hasCheckWork(state) || !isCheckNetwork(first.network) || !isCheckNetwork(second.network) || first.network === second.network) return state;
   const shared = example[example.sharedVersion];
   const tailored = example.sharedVersion === 'first' ? second : first;
-  return { source: shared.text, selected: [first.network, second.network], edits: { [tailored.network]: tailored.text }, restored: {} };
+  return { source: shared.text, selected: [first.network, second.network], edits: { [tailored.network]: { text: tailored.text, basedOn: shared.text } }, restored: {} };
 }
 
 const utf8 = new TextEncoder();

@@ -1,6 +1,7 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { HOSTED_NETWORKS } from './site-claims';
-import { demoNote, DEMO_MOMENTS, WORKSHOP_TIME, type DemoMoment, type DemoVersion, type DemoVersions } from './site-demo';
+import { scenarios } from './publishing-scenarios';
+import { demoNote, DEMO_MOMENTS, WORKSHOP_TIME, PHOTO_WALK_TIME, PHOTO_WALK_SETUP_TIME, type DemoMoment, type DemoVersion, type DemoVersions } from './site-demo';
 
 export const SCHEDULE_NETWORKS = ['bluesky', 'linkedin', 'discord'] as const;
 export function canPreviewSchedule(destinations: readonly Network[] = SCHEDULE_NETWORKS): boolean {
@@ -11,8 +12,8 @@ export type ScheduleNetwork = (typeof SCHEDULE_NETWORKS)[number];
 export const SAMPLE_TIMES = ['9:00 AM', '12:30 PM', '4:00 PM'] as const;
 
 // Only examples have prewritten versions. Typing a new post never rewrites it.
-export const walkTime = '10 am';
-export const setupTime = '9:30 am';
+export const walkTime = PHOTO_WALK_TIME;
+export const setupTime = PHOTO_WALK_SETUP_TIME;
 // Keep the guide, the assistant example and the editable versions in sync.
 export const photoWalk = {
   bluesky: `Join our free photo walk Saturday at ${walkTime}. Meet at the library steps. Bring your phone.`,
@@ -22,6 +23,8 @@ export const photoWalk = {
   mastodon: `Photographers of all levels are welcome on our free walk this Saturday. Meet at the library steps at ${walkTime}. Your phone is all you need.\n\n#Photography #PhotoWalk`,
   telegram: `📷 Saturday photo walk\n\nMeet on the library steps at ${walkTime}. The walk is free. Bring your phone and a friend!`,
 } as const;
+
+const newsletter = scenarios.find((scenario) => scenario.id === 'newsletter')!;
 
 const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
   event: photoWalk,
@@ -36,6 +39,7 @@ const EXAMPLES: Record<DemoMoment['id'], Partial<Record<Network, string>>> = {
     linkedin: 'We worked with local riders to map late buses, accessible stops and walking routes. If you plan transit routes, what would you add to the next edition?',
     discord: 'The new transit map is out. Route volunteers, please check your stops and share any corrections here.',
   },
+  newsletter: { linkedin: newsletter.first.text, x: newsletter.second.text },
   // “Test limits” deliberately exceeds some networks' limits until the visitor edits it.
   release: {},
   fix: {
@@ -63,10 +67,22 @@ const SAMPLE_AUDIENCES: Partial<Record<DemoMoment['id'], Partial<Record<Network,
   map: { bluesky: 'Daily riders', linkedin: 'Transit planners' },
 };
 
-export function changeVersion(versions: DemoVersions, network: Network, text: DemoVersion | null, currentText = ''): DemoVersions {
+export function changeVersion(
+  versions: DemoVersions,
+  network: Network,
+  text: DemoVersion | null,
+  currentText = '',
+  shared?: string,
+  typed = false,
+): DemoVersions {
   const edit = versions[network];
   const previous = typeof edit === 'object' && 'previous' in edit ? edit.previous : edit ?? currentText;
-  return { ...versions, [network]: text ?? { previous } };
+  if (text === null) return { ...versions, [network]: { previous } };
+  if (typeof text !== 'string' || shared === undefined) return { ...versions, [network]: text };
+
+  // Typing does not confirm a stale version. Keeping it explicitly accepts the current main words.
+  const basedOn = typed && typeof edit === 'object' && 'custom' in edit ? edit.basedOn : shared;
+  return { ...versions, [network]: { custom: text, basedOn } };
 }
 
 export function schedulePosts(shared: string, versions: DemoVersions, destinations: readonly Network[] = SCHEDULE_NETWORKS) {
@@ -76,12 +92,14 @@ export function schedulePosts(shared: string, versions: DemoVersions, destinatio
     const example = moment ? EXAMPLES[moment.id][network] : undefined;
     const previous = typeof edit === 'object' && 'previous' in edit ? edit.previous : undefined;
     const venue = typeof edit === 'object' && 'venue' in edit ? edit.venue : undefined;
-    const version = typeof edit === 'string' ? edit : edit === undefined ? example : venue?.after;
+    const custom = typeof edit === 'object' && 'custom' in edit ? edit : undefined;
+    const version = typeof edit === 'string' ? edit : edit === undefined ? example : custom?.custom ?? venue?.after;
+    const needsReview = custom !== undefined && custom.basedOn !== shared;
     const text = version ?? shared;
     const note = demoNote(network, text);
     const problem = !text.trim() ? 'Add some text.' : note.tone === 'over' ? note.detail : null;
     const audience = moment && example !== undefined && version === example ? SAMPLE_AUDIENCES[moment.id]?.[network] : undefined;
-    return { audience, network, name: RULES[network].name, text, previous, venue, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
+    return { audience, needsReview, network, name: RULES[network].name, text, previous, venue, own: version !== undefined, sample: example !== undefined && version === example, note, problem };
   });
 }
 

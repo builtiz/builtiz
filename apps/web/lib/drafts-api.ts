@@ -64,12 +64,12 @@ export function storable(text: string): string {
 export const storedLength = (text: string) => Array.from(text).length;
 
 /** One page of the drafts, or of those whose title or text holds `search`. `after` is the `next` of the page before. */
-export async function listDrafts(search = '', after: string | null = null): Promise<DraftPage> {
+export async function listDrafts(search = '', after: string | null = null, account: string | null = currentAccount()): Promise<DraftPage> {
   const query = new URLSearchParams();
   if (search.trim()) query.set('q', search.trim());
   if (after) query.set('after', after);
   const asked = query.toString();
-  return readAs(await send(asked ? `?${asked}` : ''), isDraftPage);
+  return readAs(await send(asked ? `?${asked}` : '', undefined, account), isDraftPage);
 }
 /** How many drafts wait in Approvals, alone: the menu reads it again without reading a list. */
 export const countWaiting = async (): Promise<number> => (await readAs(await send('/count', undefined, currentAccount(), '/api/approvals'), isApprovalsCount)).total;
@@ -78,7 +78,7 @@ export const readDraft = async (id: string, account?: string | null) => readAs(a
  * Safe to send again: the same `id` answers the first draft. `existed` is true
  * when the API already had a draft with this id, so its text may differ from the one sent.
  */
-export async function createDraft(draft: { id: string; title: string; text: string }, account?: string | null): Promise<{ draft: Draft; existed: boolean }> {
+export async function createDraft(draft: { id: string; title: string; text: string; versions?: Partial<Record<SocialNetwork, string>>; socialAccountIds?: readonly string[] }, account?: string | null): Promise<{ draft: Draft; existed: boolean }> {
   const response = await send('', { method: 'POST', body: JSON.stringify(draft) }, account);
   return { draft: await readAs(response, isDraft), existed: response.status === 200 };
 }

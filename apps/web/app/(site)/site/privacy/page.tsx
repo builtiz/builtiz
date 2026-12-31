@@ -82,7 +82,10 @@ export default function PrivacyPage() {
           </List>
 
           <H3>What you write</H3>
-          <P>Your drafts, the words you give each network, your posts and their times. Also the lists of social accounts you save.</P>
+          <P>Your drafts, the words you give each network, your posts and their times. Also the groups of social accounts you save.
+            When you save a post template, Builtiz keeps its name and text in your account. You can use it on your signed-in devices.</P>
+          <P>If you save preferred posting times, Builtiz keeps the days and times in your account. For a posting setup, it saves the name,
+            which template and account group you chose, and any times you added. You can change or remove these choices. Saving them never schedules a post.</P>
           <P>When a post has a link, Builtiz opens that page to show a preview: its title, description and picture.</P>
           <P>
             The images you add, and their descriptions. Builtiz removes from each image where and when it was taken and the camera that took it. It keeps
@@ -112,7 +115,16 @@ export default function PrivacyPage() {
             <li>A record of each change it made: what it did, to which draft, and when.</li>
             <li>Its sign-in with Builtiz, stored only as a one-way code, so it cannot be read.</li>
           </List>
-          <P>An assistant reads how many images and videos a draft or a post has, and each one's description. It never gets the image or the video itself.</P>
+          <P>
+            An assistant can find files still available on a draft or the posts made from it. To use them again, it can read their file IDs,
+            descriptions, width and height, and the length of videos. It can add those files to another draft. It never gets the image or the video itself.
+          </P>
+          <P>
+            You can allow an assistant to read saved templates and account groups in Settings under AI assistants. It can then read the template names and
+            text, and the names and accounts of your saved groups. Access starts off for new and existing connections. You can turn it off at any time.
+            If you choose Allow again to reconnect an assistant, this access turns off. You can turn it back on in Settings.
+            Automatic renewals keep your choice. This choice does not give an assistant permission to schedule or post.
+          </P>
           <P>Builtiz uses what an assistant sends only to do what it asks. It never sends those words to PostHog. PostHog gets only what “How you use the app” lists.</P>
           <P>An assistant registers itself with Builtiz before you connect it. Builtiz keeps what it sends: its name, its return addresses, and details of the app and its makers.</P>
           <P>If nobody connects it within 1 day, Builtiz deletes it.</P>
@@ -221,7 +233,7 @@ export default function PrivacyPage() {
             <li>The description your browser gives of itself, which PostHog needs to count visitors. PostHog does not keep it.</li>
             <li>The time of the visit, and a number that stops it being counted twice.</li>
             <li>The project code Builtiz has at PostHog, and the version of the PostHog code on the page.</li>
-            <li>Whether you typed in the demo, pressed Email me at launch, or joined the launch list.</li>
+            <li>Whether you typed in the demo, pressed Start free or Email me at launch, or joined the launch list.</li>
           </List>
           <P>
             They never include what you type, your email address, or anything from the app. Counting keeps nothing in your browser, and PostHog makes
@@ -243,7 +255,7 @@ export default function PrivacyPage() {
           </P>
           <P>When Builtiz counts app usage, it sends PostHog only these details:</P>
           <List>
-            <li>What you did, such as connecting a social account, scheduling a post, or a post that posted or failed.</li>
+            <li>What you did, such as saving a new draft, connecting a social account or scheduling a post. Builtiz also counts posts that posted or failed.</li>
             <li>Whether you or an AI assistant made a post, whether it was Post now, and how many tries it took.</li>
             <li>Whether a connection was a reconnect, and whether a failed post can be tried again as it is.</li>
             <li>The network, and the post’s ID, a code that holds none of its words.</li>
@@ -293,6 +305,10 @@ export default function PrivacyPage() {
           <P>
             The app sets cookies only to sign you in. One keeps you signed in. Another lasts the few minutes a sign-in with {signInWith} takes. The
             public pages at builtiz.com set no cookies. Builtiz uses no tracking or advertising cookies, and counts visits without any.
+          </P>
+          <P>
+            The pricing page remembers your estimate and your monthly or yearly choice in this browser tab. This includes the networks and numbers you chose.
+            The estimate stays in your browser, so you can return to the page without entering the numbers again.
           </P>
           <P>The app keeps text it has not saved yet in your browser, so you do not lose it. It also keeps a few choices there, such as the social accounts you chose. These stay on your device, and unsaved text is removed after 30 days.</P>
           <P>
@@ -433,8 +449,14 @@ export default function PrivacyPage() {
         <List>
           <li>Your account and your work: until you delete your account.</li>
           <li>
-            An image or a video you add: while a draft or a post that hasn't posted uses it. Builtiz deletes it 30 days after nothing uses it. An upload that never
-            finished: 1 day.
+            A saved post template stays until you remove it or delete your account. Removing a template erases its name and text.
+            Builtiz keeps its ID and removal time until you delete your account. This keeps an interrupted save from bringing it back.
+            Any drafts or posts you made with the template stay in your account.
+          </li>
+          <li>
+            An image or a video stays while a draft or a post that still needs it uses it. Builtiz also keeps unused files after an upload,
+            a draft removal or a post that recently finished. It removes them once those 30-day periods have passed. You can use the files again while
+            they are available. You can remove them sooner if no draft or post still needs them. An upload that never finished stays for 1 day.
           </li>
           <li>
             A network you disconnect: Builtiz deletes its sign-in at once. Its name, handle, picture and account ID stay with your posts until you
@@ -525,6 +547,11 @@ export default function PrivacyPage() {
         <>
           <P>When this policy changes, the date at the top changes. Builtiz keeps earlier versions and sends them to anyone who asks.</P>
           <P>Before a change that affects your data, Builtiz emails everyone with an account at least 30 days ahead.</P>
+          <P>
+            This includes what data Builtiz keeps, how it uses it, who gets it and how long it stays.
+            The same notice applies to changes that affect your rights. Builtiz may fix wording or links without emailing if those edits leave your data
+            and rights unaffected. Builtiz also gives any notice the law requires.
+          </P>
         </>
       ),
     },
@@ -541,17 +568,29 @@ export default function PrivacyPage() {
 
   return (
     <LegalPage
+      art="privacy"
       title="Privacy policy"
-      effective="2026-12-28"
+      effective="2026-12-30"
       summary={{
         title: 'In short',
         body: (
-          <List>
-          <li>The homepage post demo runs in your browser. Builtiz can <A href="#website-analytics">count visits without cookies</A> on the public site and skips them if your browser sends Do Not Track or Global Privacy Control.</li>
-          <li>Builtiz never includes your post text in <A href="#app-analytics">app usage counts</A>. When sharing is available, you can turn it off in Settings under Privacy.</li>
-          <li>Builtiz never sells your data or shows ads.</li>
-          <li>You can <A href="/data-deletion">request account deletion</A> at any time.</li>
-          </List>
+          <>
+            <List>
+              <li>Use <A href="#what">saved templates</A> on your signed-in devices, and remove them when you no longer need them.</li>
+              <li>Access to saved templates and account groups is off until you turn it on for an AI assistant in Settings.</li>
+              <li>Reuse available images and videos. Your assistant can read file details and descriptions without receiving the files.</li>
+              <li>The <A href="#website-analytics">public pages</A> can count Start free clicks. When you share <A href="#app-analytics">app usage</A>, Builtiz can count new drafts.</li>
+              <li>The pricing estimate and billing choice stay in your browser tab.</li>
+              <li>Builtiz gives <A href="#changes">30 days’ notice</A> before changes that affect your data or rights. Edits that leave your data and rights unchanged need no email if they only fix wording or links.</li>
+            </List>
+            <H3>Your privacy choices</H3>
+            <List>
+              <li>The homepage post demo runs in your browser. Builtiz can <A href="#website-analytics">count visits without cookies</A> on the public site and skips them if your browser sends Do Not Track or Global Privacy Control.</li>
+              <li>Builtiz never includes your post text in <A href="#app-analytics">app usage counts</A>. When sharing is available, you can turn it off in Settings under Privacy.</li>
+              <li>Builtiz never sells your data or shows ads.</li>
+              <li>You can <A href="/data-deletion">request account deletion</A> at any time.</li>
+            </List>
+          </>
         ),
       }}
       sections={sections}

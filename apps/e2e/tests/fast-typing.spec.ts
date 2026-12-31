@@ -67,6 +67,9 @@ test.describe('words that arrive fast', () => {
     await page.getByRole('dialog').getByRole('button', { name: /Post now/ }).click();
     const refusal = page.getByText("Builtiz didn't confirm your request. Reload Calendar to check before trying again.", { exact: true });
     await expect(refusal).toBeVisible();
+    const check = page.getByRole('link', { name: 'Check Calendar in a new tab' });
+    await expect(check).toHaveAttribute('href', '/calendar');
+    await expect(check).toHaveAttribute('target', '_blank');
     await words(page).click();
     await page.keyboard.type(' today');
     await expect(refusal).toHaveCount(0);

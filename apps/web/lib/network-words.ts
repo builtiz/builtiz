@@ -237,6 +237,14 @@ export function previewOf(network: PostNetwork, words: string, textMax?: number 
 /** Which words the editor shows: the shared words, or one network's own. */
 export type WordsTab = 'shared' | SocialNetwork;
 
+/** Preview the words being edited. With no shared destination, show the actual versions together. */
+export function previewForWords(tab: WordsTab, networks: readonly PostNetwork[], draft: Words): SocialNetwork | 'all' | null {
+  if (tab !== 'shared' && networks.includes(tab)) return tab;
+  const selected = networks.filter(isSocial);
+  if (!selected.some(network => typeof draft.versions[network] === 'string')) return null;
+  return selected.find(network => typeof draft.versions[network] !== 'string') ?? 'all';
+}
+
 /**
  * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
  * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is

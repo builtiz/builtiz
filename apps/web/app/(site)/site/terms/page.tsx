@@ -221,6 +221,7 @@ export default function TermsPage() {
 
   return (
     <LegalPage
+      art="terms"
       title="Terms of service"
       effective="2026-12-15"
       summary={{

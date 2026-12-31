@@ -159,9 +159,22 @@ export type CreateResult =
 export async function createDraft(
   db: Database,
   accountId: string,
-  input: { id?: string; title?: string; text?: string },
-): Promise<CreateResult> {
-  return inTransaction(db, async ({ db: tx }) => insertDraft(tx, accountId, input));
+  input: { id?: string; title?: string; text?: string; versions?: DraftVersions; socialAccountIds?: string[] },
+): Promise<CreateResult | { kind: 'refused'; reason: string; more?: string }> {
+  try {
+    return await inTransaction(db, async ({ db: tx }) => {
+      const made = await insertDraft(tx, accountId, input);
+      // A retry returns the first draft, including edits already made to its destinations.
+      if (made.kind !== 'created' || !input.socialAccountIds?.length) return made;
+      const selected = await chooseSocialAccountsIn(tx, accountId, made.draft.id, input.socialAccountIds);
+      if (selected.kind === 'refused') throw new DraftRefused(selected.reason, selected.more);
+      if (selected.kind !== 'done') throw new Error('The new draft could not be read back.');
+      return { kind: 'created', draft: selected.draft };
+    });
+  } catch (error) {
+    if (error instanceof DraftRefused) return { kind: 'refused', reason: error.reason, ...(error.more ? { more: error.more } : {}) };
+    throw error;
+  }
 }
 
 /**

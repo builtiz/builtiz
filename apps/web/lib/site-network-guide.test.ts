@@ -32,16 +32,35 @@ describe('network guides', () => {
     }
   });
 
-  it('keeps setup and previews separate, and links every public page once', async () => {
+  it('offers other published network guides with a current marker and separate review labels', async () => {
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
+    const siblings = html.split('aria-label="Network guides"')[1]!.split('</nav>')[0]!;
+    expect(siblings).toMatch(/<span aria-current="page"[^>]*>[\s\S]*?Bluesky/);
+    for (const page of networkPages().slice(0, 8).filter(({ slug }) => slug !== 'bluesky')) {
+      expect(siblings).toContain(`href="${page.href}"`);
+      if (page.inReview) expect(siblings).toMatch(/Not open yet\.|In review\./);
+    }
+    expect(siblings).toContain('min-h-11');
+  });
+
+  it('keeps setup and previews separate, and lists every public guide once', async () => {
     const { default: directory } = await import('../app/(site)/site/networks/page');
     const main = renderToStaticMarkup(directory()).split('<article')[1]!;
-    const [supported, previews] = main.split('id="previews"');
+    const [examples, cards] = main.split('id="supported"');
+    const [supported, previews] = cards!.split('id="previews"');
     for (const page of networkPages()) {
       const link = `href="${page.href}"`;
-      expect(main.split(link)).toHaveLength(2);
+      expect(cards!.split(link)).toHaveLength(2);
       expect(page.inReview ? previews : supported).toContain(link);
       expect(main).toContain(page.destination);
+      if (page.inReview) expect(examples).not.toContain(link);
+      else expect(examples).toContain(`id="network-${page.slug}" href="${page.href}"`);
     }
+    const selected = networkPages().find(({ inReview }) => !inReview)!;
+    expect(examples).toContain(`href="${selected.href}"`);
+    expect(examples).toContain(`href="/#write-${selected.slug}"`);
+    expect(examples).toContain(selected.example.text);
   });
 
   it.each(networkPages())('cross-links from $name only when it appears in the draft example', async ({ slug, inReview }) => {
@@ -54,12 +73,21 @@ describe('network guides', () => {
     if (shouldLink) expect(html).toContain('All networks');
   });
 
-  it('omits the example link when verification for the assistant guide has expired', async () => {
+  it('keeps a generic example link when verification for named assistant guides has expired', async () => {
     vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
     expect(html).not.toContain('#first-draft-title');
+    expect(html).toContain('href="/assistants#draft-example"');
     expect(html).toContain('Bluesky example');
+  });
+
+  it('keeps the generic example link when the configured address cannot be used', async () => {
+    vi.stubEnv('NEXT_PUBLIC_MCP_URL', 'https://');
+    const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
+    expect(html).not.toContain('#first-draft-title');
+    expect(html).toContain('href="/assistants#draft-example"');
   });
 
   it('does not link to the example through the other network when one destination is in review', async () => {
@@ -174,7 +202,7 @@ it('keeps the X guide consistent while image delivery is unconfirmed', async () 
 
 it('records the checked Mastodon photo path without weakening its limits', () => {
   const page = networkPages().find((entry) => entry.slug === 'mastodon')!;
-  expect(page.example.format).toBe('Sample photo post text');
+  expect(page.example.format).toBe('Sample newsletter announcement');
   expect(page.example.details).toContain('checked on a real Mastodon server');
   expect(page.limits.join(' ')).toContain('up to 4 images');
   expect(page.limits.join(' ')).toContain('description of up to 1,500 characters');
@@ -184,6 +212,6 @@ it('shows an Instagram caption example without suggesting it can be published al
   const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
   const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'instagram' }) }));
   const visible = renderedText(html);
-  expect(visible).toContain('Sample Reel caption');
+  expect(visible).toContain('Sample carousel caption');
   expect(visible).toContain('Instagram needs a photo or video to post.');
 });

@@ -1,6 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import type { ReactNode } from 'react';
-import { appFontLazy } from './app-font';
+import { appFontLazy, displayLazy } from './app-font';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -15,7 +15,7 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="en" className={appFontLazy.variable}>
+    <html lang="en" className={`${appFontLazy.variable} ${displayLazy.variable}`}>
       <body>
         <a
           href="#main"

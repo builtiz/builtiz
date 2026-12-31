@@ -1,8 +1,8 @@
 import { ASSISTANT_TOOLS, assistantKind, createAnalytics, eventId, fakeTransport, useAnalytics, type Analytics, type FakeTransport } from '@builtiz/analytics';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type { Http, HttpRequest } from '@builtiz/connectors';
 import { ASSISTANT_POST_NOW_MINUTES, ASSISTANT_TOOLS_THAT_CHANGE, ASSISTANT_TOOLS_THAT_READ } from '@builtiz/contracts';
-import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, posts, sandboxCheckouts, socialAccounts, subscriptions, undoLinks, type DbHandle } from '@builtiz/db';
+import { accounts, assistantActions, assistants, authOauthClients, draftMedia, drafts, media, postMedia, postTemplates, posts, savedChoices, sandboxCheckouts, socialAccounts, subscriptions, undoLinks, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import request from 'supertest';
@@ -153,7 +153,7 @@ describe('the tool list', () => {
     const { message } = await rpc(undefined, 'tools/list');
     const tools = message.result.tools as Array<{ name: string; title?: string; annotations?: Record<string, unknown> }>;
     expect(tools.map((one) => one.name).sort()).toEqual(
-      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'review_draft', 'list_draft_media', 'attach_draft_media', 'check_schedule_availability', 'get_delivery', 'get_post_performance', 'get_publishing_summary', 'undo_delivery', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
+      ['create_draft', 'find_mastodon_limit', 'get_approve_link', 'get_draft', 'get_post', 'list_drafts', 'list_posts', 'list_social_accounts', 'post_now', 'preview_post', 'review_draft', 'list_draft_media', 'attach_draft_media', 'list_post_templates', 'get_post_template', 'list_account_groups', 'check_schedule_availability', 'get_delivery', 'get_post_performance', 'get_publishing_summary', 'undo_delivery', 'schedule_post', 'unschedule_post', 'update_draft'].sort(),
     );
     // The web app tells a lost call that nothing changed only for a tool that reads (packages/contracts): the two lists
     // together are every tool, and each sits in the list its annotations say.
@@ -171,6 +171,9 @@ describe('the tool list', () => {
       ['get_post_performance', 'Get post performance'],
       ['get_publishing_summary', 'Get publishing summary'],
       ['list_draft_media', 'List files on a draft'],
+      ['list_post_templates', 'List saved post templates'],
+      ['get_post_template', 'Read a saved post template'],
+      ['list_account_groups', 'List saved account groups'],
       ['list_drafts', 'List drafts'],
       ['list_posts', 'List posts'],
       ['list_social_accounts', 'List social accounts'],
@@ -192,6 +195,71 @@ describe('the tool list', () => {
       expect(one.annotations?.openWorldHint, one.name).toBe(openWorld.has(one.name));
       if (writes.has(one.name)) expect(one.annotations?.idempotentHint, one.name).toBeUndefined();
     }
+  });
+});
+
+describe('saved template and account group tools', () => {
+  it('requires a separate access grant, limits data to the person’s account and composes with draft-only review', async () => {
+    const ada = await api.person();
+    const other = await api.person();
+    const first = await socialAccount(ada, 'first.test');
+    const second = await socialAccount(ada, 'second.test');
+    const foreign = await socialAccount(other, 'other.test');
+    const [own, privateTemplate] = await handle.db.insert(postTemplates).values([
+      { accountId: ada.accountId, id: randomUUID(), name: 'Weekly update', text: 'Weekly update: [detail]' },
+      { accountId: other.accountId, id: randomUUID(), name: 'Other template', text: 'Private template words' },
+    ]).returning();
+    const [group] = await handle.db.insert(savedChoices).values([
+      { accountId: ada.accountId, id: randomUUID(), name: 'Weekly group', socialAccountIds: [first, second] },
+      { accountId: other.accountId, id: randomUUID(), name: 'Other group', socialAccountIds: [foreign] },
+    ]).returning();
+    const token = await connect(ada, { canPost: false, scope: 'offline_access drafts' });
+    expect((await rpc(undefined, 'tools/call', { name: 'list_post_templates', arguments: {} })).status).toBe(401);
+    const [assistant] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(assistant.canReadSavedContent).toBe(false);
+    for (const [name, args] of [
+      ['list_post_templates', {}], ['get_post_template', { id: own!.id }], ['list_account_groups', {}],
+    ] as const) {
+      const result = await tool(token, name, args);
+      expect(result.isError).toBe(true);
+      expect(result.text).toContain('needs permission to read saved templates and account groups');
+      expect(JSON.stringify(result)).not.toContain('Weekly');
+    }
+    const accessPath = '/api/assistants/' + assistant.id + '/access';
+    await ada.agent.patch(accessPath).send({ canReadSavedContent: true }).expect(400);
+    await ada.agent.patch('/api/assistants/' + assistant.id).send({ canReadSavedContent: true, expectedAccess: assistant }).expect(400);
+    await other.agent.patch(accessPath).send({ canReadSavedContent: true, expectedAccess: assistant }).expect(404);
+    const granted = (await ada.agent.patch(accessPath).send({ canReadSavedContent: true, expectedAccess: assistant }).expect(200)).body;
+    expect(granted).toMatchObject({ canPost: false, canReadSavedContent: true, socialAccountIds: [] });
+    const templates = await tool(token, 'list_post_templates');
+    expect(templates.data.templates).toEqual([{ id: own!.id, name: own!.name }]);
+    expect(templates.text).not.toContain('Weekly update: [detail]');
+    const template = await tool(token, 'get_post_template', { id: own!.id });
+    expect(template.data.template).toMatchObject({ id: own!.id, text: own!.text });
+    expect((await tool(token, 'get_post_template', { id: privateTemplate!.id })).isError).toBe(true);
+    expect((await tool(token, 'list_account_groups')).data.groups).toEqual([
+      { id: group!.id, name: group!.name, socialAccountIds: [first, second], unavailableCount: 0 },
+    ]);
+    const written = await tool(token, 'create_draft', { text: template.data.template.text.replace('[detail]', 'We shipped.'), socialAccountIds: [first, second] });
+    expect(written.isError).toBe(false);
+    const id = written.data.draft.id;
+    const draft = (await tool(token, 'get_draft', { id })).data.draft;
+    expect(draft.text).toBe('Weekly update: We shipped.');
+    expect(draft.socialAccountIds).toEqual(expect.arrayContaining([first, second]));
+    expect((await tool(token, 'review_draft', { draftId: id, revision: draft.revision, socialAccountIds: [first, second] })).data.destinations).toHaveLength(2);
+    expect(await handle.db.select({ id: posts.id }).from(posts).where(eq(posts.draftId, id))).toEqual([]);
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, second));
+    const incomplete = await tool(token, 'list_account_groups');
+    expect(incomplete.data.groups).toEqual([{ id: group!.id, name: group!.name, socialAccountIds: [first], unavailableCount: 1 }]);
+    expect(incomplete.text).toContain('Some saved accounts are unavailable');
+    await handle.db.update(postTemplates).set({ name: null, text: null, deletedAt: new Date() }).where(eq(postTemplates.id, own!.id));
+    expect((await tool(token, 'get_post_template', { id: own!.id })).isError).toBe(true);
+    expect((await tool(token, 'list_post_templates')).data.templates).toEqual([]);
+    const revoked = (await ada.agent.patch(accessPath).send({ canReadSavedContent: false, expectedAccess: granted }).expect(200)).body;
+    expect(revoked.canReadSavedContent).toBe(false);
+    await ada.agent.patch(accessPath).send({ canReadSavedContent: true, expectedAccess: granted }).expect(409);
+    expect((await tool(token, 'list_account_groups')).isError).toBe(true);
+    expect((await tool(token, 'get_draft', { id })).isError).toBe(false);
   });
 });
 
@@ -1529,6 +1597,13 @@ describe('analytics', () => {
     const id = made.data.draft.id as string;
     await tool(token, 'list_drafts', { search: CANARY });
     await tool(token, 'get_draft', { id: '00000000-0000-4000-8000-000000000000' });
+    const [template] = await handle.db.insert(postTemplates).values({ accountId: ada.accountId, id: randomUUID(), name: 'Template ' + CANARY, text: 'Words ' + CANARY }).returning();
+    await handle.db.insert(savedChoices).values({ accountId: ada.accountId, id: randomUUID(), name: CANARY, socialAccountIds: [bluesky] });
+    const [access] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    await ada.agent.patch('/api/assistants/' + access.id + '/access').send({ canReadSavedContent: true, expectedAccess: access }).expect(200);
+    await tool(token, 'list_post_templates');
+    await tool(token, 'get_post_template', { id: template!.id });
+    await tool(token, 'list_account_groups');
     await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
     // Pressed again: the draft is already scheduled, so it is not counted again.
     await ada.agent.post('/api/drafts/schedule-many').send({ items: [{ id, revision: 1, publishAt: inHours(5), socialAccountIds: [bluesky] }] }).expect(200);
@@ -1541,6 +1616,9 @@ describe('analytics', () => {
       { assistant: 'claude', tool: 'create_draft', outcome: 'drafted', duration: 'under_1s' },
       { assistant: 'claude', tool: 'list_drafts', outcome: 'read', duration: 'under_1s' },
       { assistant: 'claude', tool: 'get_draft', outcome: 'refused', duration: 'under_1s' },
+      { assistant: 'claude', tool: 'list_post_templates', outcome: 'read', duration: 'under_1s' },
+      { assistant: 'claude', tool: 'get_post_template', outcome: 'read', duration: 'under_1s' },
+      { assistant: 'claude', tool: 'list_account_groups', outcome: 'read', duration: 'under_1s' },
     ]);
     expect(named('assistant_drafts_approved').map((e) => e.properties)).toEqual([{ count: 1 }]);
     expect(named('assistant_disconnected').map((e) => e.properties)).toEqual([{ assistant: 'claude' }]);

@@ -193,8 +193,9 @@ const startApi = (env) =>
 await startApi(apiEnv);
 const firstApi = children.at(-1);
 if (!setupCode) throw new Error('The API did not write a set-up code to its log.');
-// The worker checks each uploaded image (and would post a post whose time came; the tests schedule none that near).
-await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready: /\[worker\] started/ });
+// The dated sample week must stay still. In a capture run no worker may pick up
+// its fictional scheduled posts. All other runs use the normal image and delivery worker.
+if (process.env.E2E_CAPTURES !== '1') await start('worker', 'node', ['dist/worker.js'], { cwd: api, env: apiEnv, ready: /\[worker\] started/ });
 
 // 3. The web app, built as the hosted copy is: with its public pages, a PostHog key and a Sentry address.
 const webEnv = {

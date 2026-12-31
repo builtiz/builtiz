@@ -144,6 +144,7 @@ function route(method: string, path: string[], emailList: boolean): Plan {
   if (area === 'support' && method === 'POST' && rest.length === 0) return { kind: 'forward', path: '/api/support', hasBody: true, search: 'none' };
   if (area === 'plan') {
     if (method === 'GET' && rest.length === 0) return { kind: 'forward', path: '/api/plan', hasBody: false, search: 'none' };
+    if (method === 'GET' && rest.length === 1 && rest[0] === 'usage') return { kind: 'forward', path: '/api/plan/usage', hasBody: false, search: 'none' };
     if (method === 'POST' && rest.length === 1 && rest[0] === 'checkout') return { kind: 'forward', path: '/api/plan/checkout', hasBody: true, search: 'none' };
     return NOT_FOUND;
   }
@@ -224,6 +225,18 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     if (action === 'engagement' && method === 'GET') return { kind: 'forward', path: `/api/posts/${id}/engagement`, hasBody: false, search: 'none' };
     if (method === 'POST' && POST_ACTIONS.has(action)) return { kind: 'forward', path: `/api/posts/${id}/${action}`, hasBody: true, search: 'none' };
     return POST_NOT_FOUND;
+  }
+  if (area === 'publishing-preferences' && rest.length === 0 && (method === 'GET' || method === 'PUT')) {
+    return { kind: 'forward', path: '/api/publishing-preferences', hasBody: method === 'PUT', search: 'none' };
+  }
+  if (area === 'post-templates') {
+    const [id, ...more] = rest;
+    if (more.length) return NOT_FOUND;
+    if (!id && method === 'GET') return { kind: 'forward', path: '/api/post-templates', hasBody: false, search: 'none' };
+    if (id && UUID.test(id) && (method === 'PUT' || method === 'DELETE')) {
+      return { kind: 'forward', path: `/api/post-templates/${id}`, hasBody: method === 'PUT', search: 'none' };
+    }
+    return NOT_FOUND;
   }
   if (area === 'social-accounts') {
     const [first, action, step, ...more] = rest;

@@ -4,6 +4,7 @@ import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type CheckoutSelection, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
 import { Notice } from '@/components/notice';
+import { PlanUsagePanel } from '@/components/plan-usage';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
@@ -284,6 +285,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         <SectionHeader title="Your Free plan" titleId="plan-details" />
         <SectionBody>
           <p>Free includes {PLANS.free.postsPerMonth} posts a month and one account per supported network. One update to three accounts uses three posts.</p>
+          {account ? <PlanUsagePanel key={`${account}:free`} account={account} plan="free" zone={zone} /> : null}
           <p className="text-ink-secondary">Posting on X requires a paid plan. Upgrades are currently closed.</p>
           <div className="flex flex-wrap items-center gap-3">
             <Button asChild className="min-h-11"><a href="/">Back to Write</a></Button>
@@ -303,6 +305,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {status?.plan && me?.accountId === account ? (
           <p className="text-ink-secondary">Billing account · <span className="break-all">{me.user.email}</span></p>
         ) : null}
+        {status?.plan && account ? <PlanUsagePanel key={`${account}:${status.plan}`} account={account} plan={status.plan} zone={zone} /> : null}
         {checkout === 'closed' && !reservation && !pending && !subscription ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
         {subscription ? (
           <>

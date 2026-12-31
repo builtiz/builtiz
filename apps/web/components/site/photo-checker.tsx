@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, ImagePlus, LockKeyhole } from 'lucide-react';
+import { ArrowDown, Check, Copy, ImagePlus, LockKeyhole } from 'lucide-react';
 import { countSeen, RULES } from '@builtiz/connectors/rules';
 import { Button } from '@/components/ui/button';
 import { NetworkIcon } from '@/components/network-mark';
 import { PHOTO_NETWORKS, photoCheck, photoFormat, type PhotoInfo, type PhotoNetwork } from '@/lib/photo-checker';
 import { readPicture } from '@/lib/profile-images';
 import { TEXT_LINK } from './text-link';
+import styles from './draft-example.module.css';
 
 const MAX_FILE_BYTES = 12_000_000;
 const MAX_ALT_INPUT = 12_000;
@@ -185,17 +186,17 @@ export function PhotoChecker() {
   }
 
   return (
-    <div className="ph-no-capture mt-8 min-w-0 space-y-6">
+    <div className="ph-no-capture mt-5 min-w-0 space-y-6 sm:mt-8">
       <section aria-labelledby="photo-check-input-heading" className="rounded-panel bg-card p-5 shadow-card sm:p-7">
         <h2 id="photo-check-input-heading" className="text-display">Choose a photo and write its description</h2>
         <div className="mt-5 grid min-w-0 gap-6 md:grid-cols-2 md:gap-8">
           <div className="min-w-0">
-            <div className="grid min-h-40 place-items-center overflow-hidden rounded-xl bg-background p-4 sm:min-h-48">
+            <div className={`grid min-h-28 place-items-center overflow-hidden rounded-xl p-4 sm:min-h-48 ${styles.paper}`}>
               {photo ? (
                 <canvas ref={preview} role="img" aria-label="Your selected photo" className="max-h-56 max-w-full rounded-lg object-contain" />
               ) : (
                 <div className="grid justify-items-center gap-2 text-center">
-                  <ImagePlus aria-hidden className="size-9 text-ink-secondary" />
+                  <span className="grid size-11 place-items-center rounded-xl bg-card shadow-card sm:size-14"><ImagePlus aria-hidden className="size-6 text-ink-secondary sm:size-8" /></span>
                   <p className="text-lead font-semibold">Add your photo</p>
                   <p className="text-body text-ink-secondary">JPG or PNG, up to 12 MB</p>
                 </div>
@@ -249,19 +250,28 @@ export function PhotoChecker() {
             </div>
           </div>
         </div>
+        {photo ? (
+          <button type="button" className="mt-4 inline-flex min-h-11 items-center gap-2 rounded-lg border border-input-edge/35 bg-background px-3 text-body font-semibold hover:bg-accent" onClick={() => {
+            const results = document.getElementById('photo-check-results');
+            results?.focus({ preventScroll: true });
+            results?.scrollIntoView({ block: 'start', behavior: 'instant' });
+          }}>
+            See checks for five networks <ArrowDown aria-hidden="true" className="size-4" />
+          </button>
+        ) : null}
         <p className="mt-5 flex items-start gap-2 border-t border-input-edge/30 pt-4 text-body text-ink-secondary">
           <LockKeyhole aria-hidden className="mt-0.5 size-4 shrink-0" />
           <span>Your photo and image description stay in this tab. Copy your description before closing or reloading the page.</span>
         </p>
       </section>
-      <section aria-labelledby="photo-check-results">
-        <h2 id="photo-check-results" className="text-display">Compare five networks</h2>
+      <section aria-labelledby="photo-check-results" className={`rounded-panel p-3 sm:p-5 ${styles.paper}`}>
+        <h2 id="photo-check-results" tabIndex={-1} className="scroll-mt-3 text-display">Compare five networks</h2>
         <p className="mt-2 text-body text-ink-secondary">These are the photo and image description limits Builtiz uses. A larger file may fit after Builtiz prepares a smaller copy. Network limits and account permissions can still affect delivery.</p>
         <p id="photo-check-guide-note" className="mt-2 text-body text-ink-secondary">The network guides and post checker open in a new tab to keep your work here.</p>
         <ul className="mt-4 space-y-3">
           {PHOTO_NETWORKS.map(network => <NetworkCheck key={network} network={network} photo={photo} description={description} />)}
         </ul>
-        <p className="mt-4 text-body text-ink-secondary">Need text for the post itself? <RelatedToolLink href="/tools/social-post-checker">Compare post lengths</RelatedToolLink>.</p>
+        <p className="mt-4 text-body text-ink-secondary [&_a]:text-foreground [&_a:hover]:decoration-2">Need text for the post itself? <RelatedToolLink href="/tools/social-post-checker">Compare post lengths</RelatedToolLink>.</p>
       </section>
       <noscript><p className="text-lead text-ink-secondary">Enable JavaScript to check a photo and count characters in its description on your device.</p></noscript>
     </div>

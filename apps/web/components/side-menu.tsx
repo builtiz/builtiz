@@ -1,6 +1,6 @@
 'use client';
 
-import { AtSign, CalendarDays, ChartNoAxesColumn, CheckCheck, PenLine } from 'lucide-react';
+import { AtSign, CalendarDays, ChartNoAxesColumn, LayoutDashboard, CheckCheck, PenLine } from 'lucide-react';
 import Link from 'next/link';
 import { Wordmark } from '@/components/wordmark';
 import { usePathname, useSearchParams } from 'next/navigation';
@@ -58,12 +58,19 @@ export function SideMenu() {
   return (
     <nav
       aria-label="Main"
-      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2.5 md:sticky md:flex-nowrap md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-4.5 md:overflow-visible md:px-3 md:py-4.5"
+      className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1.5 px-3 pt-2.5 md:sticky md:flex-nowrap md:top-0 md:h-dvh md:w-menu md:flex-col md:items-stretch md:gap-1.5 md:overflow-visible md:px-3 md:py-4.5"
     >
-      <Link href="/" className="mr-auto flex w-fit items-center rounded-md px-2 py-1 md:mr-0 md:px-2.5 md:py-2">
+      <Link href="/" className="mr-auto flex w-fit items-center rounded-md px-2 py-1 md:mr-0 md:mb-3 md:px-2.5 md:py-2">
         <Wordmark className="h-5 md:h-6" />
       </Link>
-      <ul className="order-last flex w-full gap-0.5 md:order-none md:w-auto md:flex-col">
+      <Link
+        href="/dashboard"
+        aria-current={path === '/dashboard' ? 'page' : undefined}
+        className="flex min-h-10 items-center gap-2 rounded-lg px-2.5 text-ink-secondary hover:bg-accent hover:text-foreground aria-[current=page]:bg-foreground aria-[current=page]:font-semibold aria-[current=page]:text-card max-md:text-xs md:gap-2.5"
+      >
+        <LayoutDashboard aria-hidden="true" className="size-4" /> Dashboard
+      </Link>
+      <ul className="order-last flex w-full gap-0.5 md:gap-1.5 md:order-none md:w-auto md:flex-col">
         {ITEMS.map((item) => (
           <li key={item.href} className="max-md:min-w-0 max-md:flex-auto">
             <Link

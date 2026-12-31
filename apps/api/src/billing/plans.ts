@@ -1,6 +1,6 @@
-import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName } from '@builtiz/contracts';
+import { PAID_CHECKOUT_READY, PLAN_NAMES, PLANS, type PlanLimits, type PlanName, type PlanUsage } from '@builtiz/contracts';
 import { xCountsAsLinkPost } from '@builtiz/connectors';
-import { accounts, postMedia, posts, sandboxCheckouts, subscriptions, type Database, type Post, type TxDatabase } from '@builtiz/db';
+import { accounts, postMedia, posts, sandboxCheckouts, subscriptions, inTransaction, type Database, type Post, type TxDatabase } from '@builtiz/db';
 import { and, eq, gte, inArray, isNotNull, lt, ne, not, notInArray, or, isNull, sql } from 'drizzle-orm';
 import type { CompletedCheckout, ProviderEnv } from './provider.js';
 import { nothingCanStillPost } from '../late-success.js';
@@ -341,28 +341,54 @@ export const postImageCount = sql<number>`(select count(*)::int from ${postMedia
  * The plan's posts on X (`onX`) or on the other networks, of every social account of the person, from `since` to
  * `until` (one plan month, `planMonth`), the post being checked left out. Walks `posts_account_publish_at_idx`.
  */
+function countedInMonth(accountId: string, onX: boolean, since: Date, until: Date) {
+  return and(
+    eq(posts.accountId, accountId),
+    gte(posts.publishAt, since),
+    lt(posts.publishAt, until),
+    isNotNull(posts.socialAccountId),
+    onX ? eq(posts.network, 'x') : and(ne(posts.network, 'x'), ne(posts.network, 'fake')),
+    counted,
+  );
+}
+
 export async function planPostsSince(
   tx: Reader,
   accountId: string,
   onX: boolean,
   since: Date,
-  except: { draftId: string; socialAccountId: string; postId?: string },
+  except: { draftId: string; socialAccountId: string; postId?: string } | null,
   until: Date,
 ): Promise<Array<{ text: string; publishAt: Date; imageCount: number }>> {
   return tx
     .select({ text: posts.text, publishAt: posts.publishAt, imageCount: postImageCount })
     .from(posts)
-    .where(
-      and(
-        eq(posts.accountId, accountId),
-        gte(posts.publishAt, since),
-        lt(posts.publishAt, until),
-        isNotNull(posts.socialAccountId),
-        onX ? eq(posts.network, 'x') : and(ne(posts.network, 'x'), ne(posts.network, 'fake')),
-        counted,
-        notThis(except),
-      ),
-    );
+    .where(and(countedInMonth(accountId, onX, since, until), except ? notThis(except) : undefined));
+}
+
+/** The allowance and reservations in the current plan month, using the same predicates as Schedule. */
+export async function currentPlanUsage(db: Database, billing: Billing, accountId: string): Promise<PlanUsage | null> {
+  return inTransaction(db, async ({ db: tx }) => {
+    // One snapshot for the current plan, its month and counts, even when a payment or publish settles meanwhile.
+    await tx.execute(sql`set transaction isolation level repeatable read, read only`);
+    const plan = await billing.planOf(tx, accountId);
+    if (!plan) return null;
+    const result = await tx.execute<{ now: string }>(sql`select now()::text as now`);
+    const now = new Date(result.rows[0]!.now);
+    const { start, next } = planMonth(plan, now);
+    const [other] = await tx.select({ used: sql<number>`count(*)`.mapWith(Number) }).from(posts)
+      .where(countedInMonth(accountId, false, start, next));
+    // Use the same link and image classification as the X scheduling check.
+    const x = await planPostsSince(tx, accountId, true, start, null, next);
+    return {
+      plan: plan.name,
+      startsAt: start.toISOString(),
+      resetsAt: next.toISOString(),
+      other: { used: other!.used, limit: plan.limits.postsPerMonth },
+      x: { used: x.length, limit: plan.limits.xPostsPerMonth },
+      xLinks: { used: x.filter((post) => xCountsAsLinkPost(post.text, post.imageCount)).length, limit: plan.limits.xLinkPostsPerMonth },
+    };
+  });
 }
 
 /**

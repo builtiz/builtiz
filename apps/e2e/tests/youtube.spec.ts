@@ -133,12 +133,16 @@ test.describe("YouTube's fields on a draft", () => {
   test("on a phone, the chosen network's tab is shown whole, never cut at the edge of the tab line", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto(`/drafts/${byKeys}`);
+    // With standard text both tabs now fit. Exercise a phone with larger text (125%).
+    await page.addStyleTag({ content: 'html { font-size: 20px !important; }' });
     const tab = page.getByRole('tab', { name: /YouTube/ });
     const line = page.getByRole('tablist', { name: 'Words for' });
     await expect(tab).toBeVisible();
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const [before, strip] = await Promise.all([tab.boundingBox(), line.boundingBox()]);
     if (!before || !strip) throw new Error('The tab line is not on the screen.');
     // The test means something only while the tab starts cut at the line's right edge.
+    expect(before.x).toBeLessThan(strip.x + strip.width - 1);
     expect(before.x + before.width).toBeGreaterThan(strip.x + strip.width + 1);
     // A finger taps the part it can see; nothing scrolls the line first (a scripted click would).
     await page.mouse.click((before.x + strip.x + strip.width) / 2, before.y + before.height / 2);

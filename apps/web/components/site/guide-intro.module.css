@@ -1,5 +1,5 @@
 .intro {
-  background: linear-gradient(115deg, var(--card) 14%, #e4ecff 90%);
+  background: linear-gradient(115deg, var(--card) 14%, #e1e5ff 90%);
 }
 .intro::before {
   content: '';
@@ -13,4 +13,9 @@
   .intro::before {
     mask-image: linear-gradient(105deg, transparent 68%, rgb(0 0 0 / 50%));
   }
+}
+
+/* Preserve link contrast over the tinted end of the paper and its dots. */
+.intro a:global(.text-link):not(:hover) {
+  color: #932b00;
 }

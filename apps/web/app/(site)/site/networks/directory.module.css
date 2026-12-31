@@ -1,0 +1,193 @@
+.catalog {
+  margin-block: clamp(2.75rem, 5vw, 4.5rem);
+}
+.catalog h2 {
+  font-size: clamp(1.85rem, 3.1vw, 2.65rem);
+  line-height: 1.12;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.filters {
+  margin-block: 1.5rem;
+  padding: clamp(1rem, 2.8vw, 1.75rem);
+  border: 1px solid #dce2f0;
+  border-radius: 1.25rem;
+  background: linear-gradient(120deg, #f3f5ff, #e6edff);
+}
+.filterIntro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: .5rem;
+  font-weight: 650;
+}
+.filterIntro > span {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.filterFields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .95rem;
+  margin-top: 1rem;
+}
+.filterFields label {
+  display: flex;
+  flex-direction: column;
+  gap: .375rem;
+  font-size: .95rem;
+  font-weight: 650;
+  min-width: 0;
+}
+.filterFields select {
+  display: block;
+  width: 100%;
+  min-height: 3rem;
+  border: 1px solid #a9b3cc;
+  border-radius: .75rem;
+  background: white;
+  padding: .6rem .7rem;
+  color: var(--foreground);
+  font: inherit;
+}
+.resultCount {
+  margin-top: 1rem;
+  font-size: .95rem;
+  color: #3d4354;
+  font-weight: 600;
+}
+.results {
+  margin-top: 1.75rem;
+}
+.results h3, .empty h3 {
+  font: 600 1.45rem/1.25 var(--font-fredoka), sans-serif;
+  margin-bottom: .9rem;
+}
+.results .cardFacts {
+  min-width: 0;
+}
+.results > div h3 {
+  margin-bottom: 0;
+}
+.cardFacts {
+  display: flex;
+  flex-direction: column;
+  gap: .5rem;
+}
+.format {
+  align-self: start;
+  display: block;
+  border-radius: .45rem;
+  background: #eef2ff;
+  color: #394465;
+  padding: .3rem .55rem;
+  line-height: 1.35;
+  font-weight: 600;
+  font-size: .85rem;
+}
+.review {
+  align-self: start;
+  width: fit-content;
+  border-radius: .45rem;
+  background: #fff0e6;
+  color: #793616;
+  padding: .3rem .55rem;
+  font-size: .875rem;
+  font-weight: 650;
+}
+.cardBottom {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .4rem 1rem;
+  margin-top: auto;
+  font-size: .875rem;
+  color: var(--ink-secondary);
+}
+.cardBottom > span:last-child {
+  color: var(--foreground);
+  margin-top: 0;
+  font-size: .95rem;
+}
+.empty {
+  border: 1px solid #dce2f0;
+  background: #f7f8fb;
+  border-radius: 1.25rem;
+  padding: clamp(1.5rem, 4vw, 2rem);
+}
+.empty p {
+  color: var(--ink-secondary);
+}
+
+@media (max-width: 43rem) {
+  .filterFields { grid-template-columns: 1fr; gap: .7rem; }
+}
+
+.workflow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+.workflow > div {
+  display: flex;
+  align-items: flex-start;
+  flex-direction: column;
+  gap: .7rem;
+  padding: clamp(1.3rem, 2.8vw, 2rem);
+  background: #eff3ff;
+  border: 1px solid #e1e6f3;
+  border-radius: 1.25rem;
+}
+.workflow > div:nth-child(2) { background: #fff3e9; }
+.workflow > div:nth-child(3) { background: #f0edff; }
+.workflow img { width: 5.25rem; height: 5.25rem; object-fit: contain; }
+.workflow h3 { font: 600 1.45rem/1.15 var(--font-fredoka), sans-serif; }
+.workflow p { color: #3d4354; line-height: 1.5; }
+.workflow a { margin-top: auto; }
+
+@media (max-width: 51rem) {
+  .workflow { grid-template-columns: 1fr; gap: .7rem; }
+}
+
+.examplePair {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.45fr);
+  gap: clamp(1rem, 3vw, 2rem);
+  align-items: center;
+}
+.examplePair > :last-child {
+  width: 100%;
+}
+.source {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  align-items: start;
+  gap: .8rem;
+}
+.source h3 {
+  font: 600 1.55rem/1.15 var(--font-fredoka), sans-serif;
+}
+.source img { width: 6rem; height: 6rem; }
+.source p { line-height: 1.55; color: #303849; }
+.sourceArrow {
+  display: flex;
+  gap: .75rem;
+  align-items: center;
+  color: #3d4980;
+  font-weight: 650;
+}
+.whyVersion {
+  padding-top: .75rem;
+  border-top: 1px solid #b5c3e5;
+  font-size: .95rem;
+}
+@media (max-width: 51rem) {
+  .examplePair { grid-template-columns: minmax(0, 1fr); }
+  .source { gap: .5rem; }
+  .source img { width: 3.5rem; height: 3.5rem; }
+  .sourceArrow svg { transform: rotate(90deg); }
+}

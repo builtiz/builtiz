@@ -33,19 +33,26 @@ export function SiteBar({ signInHref, launch, startHref }: {
   launch: boolean;
   startHref: string | null;
 }) {
-  const groups = footerGroups().flatMap((group) => {
+  const footer = footerGroups();
+  const groupsForProduct = footer.find(group => group.title === 'Builtiz')?.links.filter(link => link.href !== '/pricing') ?? [];
+  const groups = footer.flatMap((group) => {
     const path = groupsByTitle.get(group.title);
     const links = path === '/tools' ? [{ href: '/#write', label: 'Compare two posts' }, ...group.links] : group.links;
     return path ? [{ ...group, links, path }] : [];
   });
 
   return (
-    <header data-site-bar="" className="sticky top-0 z-20 bg-background">
+    <header data-site-bar="" className="sticky top-0 z-20 bg-background/95 shadow-[0_1px_0_#1b1d2210] backdrop-blur-lg">
       <nav aria-label="Builtiz" className="mx-auto flex min-h-16 w-full max-w-site flex-wrap items-center justify-between gap-x-1 px-3 max-[22rem]:px-2 sm:min-h-[4.5rem] sm:px-6">
         <Link href="/" aria-label="Builtiz, home" className="inline-flex h-11 shrink-0 items-center rounded-md">
           <BrandMark className="h-6 max-[22rem]:h-5 max-[19rem]:h-4 sm:h-7" />
         </Link>
         <ul className="ml-auto flex flex-wrap items-center justify-end text-lead">
+          <li className="relative hidden lg:block">
+            <SiteMenu group={{ title: 'Product', path: '/tour' }}>
+              <Destinations links={groupsForProduct} />
+            </SiteMenu>
+          </li>
           {groups.map(({ title, path, links }) => (
             <li key={path} className="relative hidden lg:block">
               <SiteMenu group={{ title, path }}>
@@ -64,8 +71,10 @@ export function SiteBar({ signInHref, launch, startHref }: {
           <li className="lg:hidden">
             <SiteMenu>
               <div className="grid grid-cols-2 gap-x-1 gap-y-3">
-                <div className="col-span-2 flex border-b border-border pb-1">
+                <div className="col-span-2 flex flex-wrap border-b border-border pb-1">
                   <BarLink href="/" label="Home" className={linkClass} />
+                  <BarLink href="/tour" label="Tour" className={linkClass} />
+                  <BarLink href="/compare" label="Compare" className={linkClass} />
                   <BarLink href="/pricing" label="Pricing" className={linkClass} />
                 </div>
                 {groups.map(({ title, path, links }) => (

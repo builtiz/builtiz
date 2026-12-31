@@ -19,6 +19,9 @@ function placeNow(): Place {
     // Over the composer's bar at the foot when there is one, so it never covers its buttons; in a sheet or dialog,
     // over its last button ("Done"), so it covers neither that nor the page behind.
     const dialog = [...document.querySelectorAll('[role="dialog"], [role="alertdialog"]')].filter(visible).at(-1)
+    // A centered dialog ends with an absolutely positioned close icon at its top.
+    // Use the space below the dialog instead of anchoring a message to that icon.
+    if (dialog?.matches('[data-slot="dialog-content"]')) return { position: "bottom-center", offset: { bottom: 12 } }
     const bar = dialog
       ? [...dialog.querySelectorAll("button")].filter(visible).at(-1)
       : [...document.querySelectorAll("[data-compose-bar]")].filter(visible).at(-1)

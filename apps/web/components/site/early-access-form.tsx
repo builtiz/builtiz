@@ -1,6 +1,6 @@
 'use client';
 
-import { CircleCheck } from 'lucide-react';
+import { FlightArt } from '@/components/flight-art';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
@@ -32,8 +32,7 @@ function Consent() {
 
 /**
  * "Email me at launch": one field and one button. It keeps only the email address (lib/early-access.ts says what
- * it shows in each state). Its button is the page's main orange button (`data-main`), so the bar's turns quiet while
- * this one is in view. Until its code loads the button cannot be pressed, so the form never sends the address
+ * it shows in each state). The sticky bar focuses this form. Until its code loads the button cannot be pressed, so the form never sends the address
  * anywhere but the API; without JavaScript a line says how to join.
  */
 export function EarlyAccessForm({ className }: { className?: string }) {
@@ -149,10 +148,10 @@ export function EarlyAccessForm({ className }: { className?: string }) {
         </div>
         <div role="status">
           {line && !line.problem ? (
-            <p id="early-access-line" className="mt-3 flex items-center gap-2 text-lead font-medium text-posted-foreground">
-              <CircleCheck aria-hidden="true" className="size-4 shrink-0" />
-              {line.words}
-            </p>
+            <div className="mt-3 flex items-center gap-2">
+              <FlightArt scene="delivered" className="w-20 shrink-0" />
+              <p id="early-access-line" className="text-lead font-medium text-posted-foreground">{line.words}</p>
+            </div>
           ) : null}
         </div>
       </div>

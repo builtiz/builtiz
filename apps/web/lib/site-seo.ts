@@ -53,6 +53,22 @@ export const SITE_SEO = {
     title: 'Social media post examples for different audiences',
     description: 'Compare six social media examples, from a newsletter launch to a change in shop hours. Edit two versions for different audiences without signing in.',
   },
+  '/tour': {
+    title: 'Tour the social scheduling workspace',
+    description: 'Explore sample screens of Builtiz. Review drafts, see the posting calendar, check delivery results and learn how to connect accounts.',
+  },
+  '/compare': {
+    title: 'Compare social media schedulers',
+    description: 'Compare Builtiz, Postiz and Buffer. See differences in network coverage, writing and scheduling before choosing a social media scheduler.',
+  },
+  '/compare/postiz': {
+    title: 'Builtiz and Postiz compared',
+    description: 'Compare Builtiz and Postiz for social media scheduling. Check supported networks, writing, scheduling and plans for your own workflow.',
+  },
+  '/compare/buffer': {
+    title: 'Builtiz and Buffer compared',
+    description: 'Compare Builtiz and Buffer for social media scheduling. Check supported networks, writing, scheduling and plans for your own workflow.',
+  },
   '/tools/social-post-checker': {
     title: 'Free social media character counter',
     description: 'Check a post against two network limits at once. Count links and emoji, edit each version separately and copy the results without signing in.',
@@ -88,7 +104,7 @@ export const SITE_SEO = {
     title: `${SITE_NAME} pricing: ${planNames()} plans`,
     description: 'Compare Free, Builder and Pro. See monthly and yearly prices, how many accounts you can connect and which plans include X.',
   },
-  // The list of AI assistants (lib/site-assistants.ts): drawn, and in the sitemap, only while an assistant is shown.
+  // The general MCP setup guide stays available even when no named guide is current.
   '/assistants': {
     title: 'AI assistants that work with Builtiz',
     description: 'Connect your AI assistant to Builtiz to draft and schedule social posts. You need a Builtiz account. No social account is needed to draft.',

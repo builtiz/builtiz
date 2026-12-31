@@ -1,0 +1,151 @@
+.hero {
+  position: relative;
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, .75fr);
+  column-gap: 2rem;
+  padding: clamp(1.5rem, 4.1vw, 3rem);
+  border-radius: 1.7rem;
+  background: linear-gradient(125deg, #f9f9ff, #e8ecff 63%, #d4defc);
+  isolation: isolate;
+}
+.hero h1 {
+  font-size: clamp(2.5rem, 4.8vw, 4rem);
+  letter-spacing: -.027em;
+  line-height: 1.03;
+}
+.hero .lead {
+  max-width: 38rem;
+  font-size: clamp(1rem, 1.6vw, 1.2rem);
+  line-height: 1.5;
+  color: #3e4458;
+}
+.heroVisual {
+  min-width: 0;
+  align-self: center;
+}
+.post, .image, .link, .mastodon, .profile, .skill {
+  --paper: #fff;
+  --light: #edf0fc;
+}
+.art {
+  position: relative;
+  width: min(100%, 22rem);
+  height: 10rem;
+  margin: auto;
+  background-image: radial-gradient(#5f78b831 .9px, transparent 1px);
+  background-size: 12px 12px;
+  mask-image: none;
+}
+.postCard, .pictureCard, .urlCard, .linkRows, .serverMain, .serverOrbit > div, .profileCard, .profileMarks > :is(svg, img), .skillFile, .skillClaude {
+  position: absolute;
+  border: 1px solid #d8ddea;
+  background: var(--paper);
+  border-radius: .9rem;
+  box-shadow: 0 .5rem 1rem #222d5920;
+}
+.postCard {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: .5rem;
+  top: 4%;
+  left: 5%;
+  padding: .8rem;
+  width: 50%;
+  transform: rotate(-7deg);
+}
+.postCardTwo {
+  top: 28%;
+  left: 44%;
+  transform: rotate(7deg);
+}
+.lineStack { display: grid; gap: .35rem; width: 100%; }
+.lineStack i { height: .35rem; border-radius: .2rem; background: #d5dceb; }
+.lineStack i:nth-child(2) { width: 83%; }
+.lineStack i:nth-child(3) { width: 63%; }
+.meter { display: block; background: #e5e8ee; height: .38rem; border-radius: 1rem; overflow: hidden; align-self: center; }
+.meter i { display: block; width: 74%; height: 100%; border-radius: inherit; background: #536ab2; }
+.postCard .meter { grid-column: 1 / -1; margin-top: .3rem; }
+.check { display: grid; place-items: center; width: 1.45rem; height: 1.45rem; background: #e2f0e8; color: #286244; border-radius: 50%; }
+.postCard .check { position: absolute; right: .45rem; top: .45rem; transform: translate(35%, -45%); }
+.postDrawing { position: absolute; bottom: -3%; left: 13%; filter: drop-shadow(0 6px 5px #36446e20); }
+.pictureCard { left: 7%; top: 0; width: 62%; height: 94%; padding: .65rem; transform: rotate(-7deg); }
+.cropFrame { display: grid; place-items: center; height: 78%; border-radius: .5rem; overflow: hidden; background: linear-gradient(135deg,#e7eeff,#c5d5f7); border: 2px dashed #6c80ad; }
+.cropFrame img { width: auto; height: 100%; object-fit: contain; }
+.pictureFooter { display: flex; align-items: center; gap: .5rem; margin-top: .4rem; color: #45614d; }
+.pictureFooter span { flex: 1; height: .3rem; background: #d8dfec; border-radius: 1rem; }
+.mediaDrawing { position: absolute; right: 4%; bottom: 7%; filter: drop-shadow(0 7px 5px #36446e25); transform: rotate(8deg); }
+.urlCard { display: flex; align-items: center; gap: .7rem; width: 74%; padding: .9rem 1rem; left: 5%; top: 0; transform: rotate(-6deg); color: #435892; }
+.linkRows { display: grid; gap: .6rem; width: 69%; right: 4%; bottom: 0; padding: .8rem; transform: rotate(5deg); }
+.linkRows > div { display: grid; grid-template-columns: auto 1fr 1.5rem; align-items: center; gap: .5rem; }
+.linkRows b { font-size: 1rem; color: #343d57; }
+.linkRows > div:first-child .meter i { width: 24%; }
+.linkRows > div:last-child .meter i { width: 91%; }
+.serverMain { left: 4%; top: 27%; display: grid; place-items: center; padding: 1rem; transform: rotate(-7deg); }
+.serverOrbit { position: absolute; display: grid; gap: .45rem; right: 1%; top: 2%; width: 63%; transform: rotate(4deg); }
+.serverOrbit > div { position: relative; display: flex; align-items: center; padding: .65rem; gap: .65rem; }
+.serverOrbit > div::before { content: ''; position: absolute; right: 100%; top: 50%; width: 1.2rem; border-top: 2px dashed #7587bb; }
+.profileCard { width: 58%; top: 1%; left: 6%; padding: .5rem; transform: rotate(-6deg); }
+.profileCover { display: block; height: 3.5rem; border-radius: .5rem; background: linear-gradient(125deg, #d1d9fb, #afc6f5); }
+.avatar { display: grid; place-items: center; position: relative; margin: -1.3rem 0 .65rem .35rem; width: 2.8rem; height: 2.8rem; color: #4f639c; border: 3px solid white; border-radius: 50%; background: #eef1ff; }
+.profileCard .lineStack { padding: 0 .4rem .6rem; }
+.profileMarks { position: absolute; right: 0; top: 4%; width: 33%; display: grid; gap: .3rem; align-items: center; }
+.profileMarks > :is(svg, img) { position: static; width: 3rem; height: 3rem; padding: .55rem; transform: rotate(7deg); }
+.profileMarks > :is(svg, img):nth-child(2) { margin-left: 1.3rem; }
+.skillFile { top: 5%; left: 6%; display: grid; justify-items: center; gap: .3rem; color: #44588b; padding: 1rem 1.2rem; transform: rotate(-7deg); }
+.skillFile strong { font-size: .8rem; }
+.skillArrow { position: absolute; left: 41%; top: 23%; color: #4f629a; }
+.skillClaude { top: 9%; right: 6%; display: grid; place-items: center; padding: 1.2rem; transform: rotate(8deg); }
+.skillDrawing { position: absolute; bottom: -1%; left: 36%; transform: rotate(-3deg); filter: drop-shadow(0 6px 5px #36446e20); }
+.hero[data-tool-kind="image"] { background: linear-gradient(125deg, #fafafa, #e6edf9 63%, #cbdcfb); }
+.hero[data-tool-kind="link"] { background: linear-gradient(125deg, #fafaff, #eeeaff 63%, #dfd7fa); }
+.hero[data-tool-kind="mastodon"] { background: linear-gradient(125deg, #f9f8ff, #eae7ff 64%, #d9d5fa); }
+.hero[data-tool-kind="profile"] { background: linear-gradient(125deg, #fff9f4, #faedf2 63%, #e8dcf9); }
+.hero[data-tool-kind="skill"] { background: linear-gradient(125deg, #fffaf5, #ffecdf 63%, #f4d5c4); }
+.heroVisual .networkStrip { margin-top: .85rem; text-align: right; }
+.heroVisual .networkStrip ul { justify-content: flex-end; }
+.heroVisual .networkStrip li { font-size: .8rem; min-height: 1.65rem; padding: .2rem .4rem; }
+.related {
+  margin-top: clamp(3rem, 7vw, 5rem);
+  padding: clamp(1rem, 3vw, 2.25rem);
+  border-radius: 1.6rem;
+  background: linear-gradient(135deg, #f0f3ff, #e4e9f9);
+}
+.related h2 { font-size: clamp(1.8rem, 3vw, 2.6rem); line-height: 1.1; }
+.toolGrid { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; margin-top: 1.5rem; }
+.toolLink {
+  display: flex;
+  align-items: center;
+  gap: .8rem;
+  min-width: 0;
+  min-height: 5.25rem;
+  padding: .85rem;
+  border: 1px solid #d8deeb;
+  border-radius: .95rem;
+  background: white;
+  color: #1b1d22;
+}
+.toolLink:hover { border-color: #858fac; background: #fafbff; }
+.toolIcon { display: grid; place-items: center; flex: 0 0 2.5rem; height: 2.5rem; border-radius: .8rem; color: #43568c; background: #eef1fd; }
+.toolLink strong { display: block; font-size: 1rem; line-height: 1.25; }
+.toolLink small { display: block; margin-top: .2rem; color: #4b505c; line-height: 1.35; font-size: .875rem; }
+.toolLink > svg:last-child { flex: none; margin-left: auto; }
+.answers { margin-top: clamp(3rem, 7vw, 5rem); display: grid; gap: 1rem; }
+.answers > section { display: grid; gap: .8rem; padding: clamp(1rem, 2.5vw, 1.8rem); border: 1px solid #dce1ec; border-radius: 1.2rem; background: white; }
+.answers > section h2 { font-size: clamp(1.35rem, 2.3vw, 1.9rem); line-height: 1.15; letter-spacing: -.02em; }
+@media (max-width: 56rem) {
+  .hero { column-gap: 1rem; }
+  .toolGrid { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}
+@media (max-width: 42rem) {
+  .hero { grid-template-columns: 1fr; padding: 1.15rem; border-radius: 1.25rem; }
+  .hero h1 { font-size: clamp(2rem, 8vw, 2.65rem); }
+  .heroVisual { display: flex; align-items: center; gap: .8rem; margin-top: .5rem; }
+  .art { display: none; }
+  .heroVisual > div:has(ul) { width: 100%; }
+  .heroVisual .networkStrip { text-align: left; gap: .35rem; margin-top: .2rem; }
+  .heroVisual .networkStrip ul { justify-content: flex-start; }
+  .heroVisual .networkStrip li { padding: .1rem .3rem; min-height: 1.5rem; }
+  .toolGrid { grid-template-columns: 1fr; }
+}

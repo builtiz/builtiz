@@ -7,7 +7,7 @@
  * Off until PostHog's project key is set at build (`NEXT_PUBLIC_POSTHOG_KEY`): with no key, the PostHog code is never
  * fetched and no request leaves the page. A browser that sends Do Not Track or Global Privacy Control sends nothing.
  *
- * What is sent is an allowlist (`keepOnly`): the page view and the three site events below, each with only the fields
+ * What is sent is an allowlist (`keepOnly`): the page view and the listed site events below, each with only the fields
  * in `SENT_FIELDS`. Anything else PostHog's code would add is dropped before sending, so what a person types (the
  * demo's post, an email address) can never ride along.
  */
@@ -23,7 +23,7 @@ export const POSTHOG_HOST = 'https://eu.i.posthog.com';
  */
 
 /**
- * The three things the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
+ * What the site counts besides page views (decided 2 Dec, the acquisition dashboard: visit, demo,
  * launch list). None carries a property of its own.
  */
 export const SITE_EVENTS = {
@@ -33,11 +33,13 @@ export const SITE_EVENTS = {
   launchClicked: 'site_launch_clicked',
   /** The launch form reported success, including a repeat submission. Never the address. */
   launchJoined: 'site_launch_joined',
+  /** Public Start free click only. Never joined to an app identity. */
+  signupClicked: 'site_signup_clicked',
 } as const;
 
 export type SiteEvent = (typeof SITE_EVENTS)[keyof typeof SITE_EVENTS];
 
-/** The events that may leave the page: the page view and the three above. */
+/** The events that may leave the page: the page view and the actions above. */
 export const SENT_EVENTS: ReadonlySet<string> = new Set(['$pageview', ...Object.values(SITE_EVENTS)]);
 
 // Campaign tags come from arbitrary links. Keep only public labels, never a visitor-specific value.
@@ -98,7 +100,7 @@ export const POSTHOG_SETTINGS = {
   cookieless_mode: 'always',
   persistence: 'memory',
   person_profiles: 'never',
-  // Only the page view and the three site events: no clicks, no copied text, no form fields.
+  // Only the page view and the listed site events: no automatic click capture, no copied text, no form fields.
   autocapture: false,
   rageclick: false,
   capture_dead_clicks: false,
@@ -109,7 +111,7 @@ export const POSTHOG_SETTINGS = {
   // import resolves; SiteAnalytics follows later history changes with usePathname.
   capture_pageview: false,
   capture_pageleave: false,
-  // Each event goes at once: at most a page view and three events a visit, and none lost when the visitor leaves.
+  // Each event goes at once: at most a page view and four events a visit, and none lost when the visitor leaves.
   request_batching: false,
   // Nothing else is asked of PostHog or loaded from it: no replay, surveys, flags, tours, chats or extra scripts.
   disable_session_recording: true,

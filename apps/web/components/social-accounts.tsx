@@ -1,6 +1,6 @@
 'use client';
 
-import type { Assistant, SocialAccount } from '@builtiz/contracts';
+import type { Assistant, PostPage, SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { ArrowUpRight, Ellipsis } from 'lucide-react';
 import Link from 'next/link';
@@ -28,6 +28,9 @@ import { formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { readOnReturn } from '../lib/read-on-return';
+import { listPosts } from '../lib/posts-api';
+import { upcomingForAccount } from '../lib/dashboard-actions';
+import { useNow } from '../lib/use-now';
 import { theSession } from '../lib/session-store';
 import { DISCONNECT_FAILED, disconnectedAction, disconnectedWords, disconnectQuestion, NOT_TURNED_ON, postsAtDisconnect, rowWords, SOCIAL_ACCOUNTS, TEST_POSTS_FAILED, testNetworkNotice } from '../lib/social-accounts';
 import { canCheckProfile, socialProfileHref, recentPostHref } from '../lib/social-profile';
@@ -64,6 +67,8 @@ export function SocialAccountsScreen() {
   /** The account the question is about, kept while the question closes. */
   const askedFor = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [upcoming, setUpcoming] = useState<PostPage | null>(null);
+  const now = useNow();
   const list = useRef<HTMLUListElement>(null);
   const { status, accounts, turnedOn, onTestNetwork } = social;
   const zone = useTimeZone().shown;
@@ -146,6 +151,26 @@ export function SocialAccountsScreen() {
     // The pressed row may be gone: the keyboard's place moves to the list, not to the top of the page.
     requestAnimationFrame(() => list.current?.focus());
   };
+
+  // Read one page of future deliveries for all accounts together. Unknown totals stay unknown.
+  useEffect(() => {
+    if (!owner || status !== 'ready' || accounts.length === 0) {
+      setUpcoming(null);
+      return;
+    }
+    let generation = 0;
+    const load = () => {
+      const mine = ++generation;
+      setUpcoming(null);
+      void listPosts('scheduled', null, owner).then(
+        (answer) => { if (mine === generation && theSession().stillSignedInAs(owner)) setUpcoming(answer); },
+        () => { if (mine === generation) setUpcoming(null); },
+      );
+    };
+    load();
+    const stop = readOnReturn({ window, document }, load);
+    return () => { ++generation; stop(); };
+  }, [owner, status, accounts, onTestNetwork]);
 
   const notice = status === 'ready' ? testNetworkNotice(accounts, onTestNetwork) : null;
   const moveTestPosts = async () => {
@@ -240,6 +265,7 @@ export function SocialAccountsScreen() {
                   accessOpen={accessId === account.id}
                   onToggleAccess={() => toggleAccess(account.id)}
                   owner={owner}
+                  upcoming={upcomingForAccount(account, upcoming, now)}
                   canConnect={turnedOn}
                   busy={busy}
                   zone={zone}
@@ -316,11 +342,12 @@ function DisconnectQuestion({ account, scheduled, onConfirm }: { account: Social
 }
 
 /** One social account: its network's mark, its @name and name, its state, and the buttons that act on it. */
-function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: {
+function AccountRow({ accessOpen, onToggleAccess, account, owner, upcoming, canConnect, busy, zone, leaving, onReconnect, onDisconnect }: {
   accessOpen: boolean;
   onToggleAccess: () => void;
   account: SocialAccount;
   owner: string | null;
+  upcoming: ReturnType<typeof upcomingForAccount>;
   canConnect: boolean;
   busy: boolean;
   zone: string;
@@ -488,6 +515,10 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, canConnect, bu
             </a>
           ) : null}
           {line ? <span className="mt-0.5 text-xs text-ink-secondary">{line}</span> : null}
+          {account.onHold > 0 && line !== (account.onHold === 1 ? '1 post on hold' : `${account.onHold} posts on hold`) && <span className="text-xs text-ink-secondary">{account.onHold} {account.onHold === 1 ? 'post' : 'posts'} on hold</span>}
+          {upcoming && (upcoming.href
+            ? <Link href={upcoming.href} className="relative z-10 w-fit text-xs font-medium text-link underline underline-offset-2 pointer-coarse:min-h-11 pointer-coarse:inline-flex pointer-coarse:items-center">{upcoming.label}</Link>
+            : <span className="text-xs text-ink-secondary">{upcoming.label}</span>)}
         </div>
       </div>
       <span className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">

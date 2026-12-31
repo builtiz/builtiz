@@ -178,7 +178,7 @@ export function emptyWords(assistants: readonly string[] | null | undefined): { 
     return { title, line: "We couldn't check which AI assistants are connected.", action: { label: 'Check connections', href: '/settings#ai-assistants' } };
   }
   if (assistants.length === 0) {
-    return { title, line: 'Connect an AI assistant to review its drafts here before scheduling them.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } };
+    return { title, line: 'Drafts from your assistant appear here for review. You can write your own posts in Write.', action: { label: 'Connect an AI assistant', href: '/settings#ai-assistants' } };
   }
   const who = assistants.length === 1 ? assistants[0]! : 'one of your AI assistants';
   return { title, line: `Ask ${who} to draft a post, then review it here.`, action: { label: 'New post', href: '/drafts/new' } };
@@ -264,13 +264,12 @@ export function rowState(
 }
 
 /**
- * The main button: "Approve all 3" when every row waiting goes, "Approve 2" when some are skipped or need the person,
- * plain "Approve all" with nothing ready (the press then says why).
+ * The main button names scheduling, and how many drafts will go. With nothing ready it stays pressable and explains why.
  */
 export function approveLabel(ready: number, rows: number): string {
-  if (ready === 0) return 'Approve all';
-  if (ready === rows && ready > 1) return `Approve all ${ready}`;
-  return `Approve ${ready}`;
+  if (ready === 0) return 'Approve & schedule';
+  if (ready === rows && ready > 1) return `Approve & schedule all ${ready}`;
+  return `Approve & schedule ${ready}`;
 }
 
 /** Said when the button is pressed with nothing ready. */

@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { Demo } from '@/components/site/demo';
 import { DemoHeader } from '@/components/site/demo-destinations';
-import { CopyDemoPost } from '@/components/site/demo-schedule';
+import { CopyDemoPost, DemoSchedule } from '@/components/site/demo-schedule';
 import { RULES } from '@builtiz/connectors/rules';
 import { liveNetworkNames } from './site-claims';
 import { siteMap } from './site-map';
@@ -22,23 +22,23 @@ it('shows the live phone summary before the shared box, with one announcement', 
 it('removes copy controls in assistant mode and keeps them in standalone demos', () => {
   const copy = createElement(CopyDemoPost, { name: 'LinkedIn', text: SAMPLE_POST });
   const renderMode = (writing: boolean) => renderToStaticMarkup(createElement(DemoHeader.Provider, {
-    value: { writing, intro: null, pickers: null, paidAvailable: false, pickPair: () => {} },
+    value: { writing, pickers: null, paidAvailable: false, pickPair: () => {} },
   }, copy));
   expect(renderMode(false)).toBe('');
   expect(renderMode(true)).toContain('Copy post for LinkedIn');
   expect(renderToStaticMarkup(copy)).toContain('Copy post for LinkedIn');
 });
 
-it('offers three distinct, short versions for each tailored example on live networks only', () => {
+it('offers distinct, short versions for each tailored example on live networks only', () => {
   expect(showSchedule).toBe(true);
   const posts = schedulePosts(SAMPLE_POST, NO_VERSIONS);
   expect(posts.map((post) => post.network)).toEqual(['bluesky', 'linkedin', 'discord']);
   expect(new Set(posts.map((post) => post.text)).size).toBe(3);
   for (const sample of DEMO_MOMENTS) {
     if (sample.text === LIMITS_SAMPLE_POST) continue;
-    const versions = schedulePosts(sample.text, NO_VERSIONS);
+    const versions = schedulePosts(sample.text, NO_VERSIONS, sample.pair ?? undefined);
     expect(versions.every((post) => !post.problem)).toBe(true);
-    expect(new Set(versions.map((post) => post.text)).size).toBe(3);
+    expect(new Set(versions.map((post) => post.text)).size).toBe(versions.length);
   }
 });
 
@@ -59,7 +59,7 @@ it('keeps every sample, link and schedule card consistent with what visitors can
   const cards = demoNetworks().map((card) => card.network);
   for (const network of SCHEDULE_NETWORKS) expect(cards).toContain(network);
 
-  const texts = DEMO_MOMENTS.flatMap(({ text }) => [text, ...schedulePosts(text, NO_VERSIONS).map((post) => post.text)]);
+  const texts = DEMO_MOMENTS.flatMap(({ text, pair }) => [text, ...schedulePosts(text, NO_VERSIONS, pair).map((post) => post.text)]);
   const live = liveNetworkNames();
   // The milestone sample explicitly says six and lists all six names.
   expect(live).toHaveLength(6);
@@ -75,6 +75,7 @@ it('keeps every sample, link and schedule card consistent with what visitors can
     }
     for (const [link] of text.matchAll(/https?:\/\/[^\s]+/g)) {
       const url = new URL(link);
+      if (url.href === 'https://example.com/tips') continue; // The newsletter example uses a fictional article link.
       expect(url.origin).toBe('https://builtiz.com');
       expect(pages, text).toContain(url.pathname);
     }
@@ -215,4 +216,71 @@ it('restores each visitor draft with its original pair after switching samples',
   const back = demoBox(second, { type: 'putWordsBack' });
   expect(back).toMatchObject({ text: 'Second draft', pair: ['telegram', 'discord'] });
   expect(demoBox(back, { type: 'putWordsBack' })).toMatchObject({ text: 'First draft', pair: ['bluesky', 'linkedin'] });
+});
+
+it('requires explicit review of tailored versions after main words change', () => {
+  const first = 'Our workshop starts at 10 am.';
+  const changed = 'Our workshop now starts at noon.';
+  const crew = 'Crew, arrive at 9:30 for the 10 am workshop.';
+  const withCrew = changeVersion(NO_VERSIONS, 'discord', crew, '', first);
+  const withBoth = changeVersion(withCrew, 'linkedin', 'Workshop at 10 am', '', first);
+  const posts = schedulePosts(changed, withBoth, ['linkedin', 'discord']);
+  expect(posts.map(({ needsReview }) => needsReview)).toEqual([true, true]);
+  expect(posts[1]?.text).toBe(crew);
+  expect(schedulePosts(first, withBoth, ['linkedin', 'discord']).every((post) => !post.needsReview)).toBe(true);
+
+  const typed = changeVersion(withBoth, 'discord', 'Crew, arrive at 11:30 for the noon workshop.', crew, changed, true);
+  expect(schedulePosts(changed, typed, ['discord'])[0]?.needsReview).toBe(true);
+
+  const confirmed = changeVersion(typed, 'discord', 'Crew, arrive at 11:30 for the noon workshop.', crew, changed);
+  expect(schedulePosts(changed, confirmed, ['discord'])[0]).toMatchObject({
+    needsReview: false,
+    text: 'Crew, arrive at 11:30 for the noon workshop.',
+  });
+  expect(schedulePosts(changed, confirmed, ['linkedin'])[0]?.needsReview).toBe(true);
+
+  const reset = changeVersion(confirmed, 'linkedin', null, '', changed);
+  expect(schedulePosts(changed, reset, ['linkedin'])[0]).toMatchObject({ text: changed, needsReview: false });
+  const previous = schedulePosts(changed, reset, ['linkedin'])[0]!.previous!;
+  const undo = changeVersion(reset, 'linkedin', previous, '', changed);
+  expect(schedulePosts(changed, undo, ['linkedin'])[0]).toMatchObject({
+    text: 'Workshop at 10 am',
+    needsReview: true,
+  });
+  expect(schedulePosts('A later change.', confirmed, ['discord'])[0]?.needsReview).toBe(true);
+});
+
+it('preserves tailored sample edits when typing new main words and when returning to the sample', () => {
+  const custom = changeVersion(NO_VERSIONS, 'discord', 'Crew, bring your cameras.', '', SAMPLE_POST);
+  const sample = { ...DEMO_BOX_START, versions: custom };
+  const changed = demoBox(sample, { type: 'typed', text: 'The photo walk moved.' });
+  const posts = schedulePosts(changed.text, changed.versions, ['linkedin', 'discord']);
+  expect(posts[0]).toMatchObject({ text: changed.text, needsReview: false });
+  expect(posts[1]).toMatchObject({ text: 'Crew, bring your cameras.', needsReview: true });
+  const restored = demoBox(changed, { type: 'putSampleBack' });
+  expect(schedulePosts(restored.text, restored.versions, ['discord'])[0]).toMatchObject({
+    text: 'Crew, bring your cameras.',
+    needsReview: false,
+  });
+});
+
+it('blocks the schedule button for a stale version, showing both ways to review it', () => {
+  const versions = changeVersion(NO_VERSIONS, 'discord', 'Crew arrive at 10 am.', '', 'Meet at 10 am.');
+  const markup = renderToStaticMarkup(createElement(DemoSchedule, {
+    posts: schedulePosts('Meet at noon.', versions, ['linkedin', 'discord']),
+    initialEdit: null,
+    time: '9:00 AM',
+    photoWalk: false,
+    reviewing: false,
+    onClose() {},
+    onTime() {},
+    onChoose() {},
+    onChange() {},
+    onReview() {},
+    onVenueChange() {},
+  }));
+  expect(markup).toContain('Your main post changed. Check the details in your Discord version.');
+  expect(markup).toContain('Keep my version');
+  expect(markup).toContain('Use main post');
+  expect(markup).toMatch(/<button[^>]*disabled=""[^>]*>Review schedule/);
 });

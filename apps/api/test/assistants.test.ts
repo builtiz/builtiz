@@ -327,6 +327,10 @@ describe('connecting an assistant', () => {
     const ada = await api.person();
     const clientId = await register('Claude Code', ['http://127.0.0.1:33418/callback', 'https://other.example/cb']);
     await connect(ada, { clientId });
+    const [connected] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    await ada.agent.patch(`/api/assistants/${connected.id}/access`).send({
+      expectedAccess: connected, canReadSavedContent: true,
+    }).expect(200);
     const { verifier, challenge } = pkce();
     const again = new URLSearchParams({ response_type: 'code', client_id: clientId, redirect_uri: 'https://other.example/cb', code_challenge: challenge, code_challenge_method: 'S256', state: 's', scope: 'offline_access drafts posts', resource: TEST_MCP_URL });
     const answer = await ada.agent.get(`/api/auth/oauth2/authorize?${again}`).expect(302);
@@ -335,12 +339,14 @@ describe('connecting an assistant', () => {
     const signed = location.search.slice(1);
     const shown = await ada.agent.get(`/api/assistants/allow?request=${encodeURIComponent(signed)}`).expect(200);
     expect(shown.body.address).toBe('other.example');
+    expect(shown.body.connected.canReadSavedContent).toBe(true);
     const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
     const back = new URL(allowed.body.url);
     expect(`${back.origin}${back.pathname}`).toBe('https://other.example/cb');
     await server().post('/api/auth/oauth2/token').type('form').send({ grant_type: 'authorization_code', code: back.searchParams.get('code')!, redirect_uri: 'https://other.example/cb', code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL }).expect(200);
     const [row] = await handle.db.select().from(assistants);
     expect(row!.clientAddress).toBe('other.example');
+    expect(row!.canReadSavedContent).toBe(false);
   });
 
   it('never shows a name that claims to be Builtiz', async () => {
@@ -1217,6 +1223,65 @@ describe('stale assistant consent after a Settings edit', () => {
     expect.soft(await handle.db.select().from(authOneTimeCodes)).toEqual(codes);
     const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
     expect(current).toMatchObject({ id: expectedAccess.id, canPost: true, socialAccountIds: [kept] });
+  });
+
+  it.each([true, false])('refuses a stale browser consent when saved content access changed to %s', async (enabled) => {
+    const ada = await api.person();
+    const { clientId } = await connect(ada, { canPost: false });
+    const [assistant] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    const path = `/api/assistants/${assistant.id}/access`;
+    if (!enabled) {
+      await ada.agent.patch(path).send({ expectedAccess: assistant, canReadSavedContent: true }).expect(200);
+    }
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: REDIRECT,
+      code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'old-approval',
+      scope: 'offline_access drafts posts', resource: TEST_MCP_URL, prompt: 'consent',
+    });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const reviewed = await consentReviewBody(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    await ada.agent.patch(path).send({ expectedAccess: reviewed.expectedAccess, canReadSavedContent: enabled }).expect(200);
+    const consents = await handle.db.select().from(authOauthConsents).where(eq(authOauthConsents.clientId, clientId));
+    const codes = await handle.db.select().from(authOneTimeCodes);
+
+    await ada.agent.post('/api/assistants/allow/reviewed').send(reviewed).expect(409);
+    expect(await handle.db.select().from(authOauthConsents).where(eq(authOauthConsents.clientId, clientId))).toEqual(consents);
+    expect(await handle.db.select().from(authOneTimeCodes)).toEqual(codes);
+    const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(current.canReadSavedContent).toBe(enabled);
+
+    const fresh = await consentReviewBody(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    // Older screens omit this field. They can review off access but must reload when access is on.
+    const { canReadSavedContent: _, ...legacy } = fresh.expectedAccess as typeof assistant;
+    if (enabled) await ada.agent.post('/api/assistants/allow/reviewed').send({ ...fresh, expectedAccess: legacy }).expect(409);
+    await ada.agent.post('/api/assistants/allow/reviewed').send(enabled ? fresh : { ...fresh, expectedAccess: legacy }).expect(200);
+    const [saved] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(saved.canReadSavedContent).toBe(false);
+  });
+
+  it('requires an up-to-date saved-content review before allowing a terminal again', async () => {
+    const ada = await api.person();
+    const startCode = async () => (await server().post('/api/auth/device/code').type('form').send({
+      client_id: COMMAND_LINE_CLIENT_ID, scope: 'offline_access drafts posts',
+    }).expect(200)).body;
+    const initial = await startCode();
+    await reviewedConsent(ada, 'code', { userCode: initial.user_code, canPost: false, socialAccountIds: [] });
+    await server().post('/api/auth/oauth2/token').type('form').send({
+      grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: initial.device_code, client_id: COMMAND_LINE_CLIENT_ID,
+    }).expect(200);
+    const next = await startCode();
+    const choice = { userCode: next.user_code, canPost: false, socialAccountIds: [] };
+    const reviewed = await consentReviewBody(ada, 'code', choice);
+    const expectedAccess = reviewed.expectedAccess as { id: string; canReadSavedContent: boolean };
+    expect(expectedAccess.canReadSavedContent).toBe(false);
+    await ada.agent.patch(`/api/assistants/${expectedAccess.id}/access`).send({ expectedAccess, canReadSavedContent: true }).expect(200);
+    await ada.agent.post('/api/assistants/code/reviewed').send(reviewed).expect(409);
+    const [pending] = await handle.db.select().from(authDeviceCodes).where(eq(authDeviceCodes.userCode, next.user_code));
+    expect(pending).toMatchObject({ status: 'pending', userId: null });
+    await reviewedConsent(ada, 'code', choice);
+    const [saved] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(saved.canReadSavedContent).toBe(false);
   });
 
   it('refuses an old device approval after posting was revoked and leaves the code pending', async () => {

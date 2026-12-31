@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Check, Copy } from 'lucide-react';
+import { ArrowDown, Check, Copy } from 'lucide-react';
 import { RULES } from '@builtiz/connectors/rules';
 import { NetworkIcon } from '@/components/network-mark';
 import { Button } from '@/components/ui/button';
 import { checkerEntryKey } from '@/lib/checker-return';
 import { checkLink, checkMessageLinks, compareLinkedPost, MESSAGE_MAX } from '@/lib/link-checker';
 import { TextLink } from './text-link';
+import styles from './draft-example.module.css';
 
 const field = 'block w-full min-w-0 rounded-xl border border-input-edge/70 bg-card px-4 py-3 text-title leading-7 placeholder:text-muted-foreground';
 const number = (n: number) => n.toLocaleString('en-US');
@@ -83,7 +84,7 @@ export function LinkChecker() {
   const over = comparison?.results.filter((row) => row.over) ?? [];
 
   return (
-    <div className="ph-no-capture mt-8 min-w-0 sm:mt-10">
+    <div className="ph-no-capture mt-5 min-w-0 sm:mt-8">
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)] lg:gap-6">
         <section aria-labelledby="link-check-write" className="min-w-0 rounded-panel bg-card p-5 shadow-card sm:p-6">
           <h2 id="link-check-write" className="text-display">Write your post</h2>
@@ -131,14 +132,23 @@ export function LinkChecker() {
           <p id="link-check-message-help" className="mt-3 text-body text-muted-foreground" aria-live="polite">
             {messageIssue ? <span className="font-medium text-not-posted-foreground">{messageIssue}</span> : <>Up to {number(MESSAGE_MAX)} characters. Your text stays in this tab.</>}
           </p>
+          {comparison ? (
+            <button type="button" className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-input-edge/35 bg-background px-3 text-left text-body font-semibold hover:bg-accent lg:hidden" onClick={() => {
+              const results = document.getElementById('link-check-results');
+              results?.focus({ preventScroll: true });
+              results?.scrollIntoView({ block: 'start', behavior: 'instant' });
+            }}>
+              <span>{over.length ? `${over.length} of 4 versions need edits` : 'All 4 versions fit the length checks'}</span><ArrowDown aria-hidden="true" className="size-4 shrink-0" />
+            </button>
+          ) : null}
           <noscript><p className="mt-3 text-body text-ink-secondary">Enable JavaScript to check and copy your post in this tab.</p></noscript>
         </section>
-        <section aria-labelledby="link-check-results" className="min-w-0 rounded-panel bg-card p-5 shadow-card sm:p-6">
-          <h2 id="link-check-results" className="text-display">Compare networks</h2>
-          <p className="mt-2 text-body text-muted-foreground">{comparison ? 'The total includes your message and link.' : 'Enter a link to see how many characters you have left.'}</p>
+        <section aria-labelledby="link-check-results" className={`min-w-0 rounded-panel p-3 sm:p-5 ${styles.paper}`}>
+          <h2 id="link-check-results" tabIndex={-1} className="scroll-mt-3 text-display">Compare networks</h2>
+          <p className="mt-2 text-body text-ink-secondary">{comparison ? 'The total includes your message and link.' : 'Enter a link to see how many characters you have left.'}</p>
           {comparison ? (
             <>
-              <ul className="mt-4 divide-y divide-input-edge/20" aria-label="Character counts by network">
+              <ul className="mt-4 divide-y divide-input-edge/20 rounded-xl bg-card px-3 shadow-card sm:px-4" aria-label="Character counts by network">
                 {comparison.results.map((row) => (
                   <li key={row.network} aria-label={RULES[row.network].name} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3">
                     <div className="flex min-w-0 items-center gap-2">
@@ -162,7 +172,7 @@ export function LinkChecker() {
               <p role="status" className="mt-3 text-body font-medium text-ink-secondary">{over.length ? `${over.map((row) => RULES[row.network].name).join(', ')} ${over.length === 1 ? 'needs' : 'need'} a shorter post.` : 'Your post fits all four standard limits.'}</p>
             </>
           ) : (
-            <ul className="mt-4 grid grid-cols-1 divide-y divide-input-edge/20" aria-label="Standard post limits">
+            <ul className="mt-4 grid grid-cols-1 divide-y divide-input-edge/20 rounded-xl bg-card px-3 shadow-card sm:px-4" aria-label="Standard post limits">
               {(['x', 'mastodon', 'bluesky', 'linkedin'] as const).map((network) => (
                 <li key={network} className="flex items-center gap-2 py-4">
                   <NetworkIcon network={network} className="size-5 shrink-0" />
@@ -172,7 +182,7 @@ export function LinkChecker() {
               ))}
             </ul>
           )}
-          <p className="mt-4 border-t border-input-edge/30 pt-3 text-body text-muted-foreground">Some X accounts accept longer posts. Limits can vary by Mastodon address. <TextLink href="/tools/mastodon-character-limit">Look up your Mastodon limit</TextLink>.</p>
+          <p className="mt-4 text-body text-ink-secondary [&_a]:text-foreground [&_a:hover]:decoration-2">Some X accounts accept longer posts. Limits can vary by Mastodon address. <TextLink href="/tools/mastodon-character-limit">Look up your Mastodon limit</TextLink>.</p>
         </section>
       </div>
       {comparison ? (

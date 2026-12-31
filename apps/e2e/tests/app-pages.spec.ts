@@ -15,6 +15,7 @@ const ROUTES: Record<string, string> = {
   '/analytics': '/analytics',
   '/approvals': '/approvals',
   '/calendar': '/calendar',
+  '/dashboard': '/dashboard',
   // The list of drafts is the Write screen itself.
   '/drafts': '/',
   '/drafts/[id]': '/drafts/[id]',
@@ -125,15 +126,18 @@ test('the public pages show one orange button in view while a visitor moves betw
   await page.goto(`${E2E.siteUrl}/`);
   const launch = page.getByRole('banner').getByRole('link', { name: 'Email me at launch' });
   await expect(launch).toBeVisible();
-  // The launch form's own button in view: the bar's turns quiet.
+  // The bar keeps its color over the demo, the form, and pages without an in-page action.
   const form = page.getByRole('form', { name: 'Email me at launch' }).locator('[data-main]');
-  const schedule = page.getByRole('button', { name: 'Try a schedule', exact: true });
+  const schedule = page.getByRole('region', { name: /One draft/ }).getByRole('button', { name: 'Preview schedule', exact: true });
   await expect(schedule).toHaveAttribute('data-main', '');
   await schedule.scrollIntoViewIfNeeded();
+  await expect(launch).toHaveCSS('background-color', 'rgb(255, 79, 0)');
+  await expect(schedule).toHaveCSS('background-color', 'rgb(27, 29, 34)');
   await expect.poll(() => orangeInView(page)).toBe(1);
   await form.scrollIntoViewIfNeeded();
+  await expect(launch).toHaveCSS('background-color', 'rgb(255, 79, 0)');
   await expect.poll(() => orangeInView(page)).toBe(1);
-  // To a page with no main button of its own: the bar's is orange again, never none.
+  // To a page with no main button of its own: the launch button stays orange.
   await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy policy' }).click();
   await expect(page).toHaveURL(/\/privacy$/);
   await expect.poll(() => orangeInView(page)).toBe(1);
@@ -145,7 +149,7 @@ test('the public pages show one orange button in view while a visitor moves betw
   await expect(page).toHaveURL(/\/networks$/);
   await expect.poll(() => orangeInView(page)).toBe(1);
   // From a page with no main button, the bar's own link leads to the home page's form, in view on arrival: sampled on
-  // every frame from the press, there is never a moment with two orange buttons (the bar quiet from the first frame).
+  // every frame from the press, there is never a moment with two orange buttons.
   await page.getByRole('contentinfo').getByRole('link', { name: 'Privacy policy' }).click();
   await expect(page).toHaveURL(/\/privacy$/);
   await expect.poll(() => orangeInView(page)).toBe(1);
@@ -172,6 +176,7 @@ test('the public pages show one orange button in view while a visitor moves betw
   await page.getByRole('link', { name: 'Builtiz, home' }).click();
   await expect(page).toHaveURL(new RegExp(`${E2E.siteUrl.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/?$`));
   await form.scrollIntoViewIfNeeded();
+  await expect(launch).toHaveCSS('background-color', 'rgb(255, 79, 0)');
   await expect.poll(() => orangeInView(page)).toBe(1);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect.poll(() => orangeInView(page)).toBe(1);

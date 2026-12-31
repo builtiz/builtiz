@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as contracts from '@builtiz/contracts';
-import { draftTexts, drafts, DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type DbHandle } from '@builtiz/db';
+import { draftTexts, drafts, socialAccounts, DRAFT_TEXT_MAX, DRAFT_TITLE_MAX, type DbHandle } from '@builtiz/db';
 import { createQueue, type Queue } from '@builtiz/queue';
 import type { INestApplication } from '@nestjs/common';
 import { eq, sql } from 'drizzle-orm';
@@ -61,6 +61,28 @@ describe('creating and reading a draft', () => {
     expect(row?.accountId).toBe(me.accountId);
     const texts = await handle.db.select().from(draftTexts).where(eq(draftTexts.draftId, created.body.id));
     expect(texts.map((t) => [t.networkFamily, t.text])).toEqual([['short', 'hello']]);
+  });
+
+  it('creates a fresh unscheduled draft with selected accounts and keeps the first choices on a retry', async () => {
+    const [place] = await handle.db.insert(socialAccounts).values({
+      accountId: me.accountId, network: 'bluesky', networkAccountId: `did:plc:${randomUUID()}`, handle: 'setup.example',
+    }).returning();
+    const id = randomUUID();
+    const first = await http().post('/api/drafts').send({ id, text: 'Release', socialAccountIds: [place!.id] }).expect(201);
+    expect(first.body).toMatchObject({ text: 'Release', socialAccountIds: [place!.id], posts: [] });
+    await http().put(`/api/drafts/${id}/social-accounts`).send({ socialAccountIds: [] }).expect(200);
+    const retry = await http().post('/api/drafts').send({ id, text: 'Another release', socialAccountIds: [place!.id] }).expect(200);
+    expect(retry.body).toMatchObject({ text: 'Release', socialAccountIds: [], posts: [] });
+  });
+
+  it('leaves no draft behind when creation names another account or malformed destinations', async () => {
+    const [place] = await handle.db.insert(socialAccounts).values({
+      accountId: someoneElse.accountId, network: 'bluesky', networkAccountId: `did:plc:${randomUUID()}`, handle: 'else.example',
+    }).returning();
+    await http().post('/api/drafts').send({ id: randomUUID(), text: 'Private place', socialAccountIds: [place!.id] }).expect(400);
+    await http().post('/api/drafts').send({ id: randomUUID(), text: 'Bad id', socialAccountIds: ['bad'] }).expect(400);
+    const list = await http().get('/api/drafts').expect(200);
+    expect(list.body.drafts).toHaveLength(0);
   });
 
   it('saves an empty draft', async () => {

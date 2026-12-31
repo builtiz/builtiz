@@ -23,17 +23,20 @@ export function downloadLabel(path: string): string {
   return `Download ${path.slice(path.lastIndexOf('/') + 1)}`;
 }
 
-/** What Settings offers for one shown assistant: its one step with Copy, then the rest under "More steps". */
+/** What Settings offers for one shown assistant: its one step with Copy, then any follow-up commands. */
 export interface PickerChoice {
   id: string;
   name: string;
   step: AssistantStep;
   more: AssistantStep[];
+  /** The assistant vendor’s own connection documentation. */
+  sourceUrl?: string;
+  checkHint?: string;
 }
 
 /**
  * Text with Builtiz's address filled in for every `{address}`: the one place the address is swapped in, for Settings'
- * steps (`stepWith`) and the assistant pages' steps (`connectWith` in lib/site-assistant-pages.ts).
+ * steps and the assistant pages through `stepWith`.
  */
 export function withAddress(text: string, address: string): string {
   return text.split(ADDRESS).join(address);
@@ -43,4 +46,17 @@ export function withAddress(text: string, address: string): string {
 export function stepWith(step: AssistantStep, address: string): AssistantStep {
   const copy = step.copy === null ? null : withAddress(step.copy, address);
   return step.download ? { words: step.words, copy, download: step.download } : { words: step.words, copy };
+}
+
+/** Shared by the public setup and Settings, even without a verified client. */
+export const MCP_REQUIREMENTS = 'Your assistant must support adding a remote connection and signing in through a browser.';
+export const MCP_ALLOW = 'Sign in to Builtiz, review the accounts and permissions, then choose Allow.';
+export const MCP_CHECK = 'Which social accounts do I have connected to Builtiz?';
+export const MCP_RESULT = 'You’re connected if your assistant lists your accounts or says you haven’t connected any yet.';
+
+/** A usable public or local connection address, without embedded credentials. */
+export function isMcpAddress(address: string): boolean {
+  if (!URL.canParse(address)) return false;
+  const url = new URL(address);
+  return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
 }

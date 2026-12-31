@@ -1,6 +1,6 @@
 import { mayPublish } from '../deletion-hold.js';
 import { BadRequestException, Body, ConflictException, Controller, Get, Headers, HttpCode, HttpException, HttpStatus, Inject, NotFoundException, Post, Req, ServiceUnavailableException } from '@nestjs/common';
-import type { CheckoutPlanStatus, PlanName, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
+import type { CheckoutPlanStatus, PlanName, PlanUsage, StartCheckoutRequest, StartCheckoutResponse } from '@builtiz/contracts';
 import { accounts, checkoutTransactions, inTransaction, sandboxCheckouts, subscriptions, type Database, type TxDatabase } from '@builtiz/db';
 import { and, eq, ne, sql } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
@@ -10,7 +10,7 @@ import { currentAccount } from '../account.js';
 import type { Networks } from '../networks/social-accounts.js';
 import { DB, NETWORKS, SANDBOX_CHECKOUT } from '../tokens.js';
 import { TRANSACTION_ID } from './paddle.js';
-import { CHECKOUT_READY, endedCheckout, lockPlan, PAST_DUE_GRACE_DAYS, type Billing } from './plans.js';
+import { CHECKOUT_READY, currentPlanUsage, endedCheckout, lockPlan, PAST_DUE_GRACE_DAYS, type Billing } from './plans.js';
 import { CheckoutPriceError, CheckoutTermsError, ProviderError, type CompletedCheckout, type ProviderEnv, type SandboxCheckoutProvider } from './provider.js';
 
 const notAvailable = () => new NotFoundException('Checkout is unavailable for this account.');
@@ -158,6 +158,14 @@ export class PlanController {
       }
       return { plan: plan.name, checkoutAvailable: false, checkout: { ...selected, ...support, state: state === 'processing' || completed ? 'processing' : 'uncertain' } };
     });
+  }
+
+  @Get('usage')
+  async usage(@Req() request: object, @Headers('x-builtiz-billing-mode') mode: string | undefined): Promise<{ usage: PlanUsage | null }> {
+    const accountId = currentAccount(request);
+    const billing = this.networks.billing;
+    if (!billing || (billing.mode !== 'free' && !eligible(billing, accountId, mode))) return { usage: null };
+    return { usage: await currentPlanUsage(this.db, billing, accountId) };
   }
 
   @Post('checkout')

@@ -1,15 +1,20 @@
 'use client';
 import Link from 'next/link';
+import type { PostNetwork } from '@builtiz/connectors/rules';
+import { demoChannel } from '@/lib/demo-identity';
+import { Showcase, type DemoStart } from './showcase';
 
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle, ChevronDown } from 'lucide-react';
+import { CopyText } from './copy-text';
+import { hasPreviewWork, readPreview } from '@/lib/site-preview';
 import { AssistantLogo } from './assistant-logo';
 import { NetworkIcon } from './network-icon';
 import { TEXT_LINK } from './text-link';
 import css from './home-example.module.css';
 import { DemoHeader, DemoDestinations } from './demo-destinations';
-import { demoNetworkFromHash, SAMPLE_POST } from '@/lib/site-demo';
-import { photoWalk, setupTime, walkTime } from '@/lib/site-demo-schedule';
+import { demoNetworks, demoNetworkFromHash, SAMPLE_POST } from '@/lib/site-demo';
+import { photoWalk, schedulePosts, setupTime, walkTime } from '@/lib/site-demo-schedule';
 
 import { HOME_ASSISTANTS as assistants, linkedPhotoWalk } from '@/lib/site-comparison';
 const networks = {
@@ -70,9 +75,9 @@ const sample: Record<Net, [string, string]> = {
   mastodon: ['Maya Chen', '@maya@photos.example'],
   telegram: ['City Walks', 'Channel announcement'],
 };
-function ExamplePost({ net }: { net: Net }) {
+function ExamplePost({ net, words, channel }: { net: Net; words?: string; channel: string }) {
   const [who, meta] = sample[net];
-  const body = photoWalk[net];
+  const body = words ?? photoWalk[net];
   return (
     <article aria-label={networks[net] + ' sample'} className={css.post} data-network={net}>
       <div className={css.profile}>
@@ -84,19 +89,21 @@ function ExamplePost({ net }: { net: Net }) {
         </svg>
         <div className="min-w-0 flex-1">
           <strong>{who}</strong>
-          <div className="text-sm text-ink-secondary">{meta}</div>
+          <div className="text-sm text-ink-secondary">{net === 'discord' ? channel : meta}</div>
         </div>
         {mark(net)}
       </div>
-      <p className="mt-2 whitespace-pre-line">{body}</p>
+      <p dir="auto" className="mt-2 whitespace-pre-line [overflow-wrap:anywhere]">{body}</p>
     </article>
   );
 }
 interface ExampleProps {
+  prelaunch?: boolean;
   headline: string;
   subline: string;
   availability: ReactNode;
   children: ReactNode;
+  heroArt?: ReactNode;
   networks: string[];
   assistants: string[];
   paidAvailable: boolean;
@@ -104,24 +111,41 @@ interface ExampleProps {
 
 export function HomeExample({
   headline,
+  prelaunch = false,
   subline,
   availability,
   children,
+  heroArt,
   networks: available,
   assistants: shown,
   paidAvailable,
 }: ExampleProps) {
   const previous = useComparison() ?? initial;
-  const [writing, setWriting] = useState(true);
+  const [editing, setEditing] = useState(false);
+  const [start, setStart] = useState<DemoStart>();
+  const [resume, setResume] = useState(false);
+  const [writeMode, setWriting] = useState(true);
+  const writing = shown.length === 0 || writeMode;
+  const [fromEditor, setFromEditor] = useState<ReturnType<typeof readPreview>>();
   const [linkedNetwork, setLinkedNetwork] = useState<ReturnType<typeof demoNetworkFromHash>>(null);
   useEffect(() => {
     const sync = () => {
       const hash = window.location.hash;
       const network = demoNetworkFromHash(hash);
       // Section links such as #account-types must leave the current comparison intact.
+      if (network || hash === '#write' || hash === '#example') {
+        setEditing(true);
+      } else if (hash === '' || hash === '#examples') {
+        setStart(undefined);
+        setEditing(false);
+        setResume(hasPreviewWork());
+      }
       if (network) setLinkedNetwork(network);
       if (network || hash === '#write') setWriting(true);
-      if (hash === '#example') setWriting(false);
+      if (hash === '#example') {
+        setFromEditor(linkedPhotoWalk(window.location.search, hash, available, shown) ? undefined : readPreview());
+        setWriting(false);
+      }
     };
     const fromGuide = linkedPhotoWalk(window.location.search, window.location.hash, available, shown);
     if (fromGuide) {
@@ -129,11 +153,19 @@ export function HomeExample({
       choose(fromGuide);
     }
     sync();
+    window.addEventListener('popstate', sync);
     window.addEventListener('pageshow', sync);
-    window.addEventListener('hashchange', sync);
+    const anchor = () => {
+      sync();
+      if (window.location.hash === '#write' || window.location.hash === '#example' || demoNetworkFromHash(window.location.hash)) {
+        requestAnimationFrame(() => document.getElementById('example')?.scrollIntoView({ block: 'start' }));
+      }
+    };
+    window.addEventListener('hashchange', anchor);
     return () => {
+      window.removeEventListener('popstate', sync);
       window.removeEventListener('pageshow', sync);
-      window.removeEventListener('hashchange', sync);
+      window.removeEventListener('hashchange', anchor);
     };
   }, [available, shown]);
   const options = apps.filter((id) => shown.includes(id));
@@ -144,16 +176,15 @@ export function HomeExample({
   const second = preferredSecond && places.includes(preferredSecond) && preferredSecond !== first
     ? preferredSecond
     : places.find((n) => n !== first);
-  const assistant = options.includes(previous.assistant) ? previous.assistant : options[0];
-  if (!first || !second || !assistant)
+  const assistant = options.includes(previous.assistant) ? previous.assistant : options[0] ?? initial.assistant;
+  if (!first || !second)
     return (
       <>
         <h1 id="hero">{headline}</h1>
         <p>{subline}</p>
         {availability}
         <div className={css.anchor} id="write">
-          <span id="write-mastodon" />
-          <span id="write-threads" />
+          {demoNetworks().map(({ network }) => <span key={network} id={`write-${network}`} className="scroll-mt-24" />)}
         </div>
         {children}
       </>
@@ -163,38 +194,52 @@ export function HomeExample({
   const editorSecond = editorFirst === first ? second : first;
   const app = assistants[assistant];
   const chat = assistant === 'claude' || assistant === 'chatgpt';
-  function switchMode(edit: boolean) {
+  function switchMode(edit: boolean, focusEditor = false) {
     if (writing === edit) {
       if (edit) document.getElementById('demo-post')?.focus();
       return;
     }
+    setFromEditor(edit ? undefined : readPreview());
     setWriting(edit);
-    requestAnimationFrame(() => {
-      document.querySelector<HTMLButtonElement>('#example [aria-label="Try Builtiz"] [aria-pressed="true"]')?.focus({ preventScroll: true });
-    });
+    // The mode buttons stay mounted. A delayed refocus can undo a fast Tab or Copy.
+    if (focusEditor) {
+      requestAnimationFrame(() => {
+        const box = document.getElementById('demo-post');
+        box?.focus({ preventScroll: true });
+        box?.scrollIntoView({ block: 'center' });
+      });
+    }
     const hash = edit ? '#write' : '#example';
-    window.history.replaceState(window.history.state, '', hash);
+    window.history.replaceState(window.history.state, '', window.location.pathname + hash);
   }
+  const draft = !writing && fromEditor?.draft;
+  const custom = draft && (draft.text !== SAMPLE_POST || Object.keys(draft.versions).length > 0)
+    ? schedulePosts(draft.text, draft.versions, [first, second]) : null;
+  const request = custom
+    ? `Use Builtiz to prepare a draft for ${networks[first]} and ${networks[second]}. Keep the two audiences separate. Ask about any missing details. Show me both versions. Do not schedule or post.`
+    : `Use Builtiz to draft posts for ${networks[first]} and ${networks[second]} about our free Saturday photo walk. Meet at the library steps at ${walkTime}. Bring a phone.${[first, second].includes('discord') ? ` For Discord only, ask the crew to arrive at ${setupTime} with spare badges.` : ''} Show me both versions.`;
+  const channel = demoChannel(draft ? draft.moment : 'event');
   const intro = (
     <div className={css.intro}>
         <h1 id="hero">{headline}</h1>
-        <p>{subline}</p>
+        <p>{editorFirst === 'threads' ? 'Compare both versions here. Threads is available for preview only.'
+          : 'Write once, tailor each version and check the schedule.'}</p>
         {availability}
         <noscript>
           <p className="mt-4">Sample draft</p>
           <p className="mt-2 rounded-panel bg-card p-4">{SAMPLE_POST}</p>
           <p className="mt-2 text-body">Enable JavaScript to edit this example or compare other networks.</p>
         </noscript>
-        <div className={css.modes} role="group" aria-label="Try Builtiz">
-          <button aria-pressed={writing} onClick={() => switchMode(true)}>
+        {options.length > 0 && <div className={css.modes} role="group" aria-label="Try Builtiz">
+          <button aria-pressed={writing} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); switchMode(true); }}>
             <PenLine size={17} aria-hidden="true" />
             Write your own
           </button>
-          <button aria-pressed={!writing} onClick={() => switchMode(false)}>
+          <button aria-pressed={!writing} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); switchMode(false); }}>
             <MessageCircle size={17} aria-hidden="true" />
             Use an AI assistant
           </button>
-        </div>
+        </div>}
       </div>
   );
   function selectPlace(slot: 'first' | 'second', value: string) {
@@ -231,14 +276,51 @@ export function HomeExample({
       ))}
     </div>
   );
+  if (!editing && places.includes('linkedin') && places.includes('discord')) {
+    return (
+      <div id="examples">
+        <Showcase networks={available} prelaunch={prelaunch} hasDraft={resume} heroArt={heroArt} aiAvailable={options.length > 0}
+          begin={intent => {
+            const prior = readPreview();
+            const usePrior = !intent.schedule && hasPreviewWork();
+            const pair = usePrior ? prior?.pair : intent.moment.pair;
+            const left = places.find(n => n === pair?.[0]);
+            const right = places.find(n => n === pair?.[1]);
+            if (left && right) choose({ assistant, first: left, second: right });
+            setLinkedNetwork(pair?.[0] === 'threads' ? 'threads' : null);
+            setStart(usePrior ? undefined : intent);
+            setWriting(true);
+            setEditing(true);
+            window.history.pushState(null, '', '#write');
+            if (!intent.schedule) requestAnimationFrame(() => {
+              const box = document.getElementById('demo-post') as HTMLTextAreaElement | null;
+              box?.focus({ preventScroll: true });
+              if (!usePrior) box?.select();
+              box?.scrollIntoView({ block: 'nearest' });
+            });
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div id="example" className={css.example}>
-      {!writing ? intro : null}
+      {intro}
+      <button type="button" className={css.returnLink} onClick={() => {
+        window.history.pushState(null, '', '#examples');
+        setResume(hasPreviewWork());
+        setStart(undefined);
+        setEditing(false);
+        requestAnimationFrame(() => {
+          const title = document.getElementById('hero');
+          title?.focus({ preventScroll: true });
+          title?.scrollIntoView({ block: 'start' });
+        });
+      }}>Back to examples</button>
       <div className={css.anchor} id="write">
-        <span id="write-mastodon" />
-        <span id="write-threads" />
+        {demoNetworks().map(({ network }) => <span key={network} id={`write-${network}`} className="scroll-mt-24" />)}
       </div>
-      <div hidden={writing}>
+      {options.length > 0 && <div hidden={writing}>
         <div className={css.panels}>
           <section className={css.pick}>
             <h2>Ask your assistant</h2>
@@ -252,15 +334,14 @@ export function HomeExample({
             </div>
             <div className={css.speech}>
               <div className="mb-2 text-sm font-semibold text-ink-secondary">Example request for {app}</div>
-              <p>
-                “Use Builtiz to draft posts for {networks[first]} and {networks[second]} about our free Saturday photo walk.
-                Meet at the library steps at {walkTime}. Bring a phone.{[first, second].includes('discord') ? ` For Discord only, ask the crew to arrive at ${setupTime} with spare badges.` : ''} Show me both versions.”
-              </p>
+              <CopyText kind="message" text={request} what="draft request" inCard />
+              {custom && <div className="mt-2 text-body text-ink-secondary">The request leaves out your post text. Choose what to share with {app}.</div>}
+              <div className="mt-4 text-body"><strong>Drafts only</strong> · Find saved drafts in Approvals. You choose when to post.</div>
             </div>
           </section>
           <section className={css.compare} aria-labelledby="comparison-title">
-            <h2 id="comparison-title">One invite, two versions</h2>
-            <p className="mt-1 text-sm text-ink-secondary">Compare sample posts for the last two networks you select.</p>
+            <h2 id="comparison-title">{custom ? 'Your two versions' : 'One invite, two versions'}</h2>
+            <p className="mt-1 text-sm text-ink-secondary">{custom ? 'From the editor. No AI has changed these words.' : 'Compare sample posts for the last two networks you select.'}</p>
             <div className={css.nets} role="group" aria-label="Compare networks">
               {places.map((n) => (
                 <button key={n} aria-pressed={n === first || n === second} onClick={() => {
@@ -284,8 +365,10 @@ export function HomeExample({
               {[first, second].includes('discord') ? (
                 <p className="mb-3 text-body text-ink-secondary">Connecting Discord requires Manage Server permission.</p>
               ) : null}
-              <ExamplePost net={first} />
-              <ExamplePost net={second} />
+              <ExamplePost channel={channel} net={first} words={custom?.[0]?.text} />
+              <ExamplePost channel={channel} net={second} words={custom?.[1]?.text} />
+              {custom?.some((post) => post.needsReview) && <p className="mt-2 text-body font-semibold">Your main post changed. Review your edits before you share.</p>}
+              <button type="button" className="mt-2 min-h-11 font-semibold text-link underline underline-offset-4" onClick={() => switchMode(true, true)}>Edit both versions</button>
             </div>
             <div className={css.guides}>
               {[first, second].map((n) => (
@@ -310,11 +393,11 @@ export function HomeExample({
         <p className="mt-4 text-center text-sm text-ink-secondary">
           Sample conversation. Nothing is sent to your assistant, saved or posted.
         </p>
-      </div>
+      </div>}
       <div className={css.writing} hidden={!writing}>
         <DemoHeader.Provider value={{
           writing,
-          intro: writing ? intro : null,
+          start,
           pickers,
           paidAvailable,
           pickPair: (a, b) => {
@@ -338,7 +421,7 @@ export function HomeExample({
   );
 }
 
-type GuideTarget = { id: string; name: string; href: string };
+type GuideTarget = { id: string; name: string; href: string; availability?: string };
 
 export function GuideDraftExampleLink({
   network,
@@ -363,37 +446,84 @@ export function GuideDraftExampleLink({
   );
 }
 
-/** One return path. When a guide belongs to the current comparison, keep its paired guide in reach. */
-export function GuideSwitch({ group, id, linksInExample = [] }: {
-  group: 'networks' | 'assistants'; id: string; linksInExample?: string[];
+/** Keep the comparison in reach and expose sibling guides independently of the top-level menu. */
+export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksInExample = [] }: {
+  group: 'networks' | 'assistants';
+  id: string;
+  guides: GuideTarget[];
+  originAssistantIds?: string[];
+  linksInExample?: string[];
 }) {
   const previous = useComparison();
+  const originatingAssistant = useSyncExternalStore(subscribeToUrl, assistantFromUrl, () => null);
+  const originQuery = originatingAssistant && originAssistantIds.includes(originatingAssistant)
+    ? `?assistant=${encodeURIComponent(originatingAssistant)}`
+    : '';
   const assistant = group === 'assistants';
   const related = previous && (assistant ? id === previous.assistant : id === previous.first || id === previous.second);
   const choice = previous ?? initial;
   const preview = assistant ? apps.includes(id as App) : nets.includes(id as Net);
   const label = assistant ? assistants[id as App] : networks[id as Net];
   const pair = assistant ? '/networks/' + choice.first : '/assistants/' + choice.assistant;
+  // Keep the row compact as the directories grow. Always keep the current guide in the row.
+  const visibleGuides = guides.slice(0, 8);
+  const current = guides.find((guide) => guide.id === id);
+  if (current && !visibleGuides.includes(current)) visibleGuides[visibleGuides.length - 1] = current;
+
   return (
-    <nav aria-label="Related guides" className={css.cross}>
-      <Link href={related ? '/#example' : '/' + group}>
-        <ArrowLeft size={16} aria-hidden="true" />
-        {related ? 'Back to comparison' : assistant ? 'AI assistants' : 'All networks'}
-      </Link>
-      {related && !linksInExample.includes(pair) ? (
-        <Link href={pair}>
-          {assistant ? mark(choice.first) : logo(choice.assistant)}
-          {assistant ? networks[choice.first] : assistants[choice.assistant]} guide
+    <>
+      <nav aria-label="Related guides" className={css.cross}>
+        <Link href={previous ? '/#example' : '/' + group}>
+          <ArrowLeft size={16} aria-hidden="true" />
+          {previous ? 'Back to comparison' : assistant ? 'AI assistants' : 'All networks'}
         </Link>
-      ) : null}
-      {!related && preview ? (
-        <Link
-          href="/#example"
-          onNavigate={() => choose(assistant ? { ...choice, assistant: id as App } : selectNet(choice, id as Net))}
-        >
-          Preview with {label} <ArrowRight size={15} aria-hidden="true" />
-        </Link>
-      ) : null}
-    </nav>
+        {related && !linksInExample.includes(pair) ? (
+          <Link href={pair}>
+            {assistant ? mark(choice.first) : logo(choice.assistant)}
+            {assistant ? networks[choice.first] : assistants[choice.assistant]} guide
+          </Link>
+        ) : null}
+        {!related && preview ? (
+          <Link
+            href="/#example"
+            onNavigate={() => choose(assistant ? { ...choice, assistant: id as App } : selectNet(choice, id as Net))}
+          >
+            Preview with {label} <ArrowRight size={15} aria-hidden="true" />
+          </Link>
+        ) : null}
+        {previous ? <Link href={'/' + group}>{assistant ? 'All assistants' : 'All networks'}</Link> : null}
+      </nav>
+      <nav aria-label={assistant ? 'AI assistant guides' : 'Network guides'} className="mb-3">
+        <ul className={assistant ? 'grid grid-cols-2 gap-2 sm:flex sm:flex-wrap' : 'flex flex-wrap gap-2'} role="list">
+          {visibleGuides.map((guide) => {
+            const active = guide.id === id;
+            const contents = (
+              <>
+                {assistant ? <AssistantLogo id={guide.id} size="home" /> : <NetworkIcon network={guide.id as PostNetwork} className="size-5 shrink-0" />}
+                <span className="min-w-0">
+                  <span>{guide.name}</span>
+                  {guide.availability ? <span className="block text-xs font-normal text-ink-secondary">{guide.availability}</span> : null}
+                </span>
+              </>
+            );
+            const shape = 'inline-flex h-full min-h-11 w-full items-center gap-2 rounded-xl border bg-card px-3 py-1.5 text-body';
+            return (
+              <li key={guide.id} className="min-w-0">
+                {active ? (
+                  <span aria-current="page" className={`${shape} border-foreground font-bold`}>{contents}</span>
+                ) : (
+                  <Link href={guide.href + (assistant ? '' : originQuery)} className={`${shape} border-input-edge/40 font-medium hover:border-foreground hover:bg-accent`}>
+                    {contents}
+                  </Link>
+                )}
+              </li>
+            );
+          })}
+          {guides.length > visibleGuides.length && !previous ? (
+            <li><Link href={'/' + group} className="inline-flex min-h-11 items-center gap-1 px-2 text-body font-semibold underline underline-offset-4">All {group} <ArrowRight aria-hidden="true" size={16} /></Link></li>
+          ) : null}
+        </ul>
+      </nav>
+    </>
   );
 }

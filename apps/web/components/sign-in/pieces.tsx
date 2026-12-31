@@ -4,6 +4,7 @@ import type { SignInNetwork, SignInOptions } from '@builtiz/contracts';
 import { Eye, EyeOff } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { Notice } from '@/components/notice';
+import { FlightArt } from '@/components/flight-art';
 import { Section, SectionBody } from '@/components/section';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -29,8 +30,11 @@ export function SignInCard({ title, children }: { title: string; children: React
   });
   return (
     <Section ref={card}>
-      <SectionBody className="gap-4 py-6">
-        <h1 className="text-title font-bold">{title}</h1>
+      <header className="workspace-paper flex min-h-20 items-center justify-between gap-2 rounded-t-2xl px-4 py-3 sm:px-[26px]">
+        <h1 className="workspace-title text-2xl leading-tight text-balance">{title}</h1>
+        <FlightArt scene="draft" className="w-[27%] max-w-28 shrink-0" />
+      </header>
+      <SectionBody className="gap-4 py-5">
         {children}
       </SectionBody>
     </Section>

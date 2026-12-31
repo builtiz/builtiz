@@ -83,8 +83,8 @@ test('the keyboard reaches an enlarged screenshot and moves around it', async ({
 
 for (const [width, height, file, name] of [
   [1280, 800, 'calendar-week.', 'the whole window'],
-  [768, 1024, 'calendar-week-tablet.', 'the seven days'],
-  [390, 844, 'calendar-week-phone.', 'four days'],
+  [768, 1024, 'calendar-week-tablet.', 'stacked tablet week'],
+  [390, 844, 'calendar-week-phone.', 'stacked phone week'],
 ] as const) {
   test(`the home page's Calendar opens at its size in the app at ${width} px (${name})`, async ({ page }) => {
     await page.setViewportSize({ width, height });
@@ -94,7 +94,10 @@ for (const [width, height, file, name] of [
     await opener.click();
     const dialog = page.getByRole('dialog', { name: 'Screenshot' });
     const large = await drawn(dialog.getByRole('img'));
-    for (const picture of [small, large]) expect(picture.src).toContain(`/${file}`);
+    for (const picture of [small, large]) {
+      expect(picture.src).toContain(`/${file}`);
+      expect(picture.appWidth).toBe(width);
+    }
     expect(small.width).toBeLessThanOrEqual(small.appWidth + 1);
     expect(large.width).toBeGreaterThanOrEqual(large.appWidth - 1);
     expect(large.width).toBeGreaterThanOrEqual(small.width * 1.4 - 1);

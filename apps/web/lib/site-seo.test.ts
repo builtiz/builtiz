@@ -101,7 +101,7 @@ describe('search fields', () => {
 
   it('builds the link card from the same words, at the page\'s own address, with the link preview', () => {
     for (const [path, seo] of pages) {
-      // From the fields alone, so a page hidden today (/assistants once every test lapsed) is still held to this.
+      // From the fields alone, so a page hidden today (a named assistant after its test lapses) is still held to this.
       const meta = metadataOf(path, seo);
       const image = shareImage(path);
       expect(meta.alternates?.canonical).toBe(path);

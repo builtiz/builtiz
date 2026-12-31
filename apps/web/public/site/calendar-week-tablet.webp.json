@@ -1,5 +1,9 @@
 {
-  "sources": "70c00eb65e4a0a4c037d98874ad5ee9c4e6a14c56672cbf4349d625690aa4fdb",
-  "pixels": "6c59ca2bd845b520f0754a3e3da5711f612a966907eb201be4e8226a96c781bc",
-  "webp": "3d6db407a0759da8179af743d4a079aea46304d659cb62512acf8532554c0eb8"
+  "sources": "a4ae2a4da0671e14ec5dd5db2656d77e0484b1106d23ee9a99fa87fec7c82d34",
+  "pixels": "9914bcf22606ff6f2b1a3717f8a296a731b725bddf3b621955b22682dee22547",
+  "webp": "17d41861ff251eeab96c55bbbbaceddf33f554e0a51fc925611edfddd04bec1b",
+  "viewport": {
+    "width": 768,
+    "height": 1024
+  }
 }

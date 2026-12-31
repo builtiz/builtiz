@@ -187,11 +187,11 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   it('keeps the home page\'s headline, titles and questions as written, so a change to them is a choice someone sees', () => {
     const { marketingHeadline: headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, now, networksQ, asksQ, demo, cost } = HOME_WORDS;
     expect({ headline, subline, weekTitle, deliveryTitle, promisesTitle, questionsTitle, launchTitle, questions: [now.q, networksQ, asksQ, demo.q, cost.q] }).toEqual({
-      headline: 'One update. A different post for each network.',
-      subline: 'Edit each version yourself or with your AI assistant. Schedule posts and check each result.',
+      headline: 'One draft. Many networks.',
+      subline: 'Share the news with your readers and the details with your crew. Write once, tailor each post and schedule them together.',
       weekTitle: 'See your whole week.',
       deliveryTitle: 'What happened to my post?',
-      promisesTitle: 'You choose who can post',
+      promisesTitle: 'How assistant access works',
       questionsTitle: 'Questions',
       launchTitle: 'Get an email when Builtiz opens.',
       questions: ['Can I use Builtiz now?', 'Which networks does Builtiz post on?', 'Will Builtiz post without asking?', 'Is the demo saved anywhere?', 'What does Builtiz cost?'],
@@ -225,7 +225,7 @@ describe('the home page\'s words (HOME_WORDS, the 13 Dec site audit)', () => {
   });
 
   it('draws the line under the header of every page whose steps need an account, from one piece', () => {
-    for (const page of ['networks/page.tsx', 'networks/[network]/page.tsx', 'assistants/page.tsx', 'assistants/[assistant]/connection-guide.tsx']) {
+    for (const page of ['networks/page.tsx', 'networks/[network]/page.tsx', 'assistants/assistant-story.tsx']) {
       const code = readFileSync(join(web, 'app/(site)/site', page), 'utf8');
       expect(code, page).toContain('<ClosedLine />');
       expect(code, page).not.toContain('closedLine(');

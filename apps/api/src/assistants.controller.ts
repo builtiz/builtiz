@@ -85,12 +85,15 @@ function readConsentReview(input: Record<string, unknown>, accountId: string, cl
   if (input.expectedAccess === null) return { version, access: null };
   if (input.expectedAccess === undefined) throw new ConflictException(CONSENT_CHANGED);
   const snapshot = fields(input.expectedAccess);
-  if (typeof snapshot.id !== 'string' || !UUID.test(snapshot.id) || typeof snapshot.name !== 'string' || typeof snapshot.address !== 'string') {
+  if (typeof snapshot.id !== 'string' || !UUID.test(snapshot.id) || typeof snapshot.name !== 'string' || typeof snapshot.address !== 'string' ||
+      (snapshot.canReadSavedContent !== undefined && typeof snapshot.canReadSavedContent !== 'boolean')) {
     throw new ConflictException(CONSENT_CHANGED);
   }
   return { version, access: {
     id: snapshot.id, name: snapshot.name, address: snapshot.address,
     canPost: readCanPost(snapshot.canPost, true)!,
+    // Older screens may approve existing off access. If it is on, a missing value triggers a fresh review.
+    canReadSavedContent: snapshot.canReadSavedContent === true,
     socialAccountIds: readSocialAccountIds(snapshot.socialAccountIds, true)!,
   } };
 }
@@ -258,6 +261,10 @@ export class AssistantsController {
     const input = fields(body);
     const canPost = readCanPost(input.canPost, false);
     const socialAccountIds = readSocialAccountIds(input.socialAccountIds, false);
+    const canReadSavedContent = input.canReadSavedContent;
+    if (canReadSavedContent !== undefined && (!requireReview || typeof canReadSavedContent !== 'boolean')) {
+      throw new BadRequestException('Review saved template and group access in Settings. Nothing was changed.');
+    }
     if (requireReview && input.expectedAccess === undefined) {
       throw new BadRequestException('Review the current assistant before saving. Nothing was changed.');
     }
@@ -272,12 +279,14 @@ export class AssistantsController {
     if (before && (typeof before.address !== 'string' || typeof before.name !== 'string')) throw new BadRequestException('Review the current assistant before saving.');
     const changed = await changeAssistant(this.db, accountId, id, {
       ...(canPost !== undefined ? { canPost } : {}),
+      ...(typeof canReadSavedContent === 'boolean' ? { canReadSavedContent } : {}),
       // An older editor may send a stale account selection alongside a revoke.
       ...(before && socialAccountIds ? { socialAccountIds } : {}),
       ...(before ? { expectedAccess: {
         address: before.address as string,
         name: before.name as string,
         canPost: readCanPost(before.canPost, true)!,
+        ...(typeof before.canReadSavedContent === 'boolean' ? { canReadSavedContent: before.canReadSavedContent } : {}),
         socialAccountIds: readSocialAccountIds(before.socialAccountIds, true)!,
       } } : {}),
     });

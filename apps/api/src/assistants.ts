@@ -67,6 +67,7 @@ export interface AssistantView {
   /** Where its sign-in came from, shown beside the name so a look-alike name is visible. */
   address: string;
   canPost: boolean;
+  canReadSavedContent?: boolean;
   socialAccountIds: string[];
   /** When its app first collected a key after Allow. Only connected assistants are answered. */
   connectedAt: string;
@@ -85,6 +86,7 @@ export interface LiveAssistant {
   userId: string;
   name: string;
   canPost: boolean;
+  canReadSavedContent?: boolean;
   /** False when Builtiz has not yet marked its app connected (its key was given before the mark, or the mark failed). */
   connected: boolean;
 }
@@ -114,6 +116,7 @@ export async function liveAssistant(db: Database, userId: string, clientId: stri
       userId: assistants.userId,
       name: assistants.name,
       canPost: assistants.canPost,
+      canReadSavedContent: assistants.canReadSavedContent,
       connectedAt: assistants.connectedAt,
       allowedAt: assistants.createdAt,
       // Written with the table's name, as `madeSinceAllow` is: the second of this app's last disconnect on the account.
@@ -132,7 +135,7 @@ export async function liveAssistant(db: Database, userId: string, clientId: stri
     .update(assistants)
     .set({ lastUsedAt: sql`now()` })
     .where(and(eq(assistants.id, row.id), sql`(${assistants.lastUsedAt} is null or ${assistants.lastUsedAt} < now() - interval '1 hour')`));
-  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost, connected: row.connectedAt !== null };
+  return { id: row.id, accountId: row.accountId, userId: row.userId, name: row.name, canPost: row.canPost, canReadSavedContent: row.canReadSavedContent, connected: row.connectedAt !== null };
 }
 
 /** Whether an assistant of this app is on the person's account now, connected or still collecting its first key. */
@@ -365,7 +368,7 @@ export type AllowRefusal = 'unknown_social_account';
 
 class ConsentDestinationChanged extends Error {}
 
-type ConsentAccess = Pick<AssistantView, 'id' | 'name' | 'address' | 'canPost' | 'socialAccountIds'>;
+type ConsentAccess = Pick<AssistantView, 'id' | 'name' | 'address' | 'canPost' | 'canReadSavedContent' | 'socialAccountIds'>;
 
 export type ConsentReview = {
   version: string;
@@ -395,7 +398,8 @@ function sameConsentAccess(current: ConsentAccess | undefined, expected: Consent
   if (!current || !expected) return !current && expected === null;
   const ids = new Set(expected.socialAccountIds);
   return current.id === expected.id && current.name === expected.name && current.address === expected.address &&
-    current.canPost === expected.canPost && current.socialAccountIds.length === ids.size &&
+    current.canPost === expected.canPost &&
+    (current.canReadSavedContent ?? false) === (expected.canReadSavedContent ?? false) && current.socialAccountIds.length === ids.size &&
     current.socialAccountIds.every((id) => ids.has(id));
 }
 
@@ -449,9 +453,10 @@ export async function allowAssistant(
       id = live.id;
       // An app that never collected its sign-in starts again from this Allow: its new code has the full time.
       const allowedAt = sql`case when ${mayHoldKey} then "assistants"."created_at" else now() end`;
+      // Every explicit Allow starts optional saved-content access off. Ordinary token renewal does not use this path.
       await tx
         .update(assistants)
-        .set({ canPost: input.canPost, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })
+        .set({ canPost: input.canPost, canReadSavedContent: false, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })
         .where(eq(assistants.id, id));
       await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
     } else {
@@ -509,6 +514,7 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
       name: assistants.name,
       address: assistants.clientAddress,
       canPost: assistants.canPost,
+      canReadSavedContent: assistants.canReadSavedContent,
       connectedAt: assistants.connectedAt,
       lastUsedAt: assistants.lastUsedAt,
       // A social account disconnected since is not one it can post to, so it is not answered (nor sent back).
@@ -524,6 +530,7 @@ export async function listAssistants(db: Database, accountId: string, onlyId?: s
     name: row.name,
     address: row.address,
     canPost: row.canPost,
+    canReadSavedContent: row.canReadSavedContent,
     socialAccountIds: row.socialAccountIds,
     connectedAt: row.connectedAt!.toISOString(),
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
@@ -548,7 +555,7 @@ export async function changeAssistant(
   db: Database,
   accountId: string,
   id: string,
-  change: { canPost?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'socialAccountIds' | 'address' | 'name'> },
+  change: { canPost?: boolean; canReadSavedContent?: boolean; socialAccountIds?: string[]; expectedAccess?: Pick<AssistantView, 'canPost' | 'canReadSavedContent' | 'socialAccountIds' | 'address' | 'name'> },
 ): Promise<AssistantView | AllowRefusal | 'access_changed' | undefined> {
   if (!UUID.test(id)) return undefined;
   return inTransaction(db, async ({ db: tx }) => {
@@ -558,6 +565,8 @@ export async function changeAssistant(
       .where(and(eq(assistants.id, id), eq(assistants.accountId, accountId), isNull(assistants.disconnectedAt), isNotNull(assistants.connectedAt)))
       .for('update');
     if (!live) return undefined;
+    // The new permission must be explicitly reviewed, never inferred from an old posting grant.
+    if (change.canReadSavedContent !== undefined && change.expectedAccess?.canReadSavedContent === undefined) return 'access_changed';
     // Compare the same visible accounts as Settings after locking the assistant. An older
     // dialog must never re-grant an account removed by another tab.
     if (change.expectedAccess) {
@@ -565,6 +574,7 @@ export async function changeAssistant(
       const expected = new Set(change.expectedAccess.socialAccountIds);
       if (!current || current.address !== change.expectedAccess.address || current.name !== change.expectedAccess.name ||
           current.canPost !== change.expectedAccess.canPost ||
+          (change.expectedAccess.canReadSavedContent !== undefined && current.canReadSavedContent !== change.expectedAccess.canReadSavedContent) ||
           current.socialAccountIds.length !== expected.size ||
           current.socialAccountIds.some((account) => !expected.has(account))) return 'access_changed';
     }
@@ -587,7 +597,12 @@ export async function changeAssistant(
       }
       if (added.length) await tx.insert(assistantSocialAccounts).values(added.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     }
-    if (change.canPost !== undefined) await tx.update(assistants).set({ canPost: change.canPost }).where(eq(assistants.id, id));
+    if (change.canPost !== undefined || change.canReadSavedContent !== undefined) {
+      await tx.update(assistants).set({
+        ...(change.canPost !== undefined ? { canPost: change.canPost } : {}),
+        ...(change.canReadSavedContent !== undefined ? { canReadSavedContent: change.canReadSavedContent } : {}),
+      }).where(eq(assistants.id, id));
+    }
     const [view] = await listAssistants(tx as unknown as Database, accountId, id);
     return view;
   });

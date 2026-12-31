@@ -2,7 +2,6 @@
 
 import { Search } from 'lucide-react';
 import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
-import { H2_REFERENCE } from '@/components/site/site-pieces';
 
 type Guide = { id: string; name: string; link: ReactNode };
 const subscribe = () => () => {};
@@ -30,7 +29,6 @@ export function GuideList({ guides }: { guides: Guide[] }) {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="setup" className={H2_REFERENCE}>Choose your assistant</h2>
         {searchable ? (
           <label className={hydrated ? 'relative w-full sm:w-72' : 'invisible relative w-full sm:w-72'}>
             <Search aria-hidden="true" className="pointer-events-none absolute top-3 left-3 size-5 text-ink-secondary" />
@@ -47,10 +45,10 @@ export function GuideList({ guides }: { guides: Guide[] }) {
         ) : null}
       </div>
       <p role="status" className={matches.length ? 'sr-only' : 'mt-4 rounded-xl bg-card p-5 text-lead'}>
-        {matches.length === 0 ? 'No matching guides. Try another name.' : query ? `${matches.length} ${matches.length === 1 ? 'guide' : 'guides'} found` : ''}
+        {matches.length === 0 ? 'No matching guide. Try the general MCP setup below.' : query ? `${matches.length} ${matches.length === 1 ? 'guide' : 'guides'} found` : ''}
       </p>
       {matches.length > 0 ? (
-        <ul className="mt-4 grid gap-3 min-[23rem]:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+        <ul className="mt-2 flex flex-wrap gap-2">
           {matches.map(({ id, link }) => <li className="min-w-0" key={id}>{link}</li>)}
         </ul>
       ) : (

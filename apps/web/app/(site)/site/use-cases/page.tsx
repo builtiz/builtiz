@@ -1,11 +1,17 @@
+import band from '@/components/site/public-band.module.css';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowDown, ArrowRight, ArrowUp } from 'lucide-react';
-import { RULES, type Network } from '@builtiz/connectors/rules';
+import Image from 'next/image';
+import { ArrowDown, ArrowRight, ArrowUp, Bike, CalendarClock, Coffee, FileText, ImageIcon, ReceiptText, ShieldCheck, Wrench, Lightbulb, type LucideIcon } from 'lucide-react';
+import { countText, RULES, type Network } from '@builtiz/connectors/rules';
 import { NetworkIcon } from '@/components/site/network-icon';
-import { H2_REFERENCE, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
+import styles from './use-cases.module.css';
+import { ExampleSelection } from './example-selection';
+import { Button } from '@/components/ui/button';
+import { STANDALONE_LINK } from '@/components/site/site-pieces';
 import { TextLink } from '@/components/site/text-link';
 import { scenarios } from '@/lib/publishing-scenarios';
+import { LINKEDIN_FOLD } from '@/lib/network-words';
 import { siteOrigin } from '@/lib/site-crawl';
 import { readSiteSettings } from '@/lib/site-host';
 import { exampleCollection, jsonLd } from '@/lib/site-structured-data';
@@ -15,16 +21,77 @@ import { pricingStatus } from '@/lib/site-pricing';
 const { siteHost } = readSiteSettings(process.env);
 export const metadata: Metadata = pageMetadata('/use-cases');
 
-function SamplePost({ network, text }: { network: Network; text: string }) {
+const presentation = {
+  launch: { Icon: ReceiptText, tone: 'blue', brand: 'Spruce Ledger', voices: ['Feature explanation', 'Early feedback'] },
+  community: { Icon: Wrench, tone: 'mint', brand: 'Lantern Repair Club', voices: ['Volunteer instructions', 'Public invitation'] },
+  event: { Icon: Bike, tone: 'peach', brand: 'Clover Cycle Workshop', voices: ['Workshop invitation', 'Attendee reminder'] },
+  newsletter: { Icon: FileText, tone: 'lavender', brand: 'Clear Handoff', voices: ['Useful takeaway', 'Short reading prompt'] },
+  'shop-hours': { Icon: Coffee, tone: 'gold', brand: 'Kettle & Fern Café', voices: ['Friendly reminder', 'Neighborhood update'] },
+  disruption: { Icon: CalendarClock, tone: 'rose', brand: 'Northwindow Booking', voices: ['Customer update', 'Team instructions'] },
+} as const;
+
+type ScenarioId = (typeof scenarios)[number]['id'];
+
+const postingTips: Record<ScenarioId, readonly [string, string]> = {
+  launch: [
+    `Lead with the benefit before LinkedIn’s estimated “see more” fold at about ${LINKEDIN_FOLD} characters.`,
+    'Keep enough room for a release link and a question readers can answer.',
+  ],
+  community: [
+    'Builtiz turns off mentions on Discord. Members can read the update without an @everyone notification.',
+    'Mastodon uses your account’s own default visibility. Check it before sharing a public invitation.',
+  ],
+  event: [
+    'Name the skill people can learn in the first lines, before longer booking details.',
+    `Check the shorter ${RULES.telegram.images!.textMaxWithImages!.toLocaleString('en-US')}-character limit if you add a photo to the Telegram reminder.`,
+  ],
+  newsletter: [
+    'Put an idea from the article near the start. Readers can learn something before opening the link.',
+    'X counts every link as 23 characters. Shortening the address won’t give the post more room.',
+  ],
+  'shop-hours': [
+    'Repeat the opening hours in the post. A photo can show the sign without carrying the details by itself.',
+    'Mastodon reads the character limit from your account when you connect. The example uses the usual limit.',
+  ],
+  disruption: [
+    'Keep the update readable as text. Review whether the Telegram channel is public before scheduling.',
+    'Check the exact Discord channel. Builtiz can post to it without reading its messages.',
+  ],
+};
+
+function SamplePost({ network, text, tip, brand, Icon, voice }: {
+  network: Network;
+  text: string;
+  tip: string;
+  brand: string;
+  Icon: LucideIcon;
+  voice: string;
+}) {
+  const used = countText(network, text);
+  const limit = RULES[network].text.max;
+  const name = RULES[network].name;
   return (
-    <div className="min-w-0 p-5 sm:p-6">
-      <h3 className="flex items-center gap-2 text-title font-semibold">
-        <NetworkIcon network={network} className="size-5 shrink-0" />
-        <TextLink href={`/networks/${network}`}>{RULES[network].name}</TextLink>
-      </h3>
-      <blockquote dir="auto" className="mt-4 whitespace-pre-wrap break-words text-title leading-7 text-foreground">
-        {text}
-      </blockquote>
+    <div className={styles.post}>
+      <div className={styles.postHeader}>
+        <div className={styles.postIdentity}>
+          <span className={styles.iconTile}><Icon size={21} aria-hidden="true" /></span>
+          <div>
+            <h3>{brand}</h3>
+            <small>{voice}</small>
+          </div>
+        </div>
+        <div className={styles.networkLabel}><NetworkIcon network={network} className="size-5 shrink-0" />{name}</div>
+      </div>
+      <blockquote dir="auto">{text}</blockquote>
+      <div className={styles.postCheck}>
+        <div className={styles.postCount}>
+          <span>{network === 'mastodon' ? 'Example length limit' : 'Characters used'}</span>
+          <strong>{used.toLocaleString('en-US')} / {limit.toLocaleString('en-US')}</strong>
+        </div>
+        <div className={styles.postMeter} aria-hidden="true"><i style={{ width: `${Math.min(100, used / limit * 100)}%` }} /></div>
+        <p>{tip}</p>
+        <Link href={`/networks/${network}#limits`} className={STANDALONE_LINK}>{name} posting guide <ArrowRight aria-hidden="true" className="ml-2 size-4 shrink-0" /></Link>
+      </div>
     </div>
   );
 }
@@ -32,91 +99,143 @@ function SamplePost({ network, text }: { network: Network; text: string }) {
 export default function UseCasesPage() {
   const paidAvailable = pricingStatus() === 'open';
   return (
-    <article className="pt-4 pb-16 sm:pt-6 lg:pb-24">
+    <article className={styles.page}>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(exampleCollection(siteOrigin(siteHost), scenarios)) }} /> : null}
-      <header className="max-w-3xl">
-        <h1 className="text-hero-phone text-balance sm:text-hero">Social media post examples</h1>
-        <p className={`mt-3 max-w-[38rem] ${LEAD}`}>
-          Pick an example to see the same update written for two audiences. Edit either version for free, without signing in.
-        </p>
+      <header className={`${band.band} ${styles.hero}`}>
+        <div>
+          <h1>Social media post examples</h1>
+          <p>Pick an example to see the same update written for two audiences. Edit either version for free, without signing in.</p>
+          <div className={styles.actionRow}>
+            <Button asChild data-main="" size="hero"><a href="#examples">Choose an example <ArrowDown aria-hidden="true" /></a></Button>
+            <Link href="/tools/social-post-checker" className={STANDALONE_LINK}>Check your own post <ArrowRight aria-hidden="true" className="ml-2 size-4 shrink-0" /></Link>
+          </div>
+        </div>
+        <div className={styles.heroArt} aria-hidden="true">
+          <div className={styles.source}><Image src="/brand/story/draft.svg" alt="" width={106} height={89} unoptimized />CSV export is ready</div>
+          <div className={styles.branches}><ArrowDown size={24} /><ArrowDown size={24} /></div>
+          <div className={styles.smallPost}>
+            <strong><NetworkIcon network="linkedin" className="size-5" />LinkedIn</strong>
+            <span>Export every paid invoice for the selected month in one file.</span>
+          </div>
+          <div className={styles.smallPost}>
+            <strong><NetworkIcon network="bluesky" className="size-5" />Bluesky</strong>
+            <span>Which column would make your month-end routine easier?</span>
+          </div>
+        </div>
       </header>
-
-      <nav id="examples" aria-label="Jump to an example" className="mt-6 grid scroll-mt-24 gap-x-8 sm:grid-cols-2 lg:grid-cols-3">
-        {scenarios.map(({ id, title, first, second }) => (
-          <a key={id} href={`#${id}`} className="group flex min-h-14 items-center justify-between gap-2 border-t border-input-edge/30 py-3 text-body">
-            <span>
-              <span className="block text-lead font-semibold group-hover:underline">{title}</span>
-              <span className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground">
-                {[first, second].map(({ network }) => (
-                  <span className="inline-flex items-center gap-1" key={network}>
-                    <NetworkIcon network={network} className="size-3.5" />
-                    {RULES[network].name}
+      <ExampleSelection>
+        <nav id="examples" aria-label="Jump to an example" className={styles.index}>
+          <h2>What are you sharing?</h2>
+          <div className={styles.indexGrid}>
+            {scenarios.map(({ id, title, first, second }) => {
+              const { Icon, tone, brand } = presentation[id];
+              return (
+                <a key={id} href={`#${id}`} className={styles.indexCard} data-tone={tone}>
+                  <span className={styles.iconTile}><Icon size={21} aria-hidden="true" /></span>
+                  <span className="min-w-0">
+                    <span className={styles.brandLabel}>{brand}</span>
+                    <strong className={styles.itemTitle}>{title}</strong>
+                    <span className={styles.marks}>
+                      {[first, second].map(({ network }) => (
+                        <span key={network}><NetworkIcon network={network} className="size-3.5" />{RULES[network].name}</span>
+                      ))}
+                    </span>
                   </span>
-                ))}
-              </span>
-            </span>
-            <ArrowDown aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
-          </a>
-        ))}
-      </nav>
-
-      {scenarios.map((scenario) => (
-        <section
-          key={scenario.id}
-          id={scenario.id}
-          aria-labelledby={`${scenario.id}-heading`}
-          className="mt-7 scroll-mt-24 border-t border-input-edge/40 pt-6 sm:mt-12 sm:pt-10"
-        >
-          <h2 id={`${scenario.id}-heading`} className={H2_REFERENCE}>{scenario.title}</h2>
-          <p className={`mt-3 max-w-[44rem] ${LEAD}`}>{scenario.summary}</p>
-          <div className="mt-6 grid divide-y divide-input-edge/30 rounded-panel border border-input-edge/40 bg-card shadow-card md:grid-cols-2 md:divide-x md:divide-y-0">
-            <SamplePost {...scenario.first} />
-            <SamplePost {...scenario.second} />
+                  <ArrowDown aria-hidden="true" className="size-4 shrink-0 text-ink-secondary" />
+                </a>
+              );
+            })}
           </div>
-          {scenario.imageDescription ? (
-            <aside aria-label="Example image description" className="mt-4 rounded-xl border border-input-edge/40 bg-card p-4">
-              <h3 className="text-lead font-semibold">Example image description</h3>
-              <p className="mt-1 text-lead text-ink-secondary">{scenario.imageDescription}</p>
-            </aside>
-          ) : null}
-          <div className="mt-5 grid gap-4 md:grid-cols-2 md:gap-8">
-            <div>
-              <h3 className="text-title font-semibold">What to include</h3>
-              <p className="mt-1 text-lead leading-relaxed text-ink-secondary">{scenario.audienceTip}</p>
-            </div>
-            <div>
-              <h3 className="text-title font-semibold">Before you share</h3>
-              <p className="mt-1 text-lead leading-relaxed text-ink-secondary">{scenario.privacyTip}</p>
-            </div>
+          <p className={styles.indexNotice}>Fictional examples. Adjust the details before you share them.</p>
+        </nav>
+        <div className={styles.exampleStage}>
+          {scenarios.map((scenario) => {
+            const { Icon, tone, brand, voices } = presentation[scenario.id];
+            return (
+              <section key={scenario.id} id={scenario.id} aria-labelledby={`${scenario.id}-heading`} className={styles.scenario} data-tone={tone}>
+                <div className={styles.scenarioHead}>
+                  <span className={styles.iconTile}><Icon size={24} aria-hidden="true" /></span>
+                  <div>
+                    <p className={styles.brandLabel}>{brand}</p>
+                    <h2 id={`${scenario.id}-heading`}>{scenario.title}</h2>
+                  </div>
+                </div>
+                <p className={styles.scenarioSummary}>{scenario.summary}</p>
+                <div className={styles.sample}>
+                  <div className={styles.sampleHeader}>
+                    <div>
+                      <strong>Example posts</strong>
+                      <p>Two versions of the same announcement</p>
+                    </div>
+                    <Button asChild data-main="" className="min-h-11 text-lead font-semibold">
+                      <Link href={`/tools/social-post-checker#${scenario.id}`}>
+                        Edit these posts <span className="sr-only">for {scenario.title.toLowerCase()}</span>
+                        <ArrowRight aria-hidden="true" />
+                      </Link>
+                    </Button>
+                  </div>
+                  <div className={styles.posts}>
+                    <SamplePost {...scenario.first} tip={postingTips[scenario.id][0]} brand={brand} Icon={Icon} voice={voices[0]} />
+                    <SamplePost {...scenario.second} tip={postingTips[scenario.id][1]} brand={brand} Icon={Icon} voice={voices[1]} />
+                  </div>
+                  {scenario.relatedTool ? (
+                    <div className={styles.actionRow}>
+                      <Link href={scenario.relatedTool.href} className={STANDALONE_LINK}>{scenario.relatedTool.label}</Link>
+                    </div>
+                  ) : null}
+                </div>
+                {scenario.imageDescription ? (
+                  <aside aria-label="Example image description" className={styles.imageDescription}>
+                    <span><ImageIcon aria-hidden="true" size={20} /></span>
+                    <div>
+                      <h3>Example image description</h3>
+                      <p>{scenario.imageDescription}</p>
+                    </div>
+                  </aside>
+                ) : null}
+                <div className={styles.tips}>
+                  <div className={styles.tip}>
+                    <span><Lightbulb aria-hidden="true" size={20} /></span>
+                    <div>
+                      <h3>What to include</h3>
+                      <p>{scenario.audienceTip}</p>
+                    </div>
+                  </div>
+                  <div className={styles.tip}>
+                    <span><ShieldCheck aria-hidden="true" size={20} /></span>
+                    <div>
+                      <h3>Before you share</h3>
+                      <p>{scenario.privacyTip}</p>
+                    </div>
+                  </div>
+                </div>
+                {scenario.requiresPaidPlan ? (
+                  <p className="mt-4 text-lead text-ink-secondary">
+                    Checking an X post is free. Posting to X with Builtiz requires a <TextLink href="/pricing">paid plan</TextLink>.
+                    {paidAvailable ? null : ' Paid plans aren’t available yet.'}
+                  </p>
+                ) : null}
+                <div className="mt-2 flex flex-wrap items-center justify-end">
+                  <a href="#examples" className="inline-flex min-h-11 items-center gap-1.5 text-body font-medium text-ink-secondary hover:underline">
+                    <ArrowUp aria-hidden="true" className="size-4" /> All examples
+                  </a>
+                </div>
+              </section>
+            );
+          })}
+        </div>
+      </ExampleSelection>
+      <section aria-labelledby="next" className={styles.finish}>
+        <div>
+          <h2 id="next">From your example to your own post</h2>
+          <p>Replace the example with your news and adjust each version in the free social post checker. See where you can schedule posts with Builtiz and what each account needs in the network guides.</p>
+          <div className={styles.actionRow}>
+            <Button asChild data-main="" size="hero"><Link href="/tools/social-post-checker">Try the post checker <ArrowRight aria-hidden="true" /></Link></Button>
+            <Link href="/networks" className={STANDALONE_LINK}>Explore the network guides</Link>
+            <Link href="/tour#demo" className={STANDALONE_LINK}>See how a draft becomes a scheduled post</Link>
           </div>
-          {scenario.requiresPaidPlan ? (
-            <p className="mt-4 text-lead text-ink-secondary">
-              Checking an X post is free. Posting to X with Builtiz requires a <TextLink href="/pricing">paid plan</TextLink>.
-              {paidAvailable ? null : ' Paid plans aren’t available yet.'}
-            </p>
-          ) : null}
-          <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1">
-            <Link href={`/tools/social-post-checker#${scenario.id}`} className={`gap-2 ${STANDALONE_LINK}`}>
-              Edit these posts <span className="sr-only">for {scenario.title.toLowerCase()}</span>
-              <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-            </Link>
-            {scenario.relatedTool ? (
-              <Link href={scenario.relatedTool.href} className={STANDALONE_LINK}>{scenario.relatedTool.label}</Link>
-            ) : null}
-            <a href="#examples" className="inline-flex min-h-11 items-center gap-1.5 text-body font-medium text-ink-secondary hover:underline sm:ml-auto">
-              <ArrowUp aria-hidden="true" className="size-4" /> All examples
-            </a>
-          </div>
-        </section>
-      ))}
-      <section aria-labelledby="next" className="mt-16 border-t border-input-edge/40 pt-8">
-        <h2 id="next" className={H2_REFERENCE}>From your example to your own post</h2>
-        <p className={`mt-3 max-w-[44rem] ${LEAD}`}>
-          Replace the example with your news and adjust each version in the free{' '}
-          <TextLink href="/tools/social-post-checker">social post checker</TextLink>.
-          See where you can schedule posts with Builtiz and what each account needs in the{' '}
-          <TextLink href="/networks">network guides</TextLink>.
-        </p>
+        </div>
+        <Image src="/brand/story/signup.webp" alt="" width={960} height={640} unoptimized />
       </section>
     </article>
   );
