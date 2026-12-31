@@ -95,7 +95,7 @@ export function DocsBlocks({ blocks }: { blocks: SelfHostBlock[] }) {
       );
     }
     return (
-      <ol key={index} className="flex list-decimal flex-col gap-5 pl-6 marker:font-semibold">
+      <ol key={index} className="flex list-decimal flex-col gap-5 pl-7 marker:text-step marker:font-semibold">
         {block.steps.map((step) => (
           <li key={step.title} className="pl-1 text-title leading-7">
             <h3 className="text-step font-semibold">{step.title}</h3>
