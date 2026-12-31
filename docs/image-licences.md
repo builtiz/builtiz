@@ -1,6 +1,6 @@
 # Licences in the images
 
-Builtiz's two images, `ghcr.io/builtiz/api` and `ghcr.io/builtiz/web`, hold Builtiz and other people's software. This page says what, under which licence, and where the source is. Postgres is not in them: Compose downloads its own image.
+Builtiz runs from two images: the API's (`Dockerfile`), which a release publishes as `ghcr.io/builtiz/api`, and the web app's (`Dockerfile.web`), as `ghcr.io/builtiz/web`. Both hold Builtiz and other people's software. This page says what, under which licence, and where the source is. Postgres is not in them: Compose downloads its own image.
 
 **Builtiz** is AGPL-3.0-only. The text is in each image at `/app/LICENSE`. The source is this repository, at the tag with the image's version. The image also names its exact commit, in the label `org.opencontainers.image.revision`.
 
@@ -23,10 +23,10 @@ Builtiz's two images, `ghcr.io/builtiz/api` and `ghcr.io/builtiz/web`, hold Buil
 
 ## The source of FFmpeg
 
-Each release publishes the source of the FFmpeg in its image, and of every Debian package installed with it, at exactly the versions the image holds. It is next to the image, under the same version with `-source`. To copy it to a folder, with your version in place of `0.1.0`:
+Each release publishes the source of the FFmpeg in its image, and of every Debian package installed with it, at exactly the versions the image holds. It is next to the image, under the same version with `-source`. To copy it to a folder, with your version in place of `VERSION`:
 
 ```bash
-docker create --name builtiz-source ghcr.io/builtiz/api:0.1.0-source none
+docker create --name builtiz-source ghcr.io/builtiz/api:VERSION-source none
 ```
 
 ```bash
@@ -41,10 +41,10 @@ docker rm builtiz-source
 
 ## The source of the other Debian packages
 
-Debian keeps the source of every version it has released. To list each package in an image with its source and version, with your version in place of `0.1.0`:
+Debian keeps the source of every version it has released. To list each package in an image with its source and version, with your version in place of `VERSION`:
 
 ```bash
-docker run --rm ghcr.io/builtiz/api:0.1.0 dpkg-query -W -f '${source:Package} ${source:Version}\n'
+docker run --rm ghcr.io/builtiz/api:VERSION dpkg-query -W -f '${source:Package} ${source:Version}\n'
 ```
 
 Then open `https://snapshot.debian.org/package/<source>/<version>/`.

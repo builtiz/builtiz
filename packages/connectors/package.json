@@ -19,6 +19,10 @@
       "types": "./dist/telegram/chat.d.ts",
       "default": "./dist/telegram/chat.js"
     },
+    "./testing/bluesky": {
+      "types": "./dist/testing/bluesky-stand-in.d.ts",
+      "default": "./dist/testing/bluesky-stand-in.js"
+    },
     "./testing": {
       "types": "./dist/testing/index.d.ts",
       "default": "./dist/testing/index.js"

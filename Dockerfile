@@ -7,11 +7,13 @@ FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfd
 WORKDIR /app
 RUN corepack enable
 COPY . .
-# The stand-in PostHog the tests use (`@builtiz/analytics/testing`) is removed after the build: nothing at run time
-# imports it, so it never reaches the image.
+# The made-up servers for tests and local demos are removed after the build, so they never reach the image: nothing
+# loads them in production. The made-up Bluesky stays, for compose.demo.yml. scripts/self-host-smoke.mjs checks both.
 RUN pnpm install --frozen-lockfile \
  && pnpm --filter @builtiz/api... run build \
- && rm packages/analytics/dist/testing.*
+ && rm packages/analytics/dist/testing.* apps/api/dist/media/storage-stand-in.* \
+ && find apps/api/dist -name 'dev-*' ! -name 'dev-bluesky.*' -delete \
+ && find packages/connectors/dist/testing -type f ! -name 'bluesky-stand-in.*' -delete
 
 FROM public.ecr.aws/docker/library/node:22-slim@sha256:c88745c2d38bc82ba20d2bdfdb18423b1d2b8968dbcfc6dbae140044ed14b31e AS runtime
 ENV NODE_ENV=production

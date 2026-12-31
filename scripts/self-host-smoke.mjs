@@ -109,8 +109,17 @@ async function firstAccount() {
   check(opens('web', '/secrets/web.env') && !others.some((name) => opens('web', `/secrets/${name}`)), 'the web app can read its own key file and no other');
 }
 
+/** The image holds the demo's made-up Bluesky and no other test server (Dockerfile). */
+function onlyTheSimulator() {
+  const files = read('exec', '-T', 'api', 'find', 'apps', 'packages', '-name', 'node_modules', '-prune', '-o', '-name', '*.js', '-print').trim().split('\n');
+  // `video-stand-in` is no server: the worker loads it, and refuses to use it in production mode.
+  const left = files.filter((path) => /\/dev-|stand-in|\/testing/.test(path) && !path.endsWith('/media/video-stand-in.js')).sort();
+  check(files.includes('apps/api/dist/main.js') && left.join() === 'apps/api/dist/dev-bluesky.js,packages/connectors/dist/testing/bluesky-stand-in.js', `the image holds no test server but the simulator (found: ${left.join(', ')})`);
+}
+
 async function demo() {
   await firstAccount();
+  onlyTheSimulator();
   const login = /handles: ([^,\s]+).*App password for both: (\S+)/.exec(read('logs', '--no-log-prefix', 'simulator'));
   const { account: bluesky } = await call('POST', 'social-accounts/bluesky', { handle: login[1], appPassword: login[2] });
   check(bluesky.state === 'connected', 'the simulator is connected');
