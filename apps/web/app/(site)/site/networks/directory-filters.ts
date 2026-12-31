@@ -1,3 +1,4 @@
+import { matchesNetwork } from '@/lib/guide-discovery';
 import type { Network } from '@builtiz/connectors/rules';
 
 export type AccountKind = 'personal' | 'community' | 'professional' | 'video';
@@ -17,6 +18,7 @@ export type DirectoryCard = {
 };
 
 export type DirectoryFilters = {
+  search?: string;
   account: AccountKind | 'all';
   format: PostFormat | 'all';
   plan: DirectoryCard['plan'] | 'all';
@@ -40,6 +42,7 @@ export const ACCOUNT_KINDS: Record<Network, AccountKind> = {
 export function matchingNetworks(cards: DirectoryCard[], filters: DirectoryFilters): DirectoryCard[] {
   return cards.filter((card) =>
     !card.review
+    && matchesNetwork(card.name, filters.search ?? '')
     && (filters.account === 'all' || card.account === filters.account)
     && (filters.format === 'all' || card.formats.includes(filters.format))
     && (filters.plan === 'all' || card.plan === filters.plan),

@@ -16,6 +16,7 @@ import { EarlyAccessForm } from '@/components/site/early-access-form';
 import { EARLY_ACCESS_ID } from '@/lib/early-access';
 import { isMcpAddress } from '@/lib/assistant-step';
 import { serverAddress } from '@/lib/assistants';
+import { featuredAssistants } from '@/lib/guide-discovery';
 import { assistantRows } from '@/lib/site-assistant-pages';
 import {
   emailListOpen,
@@ -127,7 +128,7 @@ export default function SiteHome() {
             </div>
           </div>
           <div className={css.assistantCards}>
-            {guides.map((guide) => (
+            {featuredAssistants(guides, 4).map((guide) => (
               <Link key={guide.id} href={guide.href} className={css.assistantCard}>
                 <span className={css.assistantMark}><AssistantLogo id={guide.id} size="directory" /></span>
                 <span>

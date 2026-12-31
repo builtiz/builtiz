@@ -38,6 +38,7 @@ describe('assistant setup in Settings', () => {
     expect(words).toContain('Which assistant do you use?');
     expect(words).toContain('Another assistant');
     expect(html).not.toContain('<select');
+    expect(html).not.toContain('type="search"');
     const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
     for (const choice of choices) {
       const button = buttons.find(item => renderedText(item) === choice.name);
@@ -46,5 +47,28 @@ describe('assistant setup in Settings', () => {
     expect(buttons.find(item => renderedText(item) === 'Another assistant')).toContain('lucide-messages-square');
     expect(words).not.toContain(MCP_CHECK);
     expect(html).not.toContain('Grok Bot');
+  });
+
+  it.each([9, 50])('keeps all %i assistant choices searchable with a separate general setup option', (count) => {
+    const choices = Array.from({ length: count }, (_, index) => ({
+      id: `client-${index + 1}`,
+      name: `Assistant ${index + 1}`,
+      step: { words: 'Add the address in the client.', copy: null },
+      more: [],
+    }));
+    const html = renderToStaticMarkup(createElement(ConnectLine, { first: true, choices }));
+    const words = renderedText(html);
+    expect(html).toContain('type="search"');
+    expect(html).toContain('aria-label="Search assistants"');
+    expect(html).toContain('max-h-64');
+    expect(html).toContain('overflow-y-auto');
+    expect(html).toContain('role="status"');
+    expect(words).toContain(`${count} assistants`);
+    const buttons = html.match(/<button\b[^>]*>[\s\S]*?<\/button>/g) ?? [];
+    expect(buttons.map(renderedText)).toEqual([...choices.map((choice) => choice.name), 'Another assistant']);
+    const scrollRegion = html.match(/<div[^>]*overflow-y-auto[^>]*>[\s\S]*?<\/div>/)?.[0];
+    expect(scrollRegion).toContain(choices[count - 1]!.name);
+    expect(scrollRegion).not.toContain('Another assistant');
+    expect(words).not.toContain(MCP_CHECK);
   });
 });

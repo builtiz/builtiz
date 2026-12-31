@@ -97,10 +97,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     name: 'Perplexity',
     lastTested: null,
     step: {
-      words: 'For a personal connection, choose "Add custom", then "Add MCP connector". Name it Builtiz and paste this address. Availability depends on your plan and workspace settings.',
+      words: 'Open Plugins in the sidebar. Choose "Add custom", then "Add MCP connector" and "Remote". Name it Builtiz and paste this address. Use a personal connection. If your workspace restricts custom connections, check with its owner.',
       copy: ADDRESS,
     },
-    steps: [{ words: 'Under "Advanced", choose "OAuth" and "Streamable HTTP". Select "Add as plugin" and sign in when asked.', copy: null }],
+    steps: [{ words: 'Under "Advanced", choose "OAuth" and "Streamable HTTP". Read the notice, tick the box and select "Add as plugin". Choose "Connect" on the plugin page if asked. Sign in to Builtiz and review access.', copy: null }],
     checkHint: 'Open a new conversation with the Builtiz plugin enabled and ask this question.',
     source: { url: 'https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors', readOn: '2026-12-31' },
   },
@@ -240,14 +240,105 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'grok',
     name: 'Grok',
-    // UNTESTED. xAI's chat, read 14 Dec 2026 (docs.grok.com/grok/connectors): "Go to grok.com/connectors. Click New
-    // Connector, then select Custom. Enter the MCP server URL and complete any required authentication." For all Grok
-    // users, on the web and the phone apps (grok.com/news/grok-connectors, 6 May 2026). WAITS FOR THE WALK: the form's
-    // other fields and how it signs in are not documented.
+    // The custom flow is documented. Browser sign-in and tool access need a real test.
     lastTested: null,
-    step: { words: 'Go to "grok.com/connectors". Press "New Connector", choose "Custom", and paste this address.', copy: ADDRESS },
-    steps: [{ words: 'Grok opens Builtiz to sign in. Sign in, choose what Grok may do, and press Allow.', copy: null }],
-    source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-14' },
+    step: { words: 'Open "grok.com/connectors" in a personal account. Choose "New Connector", then "Custom". Paste the Builtiz address below.', copy: ADDRESS },
+    steps: [{ words: 'Follow the sign-in prompt. Check that Builtiz opens and review the permissions. If your team manages connections, check with your workspace owner first.', copy: null }],
+    source: { url: 'https://docs.grok.com/grok/connectors', readOn: '2026-12-31' },
+  },
+  {
+    id: 'mistral-vibe',
+    name: 'Mistral Vibe',
+    lastTested: null,
+    // Vibe Work on the web supports custom remote MCP with OAuth. Formerly Le Chat.
+    step: {
+      words: 'Open Vibe Work on the web with a personal account or permission to manage connections. Select "Connectors". Choose "Add Connector", then "Custom MCP Connector". Name the connection builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Connect". Sign in to Builtiz when asked and review its permissions.', copy: null },
+      { words: 'Keep approval prompts on for each tool in the connection settings.', copy: null },
+    ],
+    checkHint: 'Open a new Vibe Work chat and ask this question.',
+    source: { url: 'https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors', readOn: '2026-12-31' },
+  },
+  {
+    id: 'notion',
+    name: 'Notion Custom Agents',
+    lastTested: null,
+    // The Custom Agent reuses the credentials of whoever established the connection, including for other users.
+    step: {
+      words: 'Use a private Custom Agent on a Business or Enterprise plan with manual runs. Ask your workspace owner to enable custom MCP connections if needed. Open Settings, then "Tools & access". Choose "Add connection", then "Custom MCP server". Name it Builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Connect", then sign in to Builtiz when asked. Review and approve the permissions.', copy: null },
+      { words: 'Keep the agent private and run it manually. Anyone who can use a shared agent may use the connected account. Review the tools and keep "Always ask" on.', copy: null },
+    ],
+    checkHint: 'Ask this question in a manual chat with your private Custom Agent.',
+    source: { url: 'https://www.notion.com/help/mcp-connections-for-custom-agents', readOn: '2026-12-31' },
+  },
+  {
+    id: 'figma',
+    name: 'Figma Make',
+    lastTested: null,
+    step: {
+      words: 'Use a Professional, eligible Education, Organization or Enterprise plan and a file you can edit. From the Figma Make chat, open "Connectors", then "Manage". Under "Created by you", choose "Create", name it Builtiz and paste this address.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "Create", then "Connect". Use the default sign-in method and review access to Builtiz.', copy: null },
+      { words: 'Keep the connection personal. In "Manage", enable only the tools you need and select "Ask to run". Tools that can change data start disabled.', copy: null },
+    ],
+    checkHint: 'In a Figma Make chat, select the Builtiz connection and ask this question.',
+    source: { url: 'https://help.figma.com/hc/en-us/articles/38147204302743-Create-and-use-custom-MCP-connectors-in-the-Figma-agent-and-Figma-Make', readOn: '2026-12-31' },
+  },
+  {
+    id: 'replit',
+    name: 'Replit Agent',
+    lastTested: null,
+    step: {
+      words: 'Open Settings, then "Integrations", then "Manage integrations". Choose "Add custom". Select "Add personal MCP server" if available. Name it Builtiz and paste this address as the Base URL.',
+      copy: ADDRESS,
+    },
+    steps: [
+      { words: 'Choose "OAuth". If your workspace requires a workspace connection, use individual account sign-in and limit who can use it. Choose "Finish" and sign in to Builtiz when asked.', copy: null },
+    ],
+    checkHint: 'Open Replit Agent and ask this question.',
+    recovery: 'Ask the workspace owner about custom MCP availability if the Add custom option is missing.',
+    source: { url: 'https://docs.replit.com/build/connect-via-mcp', readOn: '2026-12-31' },
+  },
+  {
+    id: 'qwen-code',
+    name: 'Qwen Code',
+    lastTested: null,
+    method: 'command',
+    step: {
+      words: 'Run this command from your local terminal in a project you trust. Use a local browser for sign-in.',
+      copy: `qwen mcp add --scope project --transport http builtiz ${ADDRESS}`,
+    },
+    steps: [
+      { words: 'Open Qwen Code in the same project. Type this to manage connections and sign in to Builtiz when asked.', copy: '/mcp' },
+    ],
+    checkHint: 'In Qwen Code, ask this question.',
+    recovery: 'Some Qwen Code sandboxes block MCP servers. If the connection is missing, check the project settings and your plan.',
+    source: { url: 'https://qwenlm.github.io/qwen-code-docs/en/users/features/mcp/', readOn: '2026-12-31' },
+  },
+  {
+    id: 'kimi-code',
+    name: 'Kimi Code CLI',
+    lastTested: null,
+    method: 'lines',
+    step: {
+      words: 'In a project you trust, open .kimi-code/mcp.json at the root of your repository. Add builtiz to the existing mcpServers and save the file.',
+      copy: `{ "mcpServers": { "builtiz": { "url": "${ADDRESS}" } } }`,
+    },
+    steps: [
+      { words: 'In Kimi Code CLI, type this to sign in to Builtiz. Complete the sign-in in your browser and review the permissions.', copy: '/mcp-config login builtiz' },
+    ],
+    checkHint: 'Ask this question in Kimi Code CLI.',
+    recovery: 'Type /mcp in Kimi Code CLI to check the connection.',
+    source: { url: 'https://moonshotai.github.io/kimi-code/en/customization/mcp', readOn: '2026-12-31' },
   },
 ];
 

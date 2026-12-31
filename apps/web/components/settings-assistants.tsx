@@ -4,7 +4,7 @@ import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@buil
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ChevronDown, CircleAlert, Copy, Ellipsis } from 'lucide-react';
+import { ChevronDown, CircleAlert, Copy, Ellipsis, Search } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
@@ -29,6 +29,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { AssistantConfig } from '@/components/assistant-config';
 import { AssistantLaunch } from '@/components/assistant-launch';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ASSISTANTS_PROMISE,
@@ -57,6 +58,7 @@ import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS, remoteSettings, setupAction, stepWith, type PickerChoice } from '@/lib/assistant-step';
+import { assistantOrder, matchesAssistant } from '@/lib/assistant-search';
 import { shownName } from '@/lib/shown-name';
 import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
@@ -384,10 +386,54 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
 }) {
   const [address, setAddress] = useState('');
   const [chosen, setChosen] = useState('');
+  const [query, setQuery] = useState('');
   const selectId = useId();
+  const resultsId = useId();
+  const searchRef = useRef<HTMLInputElement>(null);
+  const resultListRef = useRef<HTMLDivElement>(null);
+  const stepRef = useRef<HTMLParagraphElement>(null);
+  const focusAfterChoice = useRef(false);
+  const searchable = choices.length > 8;
+  const another = { id: 'another', name: 'Another assistant' };
+  const choice = choices.find((one) => one.id === chosen);
+  const activeChoice = chosen === another.id ? another : choice;
+  const hasSelection = !!activeChoice;
+  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : choices;
+
   useEffect(() => {
     setAddress(serverAddress(window.location.origin));
   }, []);
+  useEffect(() => {
+    if (!focusAfterChoice.current) return;
+    focusAfterChoice.current = false;
+    if (hasSelection) stepRef.current?.focus();
+    else searchRef.current?.focus();
+  }, [chosen, hasSelection]);
+
+  const selectChoice = (id: string) => {
+    if (id === chosen) {
+      if (searchable) stepRef.current?.focus();
+      return;
+    }
+    focusAfterChoice.current = searchable;
+    setChosen(id);
+  };
+  const updateSearch = (value: string) => {
+    setQuery(value);
+    resultListRef.current?.scrollTo({ top: 0 });
+  };
+  const clearSearch = () => {
+    updateSearch('');
+    searchRef.current?.focus();
+  };
+  const choiceButton = ({ id, name }: { id: string; name: string }, className = '') => (
+    <Button key={id} type="button" variant={chosen === id ? 'secondary' : 'outline'}
+      className={`h-auto min-h-11 min-w-0 whitespace-normal px-2 py-2 leading-tight aria-pressed:ring-2 aria-pressed:ring-foreground aria-pressed:font-semibold ${className}`}
+      aria-pressed={chosen === id} onClick={() => selectChoice(id)}>
+      <AssistantLogo id={id} size="picker" />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+    </Button>
+  );
   const copy = async (text: string, what: string) => {
     try {
       await navigator.clipboard.writeText(text);
@@ -397,7 +443,6 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
     }
   };
   const addressReady = isMcpAddress(address);
-  const choice = choices.find((one) => one.id === chosen);
   const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
   const prefilled = setupAction(choice?.setupLink, address)?.prefilled;
   const manual = (
@@ -428,22 +473,42 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
       {choices.length ? (
         <div role="group" aria-labelledby={selectId} className="flex min-w-0 flex-col gap-2">
           <p id={selectId} className="text-body font-semibold">Which assistant do you use?</p>
-          <div className="grid grid-cols-2 gap-2">
-            {[...choices, { id: 'another', name: 'Another assistant' }].map(({ id, name }) => (
-              <Button key={id} type="button" variant={chosen === id ? 'secondary' : 'outline'}
-                className="h-auto min-h-11 min-w-0 whitespace-normal px-2 py-2 leading-tight aria-pressed:ring-2 aria-pressed:ring-foreground aria-pressed:font-semibold last:odd:col-span-2"
-                aria-pressed={chosen === id} onClick={() => setChosen(id)}>
-                <AssistantLogo id={id} size="picker" />
-                <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
-              </Button>
-            ))}
-          </div>
+          {searchable && activeChoice ? (
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              {choiceButton(activeChoice, 'flex-1')}
+              <Button type="button" variant="ghost" className="min-h-11 text-link underline" onClick={() => selectChoice('')}>Change assistant</Button>
+            </div>
+          ) : searchable ? (
+            <>
+              <div className="flex min-w-0 items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-ink-secondary" aria-hidden="true" />
+                  <Input ref={searchRef} type="search" aria-label="Search assistants" aria-controls={resultsId}
+                    className="min-h-11 pl-9" placeholder="Search assistants" value={query}
+                    onChange={(event) => updateSearch(event.target.value)} />
+                </div>
+                {query && <Button variant="ghost" type="button" className="min-h-11" onClick={clearSearch}>Clear search</Button>}
+              </div>
+              <p role="status" className="text-xs text-ink-secondary">
+                {matchingChoices.length === 0 ? 'No matching assistants. Try another name or use the general setup below.' :
+                  `${matchingChoices.length} ${matchingChoices.length === 1 ? 'assistant' : 'assistants'}`}
+              </p>
+              <div id={resultsId} ref={resultListRef} className="grid max-h-64 grid-cols-2 gap-2 overflow-y-auto p-1 [scrollbar-width:thin] max-[21rem]:grid-cols-1">
+                {matchingChoices.map((one) => choiceButton(one))}
+              </div>
+              {choiceButton(another)}
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-2">
+              {[...choices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
+            </div>
+          )}
         </div>
       ) : null}
-      {chosen || !choices.length ? (
+      {activeChoice || !choices.length ? (
       <ol key={chosen} className="flex flex-col gap-3">
         <li className="flex min-w-0 flex-col gap-2">
-          <p className="text-body font-semibold">1. Add Builtiz{choice ? ` to ${choice.name}` : ''}</p>
+          <p ref={stepRef} tabIndex={searchable ? -1 : undefined} className="scroll-mt-20 rounded-sm text-body font-semibold">1. Add Builtiz{choice ? ` to ${choice.name}` : ''}</p>
           {!addressReady ? address ? (
             <p className="text-body text-ink-secondary">The connection address is unavailable. Ask for help.</p>
           ) : <Skeleton className="h-10 w-full" /> : null}

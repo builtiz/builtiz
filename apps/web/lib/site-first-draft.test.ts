@@ -61,6 +61,12 @@ describe('finding a setup guide', () => {
     const successor = { id: 'antigravity', name: 'Google Antigravity', link: null };
     expect(matchingGuides([...guides, successor], 'Gemini CLI')).toEqual([successor]);
     expect(matchingGuides(guides, 'Gemini CLI')).toEqual([]);
+    const chat = { ...successor, id: 'grok', name: 'Grok' };
+    const work = { ...successor, id: 'notion', name: 'Notion Custom Agents' };
+    const catalog = [chat, work, successor];
+    expect(matchingGuides(catalog, '', 'Chat')).toEqual([chat]);
+    expect(matchingGuides(catalog, '', 'Work apps')).toEqual([work]);
+    expect(matchingGuides(catalog, '', 'Coding')).toEqual([successor]);
     expect(matchingGuides(guides, 'unknown')).toEqual([]);
     expect(matchingGuides(guides, '')).toEqual(guides);
   });

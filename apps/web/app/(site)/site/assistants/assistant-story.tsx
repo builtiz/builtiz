@@ -50,7 +50,7 @@ function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>
             id: one.id,
             name: one.name,
             link: (
-              <Link href={current ? '#setup' : assistantHref(one)}>
+              <Link prefetch={false} href={current ? '#setup' : assistantHref(one)}>
                 <span><AssistantLogo id={one.id} size="directory" /></span>
                 <div>
                   <h3>{one.name}</h3>

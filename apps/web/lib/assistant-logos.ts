@@ -62,4 +62,18 @@ export const ASSISTANT_LOGOS: Readonly<Record<string, AssistantLogo>> = {
   opencode: { src: '/brand/assistant-opencode.svg' },
   // https://code.visualstudio.com/brand (stable blue icon for setup instructions)
   'vs-code': { src: '/brand/assistant-vs-code.svg' },
+  // https://docs.grok.com/grok/connectors (Grok chat favicon)
+  grok: { src: '/brand/assistant-grok.png' },
+  // https://apps.apple.com/us/app/vibe-by-mistral-ex-le-chat/id6740410176
+  'mistral-vibe': { src: '/brand/assistant-mistral-vibe.webp' },
+  // https://commons.wikimedia.org/wiki/File:Notion_app_logo.png (Notion media kit)
+  notion: { src: '/brand/assistant-notion.png' },
+  // https://www.figma.com/make/ (Make product mark)
+  figma: { src: '/brand/assistant-figma.svg' },
+  // https://replit.com/brand
+  replit: { src: '/brand/assistant-replit.svg' },
+  // https://github.com/QwenLM/qwen-code/blob/621142b5147c7791e6857d9a5ce7e9f8ccfdc757/packages/desktop/bootstrap/qwen-code-logo.svg
+  'qwen-code': { src: '/brand/assistant-qwen-code.svg' },
+  // https://github.com/MoonshotAI/kimi-code/blob/e904b41fe4823bb9827b3e05b18a57998ddc8ea8/scripts/icon-tools/brand/Original%20Logo.svg
+  'kimi-code': { src: '/brand/assistant-kimi-code.svg' },
 };

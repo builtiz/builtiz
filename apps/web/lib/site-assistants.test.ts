@@ -150,6 +150,22 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
 });
 
 describe('what every assistant needs before it can be shown', () => {
+  it('keeps documented integrations private until the connection has been tested', () => {
+    for (const id of ['grok', 'mistral-vibe', 'notion', 'figma', 'replit', 'qwen-code', 'kimi-code']) {
+      const assistant = ASSISTANTS.find((one) => one.id === id)!;
+      expect(assistant.lastTested, id).toBeNull();
+      expect(assistant.step.copy, id).toContain(ADDRESS);
+      expect(assistant.setupLink, id).toBeUndefined();
+    }
+    const notion = ASSISTANTS.find(({ id }) => id === 'notion')!;
+    expect(notion.step.words).toContain('manual runs');
+    expect(notion.steps.map(({ words }) => words).join(' ')).toContain('Anyone who can use a shared agent may use the connected account.');
+    const qwen = ASSISTANTS.find(({ id }) => id === 'qwen-code')!;
+    expect(qwen.step.copy).toContain('qwen mcp add --scope project --transport http builtiz');
+    const kimi = ASSISTANTS.find(({ id }) => id === 'kimi-code')!;
+    expect(kimi.steps[0]?.copy).toBe('/mcp-config login builtiz');
+  });
+
   it('keeps Gemini web separate and combines the former Gemini CLI with Antigravity', () => {
     const antigravity = ASSISTANTS.find(({ id }) => id === 'antigravity')!;
     expect(antigravity.name).toBe('Google Antigravity');

@@ -8,6 +8,7 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react
 import { ArrowRight, ArrowLeft, PenLine, MessageCircle, ChevronDown } from 'lucide-react';
 import { CopyText } from './copy-text';
 import { hasPreviewWork, readPreview } from '@/lib/site-preview';
+import { featuredAssistants } from '@/lib/guide-discovery';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { NetworkIcon } from './network-icon';
 import { TEXT_LINK } from './text-link';
@@ -466,7 +467,7 @@ export function GuideSwitch({ group, id, guides, originAssistantIds = [], linksI
   const label = assistant ? assistants[id as App] : networks[id as Net];
   const pair = assistant ? '/networks/' + choice.first : '/assistants/' + choice.assistant;
   // Keep the row compact as the directories grow. Always keep the current guide in the row.
-  const visibleGuides = guides.slice(0, 8);
+  const visibleGuides = assistant ? featuredAssistants(guides, 6).slice() : guides.slice(0, 8);
   const current = guides.find((guide) => guide.id === id);
   if (current && !visibleGuides.includes(current)) visibleGuides[visibleGuides.length - 1] = current;
 

@@ -70,6 +70,11 @@ export function DirectoryCatalog({ cards, paidAvailable, hasPreviews }: {
             <span><SlidersHorizontal aria-hidden="true" size={19} /> Narrow your choices</span>
             <button type="button" className={css.link} onClick={() => setFilters(DEFAULT_FILTERS)}>Clear filters</button>
           </div>
+          {cards.length > 8 && (
+            <input type="search" value={filters.search ?? ''} onChange={event => update('search', event.target.value)}
+              aria-label="Search networks" placeholder="Search networks"
+              className="mb-3 h-11 w-full rounded-xl border border-input-edge/60 bg-card px-3 text-base" />
+          )}
           <div className={directory.filterFields}>
             <label>
               Account type

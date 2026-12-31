@@ -42,10 +42,14 @@ describe('the AI assistants\' logos', () => {
   it('ships each local product file without external references or active content', () => {
     for (const [id, logo] of Object.entries(ASSISTANT_LOGOS)) {
       if (!('src' in logo)) continue;
-      expect(logo.src).toMatch(/^\/brand\/assistant-[a-z-]+\.(svg|png)$/);
+      expect(logo.src).toMatch(/^\/brand\/assistant-[a-z-]+\.(svg|png|webp)$/);
       const file = readFileSync(`public${logo.src}`);
       if (logo.src.endsWith('.png')) {
         expect(file.subarray(0, 8).toString('hex')).toBe('89504e470d0a1a0a');
+        continue;
+      }
+      if (logo.src.endsWith('.webp')) {
+        expect(file.toString('ascii', 8, 12)).toBe('WEBP');
         continue;
       }
       const svg = file.toString();

@@ -323,3 +323,18 @@ main:has(> .story) {
   .directory li > a { flex-direction: column; text-align: center; gap: .375rem; }
   .directory li h3 { overflow-wrap: anywhere; }
 }
+
+/* A larger catalog stays easy to scan without pushing the general setup out of reach. */
+.directory .catalog { margin-top: .875rem; }
+@media (min-width: 49rem) {
+  .directory .catalog { grid-template-columns: repeat(3,minmax(0,1fr)); gap: .75rem; }
+  .directory .catalog li > a { align-items: center; padding: 1rem; gap: .875rem; border-radius: 1rem; }
+  .directory .catalog li > a > span { width: 2.75rem; height: 2.75rem; border-radius: .875rem; }
+  .directory .catalog li :is(svg, img) { width: 1.75rem; height: 1.75rem; }
+  .directory .catalog li h3 { font-size: 1.25rem; overflow-wrap: anywhere; }
+  .directory .catalog li p { margin: .25rem 0 0; font-size: .9375rem; line-height: 1.45; }
+  .directory .catalog li strong { display: none; }
+}
+@media (min-width: 49rem) and (max-width: 60rem) {
+  .directory .catalog { grid-template-columns: repeat(2,minmax(0,1fr)); }
+}

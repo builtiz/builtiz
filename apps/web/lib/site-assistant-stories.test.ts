@@ -10,6 +10,7 @@ it.each([
   ['claude', /aloud/],
   ['claude-code', /offline|without a signal/i],
   ['codex', /receipt/i],
+  ['grok', /poetry|poem/i],
   ['grok-build', /search|find/i],
   ['opencode', /backup|dry run|copied/i],
   ['perplexity', /read|book/i],
@@ -17,6 +18,12 @@ it.each([
   ['vs-code', /CSV/i],
   ['gemini', /pottery/i],
   ['antigravity', /garden|bed/i],
+  ['mistral-vibe', /repair cafe/i],
+  ['notion', /reflections/i],
+  ['figma', /museum map/i],
+  ['replit', /low stock/i],
+  ['qwen-code', /time zone/i],
+  ['kimi-code', /Unicode/i],
 ] as const)('matches the %s brief to every network example', (id, topic) => {
   const sample = assistantSample(id)!;
   expect(sample.description.length).toBeLessThan(90);

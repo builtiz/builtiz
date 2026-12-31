@@ -55,6 +55,8 @@ Start with the configured MCP address or the relevant terminal command, a link t
 
 For an existing connection, offer the first draft request and a link to Approvals before setup for another client. If tools are missing, suggest starting a fresh chat before reconnecting. Keep provider setup links in the shared registry.
 
+For a new guide, check the category in `guide-list.tsx`, search aliases in `assistant-search.ts`, and shortcuts in `guide-discovery.ts`. Verify that the client appears in the correct filter and remains reachable outside a short list. Search only the clients already eligible for the surface. Keep eligibility and sign-in evidence separate for each product, even if several clients are tested in a single session.
+
 Check for a product rename before adding a second entry. Recheck the new client’s setup and eligibility independently. Keep a distinct web client if it still exists. Only match a former name in search when its successor is visible.
 
 Keep the original artwork and record its source. Use a product symbol in its published colors, including monochrome where appropriate. Store multi-layer artwork in `apps/web/public/brand/assistant-<id>.svg` or a local PNG. Check the directory, guide, navigation and Settings picker at phone, tablet and desktop widths. Never use a self-reported client name to assign a trusted logo to a grant or consent screen.
