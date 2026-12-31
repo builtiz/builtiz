@@ -281,6 +281,11 @@ export function HomeExample({
   if (!editing && places.includes('linkedin') && places.includes('discord')) {
     return (
       <div id="examples">
+        {/* A link from another page looks for its target once, on this first draw, before the editor replaces the showcase. */}
+        <div className={css.anchor} id="example">
+          <span id="write" />
+          {demoNetworks().map(({ network }) => <span key={network} id={`write-${network}`} />)}
+        </div>
         <Showcase networks={available} prelaunch={prelaunch} hasDraft={resume} heroArt={heroArt} aiAvailable={options.length > 0}
           begin={intent => {
             const prior = readPreview();

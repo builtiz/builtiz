@@ -4,7 +4,7 @@ import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { ArrowRight, CalendarClock, MessageCircle, PenLine } from 'lucide-react';
 import { HOME_HERO, HOME_WORDS, PUBLISHED_RELEASE } from '@/lib/site-claims';
-import { demoNetworks, DEMO_MOMENTS, type DemoMoment } from '@/lib/site-demo';
+import { DEMO_MOMENTS, type DemoMoment } from '@/lib/site-demo';
 import { canPreviewSchedule, schedulePosts, setupTime, walkTime } from '@/lib/site-demo-schedule';
 import { demoChannel } from '@/lib/demo-identity';
 import { Button } from '@/components/ui/button';
@@ -67,9 +67,7 @@ export function Showcase({ begin, prelaunch, networks, hasDraft, heroArt, aiAvai
           ) : null}
         </div>
         <noscript>
-          <p id="example" className="scroll-mt-24">
-            <span id="write" className="scroll-mt-24" />
-            {demoNetworks().map(({ network }) => <span key={network} id={`write-${network}`} className="scroll-mt-24" />)}
+          <p>
             Enable JavaScript to edit the sample posts or preview a schedule.{' '}
             <Link href="/use-cases">Read more examples</Link>
           </p>
