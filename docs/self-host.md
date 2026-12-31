@@ -39,7 +39,7 @@ docker compose -f compose.demo.yml up -d --build
 
 2. **Create your account.** Open http://localhost:3002/set-up and enter the code. Then choose any email, such as `builder@example.test`, and a password of 10 characters or more. Nothing is sent to the address. Sign-ups close after this account.
 3. **Connect the made-up Bluesky.** Open Social accounts in the menu and choose Bluesky. The handle is `demo.bsky.social` and the app password is `abcd-efgh-ijkl-mnop`. Never enter a real password here.
-4. **Post.** Write something, choose the account and press Post now. The post shows as Posted within a minute. Its link to Bluesky opens nothing, because the post is only in the simulator.
+4. **Post.** Write something, choose the account and press Post now. Check the destination and confirm Post now on Bluesky. Wait for the post to show as Posted. Its link to Bluesky opens nothing, because the post is only in the simulator.
 
 Your account, drafts and posts are kept when you stop and start the demo. The simulator forgets everything, so connect its account again after a restart before you post. Do not put the demo on a network: it may call addresses inside your own network, which a real copy refuses to do.
 
@@ -199,6 +199,8 @@ A backup is a moment in the past: a post that went out after it is waiting again
    ```bash
    docker compose -f compose.self-host.yml run --rm migrate
    ```
+
+   **Keep the restored copy isolated.** Pausing posts still allows people and assistants to read saved content once the API starts. Before starting the API or workers, [check what changed after the backup](backup-and-restore.md#before-reopening-a-restored-copy). Reapply deletions and check saved setups, preferred times, revoked sessions and assistant permissions. Keep the copy offline if you cannot verify those changes.
 
 6. Hold every post that was waiting. Put in the time from your database file's name, with `:` between the hours, minutes and seconds. As written, this only says what it would do:
 
