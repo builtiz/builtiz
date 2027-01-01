@@ -53,7 +53,7 @@ Measured on a production build in a clean headless browser (`apps/web/CLAUDE.md`
 
 ## The map
 
-Built today: the home page, `/networks`, the network pages, the four legal pages, `/assistants` and the pages of the four assistants tested on 9 Dec (Claude, Claude Code, Codex and ChatGPT; ChatGPT again on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec); the nine other assistant pages are built hidden until each is tested (Muse Code, Grok Bot and Grok added 14 Dec). Everything else below is decided (2 Dec, the list pages 7 Dec) and built one pull request at a time.
+The assistant directory and Settings use the same verification dates. The January 1 candidate adds Gemini to Claude, Claude Code, Codex and ChatGPT. Gemini setup starts on the web. The connected app can appear as Google in Builtiz. Scheduling and unscheduling can each require a separate approval.
 
 | Page | Address | State |
 | --- | --- | --- |
@@ -61,7 +61,7 @@ Built today: the home page, `/networks`, the network pages, the four legal pages
 | Networks | `/networks` | All supported networks, then a separate preview section |
 | Network | `/networks/{network}` (`/networks/bluesky`) | Guides for supported networks and clearly marked previews for restricted networks |
 | AI assistants | `/assistants` | General connection instructions and cards for assistants tested within 90 days |
-| AI assistant | `/assistants/{assistant}` (`/assistants/claude-code`) | Built for thirteen assistants (ten on 8 Dec, Muse Code, Grok Bot and Grok on 14 Dec); shown for Claude, Claude Code, Codex and ChatGPT (tested 9 Dec; ChatGPT again 10 Dec, Codex 11 Dec, Claude Code and Claude 12 Dec), the nine others hidden until tested |
+| AI assistant | `/assistants/{assistant}` (`/assistants/gemini`) | Show only clients verified in the last 90 days. A product rename, a setup guide or a tool list alone does not establish support. |
 | Assistant x network | `/assistants/{assistant}/{network}` | Not built: replaced by answers on the pages that exist (Register 10 Dec, 17) |
 | Free tool | `/tools/{tool}` (`/tools/mastodon-character-limit`) | Six: character counter, image checker, link length checker, Profile Kit, Mastodon lookup and the launch post skill. The bar's Free tools menu lists them all |
 | Comparison | `/compare/{product}` (`/compare/typefully`) | Later, hand-written |
@@ -172,7 +172,7 @@ Use the opening card to demonstrate a decision, such as how a photo changes a ca
 
 **Scaling discovery.** Show every eligible guide in the desktop menu and in the corresponding mobile category. Keep the current page marked and link directly to each directory. Back takes people to the mobile categories. Search is optional and includes supported aliases. The homepage uses compact links as the catalog grows. With more than eight related guides, a switcher opens the full grid above the example. Previews stay separate from supported networks. Above eight items, the assistant directory offers search and filters for chat, work apps and coding, Settings offers a searchable picker, and the network catalog adds name search to its filters. Without scripts the directories retain all their links.
 
-**Named guides.** Claude, Claude Code, Codex and ChatGPT passed real client tests (ChatGPT re-checked on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec). OpenCode, Perplexity and the other untested records remain private. Grok Build uses Cursor’s protocol, so it has one guide. Gemini web and Google Antigravity have separate setup steps, eligibility and verification dates. A search for Gemini CLI matches Antigravity only when its guide is visible. Only fresh named guides are published. A missing or expired name does not grant a compatibility claim.
+**Named guides.** Claude, Claude Code, Codex and ChatGPT passed real client tests (ChatGPT re-checked on 10 Dec, Codex on 11 Dec, Claude Code and Claude on 12 Dec). Gemini web passed on 1 January 2027 for a personal Google account with History on. Use the guide’s current language, age and location requirements. Clients without a complete check, including OpenCode and Perplexity, remain private. Grok Build uses Cursor’s protocol, so it has one guide. Gemini web and Google Antigravity have separate setup steps, eligibility and verification dates. A search for Gemini CLI matches Antigravity only when its guide is visible. Only fresh named guides are published. A missing or expired name does not grant a compatibility claim.
 
 **Shared connection guide (local preview).** Use `AssistantStory` for both the directory and each verified guide. Start with an example suited to each assistant and shortcuts to setup and other assistants. The guide shows one invitation, newsletter tip, release announcement or fix across the available networks. The general guide works without a named client. Below the example, show copyable requests for saved templates, media, account groups, schedule conflicts and delivery checks. Keep the existing template, media and group links usable without scripts. Keep each provider’s own instructions as the source for its changing interfaces. The example prompts, illustrated features, delivery walkthrough, permission comparison, MCP explanation and common questions are shared. Link to `/pricing` for plan limits. Keep the full pricing table there.
 

@@ -1,5 +1,6 @@
 /** Match only the supplied visible product. Former names never create a guide. */
 const aliases: Readonly<Partial<Record<string, string[]>>> = {
+  gemini: ['Google Gemini'],
   'grok-build': ['Cursor'],
   'mistral-vibe': ['Le Chat', 'Mistral Le Chat'],
   'vs-code': ['Visual Studio Code'],

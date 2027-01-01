@@ -27,7 +27,7 @@ const prompts: Prompt[] = [
 
 export function StoryPromptLibrary({ assistant, networks, paidAvailable }: StoryContentProps) {
   const available = prompts.filter((prompt) => prompt.networks.every((network) => networks.some((item) => item.network === network)));
-  const how = assistant?.id === 'chatgpt'
+  const how = assistant?.id === 'chatgpt' || assistant?.id === 'gemini'
     ? 'Copy a starting point, change the details and send it in a chat with @Builtiz.'
     : `Copy a starting point, change the details and send it to ${assistant?.name ?? 'your assistant'} with Builtiz connected.`;
   if (!available.length) return null;

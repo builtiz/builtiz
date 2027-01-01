@@ -21,6 +21,9 @@ describe('large navigation directories', () => {
     expect(menuChoices(links, '千问')).toEqual([item('qwen-code')]);
     expect(menuChoices(links, 'Le Chat')).toEqual([]);
     expect(menuChoices([item('mistral-vibe')], 'Le Chat')).toEqual([item('mistral-vibe')]);
+    const gemini = { ...item('gemini'), label: 'Gemini' };
+    expect(menuChoices(links, 'Google Gemini')).toEqual([]);
+    expect(menuChoices([...links, gemini], 'Google Gemini')).toEqual([gemini]);
     expect(matchesAssistant({id: 'antigravity', name: 'Google Antigravity'}, 'Gemini')).toBe(false);
     expect(matchesAssistant({id: 'grok-build', name: 'Grok Build'}, 'CURSOR')).toBe(true);
     expect(matchesNetwork('X', 'Twitter')).toBe(true);
