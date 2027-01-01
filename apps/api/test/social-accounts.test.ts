@@ -754,8 +754,10 @@ describe('the picture and the email', () => {
     const [mail] = mailer.sent;
     expect(mail!.to).toBe(person.email);
     expect(mail!.subject).toBe('Bluesky needs reconnecting');
-    // The first sentence: the fact, that nothing was posted, and the time with its city.
-    expect(mail!.text.split('\n')[0]).toBe("Bluesky no longer accepts Builtiz's sign-in for @builder.test, so nothing was posted there after Tue, Nov 24, 2:03 PM (Los Angeles time).");
+    // The fixed event is in 2026. The email omits the year only while it is still that year in the person's zone.
+    const currentYear = new Date().toLocaleDateString('en-US', { year: 'numeric', timeZone: 'America/Los_Angeles' });
+    const when = currentYear === '2026' ? 'Tue, Nov 24, 2:03 PM' : 'Tue, Nov 24, 2026, 2:03 PM';
+    expect(mail!.text.split('\n')[0]).toBe(`Bluesky no longer accepts Builtiz's sign-in for @builder.test, so nothing was posted there after ${when} (Los Angeles time).`);
     expect(mail!.text).toContain('2 posts are on hold. Each posts at its time once you reconnect.');
     expect(mail!.text).toContain(`https://app.builtiz.test/social-accounts?reconnect=${body.account.id}`);
     expect(mail!.text).not.toMatch(/stand\.|ExpiredToken|Token/);

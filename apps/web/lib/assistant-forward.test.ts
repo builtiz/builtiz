@@ -99,6 +99,87 @@ describe('a refusal Builtiz answered in words', () => {
   });
 });
 
+describe('an assistant that needs to sign in before discovering tools', () => {
+  it('forwards the explicit option and the OAuth challenge, then passes on the assistant’s token without browser cookies', async () => {
+    const challenge = 'Bearer resource_metadata="https://app.builtiz.test/.well-known/oauth-protected-resource/mcp", scope="drafts posts"';
+    const refusal = { jsonrpc: '2.0', id: null, error: { code: -32000, message: 'Sign in to Builtiz.' } };
+    const success = { jsonrpc: '2.0', id: 1, result: {} };
+    const requestDetails: Array<{ url?: string; authorization?: string; cookie?: string }> = [];
+    await standIn((request, response) => {
+      requestDetails.push({ url: request.url, authorization: request.headers.authorization, cookie: request.headers.cookie });
+      if (request.headers.authorization) {
+        response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(success));
+      } else {
+        response.writeHead(401, {
+          'content-type': 'application/json',
+          'www-authenticate': challenge,
+          'set-cookie': 'api_session=fixture',
+        }).end(JSON.stringify(refusal));
+      }
+    });
+
+    const signInRequest = (authorization?: string) => new NextRequest('https://app.builtiz.test/mcp?auth=required', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        cookie: 'browser_session=fixture',
+        ...(authorization ? { authorization } : {}),
+      },
+      body: initialize,
+    });
+    const first = await forwardAssistantCall(signInRequest());
+    expect(first?.status).toBe(401);
+    expect(first?.headers.get('www-authenticate')).toBe(challenge);
+    expect(first?.headers.get('cache-control')).toBe('no-store');
+    expect(first?.headers.get('set-cookie')).toBeNull();
+    expect(await first!.json()).toEqual(refusal);
+
+    const second = await forwardAssistantCall(signInRequest('Bearer fixture'));
+    expect(second?.status).toBe(200);
+    expect(await second!.json()).toEqual(success);
+    expect(requestDetails).toEqual([
+      { url: '/mcp?auth=required', authorization: undefined, cookie: undefined },
+      { url: '/mcp?auth=required', authorization: 'Bearer fixture', cookie: undefined },
+    ]);
+  });
+
+  it('leaves the default MCP address and other assistant addresses free of query parameters', async () => {
+    const paths: Array<string | undefined> = [];
+    await standIn((request, response) => {
+      paths.push(request.url);
+      response.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+
+    for (const search of ['', '?other=value', '?auth=optional', '?auth=required&other=value', '?auth=required&auth=required', '?auth=required&auth=optional', '?%61uth=required', '?auth=re%71uired']) {
+      const request = new NextRequest(`https://app.builtiz.test/mcp${search}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: initialize,
+      });
+      expect((await forwardAssistantCall(request))?.status).toBe(200);
+      expect(paths.at(-1)).toBe('/mcp');
+    }
+
+    const metadata = new NextRequest('https://app.builtiz.test/.well-known/oauth-protected-resource/mcp?auth=required');
+    expect((await forwardAssistantCall(metadata))?.status).toBe(200);
+    expect(paths.at(-1)).toBe('/.well-known/oauth-protected-resource/mcp');
+
+    const token = new NextRequest('https://app.builtiz.test/api/auth/oauth2/token?auth=required', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: 'grant_type=authorization_code&code=c',
+    });
+    expect((await forwardAssistantCall(token))?.status).toBe(200);
+    expect(paths.at(-1)).toBe('/api/auth/oauth2/token');
+
+    const count = paths.length;
+    const get = new NextRequest('https://app.builtiz.test/mcp?auth=required');
+    expect((await forwardAssistantCall(get))?.status).toBe(405);
+    expect(paths).toHaveLength(count);
+  });
+});
+
 describe("the sign-in's token call", () => {
   it('may run as long as the forwarder waits for it: the host would otherwise cut it first', () => {
     expect(maxDuration * 1000).toBeGreaterThan(SIGN_IN_WAIT_MS);

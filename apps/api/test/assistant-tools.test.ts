@@ -652,6 +652,16 @@ describe('without sign-in', () => {
     expect((counts.rows[0] as { calls: number }).calls).toBeLessThanOrEqual(600 + 40);
   }, 300_000);
 
+  it('counts early sign-in challenges against the same anonymous limit as ordinary discovery', async () => {
+    await api.close();
+    api = await testApp(handle, queue, { mcpLimits: { freePerMinute: 1 } });
+    const list = { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} };
+    const discover = (path: string) => server().post(path).set('accept', 'application/json, text/event-stream').send(list);
+    await discover('/mcp?auth=required').expect(401);
+    await discover('/mcp').expect(429);
+    await discover('/mcp?auth=required').expect(429);
+  });
+
   it('counts each message of a batch, and an IPv6 caller by its /64', async () => {
     await api.close();
     api = await testApp(handle, queue, { networks: createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS }, fakeHttp), mcpLimits: { freePerMinute: 2 } });
