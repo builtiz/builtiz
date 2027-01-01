@@ -2,7 +2,8 @@ import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
 
 const networkNames = ['LinkedIn', 'Bluesky', 'Discord', 'Telegram', 'Mastodon', 'X'];
-const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex'];
+const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini'];
+const featuredNames = ['ChatGPT', 'Claude', 'Gemini', 'Codex'];
 
 for (const width of [375, 820, 1280]) {
   test(`an assistant and network can be changed together and the selection follows its guide at ${width}px`, async ({ page }) => {
@@ -105,6 +106,9 @@ test('the directories and individual guides show the eligible demo on the right 
       if (assistantId === 'chatgpt') {
         await expect(pair.locator('[data-pair-draft]')).toContainText('Who’s coming to the free sketch walk?');
       }
+      if (assistantId === 'gemini') {
+        await expect(pair.locator('[data-pair-draft]')).toContainText('Who’s trying pottery this weekend?');
+      }
       await expect(page.locator('#story-draft-result').getByRole('link')).toHaveAttribute('href', '/networks/discord?assistant=' + assistantId);
     } else {
       await expect(pair.getByRole('button', { name: 'Choose assistant', exact: true })).toBeVisible();
@@ -134,21 +138,27 @@ test('the directories and individual guides show the eligible demo on the right 
 });
 
 for (const width of [320, 375, 820, 1280]) {
-  test('the assistant puffin links to the same current guides on both pages at ' + width, async ({ page }) => {
+  test('the assistant puffin features four current guides and the complete list stays reachable on both pages at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 850 });
     for (const path of ['/#try-assistants', '/assistants']) {
       await page.goto(E2E.siteUrl + path);
       const scene = page.locator('[data-assistant-mascot]');
       await expect(scene).toBeVisible();
-      await expect(scene.getByRole('link')).toHaveCount(assistantNames.length);
-      for (const name of assistantNames) {
+      await expect(scene.getByRole('link')).toHaveCount(featuredNames.length);
+      for (const name of featuredNames) {
         const link = scene.getByRole('link', { name, exact: true });
         await expect(link).toHaveAttribute('href', '/assistants/' + name.toLowerCase().replaceAll(' ', '-'));
         await expect(link).toBeVisible();
       }
+      const allGuides = path === '/assistants'
+        ? page.locator('#assistants')
+        : page.getByRole('region', { name: 'Supported AI assistants' });
+      for (const name of assistantNames) {
+        await expect(allGuides.locator('a[href="/assistants/' + name.toLowerCase().replaceAll(' ', '-') + '"]')).toBeVisible();
+      }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
-      await scene.getByRole('link', { name: 'Claude', exact: true }).click();
-      await expect(page).toHaveURL(E2E.siteUrl + '/assistants/claude');
+      await scene.getByRole('link', { name: 'Gemini', exact: true }).click();
+      await expect(page).toHaveURL(E2E.siteUrl + '/assistants/gemini');
       await expect(page.locator('[data-assistant-mascot]')).toHaveCount(0);
     }
   });

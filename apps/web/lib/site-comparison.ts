@@ -1,6 +1,6 @@
 // The assistants actually shown in the home comparison. Other verified guides
 // do not yet have a corresponding home example.
-export const HOME_ASSISTANTS = { claude: 'Claude', chatgpt: 'ChatGPT', 'claude-code': 'Claude Code', codex: 'Codex' };
+export const HOME_ASSISTANTS = { claude: 'Claude', chatgpt: 'ChatGPT', gemini: 'Gemini', 'claude-code': 'Claude Code', codex: 'Codex' };
 export type HomeAssistant = keyof typeof HOME_ASSISTANTS;
 
 export function photoWalkComparisonHref(assistant: string | undefined): string | null {

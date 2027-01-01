@@ -195,7 +195,7 @@ test('the comparison follows visual order when tabbing on mobile', async ({ page
   await expect(example.getByRole('button', { name: 'Back to examples' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(firstAssistant).toBeFocused();
-  for (const name of ['ChatGPT', 'Claude Code', 'Codex']) {
+  for (const name of ['ChatGPT', 'Gemini', 'Claude Code', 'Codex']) {
     await page.keyboard.press('Tab');
     await expect(assistants.getByRole('button', { name, exact: true })).toBeFocused();
   }
