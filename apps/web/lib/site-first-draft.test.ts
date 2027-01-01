@@ -13,8 +13,8 @@ import { assistantsStructuredData } from './site-structured-data';
 
 const walked = new Date('2026-12-12T12:00:00Z');
 
-async function directory(phase: 'open' | 'closed' | 'first-person' | undefined) {
-  vi.useFakeTimers({ now: walked });
+async function directory(phase: 'open' | 'closed' | 'first-person' | undefined, now = walked) {
+  vi.useFakeTimers({ now });
   vi.stubEnv('SIGNUPS', phase);
   vi.stubEnv('SITE_HOST', 'builtiz.test');
   vi.stubEnv('APP_URL', 'https://app.builtiz.test');
@@ -28,9 +28,9 @@ afterEach(() => {
 });
 
 describe('finding a setup guide', () => {
-  it('lists the same public names in the grid and structured data before the demo', async () => {
-    const html = await directory('open');
-    const names = shownAssistants(walked).sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  it.each([walked, new Date('2027-01-01T12:00:00Z')])('lists the same public names in the grid and structured data before the demo on %s', async (now) => {
+    const html = await directory('open', now);
+    const names = shownAssistants(now).sort((a, b) => a.name.localeCompare(b.name, 'en'));
     const setup = html.split('id="assistants"')[1]!.split('</ul>')[0]!;
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="first-draft-title"'));
     expect(html.indexOf('id="assistants"')).toBeLessThan(html.indexOf('id="draft-example"'));
@@ -114,7 +114,7 @@ describe('the first private draft', () => {
   it.each(['open', 'closed'] as const)('explains AI costs up front with signup %s', async (phase) => {
     const html = await directory(phase);
     const header = html.split('</header>')[0]!;
-    expect(header).toContain('Use your existing AI subscription');
+    expect(renderedText(header)).toContain('Use your own AI assistant to draft posts for each network.');
     expect(header).toContain('No extra AI fees from Builtiz.');
     expect(html).toContain('your usual AI plan limits apply');
     expect(html).toContain(`Free covers ${networksSentence(liveNetworkNames().filter((name) => name !== 'X'))}.`);

@@ -4,15 +4,17 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Local assistant artwork and setup.** The homepage and assistant directory link to four verified guides around the puffin. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. All fourteen proposed clients still need verification before public release.
+- **Gemini web verification, January 1.** The assistant directory and Settings include Gemini. The web app connected, read accounts, saved two drafts and returned a scheduled post to drafts. The guide explains the Google label in Approvals and the separate confirmation for cancellation.
+
+- **Local assistant artwork and setup.** The puffin artwork links to at most four verified guides on the homepage and assistant directory. The full directory and Settings list all five verified assistants. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. Thirteen proposed clients still need verification before public release.
 
 - **Local publishing examples.** Visitors can preview a sample from an assistant, change networks and continue to either guide with the other choice selected. Larger catalogs group the choices by Chat, Work apps and Coding. Network examples show the relevant profile, channel or publishing limit. Examples never save or send a post. Test-only destinations stay out of the picker.
 
-- **Local directory navigation.** Desktop menus show every eligible guide in a grid. On mobile, choose a category or search across all three. Larger assistant catalogs offer filters on the site and a searchable picker in Settings. Four clients have current checks. Each proposed client still needs an independent sign-in and publishing workflow check.
+- **Local directory navigation.** Desktop menus show every eligible guide in a grid. On mobile, choose a category or search across all three. Larger assistant catalogs offer filters on the site and a searchable picker in Settings. Five clients have current checks. Each proposed client still needs an independent sign-in and publishing workflow check.
 
 - **Local assistant tool descriptions.** Each of the 24 tools describes its own action. Shared instructions explain how to handle missing group members, time zones and explicit confirmation before posting or canceling. Permissions are unchanged.
 
-- **Local MCP setup.** The public guide and Settings offer six JSON formats. Fourteen proposed guides have private examples. The newest are Grok chat, Mistral Vibe, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
+- **Local MCP setup.** The public guide and Settings offer six JSON formats. Thirteen proposed guides have private examples. The newest are Grok chat, Mistral Vibe, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
 
 - **Local assistant sign-in.** Hosts that check for sign-in only during setup can request it on the first MCP call. The standard address still supports previews before sign-in. No new guide is enabled. Hosted verification is pending.
 

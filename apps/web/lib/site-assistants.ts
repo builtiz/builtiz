@@ -179,14 +179,17 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'gemini',
     name: 'Gemini',
-    lastTested: null,
+    lastTested: '2027-01-01',
     step: {
-      words: 'On a computer, open Gemini in English. Under Settings, choose "Connected Apps", then "Custom apps". Paste this address. Google currently requires a personal account with History on and a user aged 18 or older in the US.',
+      words: 'You need a personal Google account with History on. You must be 18 or older and in the US. Open Gemini in English on a computer. In Settings, choose "Connected Apps". If you don’t see it, open "Personal Intelligence" first.',
       copy: ADDRESS,
     },
-    steps: [{ words: 'If you already added an app, choose "Add a custom app" first. Look under "Personal Intelligence" if you can’t find "Connected Apps".', copy: null }],
-    checkHint: 'After setup on the web, try the question in Gemini on your computer or phone.',
-    source: { url: 'https://support.google.com/gemini/answer/17209137', readOn: '2026-12-31' },
+    steps: [
+      { words: 'Under "Custom apps", add a custom app. If you see "Connectors", choose "Create custom app". Paste the address, review the warning and choose "Next". Builtiz may call this connection Google.', copy: null },
+    ],
+    checkHint: 'Return to Gemini, save the custom app and choose "Connect". Type @, select Builtiz and ask this question. Later, review each action before choosing "Allow once". Find drafts marked "From Google" in Approvals. Canceling can require a separate approval. Check Scheduled in Builtiz to confirm the post is gone.',
+    recovery: 'If Builtiz is missing from the chat, open Connected Apps in Gemini and check that Builtiz is on.',
+    source: { url: 'https://support.google.com/gemini/answer/17209137', readOn: '2027-01-01' },
   },
   {
     id: 'zed',
@@ -389,5 +392,5 @@ export function pickerChoices(day: Date, all: readonly Assistant[] = ASSISTANTS)
 
 export const ASSISTANTS_WORDS = {
   title: 'Connect your AI assistant',
-  lead: 'Use your existing AI subscription to draft posts for each network. No extra AI fees from Builtiz.',
+  lead: 'Use your own AI assistant to draft posts for each network. No extra AI fees from Builtiz.',
 } as const;

@@ -73,6 +73,7 @@ export function StoryQuestions({ assistant, address, app }: Props) {
         </HelpRow>
         <HelpRow title="How many requests can my assistants make?"><p>{ASSISTANT_CAN[3]} Plan limits on posts still apply.</p></HelpRow>
         <HelpRow title="Can I undo a post?">
+          {assistant?.id === 'gemini' ? <p>Closing Gemini doesn’t cancel a scheduled post. If Gemini asks to unschedule it, check the request and choose “Allow once”. If the post is still in Scheduled, open its menu in Builtiz and choose “Move to drafts”.</p> : null}
           <p>When an assistant uses Post now, Builtiz waits five minutes. Unschedule it in Calendar during that window. For a later time, unschedule before it posts. You can’t recall a delivered post.</p>
         </HelpRow>
         <HelpRow title="What if one network fails?">

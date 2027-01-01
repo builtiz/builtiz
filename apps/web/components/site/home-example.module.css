@@ -376,6 +376,22 @@
 }
 
 
+/* Keep the three chat apps together above the two terminal apps on smaller screens. */
+.apps button:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+@media (min-width: 22.01rem) and (max-width: 960px) {
+  .apps:has(> :nth-child(5):last-child) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .apps:has(> :nth-child(5):last-child) button {
+    grid-column: span 2;
+  }
+  .apps:has(> :nth-child(5):last-child) button:nth-child(n + 4) {
+    grid-column: span 3;
+  }
+}
+
 @media (min-width: 64rem) {
   .writing .intro {
     text-align: left;

@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 beforeEach(() => {
-  vi.useFakeTimers({ now: new Date('2026-12-12T12:00:00Z') });
+  vi.useFakeTimers({ now: new Date('2027-01-01T12:00:00Z') });
   vi.stubEnv('SITE_HOST', 'builtiz.test');
   vi.stubEnv('APP_URL', 'https://app.builtiz.test');
   vi.stubEnv('NEXT_PUBLIC_MCP_URL', 'https://app.builtiz.test/mcp');
@@ -24,6 +24,7 @@ describe('assistant guides', () => {
     ['chatgpt', 'ChatGPT', 'https://app.builtiz.test/mcp', 'web browser', 'Continue to Builtiz'],
     ['claude-code', 'Claude Code', 'claude mcp add --transport http --scope user builtiz https://app.builtiz.test/mcp', 'all your projects', 'claude mcp login builtiz'],
     ['codex', 'Codex', 'codex mcp add builtiz --url https://app.builtiz.test/mcp', '0.147 or later', 'sign in'],
+    ['gemini', 'Gemini', 'https://app.builtiz.test/mcp', 'personal Google account', 'Connected Apps'],
   ] as const;
 
   it('renders optional sections as native disclosure panels with reachable fragment targets', async () => {
@@ -44,6 +45,8 @@ describe('assistant guides', () => {
     expect(generateStaticParams().map((param) => param.assistant).sort()).toEqual(clients.map(([id]) => id).sort());
     vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
     expect(generateStaticParams()).toEqual([]);
+    vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
+    expect(generateStaticParams().map(({ assistant }) => assistant).sort()).toEqual(clients.filter(([id]) => id !== 'gemini').map(([id]) => id).sort());
   });
 
   it('shows a sample first, followed by setup, authorization, the connection check and first saved draft', async () => {
@@ -91,6 +94,17 @@ describe('assistant guides', () => {
     expect(firstDraft).toContain('Example only.');
     expect(firstDraft).toContain('href="/?assistant=chatgpt&amp;pair=bluesky,discord#example"');
     expect(html).toContain('Preview with ChatGPT');
+  });
+
+  it('connects Gemini’s first draft to the same photo walk and identifies the assistant to select', async () => {
+    vi.stubEnv('SIGNUPS', 'closed');
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'gemini' }) }));
+    const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+    expect(renderedText(firstDraft)).toContain('@Builtiz');
+    expect(firstDraft).toContain('href="/?assistant=gemini&amp;pair=bluesky,discord#example"');
+    expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
+      .toEqual(['/networks/bluesky?assistant=gemini', '/networks/discord?assistant=gemini']);
   });
 
   it('hides the cross-links if an example network is in review', async () => {

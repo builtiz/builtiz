@@ -29,6 +29,29 @@ describe('which assistants are shown', () => {
     expect(sitemap).toContain('<loc>https://builtiz.com/assistants</loc>');
   });
 
+  it('includes the verified Gemini web guide on the public site and in Settings', () => {
+    const current = day('2027-01-01');
+    const ids = ['claude', 'claude-code', 'codex', 'chatgpt', 'gemini'];
+    expect(shownAssistants(current).map(({ id }) => id)).toEqual(ids);
+    expect(pickerChoices(current).map(({ id }) => id)).toEqual(ids);
+    expect(assistantRows('https://app.builtiz.test/mcp', current).map(({ id }) => id)).toEqual(ids);
+    const gemini = ASSISTANTS.find(({ id }) => id === 'gemini')!;
+    expect(gemini.lastTested).toBe('2027-01-01');
+    const choice = pickerChoices(current).find(({ id }) => id === 'gemini');
+    expect(choice?.checkHint).toContain('Allow once');
+    expect(choice?.checkHint).toContain('From Google');
+    expect(choice?.checkHint).toContain('Approvals');
+    expect(choice?.checkHint).toContain('Scheduled');
+    expect(choice?.checkHint).toMatch(/(?:second|again|another|separate).*?(?:prompt|approval)|(?:prompt|approval).*?(?:second|again|another|separate)/i);
+    expect(choice?.sourceUrl).toBe('https://support.google.com/gemini/answer/17209137');
+    expect(stepWith(choice!.step, 'https://app.builtiz.test/mcp').copy).toBe('https://app.builtiz.test/mcp');
+    expect(shownAssistants(day('2026-12-31')).map(({ id }) => id)).not.toContain('gemini');
+    expect(testDue(gemini, day('2027-03-16'))).toBe(false);
+    expect(testDue(gemini, day('2027-03-17'))).toBe(true);
+    expect(pickerChoices(day('2027-03-31')).map(({ id }) => id)).toEqual(['gemini']);
+    expect(pickerChoices(day('2027-04-01'))).toEqual([]);
+  });
+
   it('shows an assistant from one line, its test day, for 90 days counted by the calendar in UTC', () => {
     expect(TEST_GOOD_DAYS).toBe(90);
     expect(isShown(tested('2026-12-08'), day('2026-12-08'))).toBe(true);
