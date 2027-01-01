@@ -82,8 +82,8 @@ export function FirstPostHelp({ insert, showExamples = false }: { showExamples?:
             >
               <div className="workspace-paper flex min-w-0 items-center gap-2 rounded-xl p-3 pr-7 sm:p-4 sm:pr-8">
                 <div className="min-w-0 flex-1">
-                  <DialogTitle className="workspace-title text-title sm:text-promise">What are you writing for?</DialogTitle>
-                  <DialogDescription className="mt-1 text-body">Make an example your own, then choose the accounts for your post.</DialogDescription>
+                  <DialogTitle className="workspace-title text-title sm:text-promise">Find your first post idea</DialogTitle>
+                  <DialogDescription className="mt-1 text-body">Pick an idea and make it your own.</DialogDescription>
                 </div>
                 <FlightArt scene="draft" className="w-18 shrink-0 sm:w-24" />
               </div>
@@ -114,13 +114,13 @@ export function FirstPostHelp({ insert, showExamples = false }: { showExamples?:
               </fieldset>
               <div className="rounded-xl border border-input-edge/30 bg-secondary/40 p-3">
                 <label htmlFor={fieldId} className="font-semibold">Your starter text</label>
-                <p className="mt-0.5 text-body text-ink-secondary">{starter.detail}</p>
+                <p className="mt-0.5 text-body text-ink-secondary">Fictional example. Replace any details with your own.</p>
                 <textarea
                   ref={words}
                   id={fieldId}
                   value={text}
                   maxLength={DRAFT_TEXT_MAX}
-                  rows={3}
+                  rows={4}
                   onChange={(event) => {
                     version.current += 1;
                     setCopyStatus('');
@@ -129,13 +129,22 @@ export function FirstPostHelp({ insert, showExamples = false }: { showExamples?:
                   }}
                   className="mt-2 block w-full min-w-0 resize-y rounded-lg border border-input-edge bg-card p-3 text-base leading-6"
                 />
-                <p className="mt-2 text-body text-ink-secondary">Replace the words in brackets. You can edit this again in your draft.</p>
-                <div className="mt-3 border-t pt-3">
-                  <p className="font-semibold text-body">Next, choose your accounts</p>
-                  <p className="mt-0.5 text-body text-ink-secondary">{starter.next}</p>
-                </div>
+                <details className="mt-3 border-t pt-2">
+                  <summary className="min-h-11 cursor-pointer text-body font-semibold text-link [&::marker]:text-ink-secondary">See the same idea on two networks</summary>
+                  <p className="text-body text-ink-secondary">These examples stay the same while you edit.</p>
+                  <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <div className="rounded-lg border bg-card p-3">
+                      <dt className="text-body font-semibold">Bluesky</dt>
+                      <dd className="mt-1 text-body">{starter.bluesky}</dd>
+                    </div>
+                    <div className="rounded-lg border bg-card p-3">
+                      <dt className="text-body font-semibold">LinkedIn</dt>
+                      <dd className="mt-1 text-body">{starter.linkedin}</dd>
+                    </div>
+                  </dl>
+                </details>
               </div>
-              <p className="text-body text-ink-secondary">Using this starter saves it as a draft. You still choose when and where to post.</p>
+              <p className="text-body text-ink-secondary">{starter.next} Using the starter saves a draft for you to review.</p>
               <div className="grid grid-cols-2 items-center gap-2">
                 <Button type="button" size="hero" disabled={!text.trim()} className="col-span-2 w-full" onClick={() => {
                   if (!insert(text)) {

@@ -14,9 +14,8 @@ import type { ActionDeps, LeftOut, Result, TargetAccount } from './schedule-acti
 import { NotThisAccount } from './owned-work';
 import { leftByApi, mainButton, postsMade, refuseText, reviewTime, SCHEDULE_UNCONFIRMED, whatFits } from './schedule-actions';
 import { CHOOSE_NOTHING_SCHEDULED, wordsFor } from './network-words';
-import { refuseTime } from './schedule-times';
+import { refuseTime, TIME_CHANGE_UNCONFIRMED } from './schedule-times';
 
-const NOTHING_CHANGED = 'Nothing was changed.';
 const NOTHING_SCHEDULED = 'Nothing was scheduled.';
 
 /** How a move shows on screen, and how it learns where a post really is after a refusal. */
@@ -27,14 +26,16 @@ export interface MoveScreen {
   gone(id: string): void;
   /** Reads the post as it is now: null when it is gone, undefined when it could not be read. */
   reread(id: string): Promise<PostSummary | null | undefined>;
+  /** Marks the cached lists and Calendar out of date and reads their visible rows again. */
+  invalidate?(): void;
   /** False once another account is signed in on this browser: nothing of this post is put on screen any more. Left out: always theirs. */
   stillTheirs?(): boolean;
 }
 
 /** The words when the same post is already moving: the second move or Undo is not sent. */
 export const STILL_MOVING = 'Builtiz is still saving the last change to this post. Try again in a moment.';
-/** The words when nothing answered: the Undo stays offered, to try again. */
-export const NO_ANSWER = `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`;
+/** A lost response leaves the actual time uncertain until it is checked. */
+export const NO_ANSWER = TIME_CHANGE_UNCONFIRMED;
 
 /**
  * Moves a post to `at`. It shows at its new time at once; then as the API answered. When the API refuses, the
@@ -60,6 +61,7 @@ export async function movePost(deps: ActionDeps, screen: MoveScreen, post: PostS
     if (!theirs()) return { ok: false, message };
     if (now === null) screen.gone(post.id);
     else screen.show(now ?? post);
+    if (now === undefined || message === NO_ANSWER) screen.invalidate?.();
     return { ok: false, message };
   }
 }
@@ -101,14 +103,14 @@ export type UndoResult = { ok: true; value: Post } | { ok: false; message: strin
 /**
  * Undo of a move: the post goes back to `back`, and only while it is still where the move put it (`moved`): the
  * API checks that in the same change (`ifPublishAt`), so a newer change in another tab is never overwritten. When
- * nothing answered, the Undo stays offered.
+ * nothing answered, the time must be checked before another move.
  */
 export async function undoMove(deps: ActionDeps, guard: MoveGuard, screen: MoveScreen, moved: PostSummary, back: string): Promise<UndoResult> {
   if (!guard.begin(moved.id)) return { ok: false, message: STILL_MOVING, keepUndo: true };
   try {
     const result = await movePost(deps, screen, moved, Date.parse(back));
     if (result.ok) return result;
-    return { ok: false, message: result.message, keepUndo: result.message === NO_ANSWER };
+    return { ok: false, message: result.message, keepUndo: false };
   } finally {
     guard.end(moved.id);
   }

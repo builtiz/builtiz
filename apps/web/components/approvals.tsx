@@ -1,11 +1,13 @@
 'use client';
 
+import { approvalEditHref } from '@/lib/approval-arrival';
+import { activityDate } from '../lib/activity-date';
 import { RULES } from '@builtiz/connectors/rules';
 import type { ApprovalDraft, AttachedMedia, SocialAccount, SocialNetwork } from '@builtiz/contracts';
-import { ChevronDown, Ellipsis, Play } from 'lucide-react';
+import { ChevronDown, Clock3, Ellipsis, Play, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { AssistantDraftRequest } from '@/components/assistant-draft-request';
 import { EmptyState } from '@/components/empty-state';
 import { NetworkIcon } from '@/components/network-mark';
@@ -18,12 +20,16 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   approvalAccounts,
+  approvalBatch,
+  approvalChanges,
+  changedListWords,
+  newestDrafts,
+  NO_ACCOUNT,
   approvalUndoNotice,
   approveItems,
   draftName,
   emptyWords,
   NEEDS_HEADING,
-  NOTHING_READY_YET,
   ownWordsHint,
   READY_HEADING,
   DELETE_WAITS,
@@ -35,6 +41,7 @@ import {
   fileName,
   filesLabel,
   leftOutWords,
+  laterBatchWords,
   listApprovals,
   listBehind,
   videoLength,
@@ -52,22 +59,27 @@ import {
   resultWords,
   rowProblem,
   scheduleMany,
-  startingAt,
+  reviewTimes,
 } from '@/lib/approvals';
 import { listAssistants } from '@/lib/assistants';
 import { deleteWithUndo } from '@/lib/delete-draft';
-import { approvalsCounted, useDrafts } from '@/lib/drafts-store';
-import { refreshPostLists } from '@/lib/posts-store';
+import { approvalsCounted, loadDrafts, useDrafts } from '@/lib/drafts-store';
+import { refreshPostLists, searchPosts } from '@/lib/posts-store';
 import { readOnReturn } from '@/lib/read-on-return';
 import { rowWords, zoneSentence } from '@/lib/schedule-times';
 import { theSession } from '@/lib/session-store';
+import { refreshCalendar } from '@/lib/calendar-store';
 import { shownName } from '@/lib/shown-name';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { ensureZone, useTimeZone } from '@/lib/time-zone';
 import { say, undoShowing } from '@/lib/toasts';
 import { WHO_CAN_WATCH } from '@/components/youtube-fields';
 
-const UNREACHABLE = 'Builtiz did not answer. Some posts may be scheduled. Check Scheduled before you try again.';
+function refreshWorkspace() {
+  loadDrafts(true);
+  refreshPostLists();
+  refreshCalendar();
+}
 /** How long the Undo of Approve all stays: as long as a post's own Undo. */
 const UNDO_MS = 30_000;
 
@@ -100,11 +112,36 @@ export function Approvals() {
   }, []);
   const menuCount = useDrafts().approvals;
   const [accounts, setAccounts] = useState<SocialAccount[] | null>(null);
-  const [times, setTimes] = useState<Map<string, number | null>>(new Map());
+  const [loadedAt, setLoadedAt] = useState(0);
+  const [chosenTimes, setChosenTimes] = useState<Map<string, number>>(new Map());
+  const times = useMemo(() => reviewTimes(drafts ?? [], chosenTimes, loadedAt), [drafts, chosenTimes, loadedAt]);
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [problems, setProblems] = useState<Map<string, string>>(new Map());
   const [choosing, setChoosing] = useState<ApprovalDraft | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [waiting, setWaiting] = useState(false);
+  const [reviewChanged, setReviewChanged] = useState(false);
+  const [checkSchedule, setCheckSchedule] = useState(false);
+  const busy = waiting || refreshing || deleting;
+  const warning = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (checkSchedule) warning.current?.focus();
+  }, [checkSchedule]);
+  const returned = useRef(false);
+  useEffect(() => {
+    if (returned.current || !drafts) return;
+    returned.current = true;
+    const id = window.location.hash.slice(1);
+    if (!id.startsWith('approval-')) return;
+    const row = document.getElementById(id);
+    if (row?.hasAttribute('data-approval-row')) {
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: 'center' });
+    } else {
+      say('That draft is no longer in this list. Check Write for its current status.', { tone: 'first' });
+    }
+  }, [drafts]);
   const [now, setNow] = useState(() => Date.now());
   const opener = useRef<HTMLElement | null>(null);
   const heading = useRef<HTMLDivElement>(null);
@@ -119,7 +156,9 @@ export function Approvals() {
 
   /** Counts the reads of the list: an answer older than a later read is dropped. */
   const loads = useRef(0);
-  const load = useCallback(async () => {
+  const reviewed = useRef<ApprovalDraft[] | null | undefined>(undefined);
+  useEffect(() => { reviewed.current = drafts; }, [drafts]);
+  const load = useCallback(async (background?: { restore?: string[] }) => {
     const mine = ++loads.current;
     const [list, social] = await Promise.all([
       listApprovals(),
@@ -128,6 +167,21 @@ export function Approvals() {
         .catch(() => null),
     ]);
     if (mine !== loads.current) return;
+    if (background && reviewed.current?.length) {
+      if (list.kind !== 'ok') {
+        setReviewChanged(true);
+        return;
+      }
+      const restore = new Set(background.restore);
+      const changed = approvalChanges(reviewed.current, list.value.drafts, restore);
+      if (changed) {
+        // Keep exactly what the person saw. Do not let a later proposal make an old row ready.
+        approvalsCounted(list.value.total);
+        setReviewChanged(true);
+        return;
+      }
+      if (!restore.size) return;
+    }
     if (list.kind !== 'ok') {
       if (list.kind !== 'signed_out') setDrafts(null);
       return;
@@ -136,25 +190,39 @@ export function Approvals() {
     setNow(at);
     // An earlier batch confirmation no longer describes a new set of drafts.
     if (list.value.drafts.length) setAllApproved(false);
-    setDrafts(list.value.drafts);
+    setDrafts(newestDrafts(list.value.drafts));
+    if (!background) {
+      setCheckSchedule(false);
+      setReviewChanged(false);
+      setProblems(new Map());
+    }
     count(list.value.total);
     setAccounts(social);
     // A time the person already chose here (in this tab, before Edit) is kept; a new draft starts at the time its
     // assistant proposed.
     const kept = keptRead.current ? null : readKept(tabStorage(), account);
     keptRead.current = true;
-    setTimes((before) => {
-      const chosen = kept ? new Map(kept.times) : before;
-      return new Map(list.value.drafts.map((draft) => [draft.id, chosen.has(draft.id) ? (chosen.get(draft.id) ?? null) : startingAt(draft, at)]));
-    });
-    if (kept) setSkipped(new Set(kept.skipped));
+    setLoadedAt(at);
+    if (kept) {
+      setChosenTimes(new Map(kept.chosenTimes));
+      setSkipped(new Set(kept.skipped));
+    }
   }, [account, count]);
   useEffect(() => void load(), [load]);
+  const refresh = async () => {
+    if (busy) return;
+    setRefreshing(true);
+    try {
+      await load();
+    } finally {
+      setRefreshing(false);
+    }
+  };
   // The menu's count moved without this screen (drafts an assistant wrote meanwhile, read when the person came back,
   // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps rows under
   // review by itself: Approve all sends only rows, and revisions, the person has had in front of them.
   const behind = drafts != null && listBehind(menuCount, total);
-  useEffect(() => theSession().onSignedInAgain(() => void load()), [load]);
+  useEffect(() => theSession().onSignedInAgain(() => void load({})), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -165,13 +233,16 @@ export function Approvals() {
   useEffect(() => {
     if (!drafts || !keptRead.current) return;
     const ids = new Set(drafts.map((draft) => draft.id));
-    writeKept(tabStorage(), account, { times: [...times].filter(([id]) => ids.has(id)), skipped: [...skipped].filter((id) => ids.has(id)) });
-  }, [drafts, times, skipped, account]);
+    writeKept(tabStorage(), account, { chosenTimes: [...chosenTimes].filter(([id]) => ids.has(id)), skipped: [...skipped].filter((id) => ids.has(id)) });
+  }, [drafts, chosenTimes, skipped, account]);
 
   /** What each row's networks still need before it can post (the composer's own check): such a row is left out. */
   const needs = useMemo(() => new Map((drafts ?? []).map((draft) => [draft.id, rowNeeds(draft, accounts)])), [drafts, accounts]);
   const out = useMemo(() => rowsOut(problems, needs), [problems, needs]);
   const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, out) : []), [drafts, times, skipped, now, out]);
+  const batch = useMemo(() => approvalBatch(items), [items]);
+  const batchIds = useMemo(() => new Set(batch.map((item) => item.id)), [batch]);
+  const laterIds = useMemo(() => new Set(items.slice(batch.length).map((item) => item.id)), [items, batch]);
 
   /**
    * After a change that may move a row to the other card, where it is drawn again: the keyboard goes to that row's
@@ -208,11 +279,14 @@ export function Approvals() {
 
   /** Approve all, or `only` one row (its own Approve, which also goes for a skipped row: the press names it). */
   const approve = async (only?: ApprovalDraft) => {
-    if (waiting || !drafts) return;
+    if (busy || checkSchedule || reviewChanged || !drafts) return;
     const at = Date.now();
     setNow(at);
     // What this press sends, and the rows it leaves out for what a network still needs, named in its message.
-    const { ready, left } = pressPlan(drafts, times, skipped, at, problems, needs, only);
+    const plan = pressPlan(drafts, times, skipped, at, problems, needs, only);
+    const ready = approvalBatch(plan.ready, only ? undefined : batchIds);
+    const left = plan.left;
+    const later = plan.ready.length - ready.length;
     if (ready.length === 0) {
       // The message of the last press, with its Undo, stays: a press with nothing ready must not take that Undo away.
       // A row's own press still answers: the keyboard and a screen reader go to the reason under that row.
@@ -226,7 +300,9 @@ export function Approvals() {
       return;
     }
     // The rows as drawn now: where the keyboard goes once a row's own press takes it away.
-    const order = shown.map((one) => one.draft.id);
+    const order = [...readyRows, ...needRows].map((one) => one.draft.id);
+    // A read started before this decision cannot confirm its outcome.
+    ++loads.current;
     setWaiting(true);
     // The first post scheduled gives the account its time zone, as Schedule does.
     try {
@@ -236,20 +312,26 @@ export function Approvals() {
     }
     const answer = await scheduleMany(ready);
     setWaiting(false);
-    if (answer.kind === 'signed_out') return;
-    if (answer.kind !== 'ok') {
-      say(answer.kind === 'refused' ? answer.message : UNREACHABLE, {
-        tone: 'failed',
-      });
+    if (answer.kind === 'signed_out' || !theSession().stillSignedInAs(account)) return;
+    if (answer.kind === 'unreachable') {
+      // Keep the visible review intact. Only another successful read may re-enable scheduling.
+      ++loads.current;
+      setCheckSchedule(true);
+      refreshWorkspace();
       return;
     }
+    if (answer.kind === 'refused') {
+      say(answer.message, { tone: 'failed' });
+      return;
+    }
+    refreshWorkspace();
     const results = answer.value.results;
     // A draft scheduled before this press (another tab, an assistant after the person's yes) leaves the list too.
     const done = new Set(results.filter((one) => one.outcome !== 'refused').map((one) => one.id));
     const stay = drafts.filter((draft) => !done.has(draft.id));
     setDrafts(stay);
     // The rows the button was in may be gone: the keyboard goes to the list's heading, never to the page's foot.
-    if (stay.length === 0) setAllApproved(true);
+    if (!stay.length && done.size === total && results.every(one => one.outcome === 'scheduled')) setAllApproved(true);
     // Approve all may leave no row ready, and its button goes with them: the heading. A row's own press: the next row.
     if (!only) window.setTimeout(() => heading.current?.focus(), 0);
     else if (done.has(only.id)) focusAfter(only.id, order);
@@ -268,9 +350,9 @@ export function Approvals() {
     // Undo only: a second button leaves no room for the words on a phone.
     const anyRefused = results.some((one) => one.outcome === 'refused');
     // A draft already scheduled before the press is no failure: with nothing new made, only a refusal reads as one.
-    say([resultWords(results, zone, Date.now()), leftOutWords(left)].filter(Boolean).join(' '), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
-    // The rows still waiting come back with their newest revision, and any beyond the first 100 appear.
-    void load();
+    say([resultWords(results, zone, Date.now()), leftOutWords(left), laterBatchWords(later)].filter(Boolean).join(' '), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
+    // Reconcile without adding unreviewed rows to another press of Approve all.
+    void load({});
   };
 
   const undo = async (made: ReturnType<typeof postsMade>) => {
@@ -282,22 +364,29 @@ export function Approvals() {
     // A missing reply may follow a completed Undo. Read the lists again before showing where these posts are.
     if (allApprovedNow.current) window.setTimeout(() => heading.current?.focus(), 0);
     setAllApproved(false);
-    refreshPostLists();
-    await load();
+    refreshWorkspace();
+    await load({ restore: made.map(post => post.draftId) });
   };
 
   /** Delete on a row: at once, with the Undo every deleted draft gets (lib/delete-draft.ts). Its Undo reads the list again, so the row comes back. */
   const remove = async (draft: ApprovalDraft) => {
+    if (refreshing || deleting) return;
     if (waiting) {
       say(DELETE_WAITS, { tone: 'first' });
       return;
     }
-    const order = shown.map((one) => one.draft.id);
+    const order = [...readyRows, ...needRows].map((one) => one.draft.id);
     const back = () => {
       count((counted.current ?? 0) + 1);
-      void load();
+      void load({ restore: [draft.id] });
     };
-    if (!(await deleteWithUndo(draft.id, back))) return;
+    ++loads.current;
+    setDeleting(true);
+    try {
+      if (!(await deleteWithUndo(draft.id, back))) return;
+    } finally {
+      setDeleting(false);
+    }
     setDrafts((before) => before?.filter((one) => one.id !== draft.id) ?? before);
     count(Math.max(0, (counted.current ?? 1) - 1));
     setProblems((before) => {
@@ -367,17 +456,25 @@ export function Approvals() {
   };
 
   const approveAll = (where: 'head' | 'foot') => (
-    // With nothing ready but skipped rows it stays pressable, quieter, and the press says why.
-    <Button
-      size={where === 'foot' ? 'lg' : 'default'}
-      variant={items.length === 0 ? 'secondary' : 'default'}
-      className={where === 'foot' ? 'h-11 w-full' : 'shrink-0'}
-      aria-disabled={waiting || undefined}
-      data-approve-all
-      onClick={() => void approve()}
-    >
-      {waiting ? 'Scheduling…' : approveLabel(items.length, readyRows.length)}
-    </Button>
+    <div className={laterIds.size ? 'flex flex-col gap-1.5' : undefined}>
+      {laterIds.size > 0 && (
+        <p id={`approval-batch-${where}`} className="text-xs text-ink-secondary">
+          Includes the first {batch.length} ready {batch.length === 1 ? 'draft' : 'drafts'} you haven’t skipped. {laterBatchWords(laterIds.size)}
+        </p>
+      )}
+      {/* With nothing ready but skipped rows it stays pressable, quieter, and the press says why. */}
+      <Button
+        size={where === 'foot' ? 'lg' : 'default'}
+        variant={batch.length === 0 ? 'secondary' : 'default'}
+        className={where === 'foot' ? 'h-11 w-full' : 'shrink-0 self-end'}
+        aria-disabled={busy || checkSchedule || reviewChanged || undefined}
+        aria-describedby={laterIds.size ? `approval-batch-${where}` : undefined}
+        data-approve-all
+        onClick={() => void approve()}
+      >
+        {waiting ? 'Scheduling…' : approveLabel(batch.length, readyRows.length)}
+      </Button>
+    </div>
   );
 
   const rowOf = ({ draft, problem, chips, fix }: (typeof shown)[number]) => (
@@ -393,8 +490,10 @@ export function Approvals() {
       chips={chips}
       fix={fix}
       needs={needs.get(draft.id) ?? []}
-      waiting={waiting}
-      alone={items.length === 1 && items[0]!.id === draft.id}
+      waiting={busy || checkSchedule || reviewChanged}
+      newest={total > 1 && draft.id === drafts?.[0]?.id}
+      alone={batch.length === 1 && batch[0]!.id === draft.id}
+      laterBatch={laterIds.has(draft.id)}
       onApprove={() => void approve(draft)}
       onRetry={() => void load().then(() => focusRow(draft.id, 'main'))}
       onDelete={() => void remove(draft)}
@@ -405,10 +504,17 @@ export function Approvals() {
     />
   );
 
+  const openScheduled = <Link href="/?view=scheduled" onNavigate={() => searchPosts('')}>Open Scheduled</Link>;
   const words = emptyWords(assistants);
   const hasAssistant = Boolean(assistants?.length);
   return (
     <>
+      {checkSchedule && (
+        <div role="alert" ref={warning} tabIndex={-1} className="flex w-full max-w-column flex-wrap items-center gap-2 rounded-xl bg-needs-you p-4 text-body">
+          <p className="w-full">Builtiz couldn't confirm scheduling. Check Scheduled, then refresh these drafts before trying again.</p>
+          <Button asChild variant="outline">{openScheduled}</Button>
+        </div>
+      )}
       {drafts === undefined ? (
         <Section className="w-full max-w-column" aria-hidden="true">
           <SectionBody>
@@ -421,7 +527,7 @@ export function Approvals() {
         <Section className="w-full max-w-column">
           <SectionBody>
             <CardMessage tone="problem">
-              Builtiz couldn't load the drafts that wait for you. Nothing was changed.{' '}
+              Builtiz couldn’t load your drafts.{' '}
               <Button variant="outline" size="sm" onClick={() => void load()}>
                 Try again
               </Button>
@@ -435,7 +541,7 @@ export function Approvals() {
             <EmptyState
               action={
                 <Button asChild>
-                  <Link href="/?view=scheduled">Open Scheduled</Link>
+                  {openScheduled}
                 </Button>
               }
             >
@@ -449,6 +555,11 @@ export function Approvals() {
                   <Button variant={assistants === null ? 'secondary' : 'default'} asChild>
                     <Link href={words.action.href}>{words.action.label}</Link>
                   </Button>
+                ) : hasAssistant ? (
+                  <Button variant="outline" disabled={busy} onClick={() => void refresh()}>
+                    <RefreshCw aria-hidden="true" className={refreshing ? 'motion-safe:animate-spin' : undefined} />
+                    {refreshing ? 'Refreshing drafts…' : 'Refresh drafts'}
+                  </Button>
                 ) : undefined
               }
             >
@@ -459,51 +570,55 @@ export function Approvals() {
         </Section>
       ) : (
         <section aria-label="Drafts from your AI assistants" className="flex w-full max-w-column flex-col gap-4">
-          <p className="px-1 text-body text-ink-secondary">{zoneSentence(zone)}</p>
-          {behind ? (
-            <p role="status" className="flex flex-wrap items-center gap-2 px-1 text-body" data-list-behind>
-              The drafts that wait have changed since this list was read.
-              <Button variant="outline" size="sm" onClick={() => void load()}>
-                Show the newest list
-              </Button>
-            </p>
-          ) : null}
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 text-body text-ink-secondary">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              <p>{zoneSentence(zone)}</p>
+              {readyRows.length > 0 && needRows[0]?.draft.id === drafts[0]?.id && (
+                <button type="button" className="inline-flex items-center font-medium text-foreground underline underline-offset-2 pointer-coarse:min-h-11"
+                  onClick={() => {
+                    const target = document.getElementById(`approval-${drafts[0]!.id}`);
+                    target?.focus({ preventScroll: true });
+                    target?.scrollIntoView({ block: 'center' });
+                  }}>Jump to newest draft</button>
+              )}
+            </div>
+            <Button variant="outline" size="sm" className="pointer-coarse:h-11" aria-disabled={busy || undefined} onClick={() => void refresh()}>
+              <RefreshCw aria-hidden="true" className={refreshing ? 'motion-safe:animate-spin' : undefined} />
+              Refresh drafts
+            </Button>
+          </div>
+          <p role="status" className={behind || reviewChanged ? 'rounded-lg bg-secondary px-3 py-2 text-body font-medium' : 'sr-only'} data-list-behind={behind || reviewChanged || undefined}>
+            {refreshing ? 'Refreshing drafts…' : reviewChanged ? 'Refresh drafts to check for changes before approving more.' : behind && menuCount !== null ? changedListWords(menuCount, total) : ''}
+          </p>
           {/* Ready first: what one press of Approve all sends is this card, less the rows skipped. */}
-          <Section aria-labelledby="approvals-ready" data-group="ready">
-            {/* On a wide window its header stays in view while the rows scroll, so Approve all is always in reach. */}
-            <SectionHeader
-              ref={heading}
-              tabIndex={-1}
-              titleId="approvals-ready"
-              className="rounded-t-2xl bg-card focus:outline-hidden sm:sticky sm:top-0 sm:z-10 sm:px-[26px]"
-              title={
-                <>
-                  {READY_HEADING} <span className="font-normal text-ink-secondary">· {readyRows.length}{skippedReady > 0 ? `, ${skippedReady} skipped` : ''}</span>
-                </>
-              }
-            >
-              {/* On a wide window the one main button sits on this card; on a phone, at the foot of the screen. */}
-              {readyRows.length > 0 ? <div className="max-sm:hidden">{approveAll('head')}</div> : null}
-            </SectionHeader>
-            {readyRows.length > 0 ? (
-              // On a wide window the header above stays in view: what the keyboard reaches is scrolled clear of it.
+          {readyRows.length > 0 ? (
+            <Section aria-labelledby="approvals-ready" data-group="ready">
+              {/* On a wide window its header stays in view while the rows scroll, so Approve all is always in reach. */}
+              <SectionHeader
+                ref={heading}
+                tabIndex={-1}
+                titleId="approvals-ready"
+                className="rounded-t-2xl bg-card focus:outline-hidden sm:sticky sm:top-0 sm:z-10 sm:px-[26px]"
+                title={
+                  <>
+                    {READY_HEADING} <span className="font-normal text-ink-secondary">· {readyRows.length}{skippedReady > 0 ? `, ${skippedReady} skipped` : ''}</span>
+                  </>
+                }
+              >
+                {/* On a wide window the one main button sits on this card; on a phone, at the foot of the screen. */}
+                <div className="max-sm:hidden">{approveAll('head')}</div>
+              </SectionHeader>
+              {/* Keep keyboard focus clear of the sticky header. */}
               <ul className="flex flex-col divide-y px-4 sm:px-[26px] sm:[&_:is(a,button,[tabindex])]:scroll-mt-[calc(var(--spacing-pane-header)+0.5rem)]" aria-label="Ready to approve" data-approval-list>
                 {readyRows.map(rowOf)}
               </ul>
-            ) : accounts === null && needRows.some(({ fix }) => fix === 'retry') ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-body sm:px-[26px]">
-                <p role="status">Builtiz couldn't load your social accounts. Try again before approving drafts.</p>
-                <Button variant="outline" size="sm" disabled={waiting} onClick={() => void load().then(() => window.setTimeout(() => heading.current?.focus(), 0))}>
-                  Try again
-                </Button>
-              </div>
-            ) : (
-              <p className="px-4 py-4 text-body text-ink-secondary sm:px-[26px]">{NOTHING_READY_YET}</p>
-            )}
-          </Section>
+            </Section>
+          ) : null}
           {needRows.length > 0 ? (
             <Section aria-labelledby="approvals-needs" data-group="needs">
               <SectionHeader
+                ref={readyRows.length === 0 ? heading : undefined}
+                tabIndex={-1}
                 titleId="approvals-needs"
                 className="rounded-t-2xl bg-rail sm:px-[26px]"
                 title={
@@ -512,6 +627,14 @@ export function Approvals() {
                   </>
                 }
               />
+              {accounts === null && needRows.some(({ fix }) => fix === 'retry') ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-4 text-body sm:px-[26px]">
+                  <p role="status">Builtiz couldn't load your social accounts. Try again before approving drafts.</p>
+                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void load().then(() => window.setTimeout(() => heading.current?.focus(), 0))}>
+                    Try again
+                  </Button>
+                </div>
+              ) : null}
               <ul className="flex flex-col divide-y px-4 sm:px-[26px]" aria-label="Drafts that need a change" data-approval-list>
                 {needRows.map(rowOf)}
               </ul>
@@ -542,7 +665,7 @@ export function Approvals() {
           }}
           onConfirm={async (at) => {
             if (choosing) {
-              setTimes((before) => new Map(before).set(choosing.id, at));
+              setChosenTimes((before) => new Map(before).set(choosing.id, at));
               setProblems((before) => {
                 const next = new Map(before);
                 next.delete(choosing.id);
@@ -589,6 +712,7 @@ function VideoFrame({ url }: { url: string }) {
  */
 function ApprovalRow({
   draft,
+  newest,
   accounts,
   at,
   zone,
@@ -607,8 +731,10 @@ function ApprovalRow({
   open,
   onToggle,
   alone,
+  laterBatch,
 }: {
   draft: ApprovalDraft;
+  newest: boolean;
   accounts: SocialAccount[] | null;
   at: number | null;
   zone: string;
@@ -630,6 +756,8 @@ function ApprovalRow({
   onToggle: () => void;
   /** The only row Approve all sends: the card's button is its Approve, so the row has none of its own. */
   alone: boolean;
+  /** This ready row stays for a later press of the group button. */
+  laterBatch: boolean;
 }) {
   const more = useRef<HTMLButtonElement>(null);
   // In the order the draft chose them.
@@ -642,11 +770,13 @@ function ApprovalRow({
   const timeLabel = at !== null ? 'Change time' : 'Choose time';
   const details = `details-${draft.id}`;
   // A refusal with no chip of its own (Builtiz's answer at the last press) is said in its sentence, always.
-  // A failed list has one shared explanation and retry in Ready. A single missing account stays on its row.
+  // A failed list has one shared explanation and retry above the affected drafts. A single missing account stays on its row.
   const sharedRetry = fix === 'retry' && accounts === null;
   const said = !sharedRetry && problem && !chips.some((chip) => chip.sentence === problem) ? problem : null;
+  const createdId = useId();
+  const editLabel = problem === NO_ACCOUNT ? 'Choose account' : 'Edit';
   const main = alone || sharedRetry ? null : fix === null ? (
-      <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-label={`Approve & schedule: ${name}`}>
+      <Button data-row-main variant="outline" className="pointer-coarse:h-11" aria-disabled={waiting || undefined} onClick={onApprove} aria-describedby={createdId} aria-label={`Approve & schedule: ${name}`}>
         Approve & schedule
       </Button>
     ) : fix === 'retry' ? (
@@ -655,69 +785,34 @@ function ApprovalRow({
       </Button>
     ) : fix === 'edit' ? (
       <Button variant="secondary" className="pointer-coarse:h-11" asChild>
-        <Link data-row-main href={`/drafts/${draft.id}`} aria-label={`Edit: ${name}`}>
-          Edit
+        <Link data-row-main aria-describedby={createdId} href={approvalEditHref(draft.id, problem === NO_ACCOUNT)} aria-label={`${editLabel}: ${name}`}>
+          {editLabel}
         </Link>
       </Button>
     ) : (
-      <Button data-row-main variant="secondary" className="pointer-coarse:h-11" onClick={() => onChooseTime()} aria-label={`${timeLabel}: ${name}`}>
+      <Button data-row-main variant="secondary" className="pointer-coarse:h-11" onClick={() => onChooseTime()} aria-describedby={createdId} aria-label={`${timeLabel}: ${name}`}>
         {timeLabel}
       </Button>
     );
   const chosenNetworks = new Set(chosen.map((account) => account.network));
   const versions = Object.entries(draft.versions).filter(([network]) => accounts === null || chosenNetworks.has(network as SocialNetwork));
-  const timeWords = at !== null ? rowWords(at, zone, now) : 'No time yet';
+  const created = activityDate(draft.createdAt, zone);
+  const timeWords = at !== null ? rowWords(at, zone, now) : 'Set posting time';
   return (
-    <li className="flex flex-col gap-1.5 py-3.5" data-approval-row={draft.id}>
+    <li id={`approval-${draft.id}`} tabIndex={-1} aria-label={name} aria-describedby={createdId}
+      className="flex scroll-mt-24 flex-col gap-1.5 py-3.5 focus:rounded-lg focus:bg-scheduled/40 focus:outline-offset-2" data-approval-row={draft.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <div className="flex min-w-0 flex-1 basis-36 flex-wrap items-center gap-x-2 gap-y-1">
-          {chosen.length > 0 ? (
-            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              {chosen.map((account) => (
-                <span key={account.id} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-secondary px-2 py-1">
-                  <NetworkIcon network={account.network} className="size-4 shrink-0" />
-                  <span className="min-w-0 text-xs text-ink-secondary [overflow-wrap:anywhere]">
-                    <span className="font-semibold text-foreground">{shownName(account)}</span> · {RULES[account.network].name}
-                  </span>
-                </span>
-              ))}
-            </span>
-          ) : null}
-          {/* The time is its own button, named by the time it shows: changing it is the most common change. */}
-          <button
-            type="button"
-            onClick={() => onChooseTime()}
-            className="rounded-sm text-body text-ink-secondary underline decoration-dotted underline-offset-4 hover:text-foreground pointer-coarse:min-h-11"
-          >
-            {at !== null && <span aria-hidden="true">Schedule for </span>}
-            {timeWords}
-            <span className="sr-only">{`, ${timeLabel.toLowerCase()} for ${name}`}</span>
-          </button>
-          {chosen.some((account) => account.state !== 'connected') ? <Badge variant="needs-you">Needs reconnecting</Badge> : null}
+        <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-body">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <p className="font-semibold [overflow-wrap:anywhere]">From {draft.writtenBy}</p>
+            {newest && created && <span className="rounded-full bg-scheduled px-2 py-0.5 text-xs font-semibold text-scheduled-foreground">Newest</span>}
+          </div>
+          <p id={createdId} className="inline-flex items-center gap-1.5 text-xs text-ink-secondary tabular-nums">
+            <Clock3 className="size-3.5 shrink-0" aria-hidden="true" />
+            {created ? <span>Created <time dateTime={draft.createdAt}>{created}</time></span> : 'Creation time unavailable'}
+          </p>
         </div>
-        {skipped ? <Badge variant="secondary">Skipped</Badge> : null}
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          {main}
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button ref={more} variant="outline" size="icon" className="pointer-coarse:size-11" aria-label={`More for ${name}`}>
-                <Ellipsis aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {fix !== 'edit' ? (
-                <DropdownMenuItem asChild>
-                  <Link href={`/drafts/${draft.id}`}>Edit</Link>
-                </DropdownMenuItem>
-              ) : null}
-              {fix !== 'choose_time' && fix !== 'change_time' ? <DropdownMenuItem onSelect={() => onChooseTime(more.current)}>{timeLabel}</DropdownMenuItem> : null}
-              <DropdownMenuItem onSelect={onSkip}>{skipped ? 'Include' : 'Skip'}</DropdownMenuItem>
-              <DropdownMenuItem variant="destructive" onSelect={onDelete}>
-                Delete
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </span>
+        {skipped ? <Badge variant="secondary">Skipped</Badge> : laterBatch ? <Badge variant="secondary">Later batch</Badge> : null}
       </div>
       {draft.title ? <p className={`text-body font-semibold [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.title}</p> : null}
       {/* Two lines, then "Show all": every word that will post is one press away. */}
@@ -759,27 +854,78 @@ function ApprovalRow({
           ))}
         </ul>
       ) : null}
-      {chips.length > 0 ? (
-        <ul id={said ? undefined : whyId(draft.id)} tabIndex={-1} className="flex flex-wrap gap-1.5" aria-label={`What it needs: ${name}`} data-row-chips>
-          {chips.map((chip) => (
-            <li key={chip.network ?? chip.tag}>
-              <Badge variant="needs-you" className="h-auto min-h-[22px] gap-1.5 whitespace-normal">
-                {chip.network ? <NetworkIcon network={chip.network} className="size-3" /> : null}
-                <span aria-hidden="true">{chip.tag}</span>
-                <span className="sr-only">{chip.sentence}</span>
-              </Badge>
-            </li>
-          ))}
-        </ul>
-      ) : null}
-      {said ? (
-        <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground">
-          {said}
-        </p>
-      ) : null}
-      {/* "Show all" sits right before what it opens, so it stays where it was pressed and is read just before it. */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">From {draft.writtenBy}</span>
+        <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1 ${chosen.length ? 'basis-56' : 'basis-24'}`}>
+          {chosen.length > 0 ? (
+            <span className="inline-flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+              {chosen.map((account) => (
+                <span key={account.id} className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-lg bg-secondary px-2 py-1">
+                  <NetworkIcon network={account.network} className="size-4 shrink-0" />
+                  <span className="min-w-0 text-xs text-ink-secondary [overflow-wrap:anywhere]">
+                    <span className="font-semibold text-foreground">{shownName(account)}</span> · {RULES[account.network].name}
+                  </span>
+                </span>
+              ))}
+            </span>
+          ) : null}
+          {/* The time is its own button, named by the time it shows: changing it is the most common change. */}
+          {fix !== 'choose_time' ? (
+            <button
+              type="button"
+              onClick={() => onChooseTime()}
+              aria-describedby={createdId}
+              className="rounded-sm text-left text-body text-ink-secondary underline decoration-dotted underline-offset-4 hover:text-foreground pointer-coarse:min-h-11"
+            >
+              {at !== null && <span aria-hidden="true">Schedule for </span>}
+              {timeWords}
+              <span className="sr-only">{`${at !== null ? ', change time' : ''} for ${name}`}</span>
+            </button>
+          ) : null}
+          {chosen.some((account) => account.state !== 'connected') ? <Badge variant="needs-you">Needs reconnecting</Badge> : null}
+        </div>
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          {main}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button ref={more} variant="outline" size="icon" className="pointer-coarse:size-11" aria-label={`More for ${name}`} aria-describedby={createdId}>
+                <Ellipsis aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {fix !== 'edit' || problem === NO_ACCOUNT ? (
+                <DropdownMenuItem asChild>
+                  <Link href={approvalEditHref(draft.id)}>Edit</Link>
+                </DropdownMenuItem>
+              ) : null}
+              {fix !== 'choose_time' && fix !== 'change_time' ? <DropdownMenuItem onSelect={() => onChooseTime(more.current)}>{timeLabel}</DropdownMenuItem> : null}
+              <DropdownMenuItem onSelect={onSkip}>{skipped ? 'Include' : 'Skip'}</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" disabled={waiting} onSelect={onDelete}>
+                Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        {chips.length > 0 ? (
+          <ul id={said ? undefined : whyId(draft.id)} tabIndex={-1} className="flex flex-wrap gap-1.5" aria-label={`What it needs: ${name}`} data-row-chips>
+            {chips.map((chip) => (
+              <li key={chip.network ?? chip.tag}>
+                <Badge variant="needs-you" className="h-auto min-h-[22px] gap-1.5 whitespace-normal">
+                  {chip.network ? <NetworkIcon network={chip.network} className="size-3" /> : null}
+                  <span aria-hidden="true">{chip.tag}</span>
+                  <span className="sr-only">{chip.sentence}</span>
+                </Badge>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {said ? (
+          <p id={whyId(draft.id)} tabIndex={-1} className="text-body text-not-posted-foreground">
+            {said}
+          </p>
+        ) : null}
+        {/* Keep Show all next to the issues it explains, even on a narrow screen. */}
         {!open && hint ? <span className="text-xs text-muted-foreground">{hint}</span> : null}
         {!open && youtube ? <span className="text-xs text-muted-foreground">{"YouTube's choices"}</span> : null}
         <button

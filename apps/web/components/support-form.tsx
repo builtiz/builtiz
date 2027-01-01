@@ -21,6 +21,7 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
   const followUp = sendReference ? `${message.trim()}\n\nSupport reference: ${sendReference}` : message;
   const draft = supportMessage(topic, followUp, reference);
   const sending = useRef(false);
+  const messageInput = useRef<HTMLTextAreaElement>(null);
   const [account] = useState(currentAccount);
   const refusedReply = refusedReplyWords(useSession().me);
   const canSend = Boolean(message.trim()) && (state === 'idle' || state === 'retry');
@@ -73,6 +74,15 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       setState('idle');
     }
   }
+  function startAnother() {
+    setTopic(billing ? 'Billing' : 'Help');
+    setMessage('');
+    setReference('');
+    setSendReference(null);
+    setCopied('');
+    setState('idle');
+    requestAnimationFrame(() => messageInput.current?.focus());
+  }
   async function copy() {
     try {
       await navigator.clipboard.writeText(`To: ${SUPPORT_EMAIL}\nSubject: ${draft.subject}\n\n${draft.body}`);
@@ -87,14 +97,14 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       <p>Tell us about a problem, ask about billing, or share an idea. Nothing is sent until you choose to send it.</p>
       {refusedReply ? <p className="[overflow-wrap:anywhere]"><strong>{refusedReply}</strong></p> : null}
       <label htmlFor="support-topic" className="font-semibold">Topic</label>
-      <select id="support-topic" value={topic} disabled={state === 'sending'} onChange={event => { edit(); setTopic(event.target.value); }} className="rounded-lg border bg-card p-2">
+      <select id="support-topic" value={topic} disabled={state === 'sending' || state === 'uncertain'} onChange={event => { edit(); setTopic(event.target.value); }} className="rounded-lg border bg-card p-2">
         <option>Help</option><option>Bug report</option><option>Billing</option><option>Feedback</option><option>Feature request</option>
       </select>
       <label htmlFor="support-message" className="font-semibold">Your message</label>
-      <textarea id="support-message" aria-describedby="support-limit" maxLength={2000} value={message} disabled={state === 'sending'} onChange={event => { edit(); setMessage(event.target.value); }} rows={6} className="w-full rounded-lg border bg-card p-2" placeholder="What would you like us to know?" />
+      <textarea ref={messageInput} id="support-message" aria-describedby="support-limit" maxLength={2000} value={message} disabled={state === 'sending'} readOnly={state === 'uncertain'} onChange={event => { edit(); setMessage(event.target.value); }} rows={6} className="w-full rounded-lg border bg-card p-2" placeholder="What would you like us to know?" />
       <p id="support-limit" className="text-ink-secondary">{message.length} of 2,000 characters{inApp && !message.trim() && state === 'idle' ? ' · Write a message to enable sending.' : ''}</p>
       <label htmlFor="support-reference" className="font-semibold">Reference or other context (optional)</label>
-      <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
+      <input id="support-reference" maxLength={120} value={reference} disabled={state === 'sending'} readOnly={state === 'uncertain'} onChange={event => { edit(); setReference(event.target.value); }} className="w-full rounded-lg border bg-card p-2" />
       {topic === 'Billing' && !billing && !initialReference ? <p>Looking for an invoice or a payment method? <a className="text-link underline" href="/settings/plan" target="_blank" rel="noreferrer">Open Plan and billing<span className="sr-only"> (opens in a new tab)</span></a></p> : null}
       <p className="text-ink-secondary">{inApp && !refusedReply ? 'We include your account email so we can reply. ' : ''}Leave out passwords, payment details and private links.</p>
       {inApp ? <div className="flex flex-wrap gap-2"><Button type="button" disabled={!canSend} onClick={() => void send()}>Send to Builtiz</Button></div> : null}
@@ -108,6 +118,9 @@ export function SupportForm({ inApp, initialReference, billing }: { inApp: boole
       {state === 'verify' ? <p role="alert">Confirm your email before sending, or use your email app.</p> : null}
       {state === 'unavailable' ? <p role="alert">Support is unavailable. Please use email or copy your message.</p> : null}
       <div className="flex flex-wrap gap-2">{draft.href.length <= 1800 ? <Button variant={inApp ? "secondary" : "default"} asChild><a href={draft.href}>Open email draft</a></Button> : <p>Your message is too long for an email link. Copy it below.</p>}<Button variant="secondary" onClick={() => void copy()}>Copy email</Button></div>
+      {state === 'sent' || state === 'uncertain' ? (
+        <Button variant="outline" className="self-start" onClick={startAnother}>Write another message</Button>
+      ) : null}
       <p role="status">{copied}</p>
       <details><summary>Show text to copy</summary><p className="whitespace-pre-wrap break-words">{`To: ${SUPPORT_EMAIL}\nSubject: ${draft.subject}\n\n${draft.body}`}</p></details>
     </SectionBody>

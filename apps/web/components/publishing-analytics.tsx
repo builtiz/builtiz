@@ -11,6 +11,7 @@ import { countValues, metrics } from '../lib/compare-posts';
 import { rangeOf } from '../lib/calendar-dates';
 import { deliveryCsv, postLink, reportDates, reportFor, type DeliveryFilters } from '../lib/delivery-report';
 import { previousPeriod, type ActivityInterval, type ActivityMeasure, type ActivityRange } from '../lib/publishing-activity';
+import { activityDate } from '../lib/activity-date';
 import { deliveryDay, loadDeliveries } from '../lib/publishing-analytics';
 import { ApiRefusal, readEngagement } from '../lib/posts-api';
 import { addDays } from '../lib/schedule-times';
@@ -197,13 +198,12 @@ function PostCounts({ id, network, owner }: { id: string; network: keyof typeof 
 
 function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string; owner: string }) {
   const first = posts[0]!;
-  const when = new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   return (
     <details className="group border-t border-border">
       <summary className="flex min-h-16 cursor-pointer list-none items-center gap-3 rounded-md py-3 hover:bg-muted">
         <div className="min-w-0 flex-1">
           <h3 className="truncate text-sm font-semibold">{first.title || first.excerpt || 'Media post'}</h3>
-          <p className={hint}>{when.format(new Date(first.postedAt!))} · {posts.length === 1 ? '1 delivery' : `${posts.length} deliveries`}</p>
+          <p className={hint}>Latest confirmation <time dateTime={first.postedAt!}>{activityDate(first.postedAt!, zone)}</time> · {posts.length === 1 ? '1 delivery' : `${posts.length} deliveries`}</p>
         </div>
         <NetworkMarks posts={posts} max={3} />
         <ChevronDown aria-hidden className="size-4 shrink-0 group-open:rotate-180" />
@@ -215,7 +215,7 @@ function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string;
             <div key={post.id} className="min-w-0 rounded-lg bg-background p-3 text-sm [overflow-wrap:anywhere]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2 font-semibold"><NetworkIcon network={post.network} className="size-4" />{placeWords(post)}</div>
-                <span className="text-xs text-ink-secondary">{when.format(new Date(post.postedAt!))}</span>
+                <span className="text-xs text-ink-secondary">Confirmed <time dateTime={post.postedAt!}>{activityDate(post.postedAt!, zone)}</time></span>
               </div>
               {post.excerpt && <p className="mt-2">{post.excerpt}</p>}
               {url && <a className="mt-2 inline-flex items-center gap-1 font-medium text-link underline" href={url} rel="noopener noreferrer" target="_blank">
@@ -322,8 +322,8 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
     action: <Button onClick={resetFilters}>Reset filters</Button>,
   } : {
     title: 'No deliveries in this period',
-    detail: 'Try another date range. Scheduled posts appear here once delivery is confirmed.',
-    action: <Button asChild><Link href="/drafts/new">Write a post</Link></Button>,
+    detail: 'Try another date range or check Calendar for posts still waiting. Scheduled posts appear here once delivery is confirmed.',
+    action: <div className="flex flex-wrap justify-center gap-2"><Button asChild><Link href="/calendar">Open Calendar</Link></Button><Button asChild variant="outline"><Link href="/drafts/new">Write a post</Link></Button></div>,
   };
   const empty = showEmpty ? emptyContent : undefined;
   const networks = [...new Set(rows.map((post) => post.network))].sort();

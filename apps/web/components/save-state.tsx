@@ -7,7 +7,7 @@ import type { HeaderState } from '../lib/save-state';
  * which). Saved and Saving… are plain words; a state that needs the person, or a post's state, is a pill in its own
  * pair. Seen, not read aloud: it changes on every pause in typing. A save that fails is announced by its notice.
  */
-export function SaveStateMark({ state }: { state: HeaderState }) {
+export function SaveStateMark({ state, onSaveProblem }: { state: HeaderState; onSaveProblem?: () => void }) {
   switch (state.kind) {
     case 'none':
       return null;
@@ -27,7 +27,14 @@ export function SaveStateMark({ state }: { state: HeaderState }) {
       );
     case 'not-saved':
     case 'offline-not-saved':
-      return (
+      return onSaveProblem ? (
+        <button type="button" onClick={onSaveProblem} className="rounded-lg pointer-coarse:min-h-11" aria-label={state.words + '. View save problem'} title="View save problem">
+          <Badge variant="not-posted" className="h-auto min-h-6 whitespace-normal font-medium">
+            {state.kind === 'offline-not-saved' ? <WifiOff aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}
+            {state.words}
+          </Badge>
+        </button>
+      ) : (
         <Badge variant="not-posted" className="h-6 font-medium">
           {state.kind === 'offline-not-saved' ? <WifiOff aria-hidden="true" /> : <TriangleAlert aria-hidden="true" />}
           {state.words}

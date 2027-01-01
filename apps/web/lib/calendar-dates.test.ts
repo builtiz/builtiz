@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   addMonths,
+  calendarCountWords,
+  calendarFailureNotice,
   addPostTime,
   chipsOf,
   dayOf,
@@ -308,5 +310,30 @@ describe('what an empty view says', () => {
     expect(emptyWords('day', ['2026-11-13'], '2026-11-21')).toBe('Nothing was posted on this day.');
     expect(emptyWords('month', ['2026-10-01', '2026-10-31'], '2026-11-21')).toBe('Nothing was posted this month.');
     expect(emptyWords('month', ['2026-11-01', '2026-11-30'], '2026-11-21')).toBe('Nothing is scheduled this month. Open a day to see its suggested times.');
+  });
+});
+
+describe('Calendar status and delivery notices', () => {
+  it('labels only shown rows in an incomplete read', () => {
+    expect(calendarCountWords(0, false)).toBe('0 posts shown');
+    expect(calendarCountWords(1, false)).toBe('1 post shown');
+    expect(calendarCountWords(3, true)).toBe('3 posts');
+  });
+
+  it('does not hide a global delivery warning behind a narrowed or missing list', () => {
+    const list = { status: 'ready', total: 0, next: null, posts: [] };
+    expect(calendarFailureNotice(1, list, 'other title')).toEqual({ message: '1 post needs a delivery review.', draftId: null });
+    expect(calendarFailureNotice(4, { ...list, status: 'loading' }, '')).toEqual({ message: '4 posts need a delivery review.', draftId: null });
+    expect(calendarFailureNotice(null, { ...list, total: 1 }, 'search')).toBeNull();
+  });
+
+  it('links a single confirmed list of failed destinations to its draft', () => {
+    const failed = { draftId: 'draft', state: 'failed' as const };
+    const list = { status: 'ready', total: 1, next: null, posts: [failed, failed] };
+    expect(calendarFailureNotice(null, list, '')).toEqual({ message: '1 post needs a delivery review.', draftId: 'draft' });
+    expect(calendarFailureNotice(1, { ...list, stale: true }, '')?.draftId).toBeNull();
+    expect(calendarFailureNotice(1, { ...list, next: 'page' }, '')?.draftId).toBeNull();
+    expect(calendarFailureNotice(1, { ...list, posts: [failed, { ...failed, draftId: 'other' }] }, '')?.draftId).toBeNull();
+    expect(calendarFailureNotice(1, list, 'search')?.draftId).toBeNull();
   });
 });

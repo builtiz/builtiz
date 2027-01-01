@@ -233,7 +233,7 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
     case 'calendar-week': {
       await page.goto('/calendar?view=week&date=2026-12-06');
       await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
-      await expect(page.getByText('1 post failed', { exact: false })).toBeVisible();
+      await expect(page.getByText('1 post needs a delivery review', { exact: false })).toBeVisible();
       if (viewport.width >= 1280) await expect(page.getByText('Roadmap for January')).toBeVisible();
       const days = page.getByRole('list', { name: 'Week', exact: true }).locator(':scope > li');
       await expect(days).toHaveCount(7);

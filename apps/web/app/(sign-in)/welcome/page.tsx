@@ -33,9 +33,16 @@ export default async function WelcomePage() {
             </p>
           ) : null}
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <Button asChild size="hero">
-              <a href="/sign-in" aria-describedby={prelaunch ? 'welcome-access' : undefined}>Sign in</a>
-            </Button>
+            {prelaunch ? (
+              <Button asChild size="hero">
+                <a href="/sign-in" aria-describedby="welcome-access">Sign in</a>
+              </Button>
+            ) : (
+              <>
+                <Button asChild size="hero"><a href="/create-account">Create account</a></Button>
+                <Button asChild variant="outline" size="hero"><a href="/sign-in">Sign in</a></Button>
+              </>
+            )}
             <a className="text-link underline underline-offset-2" href={productUrl}>Explore Builtiz</a>
           </div>
         </SectionBody>

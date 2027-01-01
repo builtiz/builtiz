@@ -320,6 +320,24 @@ export const CANNOT_MOVE: Record<Exclude<PostSummary['state'], 'scheduled'>, str
 export const DAY_PASSED = 'That day has passed. Nothing was changed.';
 export const SAME_DAY = "This post is already on that day. To change its time, open it.";
 
+/** Incomplete or stale ranges can omit posts. Their counts describe only what is visible. */
+export function calendarCountWords(count: number, exact: boolean): string {
+  return `${count} ${count === 1 ? 'post' : 'posts'}${exact ? '' : ' shown'}`;
+}
+
+/** Failed rows can include unconfirmed deliveries, and the searched list can omit some drafts. */
+export function calendarFailureNotice(
+  total: number | null | undefined, list: { status: string; total: number | null; stale?: boolean; next?: string | null; posts: readonly Pick<PostSummary, 'draftId' | 'state'>[] }, search: string,
+): { message: string; draftId: string | null } | null {
+  const unfiltered = list.status === 'ready' && !list.stale && !search.trim();
+  const count = total ?? (unfiltered ? list.total : null);
+  if (!count) return null;
+  const first = list.posts[0];
+  const draftId = unfiltered && count === 1 && list.total === 1 && list.next === null && first &&
+    list.posts.every(row => row.state === 'failed' && row.draftId === first.draftId) ? first.draftId : null;
+  return { message: count === 1 ? '1 post needs a delivery review.' : `${count} posts need a delivery review.`, draftId };
+}
+
 /** What a view says when it holds no post: where to start when days are still ahead, the plain fact when all have passed. */
 export function emptyWords(view: CalendarView, days: readonly string[], today: string): string {
   const allPast = days.every((day) => isPastDay(day, today));

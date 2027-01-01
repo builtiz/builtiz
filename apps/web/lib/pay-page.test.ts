@@ -53,7 +53,10 @@ describe('the public payment page', () => {
 
   it('only presents the sandbox checkout with a valid transaction', async () => {
     vi.stubEnv('BILLING', 'sandbox');
-    expect(await markup(transactionId)).toContain('Continue to sandbox checkout');
+    const html = await markup(transactionId);
+    expect(html).toContain('Continue to sandbox checkout');
+    expect(html).toContain('href="/settings/plan"');
+    expect(html).toContain('View plan in Builtiz');
     for (const value of [undefined, 'invalid', [transactionId, transactionId]]) {
       const html = await markup(value);
       expect(html).toContain('This sandbox payment link is unavailable.');

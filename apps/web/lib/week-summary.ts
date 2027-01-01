@@ -29,5 +29,5 @@ export function weekSummary(days: string[], rows: PostSummary[], zone: string, c
       label: summary(states) || (complete ? 'No posts' : 'Open day'),
     };
   });
-  return { entries, summary: complete ? summary(entries.flatMap(day => day.states)) || 'No posts this week' : 'Some posts are missing. Open a day to see more.' };
+  return { entries, summary: complete ? summary(entries.flatMap(day => day.states)) || 'No posts this week' : 'Some posts may be missing. Open a day to see more.' };
 }

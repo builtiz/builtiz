@@ -52,7 +52,7 @@ export type Plan =
       kind: 'forward';
       path: string;
       hasBody: boolean;
-      search: 'none' | 'drafts-list' | 'posts-list' | 'deliveries' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
+      search: 'none' | 'approvals-list' | 'drafts-list' | 'posts-list' | 'deliveries' | 'connect-return' | 'link-preview' | 'assistant-request' | 'assistant-code' | 'all';
       /**
        * The answers that are not JSON, each a stored file (`isStoredImage`): an image or video for its owner's screen
        * (`image`), or a post's image for the network fetching it while the post is sent (`post-image`), which nobody keeps.
@@ -71,6 +71,7 @@ export function isStoredImage(contentType: string | null): boolean {
  * takes which posts to show, a page mark and search words, or the Calendar's two times (`from`, `to`).
  */
 export const SEARCH_NAMES = {
+  'approvals-list': ['order'],
   'drafts-list': ['q', 'after'],
   deliveries: ['from', 'to'],
   'posts-list': ['view', 'after', 'q', 'from', 'to'],
@@ -149,7 +150,7 @@ function route(method: string, path: string[], emailList: boolean): Plan {
     return NOT_FOUND;
   }
   // Approvals: the drafts AI assistants wrote, Approve all, and its Undo (docs/architecture.md, "AI assistants").
-  if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' } : NOT_FOUND;
+  if (area === 'approvals' && rest.length === 0) return method === 'GET' ? { kind: 'forward', path: '/api/approvals', hasBody: false, search: 'approvals-list' } : NOT_FOUND;
   if (area === 'approvals' && rest.length === 1 && rest[0] === 'count') return method === 'GET' ? { kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' } : NOT_FOUND;
   // The editor's lists: people found for the letters after @, and the person's own tags (docs/architecture.md, "Names and tags").
   if (area === 'name-suggestions' && rest.length === 0) return method === 'POST' ? { kind: 'forward', path: '/api/name-suggestions', hasBody: true, search: 'none' } : NOT_FOUND;

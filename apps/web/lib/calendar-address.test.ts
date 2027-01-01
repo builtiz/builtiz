@@ -67,15 +67,14 @@ describe('the way back from a post', () => {
 
 describe('the lists of Write', () => {
   it('opens on Drafts, and on the list the address names', () => {
-    expect(writeListOf('', true)).toBe('drafts');
-    expect(writeListOf('?view=scheduled', false)).toBe('scheduled');
-    expect(writeListOf('?view=posted', false)).toBe('posted');
-    expect(writeListOf('?view=nonsense', false)).toBe('drafts');
+    expect(writeListOf('')).toBe('drafts');
+    expect(writeListOf('?view=scheduled')).toBe('scheduled');
+    expect(writeListOf('?view=posted')).toBe('posted');
+    expect(writeListOf('?view=nonsense')).toBe('drafts');
   });
 
-  it('shows Failed only when there are failed posts', () => {
-    expect(writeListOf('?view=failed', true)).toBe('failed');
-    expect(writeListOf('?view=failed', false)).toBe('drafts');
+  it('keeps a direct link to Failed independent of the counts', () => {
+    expect(writeListOf('?view=failed')).toBe('failed');
   });
 
   it('writes the list into the address, and keeps Drafts plain', () => {

@@ -42,6 +42,7 @@ test('signed-out payment link opens exactly once on request and strips the provi
   const response = await page.goto(`/pay?_ptxn=${transactionId}`);
   expect(response?.status()).toBe(200);
   await expect(page.getByRole('heading', { name: 'Sandbox checkout' })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'View plan in Builtiz' })).toHaveAttribute('href', '/settings/plan');
   expect(loads).toBe(0);
   await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
   const form = page.getByRole('dialog', { name: 'Sandbox payment form fixture' });
@@ -120,6 +121,7 @@ for (const terminalEvent of ['checkout.closed', 'checkout.error']) {
     await expect(page.locator('html')).toHaveAttribute('data-fixture-checkout', 'open');
     await emit(terminalEvent, transactionId);
     await expect(start).toBeEnabled();
+    await expect(page.getByRole('link', { name: 'View plan in Builtiz' })).toHaveAttribute('href', '/settings/plan');
     await emit('checkout.completed', 'txn_99999999999999999999999999');
     await emit('checkout.completed');
     await expect(start).toBeEnabled();

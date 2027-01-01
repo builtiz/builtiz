@@ -10,7 +10,9 @@ import { listDrafts, readDraft } from '../lib/drafts-api';
 import { listPosts } from '../lib/posts-api';
 import { readMedia } from '../lib/media-api';
 import { smallPicture } from '../lib/draft-images';
-import { recentMediaSources, reusableMedia, type MediaSource } from '../lib/media-reuse';
+import { useTimeZone } from '../lib/time-zone';
+import { zoneSentence } from '../lib/schedule-times';
+import { mediaSourceLabel, recentMediaSources, reusableMedia, type MediaSource } from '../lib/media-reuse';
 
 export interface MediaReuseOptions {
   draftId: string | null;
@@ -31,7 +33,10 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
   const [sources, setSources] = useState<MediaSource[] | null>(null);
   const [sourceId, setSourceId] = useState('');
   const [files, setFiles] = useState<AttachedMedia[] | null>(null);
+  const [sourceWarning, setSourceWarning] = useState('');
   const [warning, setWarning] = useState('');
+  const [fileFailed, setFileFailed] = useState(false);
+  const { shown: zone } = useTimeZone();
   const [busy, setBusy] = useState(false);
   const request = useRef(0);
   useEffect(() => () => { request.current += 1; }, []);
@@ -42,7 +47,9 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
     setSources(null);
     setSourceId('');
     setFiles(null);
+    setSourceWarning('');
     setWarning('');
+    setFileFailed(false);
     setBusy(false);
     const result = await Promise.allSettled([
       listDrafts('', null, owner),
@@ -59,13 +66,16 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
     if (recent.length === 1 && result.every(value => value.status === 'fulfilled')) {
       await choose(recent[0]!.id);
     }
-    if (result.some(value => value.status === 'rejected')) setWarning("Builtiz couldn't load some recent drafts or posts.");
+    if (result.some(value => value.status === 'rejected')) {
+      setSourceWarning(recent.length ? "Builtiz couldn't load every recent draft or post. You can use the ones shown, or try again." : "Builtiz couldn't check every recent draft or post. Try again.");
+    }
   }
 
   async function choose(id: string) {
     setSourceId(id);
     setFiles(null);
     setWarning('');
+    setFileFailed(false);
     const token = ++request.current;
     if (!id) return;
     try {
@@ -74,6 +84,7 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
     } catch {
       if (valid(token)) {
         setFiles([]);
+        setFileFailed(true);
         setWarning("Builtiz couldn't open that draft or post. Try again.");
       }
     }
@@ -121,12 +132,14 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
             Draft or post
             <select value={sourceId} onChange={event => void choose(event.target.value)} disabled={busy} className="min-w-0 w-full rounded-lg border border-input-edge bg-card px-3 py-2.5">
               <option value="">Choose one</option>
-              {sources.map(source => <option key={source.id} value={source.id}>{source.place} · {source.title.slice(0, 120)}</option>)}
+              {sources.map(source => <option key={source.id} value={source.id}>{mediaSourceLabel(source, zone)}</option>)}
             </select>
+            <span className="text-xs font-normal text-ink-secondary">{zoneSentence(zone)}</span>
           </label>
-        ) : (
+        ) : sourceWarning ? null : (
           <p className="rounded-lg bg-muted p-4">No other recent drafts or posts. Add a file to a draft to reuse it later.</p>
         )}
+        {sourceWarning ? <div className="flex flex-wrap items-center gap-2 rounded-lg bg-muted p-3 text-body"><p role="status" className="flex-1">{sourceWarning}</p><Button variant="outline" disabled={busy} onClick={() => void loadSources()}>Refresh sources</Button></div> : null}
         {sourceId && files === null ? <p role="status">Finding its media…</p> : null}
         {files?.length === 0 && sourceId && !warning ? <p className="rounded-lg bg-muted p-4">There are no reusable files on this draft or post.</p> : null}
         {files && files.length > 0 ? (
@@ -147,7 +160,7 @@ export function MediaReuse({ owner, phone, videos, options, trigger }: {
         ) : null}
         {warning ? <p role="status" className="rounded-lg bg-muted p-3 text-body">{warning}</p> : null}
         {busy ? <p role="status">Checking the file…</p> : null}
-        {warning && !busy ? <Button variant="outline" onClick={() => void loadSources()}>Try again</Button> : null}
+        {fileFailed && !busy ? <Button variant="outline" onClick={() => void choose(sourceId)}>Try opening this source again</Button> : null}
       </DialogContent>
     </Dialog>
   );

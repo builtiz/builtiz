@@ -3,7 +3,7 @@ import { reportDraftsApproved } from './analytics-events.js';
 import type { ApprovalDraft, Approvals, AttachedMedia, CanceledMany, MediaChoices, MediaKind, NetworkDetails, Post, PostState, ScheduledOne, SocialNetwork } from '@builtiz/contracts';
 import { assistants, draftTexts, drafts, posts, type Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
-import { and, asc, count, eq, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, isNotNull, isNull, sql } from 'drizzle-orm';
 import { withSmall } from './media/draft-media.js';
 import { fileUrl } from './media/media.js';
 import { refusalSentence, type CheckPlace } from './networks/schedule-checks.js';
@@ -40,8 +40,9 @@ const waiting = (accountId: string) =>
     sql`not exists (select 1 from ${posts} where ${posts.draftId} = ${drafts.id} and ${posts.status} <> 'canceled')`,
   );
 
-/** The drafts waiting for the person's approval, oldest first: the order the assistant wrote them. */
-export async function listApprovals(db: Database, accountId: string): Promise<Approvals> {
+/** The drafts waiting for the person's approval. Older clients use the original oldest-first order. */
+export async function listApprovals(db: Database, accountId: string, order: 'oldest' | 'newest' = 'oldest'): Promise<Approvals> {
+  const sort = order === 'newest' ? desc : asc;
   const rows = await db
     .select({
       id: drafts.id,
@@ -70,7 +71,7 @@ export async function listApprovals(db: Database, accountId: string): Promise<Ap
     .innerJoin(assistants, eq(assistants.id, drafts.assistantId))
     .leftJoin(draftTexts, and(eq(draftTexts.draftId, drafts.id), eq(draftTexts.networkFamily, 'short')))
     .where(waiting(accountId))
-    .orderBy(asc(drafts.createdAt), asc(drafts.id))
+    .orderBy(sort(drafts.createdAt), sort(drafts.id))
     .limit(APPROVALS_SHOWN);
   const [total] = await db.select({ n: count() }).from(drafts).where(waiting(accountId));
   return {

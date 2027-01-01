@@ -50,12 +50,22 @@ export function UndoLinkScreen({ id }: { id: string }) {
         <CardLoading />
         <noscript>
           <p className="text-body text-ink-secondary">This page needs JavaScript. You can also unschedule the post in Builtiz.</p>
+          <Link href="/?view=scheduled" className="text-body text-link underline underline-offset-2">Open Scheduled</Link>
         </noscript>
       </>,
     );
   }
+  const checkScheduled = (
+    <Button asChild variant="secondary" size="lg" className="h-10 w-full">
+      <Link href="/?view=scheduled">Open Scheduled</Link>
+    </Button>
+  );
   if (secret === null) {
-    return frame(UNDO_NO_SECRET.title, <p className="text-body text-ink-secondary">{UNDO_NO_SECRET.words}</p>);
+    return frame(UNDO_NO_SECRET.title, <>
+      <p className="text-body text-ink-secondary">{UNDO_NO_SECRET.words}</p>
+      {checkScheduled}
+      <Link href="/?view=posted" className="text-center text-body text-link underline underline-offset-2">Open Posted</Link>
+    </>);
   }
   if (!result) {
     return frame(
@@ -88,10 +98,19 @@ export function UndoLinkScreen({ id }: { id: string }) {
           </span>
         </>
       ) : null}
-      {/* One way on for every result: a signed-out phone signs in first, then lands on Write. */}
-      <Button asChild variant="secondary" size="lg" className="h-10 w-full">
-        <Link href="/">Open Builtiz</Link>
-      </Button>
+      {result.kind === 'answered' && result.answer.outcome === 'undone' && result.answer.moved > 0 ? (
+        <Button asChild variant="secondary" size="lg" className="h-10 w-full">
+          <Link href="/drafts">Open Drafts</Link>
+        </Button>
+      ) : (
+        <>
+          {checkScheduled}
+          {result.kind === 'answered' && result.answer.moved > 0 ? (
+            <Link href="/drafts" className="text-center text-body text-link underline underline-offset-2">Open Drafts</Link>
+          ) : null}
+          <Link href="/?view=posted" className="text-center text-body text-link underline underline-offset-2">Open Posted</Link>
+        </>
+      )}
     </>,
   );
 }

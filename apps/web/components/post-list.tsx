@@ -17,6 +17,7 @@ import { NO_SOCIAL_ACCOUNT, rowActions, planRoomNote } from '../lib/schedule-act
 import { giveNewTimesNow, useGivingNewTimes } from '../lib/social-post-actions';
 import { connectedOf, couldStillAppear, needsYou, rowNote, testNetworkNote } from '../lib/social-accounts';
 import { useSocialAccounts } from '../lib/social-accounts-store';
+import { activityDate, latestConfirmation } from '../lib/activity-date';
 import { canChangeTime, aheadGroup, pastGroup, rowWords, timesInWords } from '../lib/schedule-times';
 import { useTimeZone } from '../lib/time-zone';
 import { EmptyState } from './empty-state';
@@ -39,10 +40,10 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   const zone = useTimeZone();
   const social = useSocialAccounts();
   const connectedCount = connectedOf(social.accounts).length;
-  const { status, posts, next, loadingMore, stale } = list;
+  const { status, posts, next, loadingMore, moreFailed, stale } = list;
   const giving = useGivingNewTimes();
   // The missed posts in the rows held, never while a search narrows them: the press acts on exactly those.
-  const missed = view === 'scheduled' && status === 'ready' ? missedNotice(posts, searching) : null;
+  const missed = view === 'scheduled' && status === 'ready' && !stale ? missedNotice(posts, searching) : null;
   const ref = useRef<HTMLDivElement>(null);
   const headingId = useId();
   const [keyRow, setKeyRow] = useState<string | null>(null);
@@ -54,7 +55,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
   /** The day group a row is listed under: ahead for scheduled posts, past for the others. */
   const groupOf = (item: (typeof groups)[number]) => {
     const row = item.rows[0]!;
-    const time = Date.parse(view === 'posted' ? (row.postedAt ?? row.publishAt) : row.publishAt);
+    const time = Date.parse(view === 'posted' ? (latestConfirmation(item.rows) ?? row.publishAt) : row.publishAt);
     return view === 'scheduled' ? aheadGroup(time, zone.shown, now) : pastGroup(time, zone.shown, now);
   };
   const tabRow = groups.some((group) => group.key === keyRow) ? keyRow : (groups.find((group) => group.draftId === openDraftId)?.key ?? groups[0]?.key);
@@ -152,7 +153,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           <p>This copy of Builtiz can't schedule posts yet. Nothing was changed.</p>
         </EmptyState>
       ) : null}
-      {status === 'ready' && posts.length === 0 && searching ? (
+      {status === 'ready' && !stale && next === null && posts.length === 0 && searching ? (
         <EmptyState
           title="No post has these words"
           action={
@@ -164,7 +165,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           <p>Builtiz looked in every title and text of this list.</p>
         </EmptyState>
       ) : null}
-      {status === 'ready' && posts.length === 0 && !searching ? (
+      {status === 'ready' && !stale && next === null && posts.length === 0 && !searching ? (
         view === 'scheduled' ? (
           <EmptyState title="Nothing scheduled yet">
             <p>Open a draft and press Schedule, or press a suggested time in the Calendar.</p>
@@ -179,9 +180,14 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
           </EmptyState>
         )
       ) : null}
-      {status === 'ready' && posts.length > 0 ? (
+      {status === 'ready' && stale ? (
+        <div role="status" className="px-4 py-2 text-sm">
+          <p>{OUT_OF_DATE}</p>
+          <Button variant="secondary" onClick={() => loadPosts(view, true)}>Refresh posts</Button>
+        </div>
+      ) : null}
+      {status === 'ready' && (posts.length > 0 || next !== null) ? (
         <>
-          {stale ? <p className="px-4 pt-2.5 text-xs text-ink-secondary">{OUT_OF_DATE}</p> : null}
           <div ref={ref} data-keep-scroll={view} onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
             {/* Rows are grouped by day (Today, Earlier…): each group is a heading and its own list. */}
             {sectionsOf(groups, groupOf).map((section, s) => (
@@ -198,7 +204,10 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                   {section.items.map(({ item }) => {
                     const post = item.rows[0]!;
                     const rows = item.rows;
-                    const at = Date.parse(view === 'posted' ? (post.postedAt ?? post.publishAt) : post.publishAt);
+                    const confirmed = view === 'posted' ? latestConfirmation(rows) : null;
+                    const stamp = confirmed ?? post.publishAt;
+                    const stampId = `${headingId}-time-${post.id}`;
+                    const label = confirmed ? (rows.length > 1 ? 'Latest confirmation' : 'Confirmed') : view === 'scheduled' ? 'Scheduled for' : 'Planned for';
                     const open = post.draftId === openDraftId;
                     // A draft split into several rows: each is highlighted, and the first is the one marked as open.
                     const current = open && groups.find((other) => other.draftId === post.draftId) === item;
@@ -223,9 +232,11 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                           className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                         >
                           {/* When first: it is what the person scans this list for. */}
-                          <span className="text-xs font-semibold text-foreground">{rowWords(at, zone.shown, now)}</span>
+                          <time id={stampId} dateTime={stamp} className="text-xs font-semibold text-foreground">
+                            {label} {view === 'scheduled' ? rowWords(Date.parse(stamp), zone.shown, now) : activityDate(stamp, zone.shown)}
+                          </time>
                           {/* A post with no title is named by how it starts, as a draft is, so no two rows read the same. */}
-                          <span className={`truncate ${post.title ? 'font-semibold' : 'text-foreground'}`}>{post.title || post.excerpt || 'Untitled post'}</span>
+                          <span className={post.title ? 'truncate font-semibold' : 'line-clamp-2 [overflow-wrap:anywhere]'}>{post.title || post.excerpt || 'Untitled post'}</span>
                           {post.title ? <span className="truncate text-ink-secondary">{post.excerpt}</span> : null}
                           <span className="mt-1 flex flex-wrap items-center gap-1.5">
                             {/* The list already says its own state: a row's badge shows only when it differs (On hold in Scheduled, say). */}
@@ -255,6 +266,7 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                                 size="icon"
                                 tabIndex={inTabOrder}
                                 data-row-menu={item.key}
+                                aria-describedby={stampId}
                                 aria-label={moreName(post.title || post.excerpt || 'Untitled post', item)}
                                 className="mt-1.5 self-start pointer-coarse:size-11"
                               >
@@ -289,8 +301,9 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
             ))}
             {next !== null ? (
               <div className="p-1.5">
-                <Button variant="secondary" className="w-full" aria-disabled={loadingMore} onClick={() => loadMorePosts(view)}>
-                  {loadingMore ? 'Loading more posts…' : 'Show more posts'}
+                {moreFailed ? <p role="alert" className="mb-2 text-sm">Builtiz couldn't load more posts.</p> : null}
+                <Button variant="secondary" className="w-full" aria-disabled={loadingMore || stale} onClick={() => loadMorePosts(view)}>
+                  {loadingMore ? 'Loading more posts…' : moreFailed ? 'Try again' : 'Show more posts'}
                 </Button>
               </div>
             ) : null}

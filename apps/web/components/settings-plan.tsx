@@ -15,7 +15,7 @@ import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 import { CheckoutUnconfirmed, fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
 import { sentenceOf } from '@/lib/posts-api';
-import { dateWords, dayOf } from '@/lib/calendar-dates';
+import { billingTimeWords } from '@/lib/plan-usage';
 import { useSession } from '@/lib/session-store';
 import { useTimeZone } from '@/lib/time-zone';
 
@@ -58,6 +58,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const fromPricing = query.getAll('plan').length === 1 && query.get('plan') === initialChoice.plan &&
     query.getAll('interval').length === 1 && query.get('interval') === initialChoice.billingInterval;
   const [status, setStatus] = useState<CheckoutPlanStatus | null>(null);
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [checkout, setCheckout] = useState<CheckoutState>('idle');
   const [completedTransaction, setCompletedTransaction] = useState<string | null>(null);
@@ -104,6 +105,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       // An older status check must not clear a completion that arrived while it was in flight.
       if (refreshQueued.current || completionsAtRead !== checkoutCompletions.current) return;
       setStatus(latest);
+      setCheckedAt(new Date().toISOString());
       // After a successful read, use only the reference supplied for the current checkout.
       setCheckoutErrorReference(null);
       // A change to processing or a temporary loss of billing access is not a resolution.
@@ -268,23 +270,19 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     }
   };
 
-  const cutoffLabel = cutoff ? new Intl.DateTimeFormat('en-US', {
-    timeZone: zone, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-  }).format(new Date(cutoff)) : null;
+  const cutoffLabel = cutoff ? billingTimeWords(cutoff, zone) : null;
   const subscriptionDate = subscription?.status === 'active' ? subscription.cancelAt ?? subscription.periodEndsAt : null;
-  const subscriptionMoment = subscriptionDate ? Date.parse(subscriptionDate) : NaN;
-  const subscriptionDateLabel = Number.isFinite(subscriptionMoment)
-    ? dateWords(dayOf(subscriptionMoment, zone), dayOf(Date.now(), zone))
-    : null;
+  const subscriptionDateLabel = subscriptionDate ? billingTimeWords(subscriptionDate, zone) : null;
   const prices = PLAN_PRICES_USD[choice.plan];
   const price = prices[choice.billingInterval];
 
-  if (!mode && unavailable && status?.plan === 'free' && !reservation) {
+  if (!mode && unavailable && status?.plan === 'free' && !reservation && !needsCheck) {
     return (
       <Section className="w-full max-w-column" aria-labelledby="plan-details">
         <SectionHeader title="Your Free plan" titleId="plan-details" />
         <SectionBody>
           <p>Free includes {PLANS.free.postsPerMonth} posts a month and one account per supported network. One update to three accounts uses three posts.</p>
+          {checkedAt ? <p className="text-sm text-ink-secondary">Plan status checked <time dateTime={checkedAt}>{billingTimeWords(checkedAt, zone)}</time>.</p> : null}
           {account ? <PlanUsagePanel key={`${account}:free`} account={account} plan="free" zone={zone} /> : null}
           <p className="text-ink-secondary">Posting on X requires a paid plan. Upgrades are currently closed.</p>
           <div className="flex flex-wrap items-center gap-3">
@@ -302,6 +300,12 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {status?.plan ? <span className="text-ink-secondary">Current plan · {PLAN_LABELS[status.plan]}</span> : null}
       </SectionHeader>
       <SectionBody>
+        {checkedAt ? (
+          <p className="text-sm text-ink-secondary">
+            Plan status checked <time dateTime={checkedAt}>{billingTimeWords(checkedAt, zone)}</time>.
+            {needsCheck ? ' The latest check did not complete.' : null}
+          </p>
+        ) : null}
         {status?.plan && me?.accountId === account ? (
           <p className="text-ink-secondary">Billing account · <span className="break-all">{me.user.email}</span></p>
         ) : null}
@@ -325,12 +329,12 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'} Contact support below to check how to resume it.</Notice> : null}
             <dl className="space-y-2">
               <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
-              {subscriptionDateLabel ? (
-                <div><dt className="font-semibold">{subscription.cancelAt ? 'Access ends' : 'Next renewal'}</dt><dd>{subscriptionDateLabel}</dd></div>
+              {subscriptionDate && subscriptionDateLabel ? (
+                <div><dt className="font-semibold">{subscription.cancelAt ? 'Access ends' : 'Next renewal'}</dt><dd><time dateTime={subscriptionDate}>{subscriptionDateLabel}</time></dd></div>
               ) : null}
             </dl>
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
-            {pastDue ? (
+            {!waiting ? (
               <Button type="button" variant="outline" className="min-h-11 aria-disabled:opacity-50" aria-disabled={loading}
                 onClick={() => { if (!loading) void readPlan({ refresh: true }); }}>
                 Check plan status

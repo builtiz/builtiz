@@ -25,9 +25,11 @@ describe('what the header says about the open draft', () => {
     expect(headerState({ ...base, save: 'saving', settled }).kind).toBe('saving');
   });
 
-  it('says nothing for a new empty draft or a state its notice explains', () => {
+  it('keeps the header quiet for a new empty draft but identifies unresolved saves', () => {
     expect(headerState({ ...base, save: 'idle' }).kind).toBe('none');
-    expect(headerState({ ...base, save: 'changed_elsewhere' }).kind).toBe('none');
+    expect(headerState({ ...base, save: 'changed_elsewhere' }).kind).toBe('not-saved');
+    expect(headerState({ ...base, save: 'gone' }).kind).toBe('not-saved');
+    expect(headerState({ ...base, save: 'too_long' }).kind).toBe('not-saved');
   });
 
   it('shows the green notice only when a failed save goes through', () => {

@@ -5,7 +5,7 @@ import type { PlanName, PlanUsage } from '@builtiz/contracts';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
-import { fetchPlanUsage } from '@/lib/plan-usage';
+import { billingTimeWords, fetchPlanUsage } from '@/lib/plan-usage';
 
 function UsageRow({ title, used, limit }: { title: string; used: number; limit: number | null }) {
   const remaining = limit === null ? null : Math.max(0, limit - used);
@@ -33,6 +33,7 @@ function UsageRow({ title, used, limit }: { title: string; used: number; limit: 
 /** Usage is a separate read, so a slow or unavailable usage check never blocks payment status. */
 export function PlanUsagePanel({ account, plan, zone }: { account: string; plan: PlanName; zone: string }) {
   const [usage, setUsage] = useState<PlanUsage | null>(null);
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [problem, setProblem] = useState(false);
   const active = useRef<AbortController | null>(null);
@@ -48,6 +49,7 @@ export function PlanUsagePanel({ account, plan, zone }: { account: string; plan:
       if (request.signal.aborted || currentAccount() !== account) return;
       if (!latest || latest.plan !== plan) throw new Error('Usage does not match the plan');
       setUsage(latest);
+      setCheckedAt(new Date().toISOString());
     } catch {
       if (request.signal.aborted || currentAccount() !== account) return;
       setUsage(null);
@@ -78,8 +80,6 @@ export function PlanUsagePanel({ account, plan, zone }: { account: string; plan:
     return () => clearTimeout(timer);
   }, [resetsAt, refresh]);
 
-  const dateFormat = new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric' });
-  const resetFormat = new Intl.DateTimeFormat('en-US', { timeZone: zone, month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' });
   return (
     <section aria-labelledby="plan-usage-title" className="flex min-w-0 flex-col gap-3 rounded-xl border border-border p-3.5 sm:p-4">
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
@@ -92,7 +92,8 @@ export function PlanUsagePanel({ account, plan, zone }: { account: string; plan:
         <p role="status" className="text-ink-secondary">Builtiz could not load your current usage. Try refreshing.</p>
       ) : usage ? (
         <>
-          <p className="text-sm text-ink-secondary">Current month starts <time dateTime={usage.startsAt}>{dateFormat.format(new Date(usage.startsAt))}</time>.</p>
+          {checkedAt ? <p className="text-sm text-ink-secondary">Usage checked <time dateTime={checkedAt}>{billingTimeWords(checkedAt, zone)}</time>.</p> : null}
+          <p className="text-sm text-ink-secondary">Current month starts <time dateTime={usage.startsAt}>{billingTimeWords(usage.startsAt, zone)}</time>.</p>
           <UsageRow title="Posts outside X" {...usage.other} />
           {usage.plan !== 'free' ? (
             <>
@@ -108,7 +109,7 @@ export function PlanUsagePanel({ account, plan, zone }: { account: string; plan:
             </>
           ) : null}
           <div className="border-t pt-3">
-            <p className="text-sm">Limit resets <time className="font-semibold" dateTime={usage.resetsAt}>{resetFormat.format(new Date(usage.resetsAt))}</time>.</p>
+            <p className="text-sm">Limit resets <time className="font-semibold" dateTime={usage.resetsAt}>{billingTimeWords(usage.resetsAt, zone)}</time>.</p>
             <p className="mt-1 text-sm text-ink-secondary">Scheduled posts and posts still awaiting delivery confirmation count in the month they are due. One post to three accounts uses three places.</p>
           </div>
         </>

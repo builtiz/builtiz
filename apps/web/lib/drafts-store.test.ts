@@ -298,3 +298,60 @@ describe('how many drafts wait in Approvals', () => {
     menu.unsubscribe();
   });
 });
+
+describe('recovery for drafts', () => {
+  it('ignores a page arriving during typing and retries the new query after failure', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 2, next: 'mark' });
+    await flush();
+    store.loadMoreDrafts();
+    store.searchDrafts('new words');
+    calls[1]!.answer({ drafts: [row('b')], total: 2, next: null });
+    await flush();
+    expect(w.state).toMatchObject({ status: 'loading', next: null, loadingMore: false });
+    expect(w.state.drafts.map((item) => item.id)).toEqual(['a']);
+    await vi.advanceTimersByTimeAsync(200);
+    calls[2]!.fail(500);
+    await flush();
+    expect(w.state.status).toBe('failed');
+    store.loadDrafts();
+    expect(calls[3]).toMatchObject({ search: 'new words', after: null });
+    calls[3]!.answer({ drafts: [row('b')], total: 2, next: null });
+    await flush();
+    expect(w.state.drafts.map((item) => item.id)).toEqual(['b']);
+    w.unsubscribe();
+  });
+
+  it('keeps the next page available and clears the warning when it arrives', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [row('a')], total: 2, next: 'mark' });
+    await flush();
+    store.loadMoreDrafts();
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.state).toMatchObject({ status: 'ready', moreFailed: true, next: 'mark' });
+    store.loadMoreDrafts();
+    expect(calls[2]!.after).toBe('mark');
+    calls[2]!.answer({ drafts: [row('b')], total: 2, next: null });
+    await flush();
+    expect(w.state.moreFailed).toBe(false);
+    expect(w.state.drafts.map((item) => item.id)).toEqual(['a', 'b']);
+    w.unsubscribe();
+  });
+
+  it('marks even an empty list as stale after a failed refresh', async () => {
+    const w = watch();
+    calls[0]!.answer({ drafts: [], total: 0, next: null });
+    await flush();
+    store.loadDrafts(true);
+    expect(w.state.refreshing).toBe(true);
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.state).toMatchObject({ status: 'ready', stale: true, refreshing: false });
+    store.loadDrafts(true);
+    calls[2]!.answer({ drafts: [row('a')], total: 1, next: null });
+    await flush();
+    expect(w.state.stale).toBe(false);
+    w.unsubscribe();
+  });
+});

@@ -189,6 +189,51 @@ describe('the Calendar posts', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('keeps the visible range during refresh and recovers from an outage without dropping the day', async () => {
+    const w = watch(WEEK);
+    calls[0]!.answer({ posts: [row('a', 2)], complete: true });
+    await flush();
+    store.refreshCalendar();
+    expect(w.range).toMatchObject({ status: 'ready', refreshing: true });
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.range).toMatchObject({ status: 'ready', stale: true, refreshing: false });
+    expect(w.range.posts[0]!.id).toBe('a');
+    store.refreshCalendar();
+    calls[2]!.answer({ posts: [], complete: true });
+    await flush();
+    expect(w.range).toMatchObject({ status: 'ready', stale: false, refreshing: false, posts: [] });
+    w.unsubscribe();
+  });
+
+  it('keeps schedule times uncertain while a dismissed move is pending, and ignores earlier reads', async () => {
+    const w = watch(WEEK);
+    calls[0]!.answer({ posts: [row('a', 2)], complete: true });
+    await flush();
+    store.refreshCalendar();
+    const finish = store.calendarTimeCheck('acc-1');
+    store.invalidateCalendar();
+    expect(w.range.stale).toBe(true);
+    calls[1]!.answer({ posts: [], complete: true });
+    await flush();
+    expect(w.range.stale).toBe(true);
+    expect(w.range.posts).toHaveLength(1);
+    calls[2]!.answer({ posts: [row('a', 2)], complete: true });
+    await flush();
+    expect(w.range.stale).toBe(true);
+    finish();
+    store.invalidateCalendar();
+    calls[3]!.fail(500);
+    await flush();
+    expect(w.range.stale).toBe(true);
+    store.refreshCalendar();
+    calls[4]!.answer({ posts: [row('a', 3)], complete: true });
+    await flush();
+    expect(w.range.stale).toBe(false);
+    expect(w.range.posts).toEqual([row('a', 3)]);
+    w.unsubscribe();
+  });
+
   it('a quiet read that fails keeps the posts and says they may be out of date', async () => {
     const w = watch(WEEK);
     calls[0]!.answer({ posts: [row('a', 0, { state: 'checking' })], complete: true });

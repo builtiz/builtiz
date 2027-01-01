@@ -7,7 +7,7 @@ import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRed
 import { RULES } from '@builtiz/connectors/rules';
 import { canChooseAssistantPostingAccount } from './assistant-account-access';
 import { ACCOUNT_HEADER } from './drafts-api';
-import { dateWords, dayOf } from './calendar-dates';
+import { whenWithCity } from './schedule-times';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
 import { refusedForNotSignedIn } from './refused';
 import { shownName } from './shown-name';
@@ -185,15 +185,16 @@ export function startingChoice(connected: Assistant | null, socialAccountIds: re
   return { canPost: connected.canPost, socialAccountIds: connected.socialAccountIds.filter((id) => socialAccountIds.includes(id)) };
 }
 
-/** A picture after "May post to", named on hover and to screen readers: its network and name, and when it needs reconnecting. */
+/** The network and account name shown after "May post to", including a reconnection problem. */
 export function mayPostToName(account: Pick<SocialAccount, 'network' | 'handle' | 'name' | 'state'>): string {
   const name = `${RULES[account.network].name}, ${shownName(account)}`;
   return account.state === 'needs_reconnecting' ? `${name} (needs reconnecting)` : name;
 }
 
-/** "Connected Fri, Dec 4", in the account's time zone, with the year only when it is not this year. */
+/** The time the connection was established, in the account's time zone. */
 export function connectedLine(connectedAt: string, now: number, zone: string): string {
-  return `Connected ${dateWords(dayOf(Date.parse(connectedAt), zone), dayOf(now, zone))}`;
+  const instant = Date.parse(connectedAt);
+  return Number.isFinite(instant) ? `Connected ${whenWithCity(instant, zone, now)}` : 'Connection time unavailable';
 }
 
 /** Under the title of Settings > AI assistants, said once for every assistant: the difference between posting access and approval. */
@@ -279,13 +280,11 @@ export const disconnectWords = (name: string, address?: string) =>
 /** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
 export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');
 
-/** When an assistant was last used, by the account's days. */
+/** Activity is recorded at most hourly by the API. Name the recorded time, which is not necessarily the latest use. */
 export function lastUsedLine(lastUsedAt: string | null, now: number, zone: string): string {
   if (!lastUsedAt) return 'Not used yet';
-  const days = Math.round((Date.parse(`${dayOf(now, zone)}T00:00:00Z`) - Date.parse(`${dayOf(Date.parse(lastUsedAt), zone)}T00:00:00Z`)) / 86_400_000);
-  if (days <= 0) return 'Last used today';
-  if (days === 1) return 'Last used yesterday';
-  return `Last used ${days} days ago`;
+  const instant = Date.parse(lastUsedAt);
+  return Number.isFinite(instant) ? `Activity recorded ${whenWithCity(instant, zone, now)}` : 'Activity time unavailable';
 }
 
 /** The address people paste into an assistant: this app's own `/mcp`, or the address this copy is given. */

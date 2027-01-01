@@ -220,7 +220,7 @@ describe('reading the Scheduled list again while a post is due', () => {
 
 describe('the first page read again', () => {
   it('replaces what it covers and keeps the later pages already shown', () => {
-    const list = { status: 'ready' as const, posts: [row('a', 1), row('b', 2), row('c', 3), row('d', 4)], total: 4, next: 'old-mark', loadingMore: false, stale: false };
+    const list = { status: 'ready' as const, posts: [row('a', 1), row('b', 2), row('c', 3), row('d', 4)], total: 4, next: 'old-mark', loadingMore: false, moreFailed: false, stale: false };
     const merged = store.mergeFirstPage(list, 'scheduled', { posts: [row('b', 2, { state: 'posting' }), row('c', 3)], total: 3, next: 'new-mark' });
     expect(merged.posts.map((p) => p.id)).toEqual(['b', 'c', 'd']);
     expect(merged.posts[0]!.state).toBe('posting');
@@ -228,7 +228,7 @@ describe('the first page read again', () => {
   });
 
   it('is the whole list when it is the last page', () => {
-    const list = { status: 'ready' as const, posts: [row('a', 1)], total: 1, next: null, loadingMore: false, stale: false };
+    const list = { status: 'ready' as const, posts: [row('a', 1)], total: 1, next: null, loadingMore: false, moreFailed: false, stale: false };
     expect(store.mergeFirstPage(list, 'scheduled', { posts: [], total: 0, next: null })).toEqual({ posts: [], total: 0, next: null });
   });
 });
@@ -491,5 +491,89 @@ describe('a row of a list', () => {
     // Absent, not false, as the API answers it.
     expect(store.rowOf(row('n', 30))).not.toHaveProperty('earlierMayPost');
     expect(isPostSummary({ ...row('w', 30), earlierMayPost: 'yes' })).toBe(false);
+  });
+});
+
+describe('recovery for posts', () => {
+  it('ignores a page arriving during typing and retries the new query after failure', async () => {
+    const w = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 2, next: 'mark' });
+    await flush();
+    store.loadMorePosts('scheduled');
+    store.searchPosts('new words');
+    calls[1]!.answer({ posts: [row('b', 70)], total: 2, next: null });
+    await flush();
+    expect(w.list).toMatchObject({ status: 'loading', next: null, loadingMore: false });
+    expect(w.list.posts.map((item) => item.id)).toEqual(['a']);
+    await vi.advanceTimersByTimeAsync(200);
+    calls[2]!.fail(500);
+    await flush();
+    expect(w.list.status).toBe('failed');
+    store.loadPosts('scheduled');
+    expect(calls[3]).toMatchObject({ search: 'new words', after: null });
+    calls[3]!.answer({ posts: [row('b', 70)], total: 2, next: null });
+    await flush();
+    expect(w.list.posts.map((item) => item.id)).toEqual(['b']);
+    w.unsubscribe();
+  });
+
+  it('keeps the next page available and clears the warning when it arrives', async () => {
+    const w = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 2, next: 'mark' });
+    await flush();
+    store.loadMorePosts('scheduled');
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.list).toMatchObject({ status: 'ready', moreFailed: true, next: 'mark' });
+    store.loadMorePosts('scheduled');
+    expect(calls[2]!.after).toBe('mark');
+    calls[2]!.answer({ posts: [row('b', 70)], total: 2, next: null });
+    await flush();
+    expect(w.list.moreFailed).toBe(false);
+    expect(w.list.posts.map((item) => item.id)).toEqual(['a', 'b']);
+    w.unsubscribe();
+  });
+
+  it('keeps schedule times uncertain while a dismissed move is pending and discards old later pages', async () => {
+    const w = watch('scheduled');
+    calls[0]!.answer({ posts: [row('a', 60)], total: 2, next: 'next' });
+    await flush();
+    store.loadMorePosts('scheduled');
+    calls[1]!.answer({ posts: [row('b', 120)], total: 2, next: null });
+    await flush();
+    const finish = store.postListsTimeCheck('acc-1');
+    store.invalidatePostLists();
+    expect(w.list.stale).toBe(true);
+    calls[2]!.answer({ posts: [row('b', 120)], total: 2, next: 'after-b' });
+    await flush();
+    expect(w.list.stale).toBe(true);
+    expect(w.list.posts.map((post) => post.id)).toEqual(['b']);
+    finish();
+    store.invalidatePostLists();
+    calls[3]!.fail(500);
+    await flush();
+    expect(w.list.stale).toBe(true);
+    store.loadPosts('scheduled', true);
+    calls[4]!.answer({ posts: [row('a', 180)], total: 1, next: null });
+    await flush();
+    expect(w.list.stale).toBe(false);
+    expect(w.list.posts).toEqual([row('a', 180)]);
+    w.unsubscribe();
+  });
+
+  it('marks even an empty list as stale after a failed refresh', async () => {
+    const w = watch('scheduled');
+    calls[0]!.answer({ posts: [], total: 0, next: null });
+    await flush();
+    store.loadPosts('scheduled', true);
+    calls[1]!.fail(500);
+    await flush();
+    expect(w.list).toMatchObject({ status: 'ready', stale: true });
+    expect(store.scheduledInMemory().whole).toBeNull();
+    store.loadPosts('scheduled', true);
+    calls[2]!.answer({ posts: [row('a', 60)], total: 1, next: null });
+    await flush();
+    expect(w.list.stale).toBe(false);
+    w.unsubscribe();
   });
 });

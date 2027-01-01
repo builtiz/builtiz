@@ -65,7 +65,7 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
     <>
       <p className="text-ink-secondary">{sandbox ? 'Paddle opens the test payment form for this link.' : 'Continue to review and pay with Paddle.'}</p>
       {state === 'closed' ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
-      {state === 'error' ? <Notice tone="not-posted">The payment form could not open. Try again.</Notice> : null}
+      {state === 'error' ? <Notice tone="not-posted" role="alert">The payment form reported a problem. If you already paid, check your plan before trying again.</Notice> : null}
       {state === 'returned' || state === 'delayed' ? (
         <>
           <Notice tone="note" role="status">
@@ -79,10 +79,11 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
           <div><Button asChild className="min-h-11"><Link href="/settings/plan">View plan in Builtiz</Link></Button></div>
         </>
       ) : (
-        <div>
+        <div className="flex flex-col gap-3">
           <Button type="button" disabled={state === 'opening' || state === 'open'} onClick={() => void open()}>
             {state === 'opening' ? 'Opening checkout…' : sandbox ? 'Continue to sandbox checkout' : 'Continue to checkout'}
           </Button>
+          <Link className="text-center text-body text-link underline underline-offset-2" href="/settings/plan">View plan in Builtiz</Link>
         </div>
       )}
     </>

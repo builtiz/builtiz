@@ -21,7 +21,10 @@ export interface DraftsState {
   approvals: number | null;
   /** True while the next page is being read. */
   loadingMore: boolean;
-  /** The time used for "2 hours ago". Moves once a minute so the words stay true. */
+  moreFailed: boolean;
+  refreshing: boolean;
+  stale: boolean;
+  /** Moves once a minute to keep day headings current. */
   now: number;
 }
 
@@ -29,7 +32,7 @@ const EXCERPT_CHARACTERS = 140;
 const SEARCH_AFTER_MS = 200;
 const TICK_MS = 60_000;
 
-let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, now: Date.now() };
+let state: DraftsState = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, refreshing: false, stale: false, moreFailed: false, now: Date.now() };
 const SERVER_STATE = state;
 const listeners = new Set<() => void>();
 /** The newest request wins: an older answer that arrives late is ignored. */
@@ -57,25 +60,26 @@ export function loadDrafts(quiet = false): void {
   const mine = ++asked;
   // A count read alone, or said by the Approvals screen, after this list was asked for is newer than the list's own count.
   const counted = countAsked;
-  if (!quiet) set({ status: 'loading' });
+  if (quiet && state.status === 'ready') set({ refreshing: true });
+  else set({ status: 'loading', refreshing: false });
   listDrafts(state.search).then(
     ({ drafts, total, next, approvals }) => {
-      if (mine === asked) set({ status: 'ready', drafts, total, next, approvals: counted === countAsked ? (approvals ?? null) : state.approvals, loadingMore: false });
+      if (mine === asked) set({ status: 'ready', drafts, total, next, approvals: counted === countAsked ? (approvals ?? null) : state.approvals, refreshing: false, stale: false, moreFailed: false, loadingMore: false });
     },
     (problem: unknown) => {
       if (mine !== asked) return;
       // A quiet reload that fails keeps the rows already shown: they are still the last known list.
-      if (quiet && state.status === 'ready') return;
-      set({ status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
+      if (quiet && state.status === 'ready' && !isTurnedOff(problem)) return set({ stale: true, refreshing: false, loadingMore: false });
+      set({ refreshing: false, status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
     },
   );
 }
 
 /** Reads the next page and adds it under the rows already shown. */
 export function loadMoreDrafts(): void {
-  if (state.next === null || state.loadingMore) return;
+  if (state.status !== 'ready' || state.next === null || state.loadingMore || state.refreshing) return;
   const mine = ++asked;
-  set({ loadingMore: true });
+  set({ loadingMore: true, moreFailed: false });
   listDrafts(state.search, state.next).then(
     ({ drafts, total, next }) => {
       if (mine !== asked) return;
@@ -85,7 +89,7 @@ export function loadMoreDrafts(): void {
     },
     () => {
       // The rows already shown stay. The button is there to try again.
-      if (mine === asked) set({ loadingMore: false });
+      if (mine === asked) set({ loadingMore: false, moreFailed: true });
     },
   );
 }
@@ -117,12 +121,15 @@ export function resetDraftsStore(): void {
   countAsked += 1;
   started = false;
   clearTimeout(searchTimer);
-  state = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, now: Date.now() };
+  state = { status: 'loading', drafts: [], search: '', total: null, next: null, approvals: null, loadingMore: false, refreshing: false, stale: false, moreFailed: false, now: Date.now() };
 }
 
 /** Changes the search words. The list is read a moment after typing stops, not on every key. */
 export function searchDrafts(words: string): void {
-  set({ search: words });
+  if (words === state.search) return;
+  // Invalidate the previous query now, including any page arriving during the typing delay.
+  asked += 1;
+  set({ search: words, status: 'loading', next: null, loadingMore: false, refreshing: false, stale: false, moreFailed: false });
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => loadDrafts(true), words === '' ? 0 : SEARCH_AFTER_MS);
 }

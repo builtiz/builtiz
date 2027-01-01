@@ -1,5 +1,7 @@
 'use client';
 
+import { searchPosts } from '../lib/posts-store';
+import { searchDrafts } from '../lib/drafts-store';
 import type { DraftSummary, PostCounts, PostPage, PostSummary } from '@builtiz/contracts';
 import { ArrowRight, CalendarDays, CheckCheck, CircleAlert, CircleCheck, PenLine, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
@@ -24,7 +26,8 @@ import { DashboardWeek } from './dashboard-week';
 import { FlightArt } from '@/components/flight-art';
 import { refreshCalendar } from '@/lib/calendar-store';
 import { Section, SectionBody, SectionHeader } from './section';
-import { failureAction, nextDashboardAction } from '@/lib/dashboard-actions';
+import { nextDashboardAction, type DashboardTask } from '@/lib/dashboard-actions';
+import { activityDate, latestConfirmation } from '@/lib/activity-date';
 
 interface Snapshot {
   totals: PostCounts;
@@ -62,7 +65,38 @@ function isEmptyDashboard(snapshot: Snapshot | null): boolean {
     !snapshot.totals.posted && !snapshot.totals.failed && !snapshot.waiting.length && snapshot.posted?.length === 0;
 }
 
-const metricBase = 'group flex min-w-0 gap-2 rounded-xl border border-border bg-card text-body transition-colors hover:border-input hover:bg-muted';
+function DashboardFocus({ task, zone }: { task: DashboardTask; zone: string }) {
+  const warning = task.kind === 'delivery' || task.kind === 'attention';
+  const stamp = 'at' in task && activityDate(task.at, zone);
+  return (
+    <div className={`grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-3 px-4 py-4 sm:gap-x-6 sm:px-6 sm:py-5 ${warning ? 'bg-needs-you/50' : 'workspace-paper'}`}>
+      <div className="min-w-0">
+        <h2 className="workspace-title line-clamp-2 text-xl leading-tight [overflow-wrap:anywhere] sm:text-3xl">{task.title}</h2>
+        {'detail' in task ? (
+          <div className="mt-1.5 max-w-prose text-body text-ink-secondary [overflow-wrap:anywhere]">
+            <p className={warning ? 'line-clamp-2' : undefined}>{task.detail}</p>
+            {task.kind === 'delivery' && task.href.startsWith('/drafts/') && <p>Check each account before trying again.</p>}
+          </div>
+        ) : stamp ? (
+          <p className="mt-1.5 text-body text-ink-secondary">{task.kind === 'draft' ? 'Last edited' : 'Scheduled for'} <time dateTime={task.at}>{stamp}</time></p>
+        ) : null}
+      </div>
+      {warning ? (
+        <CircleAlert aria-hidden="true" className="mr-2 size-8 text-needs-you-foreground sm:row-span-2 sm:mr-5 sm:size-12" />
+      ) : (
+        <FlightArt scene={task.kind === 'review' ? 'assistant' : task.kind === 'draft' ? 'draft' : 'calendar'}
+          className="w-20 min-[390px]:w-24 sm:row-span-2 sm:w-48 lg:mr-8 lg:w-56" />
+      )}
+      <Button asChild className="col-span-2 min-h-11 justify-self-start sm:col-span-1">
+        <Link href={task.href} onNavigate={() => {
+          if (task.kind === 'draft') searchDrafts('');
+          else if (task.kind !== 'review') searchPosts('');
+        }}>{task.label}<ArrowRight aria-hidden="true" /></Link>
+      </Button>
+    </div>
+  );
+}
+
 const rowClass = 'group flex min-w-0 items-center gap-3 rounded-xl p-2.5 hover:bg-muted sm:p-3';
 
 function DashboardBody({ account }: { account: string }) {
@@ -161,23 +195,19 @@ function DashboardBody({ account }: { account: string }) {
     };
   }, [watching, busy, load]);
 
-  const displayDate = (timestamp: string | number) => {
-    const date = new Date(timestamp);
-    if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat(undefined, {
-      timeZone: zone.shown, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
-    }).format(date);
-  };
+  const displayDate = (timestamp: string | number) => activityDate(timestamp, zone.shown) ?? '';
 
   const connected = social.owner === account && social.status === 'ready' ? connectedOf(social.accounts) : [];
-  const failure = failureAction(snapshot?.failedPost ?? null);
-  const next = snapshot && !snapshot.totals.failed ? nextDashboardAction({ waiting: snapshot.waiting, drafts: snapshot.recentDrafts, approvals: snapshot.approvals }, now) : null;
+  const next = snapshot && !stale ? nextDashboardAction({
+    waiting: snapshot.waiting, drafts: snapshot.recentDrafts, approvals: snapshot.approvals,
+    failed: snapshot.totals.failed, failedPost: snapshot.failedPost,
+  }, now) : null;
   const metrics = [
     { label: 'Drafts', value: snapshot?.drafts, href: '/', Icon: PenLine, tone: 'bg-muted text-foreground' },
     { label: 'Approvals', value: snapshot?.approvals, href: '/approvals', Icon: CheckCheck, tone: 'bg-muted text-foreground' },
     { label: 'Scheduled', value: snapshot?.totals.scheduled, href: '/?view=scheduled', Icon: CalendarDays, tone: 'bg-scheduled text-scheduled-foreground' },
     { label: 'Posted', value: snapshot?.totals.posted, href: '/?view=posted', Icon: CircleCheck, tone: 'bg-posted text-posted-foreground' },
-    { label: 'Failed', value: snapshot?.totals.failed, href: failure.href, Icon: CircleAlert, tone: 'bg-not-posted text-not-posted-foreground' },
+    ...(stale && snapshot?.totals.failed ? [{ label: 'Failed', value: snapshot.totals.failed, href: '/?view=failed', Icon: CircleAlert, tone: 'bg-not-posted text-not-posted-foreground' }] : []),
   ];
 
   const upcoming = groupRows(snapshot?.waiting ?? []).slice(0, 3);
@@ -190,14 +220,14 @@ function DashboardBody({ account }: { account: string }) {
   const renderGroup = (group: typeof upcoming[number]) => {
     const post = group.rows[0]!;
     const delivered = post.state === 'posted';
-    const when = delivered ? post.postedAt : post.publishAt;
+    const when = delivered ? latestConfirmation(group.rows) : post.publishAt;
     const view = delivered ? 'posted' : post.state === 'failed' ? 'failed' : 'scheduled';
     return (
       <li key={group.key}>
         <Link href={`/drafts/${encodeURIComponent(post.draftId)}?view=${view}`} className={rowClass}>
           <span className="min-w-0 flex-1">
             <span className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
-              {when && <time dateTime={when} className="text-body font-semibold text-ink-secondary">{displayDate(when)}</time>}
+              {when && <time dateTime={when} className="text-body font-semibold text-ink-secondary">{delivered ? group.rows.length > 1 ? 'Latest confirmation ' : 'Confirmed ' : 'Scheduled for '}{displayDate(when)}</time>}
               <StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={couldStillAppear(post)} />
             </span>
             <span className="mt-2 block truncate text-lead font-bold">{post.title || post.excerpt || 'Untitled post'}</span>
@@ -224,7 +254,7 @@ function DashboardBody({ account }: { account: string }) {
           <Button variant="ghost" type="button" onClick={() => { void load(); refreshCalendar(); }} disabled={busy} aria-label="Refresh" title="Refresh" className="size-11">
             <RefreshCw aria-hidden="true" className={busy ? 'size-4 motion-safe:animate-spin' : 'size-4'} />
           </Button>
-          {!empty && <Button asChild className="h-11 max-sm:px-3 max-[360px]:px-2"><Link href="/drafts/new"><Plus aria-hidden="true" />New post</Link></Button>}
+          {!empty && <Button asChild variant={next ? 'outline' : 'default'} className="h-11 max-sm:px-3 max-[360px]:px-2"><Link href="/drafts/new"><Plus aria-hidden="true" />New post</Link></Button>}
         </div>
       </header>
       <div role="status" className={stale ? 'flex flex-wrap items-center gap-2 rounded-lg bg-needs-you p-3 text-body' : 'sr-only'}>
@@ -259,37 +289,27 @@ function DashboardBody({ account }: { account: string }) {
           </SectionBody>
         </Section>
       ) : (
-        <section aria-label="All posts and drafts" className="grid grid-cols-2 gap-2 min-[368px]:grid-cols-4 sm:gap-3">
-          <p className="col-span-full text-xs font-semibold text-ink-secondary">All time</p>
-          {metrics.filter(({label,value}) => label !== 'Failed' || !!value).map(({label, value, href, Icon, tone}) => {
-            const needsReview = label === 'Failed';
-            return (
-              <Link key={label} className={`${metricBase} ${needsReview
-                ? 'col-span-full items-center border-not-posted-foreground/15 bg-not-posted px-3 py-2 text-not-posted-foreground hover:bg-not-posted/80 sm:px-4'
-                : 'flex-col items-center px-1 py-2.5 text-center sm:items-start sm:p-3 xl:flex-row xl:items-center xl:gap-3 xl:px-4'}`} href={href}>
-                <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg sm:size-9 ${tone}`}><Icon className="size-4 sm:size-5" aria-hidden="true" /></span>
-                <span className="min-w-0 [overflow-wrap:anywhere]">
-                  <span className={`${needsReview ? 'text-lg' : 'block text-2xl sm:text-3xl'} font-bold leading-none tabular-nums`}>{value?.toLocaleString() ?? '–'}</span>{' '}
-                  <span className={needsReview ? 'font-semibold' : 'text-xs font-semibold text-ink-secondary sm:text-body'}>{label}</span>
-                </span>
-                {needsReview && <span className="ml-auto min-w-0 text-right text-xs font-semibold [overflow-wrap:anywhere]">{failure.detail && <span className="block truncate font-normal">{failure.detail}</span>}{failure.label} →</span>}
-                {!needsReview && <ArrowRight aria-hidden="true" className="ml-auto hidden size-4 shrink-0 text-muted-foreground group-hover:text-foreground xl:block" />}
-                {value === undefined && <span className="sr-only">, unavailable</span>}
-              </Link>
-            );
-          })}
-        </section>
+        <Section aria-label="All posts and drafts" className="overflow-hidden">
+          {next && <DashboardFocus task={next} zone={zone.shown} />}
+          <div className={`flex flex-wrap items-center gap-x-4 px-2 py-2 sm:px-4 ${next ? 'border-t' : ''}`}>
+            <p className="px-2 text-xs font-semibold text-ink-secondary max-lg:sr-only">All time</p>
+            <div className="grid w-full min-w-0 grid-cols-2 gap-1 min-[540px]:grid-cols-4 lg:w-auto lg:flex-1">
+              {metrics.map(({ label, value, href, Icon, tone }) => (
+                <Link key={label} href={href} onNavigate={() => {
+                  if (label === 'Drafts') searchDrafts('');
+                  else if (label !== 'Approvals') searchPosts('');
+                }} className="group flex min-h-11 min-w-0 flex-wrap items-center gap-x-1.5 rounded-lg px-2 py-1 hover:bg-muted focus-visible:-outline-offset-2 sm:gap-x-2">
+                  <span className={`flex size-7 shrink-0 items-center justify-center rounded-lg ${tone}`}><Icon className="size-4" aria-hidden="true" /></span>
+                  <span className="max-w-full text-body font-bold tabular-nums [overflow-wrap:anywhere]">{value?.toLocaleString() ?? '–'}</span>{' '}
+                  <span className="text-xs text-ink-secondary group-hover:underline sm:text-body">{label}</span>
+                  {value === undefined && <span className="sr-only">, unavailable</span>}
+                </Link>
+              ))}
+            </div>
+          </div>
+        </Section>
       )}
-      {next && <Link href={next.href} className="group flex min-w-0 items-center gap-3 rounded-xl border border-border bg-card px-3 py-3 hover:bg-muted sm:px-4">
-        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-scheduled"><ArrowRight aria-hidden="true" className="size-5" /></span>
-        <span className="min-w-0 flex-1">
-          <span className="block text-xs font-semibold text-ink-secondary">Next step</span>
-          <span className="block text-body font-semibold">{next.label}</span>
-          {next.detail && <span className="block truncate text-xs text-ink-secondary">{next.detail}</span>}
-        </span>
-        <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
-      </Link>}
-      {snapshot && !empty && <DashboardWeek zone={zone.shown} />}
+      {snapshot && !empty && <DashboardWeek zone={zone.shown} compact={!!next} />}
       {!empty && snapshot && (
         <div className="grid items-start gap-4 xl:grid-cols-[1.15fr_1fr]">
           <div className="grid min-w-0 gap-4">
@@ -303,15 +323,15 @@ function DashboardBody({ account }: { account: string }) {
               </SectionBody>
             </Section>
             {(latest.length > 0 || snapshot.posted === null) && <Section aria-labelledby="recent-title">
-              <SectionHeader title="Recently posted" titleId="recent-title"><Button asChild variant="ghost"><Link href="/?view=posted">View all <ArrowRight aria-hidden="true" /></Link></Button></SectionHeader>
+              <SectionHeader title="Recently posted" titleId="recent-title"><Button asChild variant="ghost"><Link href="/?view=posted" onNavigate={() => searchPosts('')}>View all <ArrowRight aria-hidden="true" /></Link></Button></SectionHeader>
               <SectionBody className="p-2 sm:p-3">
                 {latest.length ? <ul className="divide-y divide-border">{latest.map(renderGroup)}</ul> :
-                  <Button variant="outline" disabled={busy} onClick={() => void load()}>Load posted items again</Button>}
+                  <div className="flex flex-wrap items-center justify-between gap-2 p-2 text-body text-ink-secondary"><p>Builtiz couldn’t load your recent deliveries.</p><Button variant="outline" disabled={busy} onClick={() => void load()}>Try again</Button></div>}
               </SectionBody>
             </Section>}
           </div>
           <div className="grid min-w-0 gap-4">
-            <Section aria-labelledby="drafts-title">
+            {!(next?.kind === 'draft' && snapshot.recentDrafts.length === 1) && <Section aria-labelledby="drafts-title">
               <SectionHeader title="Continue writing" titleId="drafts-title"><Button asChild variant="ghost"><Link href="/">Write <ArrowRight aria-hidden="true" /></Link></Button></SectionHeader>
               <SectionBody className="gap-0 p-2 sm:p-3">
                 {snapshot?.recentDrafts.length ? (
@@ -321,7 +341,8 @@ function DashboardBody({ account }: { account: string }) {
                         <span aria-hidden="true" className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted group-hover:bg-card"><PenLine className="size-4 text-ink-secondary" /></span>
                         <span className="min-w-0 flex-1">
                           <span className="block truncate font-semibold">{draft.title || draft.excerpt || 'Untitled draft'}</span>
-                          <span className="mt-1 line-clamp-2 text-body text-ink-secondary [overflow-wrap:anywhere]">{draft.excerpt || 'Empty draft'}</span>
+                          {draft.title && draft.excerpt && draft.excerpt !== draft.title && <span className="mt-1 line-clamp-2 text-body text-ink-secondary [overflow-wrap:anywhere]">{draft.excerpt}</span>}
+                          {displayDate(draft.updatedAt) && <span className="mt-1 block text-xs text-ink-secondary">Last edited <time dateTime={draft.updatedAt}>{displayDate(draft.updatedAt)}</time></span>}
                         </span>
                         <ArrowRight aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
                       </Link>
@@ -335,9 +356,9 @@ function DashboardBody({ account }: { account: string }) {
                     <Button asChild variant="outline" className="mt-2 h-10"><Link href="/drafts/new">Open the editor</Link></Button>
                   </div>
                 )}
-                {!!snapshot?.approvals && <Link href="/approvals" className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-muted px-3 text-body font-semibold">Review drafts awaiting approval <ArrowRight aria-hidden="true" className="ml-auto size-4" /></Link>}
+                {!!snapshot?.approvals && next?.kind !== 'review' && <Link href="/approvals" className="mt-3 inline-flex min-h-11 items-center gap-2 rounded-lg bg-muted px-3 text-body font-semibold">Review drafts awaiting approval <ArrowRight aria-hidden="true" className="ml-auto size-4" /></Link>}
               </SectionBody>
-            </Section>
+            </Section>}
             {accountsPanel}
           </div>
         </div>

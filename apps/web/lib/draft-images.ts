@@ -12,7 +12,7 @@
  */
 
 import { countSeen, imageProblems, imagesByChoice, RULES, type ImageProblem, type PostNetwork } from '@builtiz/connectors/rules';
-import { DETAILED_NETWORKS, type AttachedMedia, type MediaChoices, type MediaKind, type SocialNetwork } from '@builtiz/contracts';
+import { DETAILED_NETWORKS, type AttachedMedia, type MediaChoices, type MediaKind, type Post, type SocialNetwork } from '@builtiz/contracts';
 
 /** The part of a draft the image rules read. Missing fields read as no images and no choices. */
 export interface Pictured {
@@ -25,6 +25,13 @@ const number = (value: number) => value.toLocaleString('en-US');
 /** The images one network posts of the draft's, in the draft's order. */
 export function imagesOn(network: PostNetwork, draft: Pictured): AttachedMedia[] {
   return imagesByChoice(network, draft.media ?? [], network === 'test' ? undefined : draft.mediaChoices?.[network]);
+}
+
+/** A delivered post's files belong to its exact account, even when two deliveries share a network. */
+export function previewMedia(draft: Pictured, posts: readonly Pick<Post, 'socialAccount' | 'network' | 'media'>[], accountId: string, network: PostNetwork, editable: boolean): readonly AttachedMedia[] {
+  if (editable) return imagesOn(network, draft);
+  const post = posts.find(one => one.network === network && one.socialAccount?.id === accountId);
+  return post ? (post.media ?? []) : imagesOn(network, draft);
 }
 
 /** What stops a network taking its images with these words: the first problem, or null. */

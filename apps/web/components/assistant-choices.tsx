@@ -5,6 +5,7 @@ import type { SocialAccount } from '@builtiz/contracts';
 import { useId } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
 import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { CHOICES, type COMMAND_LINE_CHOICES } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
@@ -45,6 +46,8 @@ export function AssistantChoices({
   const usable = [...(socialAccounts?.filter(canChooseAssistantPostingAccount) ?? [])].sort(
     (a, b) => RULES[a.network].name.localeCompare(RULES[b.network].name) || shownName(a).localeCompare(shownName(b)),
   );
+  const selectedCount = usable.filter(account => value.socialAccountIds.includes(account.id)).length;
+  const allSelected = selectedCount === usable.length;
   const hasTikTok = socialAccounts?.some(account => account.network === 'tiktok' && account.state !== 'disconnected');
   const toggle = (accountId: string, on: boolean) =>
     onChange({ ...value, socialAccountIds: on ? [...value.socialAccountIds, accountId] : value.socialAccountIds.filter((other) => other !== accountId) });
@@ -74,6 +77,20 @@ export function AssistantChoices({
       {value.canPost ? (
         <fieldset className="flex min-w-0 flex-col gap-1" disabled={disabled}>
           <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">Social accounts {name} may post to</legend>
+          {usable.length > 1 ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-2">
+              <span role="status" className="text-sm text-ink-secondary">{`${selectedCount} of ${usable.length} selected`}</span>
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="min-h-11 font-semibold"
+                onClick={() => onChange({ ...value, socialAccountIds: allSelected ? [] : usable.map(account => account.id) })}
+              >
+                {allSelected ? 'Clear all' : 'Select all'}
+              </Button>
+            </div>
+          ) : null}
           {socialAccounts === null ? (
             place === 'settings' ? (
               <p className="text-body text-muted-foreground">

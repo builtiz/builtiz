@@ -424,6 +424,10 @@ for (const width of [375, 1280]) {
     await page.route(PORTAL_URL, route => route.fulfill({ contentType: 'text/html', body: '<h1>Manage renewal</h1>' }));
     await page.goto('/settings/plan');
     await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+    await expect(page.locator('dd time')).toHaveAttribute('datetime', endsAt);
+    await expect(page.locator('dd time')).toContainText(/\b\d{4}\b.*\d{1,2}:\d{2}/);
+    const checked = page.getByText('Plan status checked', { exact: false });
+    await expect(checked.locator('time')).toBeVisible();
     const portal = page.getByRole('link', { name: PORTAL_LABEL });
     await portal.press('Enter');
     await expect(page.getByRole('heading', { name: 'Manage renewal' })).toBeVisible();
@@ -431,6 +435,7 @@ for (const width of [375, 1280]) {
     cancelAt = endsAt;
     await page.goBack();
     await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+    await expect(page.locator('dd time')).toHaveAttribute('datetime', endsAt);
     await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
     expect(checkoutCalls).toBe(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);

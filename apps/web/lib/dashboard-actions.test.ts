@@ -32,9 +32,23 @@ describe('dashboard actions', () => {
   it('surfaces approvals first, then lets the person continue the last draft', () => {
     expect(nextDashboardAction({ waiting: [], approvals: 1, drafts: [draft] }, now)?.href).toBe('/approvals');
     expect(nextDashboardAction({ waiting: [], approvals: 0, drafts: [draft] }, now)).toEqual({
-      href: '/drafts/d1', label: 'Continue your draft', detail: 'My update',
+      kind: 'draft', href: '/drafts/d1', label: 'Continue writing', title: 'My update', at: draft.updatedAt,
     });
     expect(nextDashboardAction({ waiting: [], approvals: 0, drafts: [] }, now)).toBeNull();
+  });
+  it('puts delivery checks ahead of approvals without guessing that nothing went out', () => {
+    const input = { waiting: [row({ state: 'checking', problem: 'unclear' })], drafts: [draft], approvals: 2 };
+    const failedPost = page([row({ state: 'failed' })]);
+    expect(nextDashboardAction({ ...input, failed: 1, failedPost }, now)).toMatchObject({ kind: 'delivery', href: '/drafts/d1?view=failed' });
+    expect(nextDashboardAction({ ...input, failed: 3, failedPost }, now)?.href).toBe('/?view=failed');
+    expect(nextDashboardAction(input, now)).toMatchObject({ kind: 'attention', href: '/drafts/d1?view=scheduled' });
+    expect(nextDashboardAction({ ...input, waiting: [] }, now)).toMatchObject({ kind: 'review', title: '2 drafts are ready to review' });
+  });
+  it('offers a scheduled record only when it is the next known event', () => {
+    const next = (post: PostSummary) => nextDashboardAction({ waiting: [post], drafts: [], approvals: 0 }, now);
+    expect(next(row())).toMatchObject({ kind: 'upcoming', at: row().publishAt, href: '/drafts/d1?view=scheduled' });
+    expect(next(row({ state: 'posting' }))).toBeNull();
+    expect(next(row({ publishAt: '2026-12-10T10:00:00Z' }))).toBeNull();
   });
   it('counts only scheduled future posts for the named account', () => {
     const others = [row({ publishAt: '2026-12-10T11:00:00Z' }), row({ state: 'on_hold' }), row({ socialAccount: null })];

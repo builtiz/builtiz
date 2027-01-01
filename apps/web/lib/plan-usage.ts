@@ -35,6 +35,14 @@ export function readPlanUsage(value: unknown): PlanUsage | null {
     other: { used: other.used, limit: other.limit }, x: { used: x.used, limit: x.limit }, xLinks: { used: xLinks.used, limit: xLinks.limit } };
 }
 
+/** Billing times need a full date, local clock and zone even when they fall this year. */
+export function billingTimeWords(at: string, zone: string): string {
+  return new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, month: 'short', day: 'numeric', year: 'numeric',
+    hour: 'numeric', minute: '2-digit', timeZoneName: 'short',
+  }).format(new Date(at));
+}
+
 export async function fetchPlanUsage(account: string, signal: AbortSignal): Promise<PlanUsage | null> {
   if (currentAccount() !== account) throw new ApiRefusal(401, null);
   const response = await fetch('/api/plan/usage', {

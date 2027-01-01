@@ -8,7 +8,7 @@ import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPo
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, mutationFailure, reviewTime, tryAgainLabel, UNCONFIRMED_MOVE_TO_DRAFTS, UNCONFIRMED_UNDO_MOVE, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
-import { canChangeTime, CHOOSE_TIME, refuseTime } from './schedule-times';
+import { canChangeTime, CHOOSE_TIME, refuseTime, TIME_CHANGE_UNCONFIRMED } from './schedule-times';
 import { shownName } from './shown-name';
 import { imagesDiffer, type Pictured } from './draft-images';
 import { wordsFor } from './network-words';
@@ -154,7 +154,6 @@ export interface WholePostApi {
 
 export type WholePostDeps = Omit<ActionDeps, 'api'> & { api: WholePostApi & Pick<ActionApi, 'restore' | 'changeTime'> };
 
-const NOTHING_CHANGED = 'Nothing was changed.';
 
 /** Move to drafts for the whole post: every account still waiting, in one press. Undo is `undoWholeMove` with `canceled`. */
 export async function moveWholeToDrafts(deps: WholePostDeps, draftId: string): Promise<Result<MovedToDrafts>> {
@@ -338,9 +337,9 @@ export async function changeWholeTime<T extends Pick<Post, 'id' | 'state' | 'pub
   answers.forEach((answer, index) => {
     const before = waiting[index]!;
     if (answer.status === 'fulfilled') moved.push({ post: answer.value, from: before.publishAt });
-    else refused.push({ post: before, sentence: deps.sentenceOf(answer.reason, `Builtiz did not answer. ${NOTHING_CHANGED} Try again.`) });
+    else refused.push({ post: before, sentence: deps.sentenceOf(answer.reason, TIME_CHANGE_UNCONFIRMED) });
   });
-  return { moved, stayed, refused, problem: refused[0]?.sentence ?? null };
+  return { moved, stayed, refused, problem: refused.some(one => one.sentence === TIME_CHANGE_UNCONFIRMED) ? TIME_CHANGE_UNCONFIRMED : refused[0]?.sentence ?? null };
 }
 
 /**
@@ -353,6 +352,9 @@ export function refusedWords(refused: readonly RefusedPost<Named>[], all: readon
   return reasons
     .map((sentence) => {
       const posts = refused.filter((one) => one.sentence === sentence).map((one) => one.post);
+      if (sentence === TIME_CHANGE_UNCONFIRMED) {
+        return `Builtiz could not confirm the time change for ${accountNames(posts, [...all, ...posts])}. Check Calendar before trying again.`;
+      }
       const rest = sentence.replace(/\s*Nothing was changed\.\s*/, ' ').trim();
       const head = `${accountNames(posts, [...all, ...posts])} ${accountCount(posts) === 1 ? 'was' : 'were'} not moved.`;
       return rest ? `${head} ${rest}` : head;

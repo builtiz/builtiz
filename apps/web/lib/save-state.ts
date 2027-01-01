@@ -30,7 +30,7 @@ export function headerState({
 }): HeaderState {
   // Typed while offline: the browser keeps it, Builtiz does not have it yet.
   if (!online && (save === 'unsaved' || save === 'saving' || save === 'failed')) return { kind: 'offline-not-saved', words: 'Offline · not saved yet' };
-  if (save === 'failed') return { kind: 'not-saved', words: 'Not saved yet' };
+  if (save === 'failed' || save === 'changed_elsewhere' || save === 'gone' || save === 'too_long') return { kind: 'not-saved', words: 'Not saved yet' };
   // Typed a moment ago: the save starts when typing stops.
   if (save === 'unsaved' || save === 'saving') return { kind: 'saving', words: 'Saving…' };
   if (save !== 'saved' && save !== 'idle') return { kind: 'none' };

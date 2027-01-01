@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
+import type { ApprovalDraft, ScheduledMany } from '@builtiz/contracts';
 import { E2E } from '../ports.mjs';
 
 /**
@@ -59,7 +60,7 @@ test.describe('Approvals', () => {
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${GRAM}', '${account}', 'instagram', 'e2e-approvals-instagram', 'ada.builds', 'Ada Builds')`);
     sql(`insert into social_accounts (id, account_id, network, network_account_id, handle, name) values ('${TUBE}', '${account}', 'youtube', 'UCe2eapprovalschannel1', 'ada-ships', 'Ada ships')`);
     sql(`insert into media (id, account_id, kind, content_type, bytes, width, height, duration_ms, storage_key, etag, received_at, uploaded_at) values ('${VIDEO}', '${account}', 'video', 'video/mp4', 4000000, 1080, 1920, 30000, 'e2e/approvals.mp4', 'e2e', now(), now())`);
-    // Oldest first, as the screen lists them: each a second after the one before.
+    // Each draft is created a second after the one before. The screen shows newest first in each group.
     const seeded: Array<[string, string[]]> = [
       [PLAIN, [SKY]],
       [NO_PICTURE, [SKY, GRAM]],
@@ -97,6 +98,21 @@ test.describe('Approvals', () => {
     // Two groups: what Approve all sends, and what needs a change first.
     await expect(group(page, 'ready')).toHaveCount(4);
     await expect(group(page, 'needs')).toHaveCount(2);
+    expect(await group(page, 'ready').evaluateAll((elements) => elements.map((el) => el.getAttribute('data-approval-row'))))
+      .toEqual([ALONE, TO_DELETE, NO_CHANNEL, PLAIN].map((title) => ids.get(title)));
+    expect(await group(page, 'needs').evaluateAll((elements) => elements.map((el) => el.getAttribute('data-approval-row'))))
+      .toEqual([FOR_YOUTUBE, NO_PICTURE].map((title) => ids.get(title)));
+    // Creation metadata is visible before opening the row and refers to when the assistant saved the draft.
+    for (const title of [PLAIN, NO_PICTURE, FOR_YOUTUBE, NO_CHANNEL, TO_DELETE, ALONE]) {
+      const draft = row(page, title);
+      await expect(draft.getByText('From Claude', { exact: true })).toBeVisible();
+      await expect(draft).toContainText('Created');
+      const created = draft.locator('time[datetime]');
+      await expect(created).toBeVisible();
+      await expect(created).toContainText(/\b\d{1,2}:\d{2}:\d{2}\s*[AP]M\b/);
+      const savedAt = Number(sql(`select floor(extract(epoch from created_at) * 1000) from drafts where id = '${ids.get(title)}'`));
+      expect(Date.parse((await created.getAttribute('datetime')) ?? '')).toBe(savedAt);
+    }
     await expect(row(page, NO_PICTURE)).toHaveAttribute('data-approval-row', ids.get(NO_PICTURE)!);
     await expect(group(page, 'needs').filter({ hasText: NO_PICTURE })).toHaveCount(1);
 
@@ -149,6 +165,25 @@ test.describe('Approvals', () => {
     await page.screenshot({ path: info.outputPath('approvals-wide.png'), fullPage: true });
   });
 
+  test('a lost scheduling reply needs a fresh read before another press', async ({ page }) => {
+    let presses = 0;
+    await page.route('**/api/drafts/schedule-many', route => {
+      presses++;
+      return route.fulfill({ status: 504 });
+    });
+    await page.goto('/approvals');
+    await expect(approveAll(page)).toHaveText('Approve & schedule all 4');
+    await approveAll(page).click();
+    const warning = page.getByRole('alert').filter({ hasText: "couldn't confirm scheduling" });
+    await expect(warning).toBeFocused();
+    await expect(warning.getByRole('link', { name: 'Open Scheduled' })).toHaveAttribute('href', '/?view=scheduled');
+    await expect(approveAll(page)).toBeDisabled();
+    await page.getByRole('button', { name: 'Refresh drafts' }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(approveAll(page)).toBeEnabled();
+    expect(presses).toBe(1);
+  });
+
   test('only drafts with every destination visible can be approved, including after a failed load', async ({ page }, info) => {
     const second = '77777777-7777-4777-8777-777777777707';
     const draft = ids.get(PLAIN)!;
@@ -195,6 +230,28 @@ test.describe('Approvals', () => {
     } finally {
       sql(`delete from draft_social_accounts where draft_id = '${draft}' and social_account_id = '${second}'`);
       sql(`delete from social_accounts where id = '${second}'`);
+    }
+  });
+
+  test('a new proposal cannot enter a second batch when approving a different row', async ({ page }) => {
+    const id = ids.get(PLAIN)!;
+    sql(`update drafts set proposed_publish_at = null where id = '${id}'`);
+    try {
+      await page.goto('/approvals');
+      await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
+      sql(`update drafts set proposed_publish_at = now() + interval '1 day' where id = '${id}'`);
+      await row(page, ALONE).getByRole('button', { name: `Approve & schedule: ${ALONE}` }).click();
+      await expect(page.locator('[data-list-behind]')).toContainText('Refresh drafts');
+      await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
+      await expect(approveAll(page)).toBeDisabled();
+      await page.getByRole('button', { name: 'Refresh drafts' }).click();
+      await expect(group(page, 'ready').filter({ hasText: PLAIN })).toHaveCount(1);
+      await expect(approveAll(page)).toBeEnabled();
+      expect(postsOf(PLAIN)).toBe(0);
+      await message(page).getByRole('button', { name: 'Undo' }).click();
+      await expect(row(page, ALONE)).toHaveCount(1);
+    } finally {
+      sql(`update drafts set proposed_publish_at = now() + interval '1 day' where id = '${id}'`);
     }
   });
 
@@ -283,7 +340,7 @@ test.describe('Approvals', () => {
     await expect(rows(page)).toHaveCount(5);
     await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
     await approveAll(page).click();
-    await expect(message(page)).toContainText(`Scheduled 3 posts. Left out: "${NO_PICTURE}" and "${FOR_YOUTUBE}". What each needs is under it.`);
+    await expect(message(page)).toContainText(`Scheduled 3 posts. Left out: "${FOR_YOUTUBE}" and "${NO_PICTURE}". What each needs is under it.`);
     // The two left out stay, each with its reason; nothing was scheduled for them.
     await expect(rows(page)).toHaveCount(2);
     await expect(group(page, 'needs')).toHaveCount(2);
@@ -292,10 +349,9 @@ test.describe('Approvals', () => {
     await expect(menuCount(page)).toHaveText('2');
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(1);
     for (const title of [NO_PICTURE, FOR_YOUTUBE]) expect(postsOf(title)).toBe(0);
-    // Nothing left that can go: Ready says why, and there is no button to press.
-    await expect(page.locator('section[data-group="ready"]')).toContainText('Nothing is ready yet. Each draft below needs a change first.');
-    // Its button went with the last ready row: the keyboard is on the Ready card's heading, never lost on the page.
-    await expect(page.locator('section[data-group="ready"] > [tabindex="-1"]')).toBeFocused();
+    // The last ready row took its card with it. Focus stays on the remaining group.
+    await expect(page.locator('section[data-group="ready"]')).toHaveCount(0);
+    await expect(page.locator('section[data-group="needs"] > [tabindex="-1"]')).toBeFocused();
     await expect(approveAll(page)).toHaveCount(0);
     await page.screenshot({ path: info.outputPath('approvals-left-out.png'), fullPage: true });
 
@@ -331,6 +387,97 @@ test.describe('Approvals', () => {
     await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
   });
 
+  test('a large ready group leaves the last draft for a later batch and Undo moves only the approved posts back', async ({ page }) => {
+    const at = Date.now();
+    const publishAt = new Date(at + 86_400_000).toISOString();
+    const drafts: ApprovalDraft[] = Array.from({ length: 51 }, (_, index) => ({
+      id: `77777777-7777-4777-8677-${String(index + 1).padStart(12, '0')}`,
+      title: `Batch draft ${index + 1}`,
+      excerpt: 'A sample studio update.',
+      text: 'A sample studio update.',
+      versions: {},
+      revision: 2,
+      socialAccountIds: [SKY],
+      proposedPublishAt: publishAt,
+      writtenBy: 'Claude',
+      createdAt: new Date(at - index * 1_000).toISOString(),
+    }));
+    const firstBatch = drafts.slice(0, 50);
+    const later = drafts[50]!;
+    const receipt: ScheduledMany = {
+      results: firstBatch.map((draft, index) => ({
+        id: draft.id,
+        outcome: 'scheduled',
+        posts: [{
+          id: `77777777-7777-4777-8678-${String(index + 1).padStart(12, '0')}`,
+          draftId: draft.id,
+          title: draft.title,
+          text: draft.text,
+          state: 'scheduled',
+          publishAt,
+          postedAt: null,
+          network: 'bluesky',
+          socialAccount: { id: SKY, network: 'bluesky', handle: 'ada.bsky.social', name: 'Ada', state: 'connected' },
+          url: null,
+          problem: null,
+          changed: false,
+          scheduledBy: null,
+        }],
+        leftOut: [],
+      })),
+    };
+    const postIds = receipt.results.flatMap(result => result.outcome === 'scheduled' ? result.posts.map(post => post.id) : []);
+    let waiting = drafts;
+    const scheduleWrites: unknown[] = [];
+    const undoWrites: unknown[] = [];
+    await page.route(url => url.pathname === '/api/approvals', route => route.fulfill({ json: { drafts: waiting, total: waiting.length } }));
+    await page.route('**/api/approvals/count', route => route.fulfill({ json: { total: waiting.length } }));
+    await page.route('**/api/drafts/schedule-many', route => {
+      scheduleWrites.push(route.request().postDataJSON());
+      waiting = [later];
+      return route.fulfill({ json: receipt });
+    });
+    await page.route('**/api/posts/cancel-many', route => {
+      undoWrites.push(route.request().postDataJSON());
+      waiting = drafts;
+      return route.fulfill({ json: { canceled: postIds, kept: [] } });
+    });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/approvals');
+    const ready = group(page, 'ready');
+    const button = approveAll(page);
+    const deferredRow = page.locator(`[data-approval-row="${later.id}"]`);
+    await expect(ready).toHaveCount(51);
+    await expect(page.locator('section[data-group="ready"] h2')).toHaveText('Ready · 51');
+    await expect(button).toHaveText('Approve & schedule 50');
+    await expect(button).toHaveAccessibleDescription(/first 50 ready drafts.*1 other ready draft stays for a later batch/);
+    await expect(deferredRow.getByText('Later batch', { exact: true })).toBeVisible();
+    await expect(ready.filter({ hasText: 'Later batch' })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await expect(button).toBeInViewport();
+
+    await button.click();
+    await expect(message(page)).toContainText('Scheduled 50 posts.');
+    await expect(message(page)).toContainText('1 other ready draft stays for a later batch.');
+    await expect(ready).toHaveCount(1);
+    await expect(deferredRow).toBeVisible();
+    await expect(button).toHaveText('Approve & schedule 1');
+    await expect(button).toBeEnabled();
+    expect(scheduleWrites).toEqual([{ items: firstBatch.map(draft => ({
+      id: draft.id, revision: draft.revision, publishAt, socialAccountIds: [SKY],
+    })) }]);
+
+    await message(page).getByRole('button', { name: 'Undo' }).click();
+    await expect(message(page)).toContainText('Moved 50 posts back. They wait here again.');
+    await expect(ready).toHaveCount(51);
+    await expect(button).toHaveText('Approve & schedule 50');
+    await expect(button).toBeEnabled();
+    await expect(deferredRow.getByText('Later batch', { exact: true })).toBeVisible();
+    expect(undoWrites).toEqual([{ ids: postIds }]);
+    expect(scheduleWrites).toHaveLength(1);
+  });
+
   test('on a phone nothing runs past the edge, and the menu still shows its count', async ({ page }, info) => {
     await page.setViewportSize({ width: 375, height: 812 });
     await page.goto('/approvals');
@@ -356,6 +503,8 @@ test.describe('Approvals', () => {
   test('a draft written while the list is open is announced, and joins only when the person asks for it', async ({ page }) => {
     await page.goto('/approvals');
     await expect(rows(page).first()).toBeVisible();
+    const refresh = page.getByRole('button', { name: 'Refresh drafts' });
+    await expect(refresh).toBeVisible();
     const before = await rows(page).count();
     const button = await approveAll(page).textContent();
     const account = sql('select id from accounts order by created_at limit 1');
@@ -366,22 +515,33 @@ test.describe('Approvals', () => {
     // The person comes back to the window: the menu reads its count again.
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(menuCount(page)).toHaveText(String(before + 1));
-    await expect(page.locator('[data-list-behind]')).toContainText('The drafts that wait have changed since this list was read.');
+    await expect(page.locator('[data-list-behind]')).toContainText('1 more draft is waiting.');
     // Nothing joined the list by itself: Approve all still names what the person has read.
     await expect(rows(page)).toHaveCount(before);
     await expect(row(page, ARRIVES)).toHaveCount(0);
     await expect(approveAll(page)).toHaveText(button ?? '');
-    await page.getByRole('button', { name: 'Show the newest list' }).click();
+    await refresh.click();
     await expect(row(page, ARRIVES)).toHaveCount(1);
     await expect(rows(page)).toHaveCount(before + 1);
+    await expect(group(page, 'ready').first()).toHaveAttribute('data-approval-row', id);
     await expect(page.locator('[data-list-behind]')).toHaveCount(0);
+    // Revisions can also change when the count stays the same. Refresh explicitly reads the current draft again.
+    const createdAt = await row(page, ARRIVES).locator('time[datetime]').getAttribute('datetime');
+    sql(`update draft_texts set text = 'A new revision of the same draft.' where draft_id = '${id}'`);
+    sql(`update drafts set revision = revision + 1 where id = '${id}'`);
+    await expect(row(page, ARRIVES)).toContainText('Written while the list was open.');
+    await expect(refresh).toBeVisible();
+    await refresh.click();
+    await expect(row(page, ARRIVES)).toContainText('A new revision of the same draft.');
+    await expect(row(page, ARRIVES).locator('time[datetime]')).toHaveAttribute('datetime', createdAt!);
+    await expect(menuCount(page)).toHaveText(String(before + 1));
   });
 
   test('a draft with no time waits under Needs a change, and a time chosen moves it to Ready with the keyboard on its Approve', async ({ page }) => {
     sql(`update drafts set proposed_publish_at = null where id = '${ids.get(PLAIN)}'`);
     await page.goto('/approvals');
     await expect(group(page, 'needs').filter({ hasText: PLAIN })).toHaveCount(1);
-    await expect(row(page, PLAIN).locator('[data-row-chips]')).toContainText('No time yet');
+    await expect(row(page, PLAIN).locator('[data-row-chips]')).toContainText('No posting time');
     await showAll(page, PLAIN).click();
     await row(page, PLAIN).getByRole('button', { name: `Choose time: ${PLAIN}` }).focus();
     await page.keyboard.press('Enter');
@@ -450,6 +610,12 @@ test.describe('Approvals', () => {
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(row(page, title)).toBeVisible();
     await expect(copy).toHaveCount(0);
+    // The first draft has neither an account nor a posting time. Both choices are reachable without opening Show all.
+    await expect(group(page, 'needs').filter({ hasText: title })).toHaveCount(1);
+    await expect(row(page, title).getByRole('link', { name: /^Choose account\b/ })).toHaveAttribute('href', `/drafts/${id}?from=approvals&step=accounts`);
+    await expect(row(page, title).getByRole('button', { name: /^Set posting time\b/ })).toBeVisible();
+    await expect(approveAll(page)).toHaveCount(0);
+    expect(postsOf(title)).toBe(0);
     sql(`update drafts set deleted_at = now() where id = '${id}'`);
   });
 
@@ -540,7 +706,7 @@ test.describe('Approvals', () => {
     let released = false;
     let release = () => {};
     const oldReply = new Promise<void>((resolve) => { release = resolve; });
-    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route(url => url.pathname === '/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
     await page.route('**/api/assistants', async (route) => {
       const snapshot = [...current];
       if (holdNext) {
@@ -578,7 +744,7 @@ test.describe('Approvals', () => {
 
   test('with no assistants connected, the primary action opens the AI assistants settings section', async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route(url => url.pathname === '/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
     await page.route('**/api/assistants', (route) => route.fulfill({ json: [] }));
 
     await page.goto('/approvals');
@@ -592,7 +758,7 @@ test.describe('Approvals', () => {
   });
 
   test('a failed assistant lookup offers a quiet route to check connections', async ({ page }) => {
-    await page.route('**/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route(url => url.pathname === '/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
     await page.route('**/api/assistants', (route) => route.fulfill({ status: 503, json: {} }));
 
     await page.goto('/approvals');

@@ -35,12 +35,13 @@ function deps(api: Partial<ActionApi> = {}): ActionDeps {
 
 function screen(now: PostSummary | null | undefined = row) {
   const shown: string[] = [];
-  const s: MoveScreen & { shown: string[]; goneIds: string[] } = {
+  const s: MoveScreen & { invalidate: ReturnType<typeof vi.fn<() => void>>; shown: string[]; goneIds: string[] } = {
     shown,
     goneIds: [],
     show: (r) => void shown.push(`${r.state} ${r.publishAt}`),
     gone: (id) => void s.goneIds.push(id),
     reread: vi.fn(async () => now),
+    invalidate: vi.fn<() => void>(),
   };
   return s;
 }
@@ -76,7 +77,14 @@ describe('moving a post on the Calendar', () => {
     const s = screen(undefined);
     const result = await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), s, row, NEW);
     expect(s.shown.at(-1)).toBe(at(OLD));
-    expect(result).toEqual({ ok: false, message: 'Builtiz did not answer. Nothing was changed. Try again.' });
+    expect(result).toEqual({ ok: false, message: NO_ANSWER });
+    expect(s.invalidate).toHaveBeenCalledOnce();
+  });
+
+  it('rechecks cached ranges after a lost reply even if the post could be read', async () => {
+    const s = screen(row);
+    await movePost(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), s, row, NEW);
+    expect(s.invalidate).toHaveBeenCalledOnce();
   });
 
   it('refuses a time that has passed before anything moves or is sent', async () => {
@@ -133,9 +141,9 @@ describe('Undo of a move', () => {
     expect(s.shown.at(-1)).toBe(at(NEW + 7_200_000));
   });
 
-  it('when nothing answers, it says so and keeps the Undo to try again', async () => {
+  it('when nothing answers, it asks the person to check the post before another move', async () => {
     const result = await undoMove(deps({ changeTime: vi.fn(async () => Promise.reject(new Error('offline'))) }), createMoveGuard(), screen(undefined), moved, row.publishAt);
-    expect(result).toEqual({ ok: false, message: NO_ANSWER, keepUndo: true });
+    expect(result).toEqual({ ok: false, message: NO_ANSWER, keepUndo: false });
   });
 
   it('is not sent while the post is still moving', async () => {

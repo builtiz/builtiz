@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, NOTHING_READY_YET, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, approvalUndoNotice, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { approvalBatch, laterBatchWords, approvalChanges, schedulingReceipt, reviewTimes, changedListWords, newestDrafts, approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, approvalUndoNotice, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -19,7 +19,46 @@ const draft = (id: string, more: Partial<ApprovalDraft> = {}): ApprovalDraft => 
   ...more,
 });
 
+describe('identifying drafts in Approvals', () => {
+  it('keeps other arrivals, edits, account changes and proposals out of a background refresh after Undo', () => {
+    const reviewed = [draft('old')];
+    const restore = new Set(['returned']);
+    const changed = (rows: ApprovalDraft[]) => approvalChanges(reviewed, rows, restore);
+    expect(changed([...reviewed, draft('returned')])).toBe(false);
+    expect(changed([...reviewed, draft('new')])).toBe(true);
+    expect(changed([draft('old', { revision: 3 })])).toBe(true);
+    expect(changed([draft('old', { socialAccountIds: ['s2'] })])).toBe(true);
+    expect(changed([draft('old', { proposedPublishAt: NOW_ISO })])).toBe(true);
+    expect(changed([])).toBe(true);
+  });
+
+  it('sorts by creation, never by a proposed time, with stable ties and unknown times last', () => {
+    const rows = [draft('old', { proposedPublishAt: NOW_ISO }), draft('unknown', { createdAt: '' }),
+      draft('a', { createdAt: '2026-12-04T16:00:05Z' }), draft('b', { createdAt: '2026-12-04T16:00:05Z' })];
+    const ordered = newestDrafts(rows);
+    expect(ordered.map(row => row.id)).toEqual(['a', 'b', 'old', 'unknown']);
+    expect(rows[0]!.id).toBe('old');
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    expect(approveItems(ordered, times, new Set(['b']), NOW).map(item => item.id)).toEqual(['a', 'old', 'unknown']);
+  });
+
+  it('describes the count change without claiming which drafts arrived', () => {
+    expect(changedListWords(4, 2)).toBe('2 more drafts are waiting.');
+    expect(changedListWords(2, 1)).toBe('1 more draft is waiting.');
+    expect(changedListWords(1, 2)).toBe('The list of drafts has changed.');
+  });
+});
+
 describe('the time a row starts with', () => {
+  it('rereads proposals on refresh, including a removed time, while keeping an explicit choice', () => {
+    const picked = NOW + 3_600_000;
+    const chosen = new Map([['manual', picked]]);
+    const rows = ['manual', 'suggested', 'removed'].map(id => draft(id, { proposedPublishAt: NOW_ISO }));
+    expect([...reviewTimes(rows, chosen, NOW).values()]).toEqual([picked, Date.parse(NOW_ISO), Date.parse(NOW_ISO)]);
+    const changed = rows.map(row => ({ ...row, proposedPublishAt: row.id === 'removed' ? null : new Date(picked + 60_000).toISOString() }));
+    expect([...reviewTimes(changed, chosen, NOW).values()]).toEqual([picked, picked + 60_000, null]);
+  });
+
   it('is the proposed time while it is far enough ahead, else none', () => {
     expect(startingAt(draft('a', { proposedPublishAt: '2026-12-05T09:00:00.000Z' }), NOW)).toBe(Date.parse('2026-12-05T09:00:00.000Z'));
     expect(startingAt(draft('a', { proposedPublishAt: '2026-12-04T16:59:00.000Z' }), NOW)).toBeNull();
@@ -31,6 +70,16 @@ describe('the time a row starts with', () => {
 });
 
 describe('Approve all', () => {
+  it('treats missing, repeated or unrelated scheduling results as unconfirmed', () => {
+    const asked = [{ id: 'a' }, { id: 'b' }];
+    const a = { id: 'a', outcome: 'refused', reason: 'Time passed.' };
+    const b = { id: 'b', outcome: 'already', state: 'scheduled', publishAt: NOW_ISO, leftOut: [] };
+    expect(schedulingReceipt({ results: [a, b] }, asked)).toBe(true);
+    for (const results of [[], [a], [a, a], [a, { ...b, id: 'c' }], [a, { ...b, outcome: 'scheduled', posts: [] }]]) {
+      expect(schedulingReceipt({ results }, asked)).toBe(false);
+    }
+  });
+
   it('sends each row that can go, in order, and leaves out skipped rows and rows that need the person', () => {
     const rows = [draft('a'), draft('b'), draft('c', { socialAccountIds: [] }), draft('d')];
     const at = NOW + 3_600_000;
@@ -41,25 +90,84 @@ describe('Approve all', () => {
     expect(rowProblem(rows[0]!, NOW - 1, NOW)).toMatch(/passed/);
   });
 
+  it('keeps each group press at 50 drafts and leaves the remaining ready rows in order', () => {
+    const rows = Array.from({ length: 52 }, (_, i) => draft(String(i)));
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    const eligible = pressPlan(rows, times, new Set(['1']), NOW, new Map(), new Map()).ready;
+    expect(eligible).toHaveLength(51);
+    expect(approvalBatch(eligible.slice(0, 50))).toEqual(eligible.slice(0, 50));
+    const batch = approvalBatch(eligible);
+    expect(batch).toEqual(eligible.slice(0, 50));
+    expect(batch[0]?.id).toBe('0');
+    expect(batch[1]?.id).toBe('2');
+    expect(eligible.slice(batch.length).map(item => item.id)).toEqual(['51']);
+    expect(approveLabel(batch.length, rows.length)).toBe('Approve & schedule 50');
+    expect(laterBatchWords(1)).toBe('1 other ready draft stays for a later batch.');
+    expect(laterBatchWords(2)).toBe('2 other ready drafts stay for a later batch.');
+    expect(laterBatchWords(0)).toBe('');
+  });
+
+  it('limits the group to 250 possible Undo targets, including a draft with many social accounts', () => {
+    const accounts = (count: number) => Array.from({ length: count }, (_, i) => `account-${i}`);
+    const rows = [...Array.from({ length: 5 }, (_, i) => draft(String(i), { socialAccountIds: accounts(50) })), draft('next')];
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    const ready = pressPlan(rows, times, new Set(), NOW, new Map(), new Map()).ready;
+    const batch = approvalBatch(ready);
+    expect(batch.map(item => item.id)).toEqual(['0', '1', '2', '3', '4']);
+    expect(ready.slice(batch.length).map(item => item.id)).toEqual(['next']);
+    const receipt: ScheduledOne[] = batch.map(item => ({
+      id: item.id,
+      outcome: 'scheduled',
+      posts: item.socialAccountIds.map(id => ({ id: `${item.id}-${id}`, state: 'scheduled' }) as Post),
+      leftOut: [],
+    }));
+    const undo = postsMade(receipt);
+    expect(undo).toHaveLength(250);
+    expect(new Set(undo.map(post => post.draftId))).toEqual(new Set(batch.map(item => item.id)));
+    expect(new Set(undo.map(post => post.id)).size).toBe(250);
+
+    // Do not pass over the next unreviewed row to squeeze a smaller one into this press.
+    const nearlyFull = ready.map(item => item.id === '3' ? { ...item, socialAccountIds: accounts(49) } : item);
+    expect(approvalBatch(nearlyFull)).toEqual(nearlyFull); // 249 + 1 exactly.
+    const tooLarge = nearlyFull.map(item => item.id === 'next' ? { ...item, socialAccountIds: accounts(2) } : item);
+    const last = { ...tooLarge[5]!, id: 'last', socialAccountIds: accounts(1) };
+    expect(approvalBatch([...tooLarge, last])).toEqual(tooLarge.slice(0, 5)); // 249 + 2 crosses the cap even though the last draft could fit.
+
+  });
+
+  it('does not replace a row whose time passed with another row from a later batch', () => {
+    const rows = Array.from({ length: 51 }, (_, i) => draft(String(i)));
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    times.set('0', NOW + 120_000);
+    const reviewed = approvalBatch(pressPlan(rows, times, new Set(), NOW, new Map(), new Map()).ready);
+    const pressed = pressPlan(rows, times, new Set(), NOW + 1, new Map(), new Map()).ready;
+    expect(pressed.map(item => item.id)).not.toContain('0');
+    expect(pressed.map(item => item.id)).toContain('50');
+    expect(approvalBatch(pressed, new Set(reviewed.map(item => item.id)))).toEqual(reviewed.slice(1));
+  });
+
   it('leaves out a row refused at the last press, and keeps the choices for the tab, for its own account only', () => {
     const at = NOW + 3_600_000;
     expect(approveItems([draft('a')], new Map([['a', at]]), new Set(), NOW, new Set(['a']))).toEqual([]);
     const kept = new Map<string, string>();
     const storage = { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => void kept.set(key, value) };
-    writeKept(storage, 'acc-1', { times: [['a', at], ['b', null]], skipped: ['c'] });
-    expect(readKept(storage, 'acc-1')).toEqual({ times: [['a', at], ['b', null]], skipped: ['c'] });
-    expect(readKept(storage, 'acc-2')).toEqual({ times: [], skipped: [] });
-    kept.set(keptKey('acc-3'), '{"times":[["a","x"]],"skipped":[1]}');
-    expect(readKept(storage, 'acc-3')).toEqual({ times: [], skipped: [] });
-    expect(readKept(null, 'acc-1')).toEqual({ times: [], skipped: [] });
+    writeKept(storage, 'acc-1', { chosenTimes: [['a', at]], skipped: ['c'] });
+    expect(readKept(storage, 'acc-1')).toEqual({ chosenTimes: [['a', at]], skipped: ['c'] });
+    expect(readKept(storage, 'acc-2')).toEqual({ chosenTimes: [], skipped: [] });
+    kept.set(keptKey('legacy'), JSON.stringify({ times: [['a', at]], skipped: ['c'] }));
+    expect(readKept(storage, 'legacy')).toEqual({ chosenTimes: [], skipped: ['c'] });
+    kept.set(keptKey('acc-3'), '{"chosenTimes":[["a","x"]],"skipped":[1]}');
+    expect(readKept(storage, 'acc-3')).toEqual({ chosenTimes: [], skipped: [] });
+    expect(readKept(null, 'acc-1')).toEqual({ chosenTimes: [], skipped: [] });
   });
 
   it('names its button and says why a press did nothing', () => {
     expect(approveLabel(1, 1)).toBe('Approve & schedule 1');
     expect(approveLabel(30, 30)).toBe('Approve & schedule all 30');
+    expect(approveLabel(2, 2)).toBe('Approve & schedule both');
     expect(approveLabel(2, 5)).toBe('Approve & schedule 2');
     expect(approveLabel(0, 5)).toBe('Approve & schedule');
-    expect(moreWords(1)).toBe('1 more waits. They appear here after you approve these.');
+    expect(moreWords(1)).toBe('1 older draft is waiting. It will appear as you finish reviewing these drafts.');
     expect(nothingReady({ ready: 2, skipped: 2, needing: 0, out: 0 })).toBe('You skipped every draft. Nothing was scheduled.');
     expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 0 })).toBe('Choose a time and where each post goes first. Nothing was scheduled.');
     expect(nothingReady({ ready: 0, skipped: 0, needing: 2, out: 2 })).toBe('Each draft left needs a change first. Its reason is under it. Nothing was scheduled.');
@@ -366,7 +474,7 @@ describe('the short marks of a row (the redesign: one chip per network, the fix 
 
   it("marks a row with no time, a time that cannot be used or no social account, and its button is that row's fix", () => {
     const row = full('a', { socialAccountIds: ['b1'] });
-    expect(rowChips(row, ACCOUNTS, NO_TIME)).toEqual([{ network: null, tag: 'No time yet', sentence: NO_TIME }]);
+    expect(rowChips(row, ACCOUNTS, NO_TIME)).toEqual([{ network: null, tag: 'No posting time', sentence: NO_TIME }]);
     expect(rowFix(rowChips(row, ACCOUNTS, NO_TIME), NO_TIME)).toBe('choose_time');
     const passed = rowProblem(row, NOW - 1, NOW)!;
     expect(rowChips(row, ACCOUNTS, passed)).toEqual([{ network: null, tag: 'Time has passed', sentence: passed }]);
@@ -415,9 +523,6 @@ describe('the empty screen', () => {
     expect(emptyWords(undefined)).toEqual({ title: 'No drafts to review', line: null, action: null });
   });
 
-  it('says why Ready is empty while drafts wait below', () => {
-    expect(NOTHING_READY_YET).toBe('Nothing is ready yet. Each draft below needs a change first.');
-  });
 });
 
 describe('what Approve all sends is the Ready card, less the rows skipped', () => {

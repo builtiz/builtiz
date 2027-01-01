@@ -94,7 +94,7 @@ for (const settled of ['posted', 'failed'] as const) {
       await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByRole('link', { name: '1 Posted' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Recently posted' }).getByText(title)).toBeVisible();
     } else {
-      await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByRole('link', { name: /1 Failed.*Review failed post/ })).toHaveAttribute('href', '/drafts/10000000-0000-4000-8000-000000000002?view=failed');
+      await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByRole('link', { name: 'Review delivery' })).toHaveAttribute('href', '/drafts/10000000-0000-4000-8000-000000000002?view=failed');
     }
     expect(scheduledReads).toBeGreaterThan(reads);
     expect(traffic.sent.filter(({method, url}) => method === 'GET' && new URL(url).pathname === '/api/drafts')).toHaveLength(draftReads);
@@ -228,8 +228,8 @@ test('dashboard gives the next draft and accounts show upcoming posts affected b
     return route.fulfill({ json: { posts: query.get('view') === 'scheduled' ? [row] : [], total: query.get('view') === 'scheduled' ? 1 : 0, next: null } });
   });
   await page.goto('/dashboard');
-  await expect(page.getByRole('link', { name: /Next step Continue your draft Finish this draft/ })).toHaveAttribute('href', '/drafts/' + draftId);
-  await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByText('All time', { exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Continue writing', exact: true })).toHaveAttribute('href', '/drafts/' + draftId);
+  await expect(page.getByRole('region', { name: 'All posts and drafts' }).getByRole('heading', { name: 'Finish this draft' })).toBeVisible();
   await expect(page.getByRole('link', { name: /Sample Studio.*Reconnect soon.*1 upcoming post scheduled after sign-in ends/ })).toHaveAttribute('href', '/social-accounts?reconnect=' + accountId);
   await page.goto('/social-accounts');
   const affected = page.getByRole('link', { name: '1 upcoming post scheduled after sign-in ends' });

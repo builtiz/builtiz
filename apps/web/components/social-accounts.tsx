@@ -67,6 +67,7 @@ export function SocialAccountsScreen() {
   /** The account the question is about, kept while the question closes. */
   const askedFor = useRef<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [reconnectUnavailable, setReconnectUnavailable] = useState(false);
   const [upcoming, setUpcoming] = useState<PostPage | null>(null);
   const now = useNow();
   const list = useRef<HTMLUListElement>(null);
@@ -106,6 +107,7 @@ export function SocialAccountsScreen() {
   useEffect(() => {
     if (status !== 'ready') return;
     const asked = formAsked({ reconnect, connect }, accounts, turnedOn);
+    if (reconnect !== null) setReconnectUnavailable(turnedOn && asked.open === null);
     const target = asked.open?.accountId ? accounts.find((account) => account.id === asked.open?.accountId) : undefined;
     // A link never sends the person off to another site by itself: for LinkedIn the row's own Reconnect takes the keyboard.
     if (target && signsInOnItsPage(target.network)) {
@@ -204,6 +206,9 @@ export function SocialAccountsScreen() {
         {status === 'ready' && requestedAccess && !accessAccount ? (
           <Notice tone="note" role="status">This social account isn’t available. Choose a connected account below to view its permissions.</Notice>
         ) : null}
+        {status === 'ready' && reconnectUnavailable ? (
+          <Notice tone="note" role="status">This reconnect link no longer points to one of your social accounts. Choose an account below or connect another.</Notice>
+        ) : null}
         {notice ? (
           <Notice
             role="status"
@@ -272,6 +277,7 @@ export function SocialAccountsScreen() {
                   leaving={leaving}
                   onReconnect={() => {
                     cancelProfileNavigation(owner);
+                    setReconnectUnavailable(false);
                     openConnectForm(account.id);
                   }}
                   onDisconnect={() => {
@@ -471,7 +477,7 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, upcoming, canC
                 ? 'flex w-fit max-w-full flex-col after:absolute after:inset-0 hover:text-link'
                 : 'flex w-fit max-w-full items-center gap-1 underline-offset-2 after:absolute after:inset-0 hover:text-link hover:underline'}
             >
-              <span className="truncate font-semibold">{name}</span>
+              <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{name}</span>
               {linkedChannel ? (
                 <span className="inline-flex items-center gap-1 text-sm text-link underline underline-offset-2 hover:decoration-2">
                   Discord · Open channel <ArrowUpRight className="size-4 shrink-0" aria-hidden="true" />
@@ -489,13 +495,13 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, upcoming, canC
               className="flex min-w-0 w-fit max-w-full items-center gap-1 text-left font-semibold underline-offset-2 hover:text-link hover:underline pointer-coarse:min-h-11"
               onClick={() => void openProfile()}
             >
-              <span className="truncate">{checkingProfile ? 'Checking profile…' : name}</span>
+              <span className="min-w-0 [overflow-wrap:anywhere]">{checkingProfile ? 'Checking profile…' : name}</span>
               <ArrowUpRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             </button>
           ) : (
-            <span className={`font-semibold ${account.network === 'telegram' && !account.handle ? '[overflow-wrap:anywhere]' : 'truncate'}`} title={name}>{name}</span>
+            <span className="min-w-0 font-semibold [overflow-wrap:anywhere]">{name}</span>
           )}
-          {!linkedChannel ? <span className="truncate text-xs text-muted-foreground" title={kind}>{kind}</span> : null}
+          {!linkedChannel ? <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{kind}</span> : null}
           {account.telegramChatTitle ? (
             <span className="text-xs text-muted-foreground [overflow-wrap:anywhere]">Title in Telegram · {account.telegramChatTitle}</span>
           ) : null}

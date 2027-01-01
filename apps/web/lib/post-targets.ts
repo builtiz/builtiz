@@ -213,6 +213,8 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
   let chosen: string[] = [];
   /** The set the API holds, as far as this tab knows; null for a draft the API does not have yet. */
   let held: string[] | null = null;
+  // A lost reply may follow a completed PUT. Even a return to the old set needs confirmation.
+  let uncertain = false;
   let known: readonly Choosable[] = [];
   /** The draft had an account to choose from: the first one connected later is then the person's to tick. */
   let hadChoice = false;
@@ -224,7 +226,7 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
   const tell = () => {
     for (const listener of listeners) listener();
   };
-  const waiting = () => draftId !== null && held !== null && !sameSet(chosen, held);
+  const waiting = () => draftId !== null && held !== null && (uncertain || !sameSet(chosen, held));
 
   function later(ms: number): void {
     clearTimeout(timer);
@@ -241,15 +243,19 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       let refused = false;
       try {
         await deps.send(id, ids);
-        if (draftId === id) held = ids;
+        if (draftId !== id) return;
+        held = ids;
+        uncertain = false;
         retries = 0;
       } catch (error) {
+        if (draftId !== id) return;
         // Refused (400): the same set would be refused again. The set shown goes back to the one the API holds.
         refused = (error as { status?: unknown } | null)?.status === 400;
         if (refused) {
-          if (draftId === id && held) chosen = [...held];
+          if (held && !uncertain) chosen = [...held];
           retries = 0;
         }
+        if (!refused) uncertain = true;
         const wait = refused ? undefined : retryAfterMs[retries];
         if (wait !== undefined) {
           retries += 1;
@@ -291,6 +297,7 @@ export function createAccountChoice(deps: ChoiceDeps): AccountChoice {
       draftId = input.draftId;
       known = input.accounts;
       hadChoice = anyChoosable(known);
+      uncertain = false;
       held = input.saved === null ? null : [...input.saved];
       // A draft never starts on two accounts of a network that takes one per post (X): the newest stays.
       chosen = keepOnePerPost(startingChoice(input), [], known, deps.held?.() ?? []).ids;

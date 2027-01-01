@@ -52,6 +52,8 @@ import {
   serverAddress,
 } from '@/lib/assistants';
 import { readOnReturn } from '@/lib/read-on-return';
+import { socialAccountAccessHref } from '@/lib/social-account-access';
+import { reconnectAddress } from '@/lib/connect-form';
 import { saveAssistantAccess, settingsAccessChange } from '@/lib/settings-assistant-access';
 import { fetchMe } from '@/lib/sign-in-api';
 import { useTimeZone } from '@/lib/time-zone';
@@ -256,6 +258,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
               <>
                 <AssistantDraftRequest place="settings" noSocialAccounts={socialAccounts !== null && !socialAccounts.some(account => account.state !== 'disconnected')} />
                 <p className="text-body text-ink-secondary">{ASSISTANTS_PROMISE} {MCP_REDISCOVER}</p>
+                <p className="text-xs text-muted-foreground">Activity times update at most once an hour.</p>
               </>
             ) : null}
             {assistants.length > 0 ? (
@@ -580,12 +583,12 @@ function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: 
   );
 }
 
-/** How many social accounts a row shows as pictures; more show as "+N", and every one is said on hover and to screen readers. */
-const PICTURES_SHOWN = 6;
+/** Show the first few destinations by name and offer the rest in the same row. */
+const ACCOUNTS_SHOWN = 4;
 
 /**
  * One assistant (lib/assistants.ts `rowWords`): its mark, name and address, then what it may do and where, and a line
- * with an amber sign for each thing the person must do before it can post. When it was last used sits beside the
+ * with an amber sign for each thing the person must do before it can post. The recorded activity time sits beside the
  * buttons on a wide screen, under the name on a phone, where the buttons stay beside the name. The address is always
  * shown in words: it is how a look-alike name shows. Disconnect is in the "…" menu, as on Social accounts.
  */
@@ -606,7 +609,6 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         <span className="hidden text-muted-foreground sm:inline"> · {assistant.address}</span>
       </p>
       <div className="flex shrink-0 items-center gap-3">
-        <span className="hidden text-xs text-muted-foreground sm:inline">{row.time}</span>
         <span className="flex items-center gap-1">
           <Button variant="secondary" size="sm" className="pointer-coarse:h-11" onClick={onChange} aria-label={`Change what ${assistant.name} may do`}>
             Change
@@ -623,12 +625,10 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
           </DropdownMenu>
         </span>
       </div>
-      {/* On a phone the address moves under the name, with the time. */}
-      {/* A capital only for "an app on this computer": a web address is shown exactly as it is. The time starts with one. */}
       <p className={`col-[2/-1] text-xs text-muted-foreground [overflow-wrap:anywhere] sm:hidden ${onThisComputer(assistant.address) ? 'first-letter:uppercase' : ''}`}>
-        <span className="sm:hidden">{`${assistant.address} · `}</span>
-        {row.time}
+        {assistant.address}
       </p>
+      <p className="col-[2/-1] text-xs text-muted-foreground">{row.time}</p>
       {row.reach?.kind === 'drafts' ? <p className="col-[2/-1] text-body text-ink-secondary">Drafts only</p> : null}
       {row.reach?.kind === 'line' ? <p className="col-[2/-1] text-body text-ink-secondary">{row.reach.words}</p> : null}
       {row.reach?.kind === 'accounts' ? <MayPostTo accounts={row.reach.accounts} /> : null}
@@ -645,7 +645,7 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
         <ul className="col-[2/-1] flex flex-col gap-1 text-body">
           {accountsToReconnect.map(account => (
             <li key={account.id} className="[overflow-wrap:anywhere]">
-              <Link href={`/social-accounts?access=${account.id}`} className="font-semibold text-link underline">
+              <Link href={reconnectAddress(account.id)} className="font-semibold text-link underline">
                 Reconnect {shownName(account)} on {RULES[account.network].name}
               </Link>
             </li>
@@ -656,28 +656,33 @@ function AssistantRow({ assistant, socialAccounts, onChange, onDisconnect }: { a
   );
 }
 
-/**
- * "May post to", then the pictures of those social accounts side by side (never overlapping: each picture's corner
- * badge says its network); each one's name on hover and all of them for screen readers, with "(needs reconnecting)"
- * after one that does (`mayPostToName`), and in Change.
- */
+/** Show destination identities in words so touch and keyboard users can review posting access. */
 function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
-  const words = accounts.map(mayPostToName);
-  const shown = accounts.slice(0, PICTURES_SHOWN);
-  const more = accounts.length - shown.length;
+  const shown = accounts.slice(0, ACCOUNTS_SHOWN);
+  const remaining = accounts.slice(ACCOUNTS_SHOWN);
+  const accountList = (items: SocialAccount[]) => (
+    <ul className="grid gap-1.5 sm:grid-cols-2">
+      {items.map(account => (
+        <li key={account.id} className="flex min-w-0 items-center gap-2">
+          <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
+          <span className="min-w-0 [overflow-wrap:anywhere]">{mayPostToName(account)}</span>
+        </li>
+      ))}
+    </ul>
+  );
   return (
-    <p className="col-[2/-1] flex flex-wrap items-center gap-x-2 gap-y-1 text-body text-ink-secondary">
-      {MAY_POST_TO}
-      <span className="sr-only">{` ${words.join('; ')}.`}</span>
-      <span aria-hidden="true" title={words.join('\n')} className="flex items-center">
-        <span className="flex gap-1.5">
-          {shown.map((account) => (
-            <AccountPicture key={account.id} network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
-          ))}
-        </span>
-        {more > 0 ? <span className="ml-1.5 text-xs font-semibold tabular-nums">{`+${more}`}</span> : null}
-      </span>
-    </p>
+    <div className="col-[2/-1] flex min-w-0 flex-col gap-1.5 text-body text-ink-secondary">
+      <p>{MAY_POST_TO} {accounts.length} {accounts.length === 1 ? 'account' : 'accounts'}</p>
+      {accountList(shown)}
+      {remaining.length > 0 ? (
+        <details className="rounded-sm">
+          <summary className="w-fit cursor-pointer rounded-sm font-medium text-link underline underline-offset-2 pointer-coarse:min-h-11">
+            Show {remaining.length} more {remaining.length === 1 ? 'account' : 'accounts'}
+          </summary>
+          <div className="mt-1">{accountList(remaining)}</div>
+        </details>
+      ) : null}
+    </div>
   );
 }
 
@@ -821,7 +826,7 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
           {account && posting && !cannotGrant ? <p className="text-body text-muted-foreground">{choicesFor(original)[0].hint}</p> : null}
           {account && posting && !cannotGrant && !original.canPost ? <p className="text-body text-muted-foreground">{changeLine(original)}</p> : null}
           {account ? (
-            <Link href={`/social-accounts?access=${account.id}`} className="text-body font-semibold text-link underline [overflow-wrap:anywhere]">
+            <Link href={account.state === 'needs_reconnecting' ? reconnectAddress(account.id) : socialAccountAccessHref(account.id)} className="text-body font-semibold text-link underline [overflow-wrap:anywhere]">
               {account.state === 'needs_reconnecting' ? `Reconnect ${shownName(account)} on ${RULES[account.network].name}` : 'View account permissions'}
             </Link>
           ) : null}

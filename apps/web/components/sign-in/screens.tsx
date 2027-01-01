@@ -109,12 +109,14 @@ export function SignInScreen() {
       setWaiting(false);
       return setProblem(learned === 'nobody' ? NOT_KEPT : UNREACHABLE);
     }
-    setWaiting(false);
     // An account made before the email link and never finished: its email's owner chooses the password from a new link.
     // A copy not taking new accounts sends Create account's link to nobody, so there the reset link does it, and a new
     // copy needs its set-up code first (lib/sign-in-words.ts, neverConfirmed).
     const neverConfirmedWords = outcome.kind === 'unconfirmed' ? neverConfirmed(options?.signUps) : null;
-    if (neverConfirmedWords) return setProblem(neverConfirmedWords);
+    if (neverConfirmedWords) {
+      setWaiting(false);
+      return setProblem(neverConfirmedWords);
+    }
     if (outcome.kind === 'unconfirmed') {
       const sent = await startSignUp(email);
       if (sent.kind === 'ok') {
@@ -122,12 +124,14 @@ export function SignInScreen() {
         return router.push(withNext(`/check-email?email=${encodeURIComponent(email)}`, next));
       }
       // Refused (an email Create account no longer takes, such as one with an apostrophe): the reset still works.
+      setWaiting(false);
       return setProblem(problemOf(sent, NEVER_CONFIRMED));
     }
+    setWaiting(false);
     setProblem(signInProblem(outcome));
-    // The email stays. The password is emptied and takes the cursor, ready for another try.
+    // A mismatch needs different credentials. For a wait or a connection failure keep what the person typed.
     const field = form.elements.namedItem('password');
-    if (field instanceof HTMLInputElement) {
+    if (field instanceof HTMLInputElement && (outcome.kind === 'wrong' || outcome.kind === 'refused')) {
       field.value = '';
       field.focus();
     }
@@ -136,7 +140,12 @@ export function SignInScreen() {
   return (
     <SignInCard title="Sign in to Builtiz">
       {note ? <CardMessage tone="note">{note}</CardMessage> : null}
-      {options === null ? <CardMessage tone="problem">{UNREACHABLE}</CardMessage> : null}
+      {options === null ? (
+        <CardMessage tone="problem">
+          Builtiz could not load all sign-in options. Try again if you usually sign in with a connected service.
+          <Button type="button" variant="outline" className="mt-2 block min-h-11" onClick={() => window.location.reload()}>Reload sign-in options</Button>
+        </CardMessage>
+      ) : null}
       {options ? <NetworkButtons networks={options.networks} comeBackTo={next} onProblem={setProblem} /> : null}
       {/* A first sign-in with a network makes an account while sign-ups are open: the same line as Create account. */}
       {options?.signUps === 'open' && options.networks.length > 0 ? <LegalLine /> : null}
@@ -236,6 +245,11 @@ export function CreateAccountScreen() {
       <SignInCard title="Create your account">
         <CardMessage tone={options === null ? 'problem' : 'note'}>{options === null ? UNREACHABLE : closed}</CardMessage>
         {options?.signUps === 'closed' ? <LaunchListLink primary /> : null}
+        {options === null ? (
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => window.location.reload()}>
+            Check again
+          </Button>
+        ) : null}
         <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
@@ -304,7 +318,7 @@ export function CheckEmailScreen() {
   }
   if (!options || options.signUps === 'closed' || !options.email) {
     const message = !options
-      ? 'Builtiz could not check whether sign-ups are open. Reload this page to try again.'
+      ? 'Builtiz could not check whether sign-ups are open.'
       : options.signUps === 'closed'
         ? 'Builtiz is not taking new accounts right now.'
         : 'This copy of Builtiz sends no email. Sign in with your password.';
@@ -312,6 +326,11 @@ export function CheckEmailScreen() {
       <SignInCard title="Sign in">
         <CardMessage tone="problem">{message}</CardMessage>
         {options?.signUps === 'closed' ? <LaunchListLink primary /> : null}
+        {options === null ? (
+          <Button type="button" variant="outline" className="min-h-11" onClick={() => window.location.reload()}>
+            Check again
+          </Button>
+        ) : null}
         <Link href={withNext('/sign-in', next)} className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
         </Link>
@@ -706,6 +725,17 @@ export function SetUpScreen() {
     setWaiting(false);
     setProblem(problemOf(outcome, "That code doesn't match the one in the log."));
   };
+
+  if (options === undefined) return <SignInCard title="Set up Builtiz"><CardLoading /></SignInCard>;
+  if (options === null) return (
+    <SignInCard title="Set up Builtiz">
+      <CardMessage tone="problem">Builtiz could not check whether set-up is needed.</CardMessage>
+      <Button type="button" variant="outline" className="min-h-11" data-first-field onClick={() => window.location.reload()}>
+        Check again
+      </Button>
+      <Link href={withNext('/sign-in', next)} className={quietLink}>Back to sign in</Link>
+    </SignInCard>
+  );
 
   return (
     <SignInCard title="Set up Builtiz">

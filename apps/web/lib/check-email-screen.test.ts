@@ -16,7 +16,10 @@ it.each([undefined, null])('does not promise a link before options are known (%s
   vi.spyOn(pieces, 'useSignInOptions').mockReturnValue(options);
   const html = renderToStaticMarkup(createElement(CheckEmailScreen));
   expect(html).not.toMatch(/We sent|Resend email|choose your password|sample@builtiz.test/);
-  if (options === null) expect(html).toContain('Reload this page to try again.');
+  if (options === null) {
+    expect(html).toMatch(/<button[^>]*>Check again<\/button>/);
+    expect(html).toContain('/sign-in?next=%2Fdrafts');
+  }
 });
 
 it.each([

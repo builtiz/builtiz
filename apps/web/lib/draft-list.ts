@@ -1,20 +1,13 @@
 /** Plain rules of the list of drafts: how rows are grouped by age, and where the arrow keys go. */
 
-export type AgeGroup = 'Today' | 'This week' | 'Older';
+import { browserZone, pastGroup, type PastGroup } from './schedule-times';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export type AgeGroup = PastGroup;
 
-/**
- * Which group a draft edited at `iso` belongs to, seen at `now`: today by the
- * reader's own calendar day, the 6 days before it, or older.
- */
-export function ageGroup(iso: string, now: number): AgeGroup {
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
+/** Group by calendar days in the same time zone as the visible edit time. */
+export function ageGroup(iso: string, now: number, zone = browserZone()): AgeGroup {
   const edited = Date.parse(iso);
-  if (edited >= today.getTime()) return 'Today';
-  if (edited >= today.getTime() - 6 * DAY_MS) return 'This week';
-  return 'Older';
+  return Number.isFinite(edited) ? pastGroup(edited, zone, now) : 'Older';
 }
 
 /**

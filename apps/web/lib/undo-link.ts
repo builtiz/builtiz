@@ -48,7 +48,7 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
   const started = kept > 0 ? `On ${accounts(kept)} it had already started, so Builtiz could not stop it there.` : '';
   const stillChecking = checking > 0 ? `On ${accounts(checking)} Builtiz is still checking whether it posted, so it was not moved.` : '';
   // Where a post is still being checked, where it posted is not known yet.
-  const seeIt = checking > 0 ? 'Open Builtiz to see what happened.' : 'Open Builtiz to see where it posted.';
+  const seeIt = 'Open Builtiz to check the status.';
   switch (outcome) {
     case 'undone':
       // Nothing left to move: already moved back, or changed in Builtiz since.
@@ -61,7 +61,7 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
       };
     case 'too_late':
       if (kept === 0 && checking > 0) {
-        return { title: 'Still checking', words: 'Builtiz is still checking whether this post was posted, so nothing was moved back. Open Builtiz in 15 minutes to see what happened.' };
+        return { title: 'Still checking', words: 'Builtiz is still checking whether this post was posted, so nothing was moved back. Check the status in Builtiz in 15 minutes.' };
       }
       return { title: 'Too late to stop it', words: ['Builtiz had already started posting it. Nothing was moved back.', stillChecking, seeIt].filter(Boolean).join(' ') };
     case 'used':
@@ -69,7 +69,7 @@ export function undoWords(result: UndoResult): { title: string; words: string; t
     case 'ended':
       return { title: 'This link has ended', words: 'Nothing was changed. Open Builtiz to see the post.' };
     case 'unknown':
-      return { title: "This link can't be used", words: 'It may have been cut short. Nothing was changed. Open the link from the email again, or unschedule the post in Builtiz.' };
+      return { title: "This link can't be used", words: 'It may have been cut short. Nothing was changed. Open the link from the email again, or check Scheduled in Builtiz.' };
   }
 }
 

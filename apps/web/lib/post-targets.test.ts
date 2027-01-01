@@ -246,6 +246,44 @@ describe('choosing accounts for a saved draft', () => {
     expect(calls).toEqual([['sky'], ['sky', 'linked']]);
   });
 
+  it('returning to Approvals waits for the deselection of an account still saving', async () => {
+    let release!: () => void;
+    const calls: string[][] = [];
+    const { choice } = setUp({
+      send: async (_draftId: string, ids: readonly string[]) => {
+        calls.push([...ids]);
+        if (calls.length === 1) await new Promise<void>(resolve => { release = resolve; });
+      },
+    });
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });
+    choice.toggle('sky');
+    await settle(500);
+    choice.toggle('sky');
+    expect(choice.unsent()).toBe(false);
+    let returned = false;
+    const back = choice.flush().then(() => { returned = true; });
+    await settle(0);
+    expect(returned).toBe(false);
+    release();
+    await back;
+    expect(calls).toEqual([['sky'], []]);
+    expect(choice.chosen()).toEqual([]);
+    expect(choice.unsent()).toBe(false);
+  });
+
+  it('confirms an empty choice if the previous selection may have reached the server', async () => {
+    const { choice, sent, failNextSend } = setUp();
+    choice.open({ draftId: 'd1', saved: [], last: [], accounts: [SKY_HELD] });
+    failNextSend();
+    choice.toggle('sky');
+    await choice.flush();
+    choice.toggle('sky');
+    expect(choice.unsent()).toBe(true);
+    await choice.flush();
+    expect(sent.map(call => call.ids)).toEqual([['sky'], []]);
+    expect(choice.unsent()).toBe(false);
+  });
+
   it('a whole set at once (a network, All, None, Undo) shows at once and is sent once, without accounts that cannot be chosen', async () => {
     const { choice, sent } = setUp();
     choice.open({ draftId: 'd1', saved: ['sky'], last: [], accounts: [SKY, LINKED, GONE] });
