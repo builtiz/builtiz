@@ -3,7 +3,7 @@
  * (docs/architecture.md, "AI assistants"). Plain code with tests; the screen only shows what this says.
  */
 
-import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledMany, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
+import { APPROVE_MANY_MAX, isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledMany, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { send, type Answer } from './assistants';
 import { formattedOf } from './draft-saver';
 import { whatFits, WRITE_FIRST } from './schedule-actions';
@@ -28,6 +28,31 @@ export interface ApproveItem {
   revision: number;
   publishAt: string;
   socialAccountIds: string[];
+}
+
+/**
+ * Keep one press within both scheduling and Undo limits. Each chosen account can add one post.
+ * Take a prefix in review order, so all remaining unskipped drafts wait for a later press.
+ * A press can supply the IDs shown in its preview, which prevents another draft taking the place
+ * of one whose time has passed since that preview was drawn.
+ */
+export function approvalBatch(items: readonly ApproveItem[], reviewedIds?: ReadonlySet<string>): ApproveItem[] {
+  const ready: ApproveItem[] = [];
+  let postCount = 0;
+  for (const item of items) {
+    if (reviewedIds && !reviewedIds.has(item.id)) continue;
+    postCount += item.socialAccountIds.length;
+    if (ready.length === APPROVE_MANY_MAX || postCount > APPROVE_MANY_MAX * 5) break;
+    ready.push(item);
+  }
+  return ready;
+}
+
+/** What is still waiting after the explicitly selected batch. */
+export function laterBatchWords(left: number): string {
+  if (left === 0) return '';
+  if (left === 1) return '1 other ready draft stays for a later batch.';
+  return `${left} other ready drafts stay for a later batch.`;
 }
 
 /** Keep the review order and the corresponding batch aligned, even when the API lists oldest first. */

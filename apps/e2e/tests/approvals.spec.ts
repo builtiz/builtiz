@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { expect, test, type Page } from '@playwright/test';
+import type { ApprovalDraft, ScheduledMany } from '@builtiz/contracts';
 import { E2E } from '../ports.mjs';
 
 /**
@@ -384,6 +385,97 @@ test.describe('Approvals', () => {
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) expect(postsOf(title)).toBe(0);
     for (const title of [PLAIN, NO_CHANNEL, ALONE]) await skip(title, 'Include');
     await expect(approveAll(page)).toHaveText('Approve & schedule all 3');
+  });
+
+  test('a large ready group leaves the last draft for a later batch and Undo moves only the approved posts back', async ({ page }) => {
+    const at = Date.now();
+    const publishAt = new Date(at + 86_400_000).toISOString();
+    const drafts: ApprovalDraft[] = Array.from({ length: 51 }, (_, index) => ({
+      id: `77777777-7777-4777-8677-${String(index + 1).padStart(12, '0')}`,
+      title: `Batch draft ${index + 1}`,
+      excerpt: 'A sample studio update.',
+      text: 'A sample studio update.',
+      versions: {},
+      revision: 2,
+      socialAccountIds: [SKY],
+      proposedPublishAt: publishAt,
+      writtenBy: 'Claude',
+      createdAt: new Date(at - index * 1_000).toISOString(),
+    }));
+    const firstBatch = drafts.slice(0, 50);
+    const later = drafts[50]!;
+    const receipt: ScheduledMany = {
+      results: firstBatch.map((draft, index) => ({
+        id: draft.id,
+        outcome: 'scheduled',
+        posts: [{
+          id: `77777777-7777-4777-8678-${String(index + 1).padStart(12, '0')}`,
+          draftId: draft.id,
+          title: draft.title,
+          text: draft.text,
+          state: 'scheduled',
+          publishAt,
+          postedAt: null,
+          network: 'bluesky',
+          socialAccount: { id: SKY, network: 'bluesky', handle: 'ada.bsky.social', name: 'Ada', state: 'connected' },
+          url: null,
+          problem: null,
+          changed: false,
+          scheduledBy: null,
+        }],
+        leftOut: [],
+      })),
+    };
+    const postIds = receipt.results.flatMap(result => result.outcome === 'scheduled' ? result.posts.map(post => post.id) : []);
+    let waiting = drafts;
+    const scheduleWrites: unknown[] = [];
+    const undoWrites: unknown[] = [];
+    await page.route(url => url.pathname === '/api/approvals', route => route.fulfill({ json: { drafts: waiting, total: waiting.length } }));
+    await page.route('**/api/approvals/count', route => route.fulfill({ json: { total: waiting.length } }));
+    await page.route('**/api/drafts/schedule-many', route => {
+      scheduleWrites.push(route.request().postDataJSON());
+      waiting = [later];
+      return route.fulfill({ json: receipt });
+    });
+    await page.route('**/api/posts/cancel-many', route => {
+      undoWrites.push(route.request().postDataJSON());
+      waiting = drafts;
+      return route.fulfill({ json: { canceled: postIds, kept: [] } });
+    });
+
+    await page.setViewportSize({ width: 375, height: 812 });
+    await page.goto('/approvals');
+    const ready = group(page, 'ready');
+    const button = approveAll(page);
+    const deferredRow = page.locator(`[data-approval-row="${later.id}"]`);
+    await expect(ready).toHaveCount(51);
+    await expect(page.locator('section[data-group="ready"] h2')).toHaveText('Ready · 51');
+    await expect(button).toHaveText('Approve & schedule 50');
+    await expect(button).toHaveAccessibleDescription(/first 50 ready drafts.*1 other ready draft stays for a later batch/);
+    await expect(deferredRow.getByText('Later batch', { exact: true })).toBeVisible();
+    await expect(ready.filter({ hasText: 'Later batch' })).toHaveCount(1);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+    await expect(button).toBeInViewport();
+
+    await button.click();
+    await expect(message(page)).toContainText('Scheduled 50 posts.');
+    await expect(message(page)).toContainText('1 other ready draft stays for a later batch.');
+    await expect(ready).toHaveCount(1);
+    await expect(deferredRow).toBeVisible();
+    await expect(button).toHaveText('Approve & schedule 1');
+    await expect(button).toBeEnabled();
+    expect(scheduleWrites).toEqual([{ items: firstBatch.map(draft => ({
+      id: draft.id, revision: draft.revision, publishAt, socialAccountIds: [SKY],
+    })) }]);
+
+    await message(page).getByRole('button', { name: 'Undo' }).click();
+    await expect(message(page)).toContainText('Moved 50 posts back. They wait here again.');
+    await expect(ready).toHaveCount(51);
+    await expect(button).toHaveText('Approve & schedule 50');
+    await expect(button).toBeEnabled();
+    await expect(deferredRow.getByText('Later batch', { exact: true })).toBeVisible();
+    expect(undoWrites).toEqual([{ ids: postIds }]);
+    expect(scheduleWrites).toHaveLength(1);
   });
 
   test('on a phone nothing runs past the edge, and the menu still shows its count', async ({ page }, info) => {

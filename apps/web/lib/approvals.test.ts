@@ -1,6 +1,6 @@
 import type { ApprovalDraft, AttachedMedia, Post, ScheduledOne, SocialAccount } from '@builtiz/contracts';
 import { describe, expect, it } from 'vitest';
-import { approvalChanges, schedulingReceipt, reviewTimes, changedListWords, newestDrafts, approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, approvalUndoNotice, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
+import { approvalBatch, laterBatchWords, approvalChanges, schedulingReceipt, reviewTimes, changedListWords, newestDrafts, approvalAccounts, emptyWords, rowState, ownWordsHint, rowChips, rowFix, videoLength, listBehind, pressPlan, rowsOut, fileName, filesLabel, oneNotReady, draftName, leftOutWords, needsNext, rowNeeds, shownChoices, TIKTOK_FROM_THE_POST, approveItems, approveLabel, keptKey, moreWords, readKept, writeKept, NO_ACCOUNT, NO_TIME, nothingReady, approvalUndoNotice, postsBack, postsMade, resultWords, rowProblem, startingAt, undoneWords } from './approvals';
 
 const NOW = Date.parse('2026-12-04T17:00:00Z');
 const Z = 'America/New_York';
@@ -88,6 +88,62 @@ describe('Approve all', () => {
     expect(rowProblem(rows[2]!, at, NOW)).toBe(NO_ACCOUNT);
     expect(rowProblem(rows[3]!, null, NOW)).toBe(NO_TIME);
     expect(rowProblem(rows[0]!, NOW - 1, NOW)).toMatch(/passed/);
+  });
+
+  it('keeps each group press at 50 drafts and leaves the remaining ready rows in order', () => {
+    const rows = Array.from({ length: 52 }, (_, i) => draft(String(i)));
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    const eligible = pressPlan(rows, times, new Set(['1']), NOW, new Map(), new Map()).ready;
+    expect(eligible).toHaveLength(51);
+    expect(approvalBatch(eligible.slice(0, 50))).toEqual(eligible.slice(0, 50));
+    const batch = approvalBatch(eligible);
+    expect(batch).toEqual(eligible.slice(0, 50));
+    expect(batch[0]?.id).toBe('0');
+    expect(batch[1]?.id).toBe('2');
+    expect(eligible.slice(batch.length).map(item => item.id)).toEqual(['51']);
+    expect(approveLabel(batch.length, rows.length)).toBe('Approve & schedule 50');
+    expect(laterBatchWords(1)).toBe('1 other ready draft stays for a later batch.');
+    expect(laterBatchWords(2)).toBe('2 other ready drafts stay for a later batch.');
+    expect(laterBatchWords(0)).toBe('');
+  });
+
+  it('limits the group to 250 possible Undo targets, including a draft with many social accounts', () => {
+    const accounts = (count: number) => Array.from({ length: count }, (_, i) => `account-${i}`);
+    const rows = [...Array.from({ length: 5 }, (_, i) => draft(String(i), { socialAccountIds: accounts(50) })), draft('next')];
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    const ready = pressPlan(rows, times, new Set(), NOW, new Map(), new Map()).ready;
+    const batch = approvalBatch(ready);
+    expect(batch.map(item => item.id)).toEqual(['0', '1', '2', '3', '4']);
+    expect(ready.slice(batch.length).map(item => item.id)).toEqual(['next']);
+    const receipt: ScheduledOne[] = batch.map(item => ({
+      id: item.id,
+      outcome: 'scheduled',
+      posts: item.socialAccountIds.map(id => ({ id: `${item.id}-${id}`, state: 'scheduled' }) as Post),
+      leftOut: [],
+    }));
+    const undo = postsMade(receipt);
+    expect(undo).toHaveLength(250);
+    expect(new Set(undo.map(post => post.draftId))).toEqual(new Set(batch.map(item => item.id)));
+    expect(new Set(undo.map(post => post.id)).size).toBe(250);
+
+    // Do not pass over the next unreviewed row to squeeze a smaller one into this press.
+    const nearlyFull = ready.map(item => item.id === '3' ? { ...item, socialAccountIds: accounts(49) } : item);
+    expect(approvalBatch(nearlyFull)).toEqual(nearlyFull); // 249 + 1 exactly.
+    const tooLarge = nearlyFull.map(item => item.id === 'next' ? { ...item, socialAccountIds: accounts(2) } : item);
+    const last = { ...tooLarge[5]!, id: 'last', socialAccountIds: accounts(1) };
+    expect(approvalBatch([...tooLarge, last])).toEqual(tooLarge.slice(0, 5)); // 249 + 2 crosses the cap even though the last draft could fit.
+
+  });
+
+  it('does not replace a row whose time passed with another row from a later batch', () => {
+    const rows = Array.from({ length: 51 }, (_, i) => draft(String(i)));
+    const times = new Map(rows.map(row => [row.id, NOW + 3_600_000]));
+    times.set('0', NOW + 120_000);
+    const reviewed = approvalBatch(pressPlan(rows, times, new Set(), NOW, new Map(), new Map()).ready);
+    const pressed = pressPlan(rows, times, new Set(), NOW + 1, new Map(), new Map()).ready;
+    expect(pressed.map(item => item.id)).not.toContain('0');
+    expect(pressed.map(item => item.id)).toContain('50');
+    expect(approvalBatch(pressed, new Set(reviewed.map(item => item.id)))).toEqual(reviewed.slice(1));
   });
 
   it('leaves out a row refused at the last press, and keeps the choices for the tab, for its own account only', () => {

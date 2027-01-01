@@ -4,13 +4,13 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Local return journey.** Dashboard gives one next action based on delivery checks, drafts awaiting review, unfinished writing or a scheduled post. First-time writers can compare two versions of an example. Approvals requests the newest drafts first. Choosing an account opens the editor at that step and leads back to the same row. A missing or incomplete scheduling reply asks the writer to check Scheduled and refresh before trying again.
+- **Return journey.** Dashboard gives one next action based on delivery checks, drafts awaiting review, unfinished writing or a scheduled post. First-time writers can compare two versions of an example. Approvals requests the newest drafts first. Choosing an account opens the editor at that step and leads back to the same row. A missing or incomplete scheduling reply asks the writer to check Scheduled and refresh before trying again.
 
-- **Local workspace review.** Write, Calendar, Dashboard, Analytics and media reuse distinguish record times from planned posting times. Write and Calendar explain stale lists and offer retries. Preview can switch between accounts on one network. Save warnings lead back to recovery. Check Calendar after a lost time change reply. Sign-in, billing, support and settings offer recovery at the point of failure. Public product images need fresh captures before release.
+- **Workspace review.** Write, Calendar, Dashboard, Analytics and media reuse distinguish record times from planned posting times. Write and Calendar explain stale lists and offer retries. Preview can switch between accounts on one network. Save warnings lead back to recovery. Check Calendar after a lost time change reply. Sign-in, billing, support and settings offer recovery at the point of failure.
 
-- **Local assistant permissions.** When allowing scheduling, select or clear the listed accounts together and review the count before confirming. The same control appears when editing access in Settings. New connections still start with Drafts only.
+- **Assistant permissions.** When allowing scheduling, select or clear the listed accounts together and review the count before confirming. The same control appears when editing access in Settings. New connections still start with Drafts only.
 
-- **Local draft review.** Approvals shows the assistant and creation time down to the second, newest first within each group. Refresh drafts picks up changes while keeping manually chosen times. A new draft can never join a batch just because the user returned to the tab.
+- **Draft review.** Approvals shows the assistant and creation time down to the second, newest first within each group. Refresh drafts picks up changes while keeping manually chosen times. Returning to the tab does not add new drafts to a batch. Each press covers up to 50 reviewed drafts and 250 posts so Undo can cover the entire batch. Larger groups show which drafts wait for a later press.
 
 - **Local assistant artwork and setup.** The homepage and assistant directory link to four verified guides around the puffin. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. All fourteen proposed clients still need verification before public release.
 

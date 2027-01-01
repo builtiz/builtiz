@@ -20,6 +20,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   approvalAccounts,
+  approvalBatch,
   approvalChanges,
   changedListWords,
   newestDrafts,
@@ -40,6 +41,7 @@ import {
   fileName,
   filesLabel,
   leftOutWords,
+  laterBatchWords,
   listApprovals,
   listBehind,
   videoLength,
@@ -238,6 +240,9 @@ export function Approvals() {
   const needs = useMemo(() => new Map((drafts ?? []).map((draft) => [draft.id, rowNeeds(draft, accounts)])), [drafts, accounts]);
   const out = useMemo(() => rowsOut(problems, needs), [problems, needs]);
   const items = useMemo(() => (drafts ? approveItems(drafts, times, skipped, now, out) : []), [drafts, times, skipped, now, out]);
+  const batch = useMemo(() => approvalBatch(items), [items]);
+  const batchIds = useMemo(() => new Set(batch.map((item) => item.id)), [batch]);
+  const laterIds = useMemo(() => new Set(items.slice(batch.length).map((item) => item.id)), [items, batch]);
 
   /**
    * After a change that may move a row to the other card, where it is drawn again: the keyboard goes to that row's
@@ -278,7 +283,10 @@ export function Approvals() {
     const at = Date.now();
     setNow(at);
     // What this press sends, and the rows it leaves out for what a network still needs, named in its message.
-    const { ready, left } = pressPlan(drafts, times, skipped, at, problems, needs, only);
+    const plan = pressPlan(drafts, times, skipped, at, problems, needs, only);
+    const ready = approvalBatch(plan.ready, only ? undefined : batchIds);
+    const left = plan.left;
+    const later = plan.ready.length - ready.length;
     if (ready.length === 0) {
       // The message of the last press, with its Undo, stays: a press with nothing ready must not take that Undo away.
       // A row's own press still answers: the keyboard and a screen reader go to the reason under that row.
@@ -342,7 +350,7 @@ export function Approvals() {
     // Undo only: a second button leaves no room for the words on a phone.
     const anyRefused = results.some((one) => one.outcome === 'refused');
     // A draft already scheduled before the press is no failure: with nothing new made, only a refusal reads as one.
-    say([resultWords(results, zone, Date.now()), leftOutWords(left)].filter(Boolean).join(' '), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
+    say([resultWords(results, zone, Date.now()), leftOutWords(left), laterBatchWords(later)].filter(Boolean).join(' '), made.length > 0 ? { undo: () => void undo(made), duration: UNDO_MS } : anyRefused ? { tone: 'failed' } : { tone: 'worked' });
     // Reconcile without adding unreviewed rows to another press of Approve all.
     void load({});
   };
@@ -448,17 +456,25 @@ export function Approvals() {
   };
 
   const approveAll = (where: 'head' | 'foot') => (
-    // With nothing ready but skipped rows it stays pressable, quieter, and the press says why.
-    <Button
-      size={where === 'foot' ? 'lg' : 'default'}
-      variant={items.length === 0 ? 'secondary' : 'default'}
-      className={where === 'foot' ? 'h-11 w-full' : 'shrink-0'}
-      aria-disabled={busy || checkSchedule || reviewChanged || undefined}
-      data-approve-all
-      onClick={() => void approve()}
-    >
-      {waiting ? 'Scheduling…' : approveLabel(items.length, readyRows.length)}
-    </Button>
+    <div className={laterIds.size ? 'flex flex-col gap-1.5' : undefined}>
+      {laterIds.size > 0 && (
+        <p id={`approval-batch-${where}`} className="text-xs text-ink-secondary">
+          Includes the first {batch.length} ready {batch.length === 1 ? 'draft' : 'drafts'} you haven’t skipped. {laterBatchWords(laterIds.size)}
+        </p>
+      )}
+      {/* With nothing ready but skipped rows it stays pressable, quieter, and the press says why. */}
+      <Button
+        size={where === 'foot' ? 'lg' : 'default'}
+        variant={batch.length === 0 ? 'secondary' : 'default'}
+        className={where === 'foot' ? 'h-11 w-full' : 'shrink-0 self-end'}
+        aria-disabled={busy || checkSchedule || reviewChanged || undefined}
+        aria-describedby={laterIds.size ? `approval-batch-${where}` : undefined}
+        data-approve-all
+        onClick={() => void approve()}
+      >
+        {waiting ? 'Scheduling…' : approveLabel(batch.length, readyRows.length)}
+      </Button>
+    </div>
   );
 
   const rowOf = ({ draft, problem, chips, fix }: (typeof shown)[number]) => (
@@ -476,7 +492,8 @@ export function Approvals() {
       needs={needs.get(draft.id) ?? []}
       waiting={busy || checkSchedule || reviewChanged}
       newest={total > 1 && draft.id === drafts?.[0]?.id}
-      alone={items.length === 1 && items[0]!.id === draft.id}
+      alone={batch.length === 1 && batch[0]!.id === draft.id}
+      laterBatch={laterIds.has(draft.id)}
       onApprove={() => void approve(draft)}
       onRetry={() => void load().then(() => focusRow(draft.id, 'main'))}
       onDelete={() => void remove(draft)}
@@ -714,6 +731,7 @@ function ApprovalRow({
   open,
   onToggle,
   alone,
+  laterBatch,
 }: {
   draft: ApprovalDraft;
   newest: boolean;
@@ -738,6 +756,8 @@ function ApprovalRow({
   onToggle: () => void;
   /** The only row Approve all sends: the card's button is its Approve, so the row has none of its own. */
   alone: boolean;
+  /** This ready row stays for a later press of the group button. */
+  laterBatch: boolean;
 }) {
   const more = useRef<HTMLButtonElement>(null);
   // In the order the draft chose them.
@@ -792,7 +812,7 @@ function ApprovalRow({
             {created ? <span>Created <time dateTime={draft.createdAt}>{created}</time></span> : 'Creation time unavailable'}
           </p>
         </div>
-        {skipped ? <Badge variant="secondary">Skipped</Badge> : null}
+        {skipped ? <Badge variant="secondary">Skipped</Badge> : laterBatch ? <Badge variant="secondary">Later batch</Badge> : null}
       </div>
       {draft.title ? <p className={`text-body font-semibold [overflow-wrap:anywhere] ${open ? '' : 'line-clamp-2'}`}>{draft.title}</p> : null}
       {/* Two lines, then "Show all": every word that will post is one press away. */}
