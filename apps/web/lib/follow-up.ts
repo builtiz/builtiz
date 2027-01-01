@@ -3,8 +3,10 @@ import { RULES } from '@builtiz/connectors/rules';
 import { TITLE_MAX } from './drafts-api';
 
 /** Only confirmed deliveries are a source for follow-up content. The original draft can have since been edited. */
-export function followUpSource(draft: Draft, accounts: readonly SocialAccount[], allowImages: boolean, allowVideos: boolean, deliveryId?: string) {
-  const confirmed = draft.posts.filter(post => post.state === 'posted' && post.postedAt && (!deliveryId || post.id === deliveryId))
+export function followUpSource(draft: Draft, accounts: readonly SocialAccount[], allowImages: boolean, allowVideos: boolean, deliveryIds?: readonly string[]) {
+  // An empty Analytics selection must never fall back to the full draft.
+  const visible = deliveryIds && new Set(deliveryIds);
+  const confirmed = draft.posts.filter(post => post.state === 'posted' && post.postedAt && (!visible || visible.has(post.id)))
     .sort((first, second) => Date.parse(second.postedAt!) - Date.parse(first.postedAt!));
   const latest = confirmed[0];
   if (!latest) return null;

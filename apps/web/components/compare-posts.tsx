@@ -118,7 +118,7 @@ function PickPosts({ options, network, owner, zone }: {
             </label>
             <p>{post.excerpt || post.title || 'Media post'}</p>
             <div className="flex justify-start">
-              <FollowUp key={post.id} draftId={post.draftId} deliveryId={post.id} owner={owner} title={i ? 'second post' : 'first post'} />
+              <FollowUp key={post.id} draftId={post.draftId} deliveryIds={[post.id]} owner={owner} title={i ? 'second post' : 'first post'} />
             </div>
           </div>
         ))}

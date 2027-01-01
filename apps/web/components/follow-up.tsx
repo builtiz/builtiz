@@ -20,8 +20,8 @@ import { shownName } from '../lib/shown-name';
 import { say } from '../lib/toasts';
 
 /** Starts with confirmed deliveries and never makes a schedule or changes the original post. */
-export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryId }: {
-  draftId: string; owner: string; iconOnly?: boolean; title?: string; tabIndex?: number; deliveryId?: string;
+export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryIds }: {
+  draftId: string; owner: string; iconOnly?: boolean; title?: string; tabIndex?: number; deliveryIds?: readonly string[];
 }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
@@ -53,17 +53,23 @@ export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryId
     media: (id: string) => readMedia(id, owner),
   });
 
+  // A request can only carry a sample while its writing-sample picker is mounted.
+  function clearVoice() {
+    copying.current++;
+    setCopyStatus('');
+    setVoice('');
+  }
+
   async function load() {
     const token = ++request.current;
     setLoading(true);
     setSource(null);
-    setVoice('');
-    setCopyStatus('');
+    clearVoice();
     setProblem('');
     try {
       const [draft, social] = await Promise.all([calls.read(draftId), calls.accounts()]);
       if (!valid(token)) return;
-      const next = followUpSource(draft, social.accounts, !!social.images, !!social.videos, deliveryId);
+      const next = followUpSource(draft, social.accounts, !!social.images, !!social.videos, deliveryIds);
       setSource(next);
       if (!next) setProblem('There are no confirmed deliveries to use yet.');
     } catch {
@@ -75,9 +81,7 @@ export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryId
 
   function changeOpen(next: boolean) {
     if (running.current) return;
-    copying.current++;
-    setCopyStatus('');
-    setVoice('');
+    clearVoice();
     setOpen(next);
     if (next) {
       if (attempt.current) return;
@@ -109,6 +113,7 @@ export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryId
     if (!source || !belongs() || running.current || existing) return;
     const token = request.current;
     running.current = true;
+    clearVoice();
     setBusy(true);
     setProblem('');
     let created = false;
@@ -200,7 +205,15 @@ export function FollowUp({ draftId, owner, iconOnly, title, tabIndex, deliveryId
               </span>
             </label>
             {!!Object.keys(source.versions).length && <label className="flex items-start gap-2 rounded-lg border p-3">
-              <input type="checkbox" checked={reuseVersions} disabled={busy || !!attempt.current} onChange={event => { copying.current++; setCopyStatus(''); setReuseVersions(event.target.checked); }} className="mt-0.5 size-5 shrink-0 accent-foreground" />
+              <input type="checkbox" checked={reuseVersions} disabled={busy || !!attempt.current} onChange={event => {
+                  const keep = event.target.checked;
+                  if (!followUpRequest(source, keep)) clearVoice();
+                  else {
+                    copying.current++;
+                    setCopyStatus('');
+                  }
+                  setReuseVersions(keep);
+                }} className="mt-0.5 size-5 shrink-0 accent-foreground" />
               <span><strong className="font-medium">Keep network versions</strong><span className="block text-sm text-ink-secondary">Reuse the latest confirmed words for each network.</span></span>
             </label>}
             {!!source.media.length && <label className="flex items-start gap-2 rounded-lg border p-3">

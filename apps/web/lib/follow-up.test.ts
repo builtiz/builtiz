@@ -48,13 +48,16 @@ describe('follow-up from confirmed posts', () => {
       delivery('b', linked, 'Newer post', '2026-12-09T12:01:00Z'),
       { ...delivery('c', blue, 'Failed post', '2026-12-10T12:00:00Z'), state: 'failed', postedAt: null },
     ]);
-    const selected = followUpSource(draft, [blue, linked], true, true, 'a')!;
+    const selected = followUpSource(draft, [blue, linked], true, true, ['a'])!;
     expect(selected.text).toBe('First post');
     expect(selected.destinations).toEqual([blue]);
     expect(selected.versions).toEqual({});
     expect(selected.networks).toEqual(['bluesky']);
-    expect(followUpSource(draft, [blue, linked], true, true, 'c')).toBeNull();
-    expect(followUpSource(draft, [blue, linked], true, true, 'missing')).toBeNull();
+    expect(followUpRequest(selected, true)).not.toContain('Newer post');
+    expect(followUpSource(draft, [blue, linked], true, true, [])).toBeNull();
+    expect(followUpSource(draft, [blue, linked], true, true, ['a', 'b'])?.versions).toEqual({ bluesky: 'First post' });
+    expect(followUpSource(draft, [blue, linked], true, true, ['c'])).toBeNull();
+    expect(followUpSource(draft, [blue, linked], true, true, ['missing'])).toBeNull();
   });
 
   it('builds a reviewable AI request from confirmed text only, without account identifiers, draft edits or media', () => {
