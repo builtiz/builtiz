@@ -141,7 +141,7 @@ export function registerAssistantMedia(server: McpServer, { db, appUrl }: ToolDe
 
   server.registerTool('attach_draft_media', {
     title: 'Add existing files to a draft',
-    description: 'Appends the selected files from an owned source draft or its retained posts to an unscheduled draft at the given revision. Keeps existing files, their order and the source file descriptions. Use list_draft_media on both drafts for the IDs and revision. This never schedules or posts.',
+    description: 'Appends the selected files from an owned source draft or its retained posts to an unscheduled draft at the given revision. Keeps existing files, their order and the source file descriptions. This never schedules or posts.',
     inputSchema: attachArgs,
     annotations: { title: 'Add existing files to a draft', readOnlyHint: false, destructiveHint: false, openWorldHint: false },
   }, forAssistant('attach_draft_media', (assistant, args: z.infer<typeof attachArgs>) => attachDraftMedia(db, appUrl, assistant.accountId, args)));

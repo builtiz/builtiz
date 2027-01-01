@@ -135,8 +135,8 @@ describe('the tool list', () => {
       expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
     }
     // The host must ask. The API receives the post details, never evidence of a chat reply.
-    for (const name of ['schedule_post', 'post_now', 'unschedule_post']) {
-      expect(byName.get(name)?.description).toContain('only after they say yes in the chat');
+    for (const name of ['schedule_post', 'post_now', 'unschedule_post', 'undo_delivery']) {
+      expect(byName.get(name)?.description).toContain('explicit confirmation in chat');
     }
   });
 });
