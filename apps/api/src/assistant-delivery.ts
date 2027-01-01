@@ -265,13 +265,13 @@ export function registerDeliveryTools(
 ) {
   server.registerTool('get_delivery', {
     title: 'Check a delivery',
-    description: 'Shows the current result on each social account for one scheduling request. Send its submission ID from schedule_post or post_now. A post being checked may still appear. Read the result before considering another request.',
+    description: 'Shows the outcome for each account by submission ID. A delivery being checked may still appear. A second request risks a duplicate until the original outcome is known.',
     inputSchema,
     annotations: { title: 'Check a delivery', readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, forAssistant('get_delivery', async (assistant, args) => toResult(await getDelivery(posting.db, posting.appUrl, assistant, args))));
   server.registerTool('undo_delivery', {
     title: 'Undo a delivery',
-    description: 'After the person confirms, moves any still-scheduled posts that can be undone back to drafts. Send the submission ID from schedule_post or post_now. Read the result for each social account.',
+    description: 'Moves eligible scheduled posts for one submission ID back to drafts. This action requires the person’s explicit confirmation in chat. Returns the outcome for each account.',
     inputSchema,
     annotations: { title: 'Undo a delivery', readOnlyHint: false, destructiveHint: true, openWorldHint: false },
   }, forAssistant('undo_delivery', async (assistant, args) => toResult(mayPost(assistant)
