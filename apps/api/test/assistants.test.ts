@@ -141,8 +141,8 @@ async function connect(person: TestPerson, options: { name?: string; canPost?: b
 
 const initialize = { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } } };
 
-function callMcp(token?: string, body: object = initialize) {
-  const call = server().post('/mcp').set('accept', 'application/json, text/event-stream').set('content-type', 'application/json');
+function callMcp(token?: string, body: object = initialize, path = '/mcp') {
+  const call = server().post(path).set('accept', 'application/json, text/event-stream').set('content-type', 'application/json');
   if (token) call.set('authorization', `Bearer ${token}`);
   return call.send(body);
 }
@@ -183,6 +183,34 @@ describe('discovery', () => {
     expect(resource.body.scopes_supported).not.toContain('offline_access');
     const metadata = await server().get('/.well-known/oauth-authorization-server/api/auth').expect(200);
     expect(metadata.body.scopes_supported).toContain('offline_access');
+  });
+
+  it('can ask for sign-in at discovery without changing the resource or other connections', async () => {
+    const path = '/mcp?auth=required';
+    const list = { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} };
+    const drafts = { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'list_drafts', arguments: {} } };
+    const preview = { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'preview_post', arguments: { text: 'Hello' } } };
+    const ordinary = await callMcp(undefined, drafts).expect(401);
+    for (const body of [initialize, { jsonrpc: '2.0', id: 1, method: 'server/discover' }, list, preview, drafts]) {
+      const answer = await callMcp(undefined, body, path).expect(401);
+      expect(answer.headers['www-authenticate']).toEqual(ordinary.headers['www-authenticate']);
+    }
+    await server().get(path).expect('allow', 'POST').expect(405);
+    for (const suffix of ['', '?auth=optional', '?auth=required&other=1', '?auth=required&auth=required']) {
+      await callMcp(undefined, list, `/mcp${suffix}`).expect(200);
+    }
+
+    const ada = await api.person();
+    await ada.agent.post(path).send(initialize).expect(401);
+    const { accessToken } = await connect(ada, { canPost: false });
+    await callMcp(accessToken, initialize, path).expect(200);
+    const read = await callMcp(accessToken, drafts, path).expect(200);
+    expect(read.text).not.toContain('"isError":true');
+    await callMcp(accessToken, drafts).expect(200);
+    await callMcp('invalid', preview, path).expect(401);
+    const [row] = await handle.db.select().from(assistants);
+    await ada.agent.delete(`/api/assistants/${row!.id}`).expect(204);
+    await callMcp(accessToken, initialize, path).expect(401);
   });
 
   it('asks a disconnected assistant to sign in again for drafts and posts', async () => {

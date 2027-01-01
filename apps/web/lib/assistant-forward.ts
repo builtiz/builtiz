@@ -92,7 +92,12 @@ export async function forwardAssistantCall(request: NextRequest, { timeoutMs }: 
   }
 
   try {
-    const upstream = await fetch(new URL(plan.path, base), {
+    const url = new URL(plan.path, base);
+    // Some assistants only discover OAuth when challenged on their first MCP call.
+    // Keep the canonical path and forward only this explicit sign-in option, never arbitrary query parameters.
+    const signInQuery = '?auth=required';
+    if (plan.path === '/mcp' && request.nextUrl.search === signInQuery) url.search = signInQuery;
+    const upstream = await fetch(url, {
       method: request.method,
       headers,
       ...(body !== undefined ? { body } : {}),
