@@ -237,8 +237,9 @@ export function createMcpRoutes(deps: {
     const counted = named ? await take(`mcp:${caller}`, freePerMinute, messageCount(body)) : ({ allowed: true } as const);
     if (counted === 'unknown') return refuseInWords(body, request.headers.get(PROTOCOL_HEADER), NOT_COUNTED, 503);
     if (!counted.allowed) return tooMany(body, request.headers.get(PROTOCOL_HEADER), TOO_MANY_FREE_CALLS, counted.retryAfterSeconds);
-    // A call to any other tool gets the challenge that asks the host to sign in.
-    if (!onlyFreeTools(body)) return withToken(call);
+    // Some hosts decide whether to sign in only during discovery. Opt in on the original request,
+    // after counting it. The challenge and the token still name the same query-free MCP resource.
+    if (new URL(request.url).search === '?auth=required' || !onlyFreeTools(body)) return withToken(call);
     return server.fetch(call, { authInfo: { token: '', clientId: '', scopes: [], extra: { caller } } });
   });
 
