@@ -1,6 +1,6 @@
 'use client';
 
-import { approvalEditHref } from '@/lib/approval-arrival';
+import { approvalEditHref, approvalTarget } from '@/lib/approval-arrival';
 import { activityDate } from '../lib/activity-date';
 import { RULES } from '@builtiz/connectors/rules';
 import type { ApprovalDraft, AttachedMedia, SocialAccount, SocialNetwork } from '@builtiz/contracts';
@@ -132,8 +132,8 @@ export function Approvals() {
   useEffect(() => {
     if (returned.current || !drafts) return;
     returned.current = true;
-    const id = window.location.hash.slice(1);
-    if (!id.startsWith('approval-')) return;
+    const id = approvalTarget(window.location);
+    if (!id) return;
     const row = document.getElementById(id);
     if (row?.hasAttribute('data-approval-row')) {
       row.focus({ preventScroll: true });
@@ -800,7 +800,7 @@ function ApprovalRow({
   const timeWords = at !== null ? rowWords(at, zone, now) : 'Set posting time';
   return (
     <li id={`approval-${draft.id}`} tabIndex={-1} aria-label={name} aria-describedby={createdId}
-      className="flex scroll-mt-24 flex-col gap-1.5 py-3.5 focus:rounded-lg focus:bg-scheduled/40 focus:outline-offset-2" data-approval-row={draft.id}>
+      className="flex scroll-mt-24 flex-col gap-1.5 py-3.5 focus:-mx-2 focus:rounded-lg focus:bg-scheduled/40 focus:px-2 focus:outline-offset-2" data-approval-row={draft.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-body">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

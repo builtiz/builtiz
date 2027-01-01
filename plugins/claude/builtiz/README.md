@@ -4,6 +4,8 @@ Turn a newsletter, release note or event announcement into posts that fit each n
 
 ## Try it in chat
 
+Start a new standard Claude chat. Type `/builtiz`, select **launch-campaign** and try the example below. If a skill appears in the menu but Claude cannot load it, switch out of incognito mode and start a new chat. Use a fictional example for your first try.
+
 > Our library is opening on Sundays at 10 am for the first time this week. Write one LinkedIn post and one Bluesky post. Keep both in chat.
 
 **LinkedIn** · Looking for a quiet place to study on the weekend? Starting this week, the library opens at 10 am on Sundays.
@@ -24,7 +26,7 @@ Turn a newsletter, release note or event announcement into posts that fit each n
 
 You can write in chat without a Builtiz account. For saved drafts, calendar checks or reports, open the Builtiz connector in the plugin and sign in. New Builtiz registrations are currently closed.
 
-Start with **Drafts only**. If several profiles match, name the ones you want. Saved templates and groups need separate access in Builtiz Settings. The skills can save new drafts when you ask. None schedules or publishes a post. Open **Approvals** in Builtiz to review saved AI drafts. Scheduling and posting through the connector require separate permission for the selected accounts and explicit confirmation.
+Start with **Drafts only**. If several profiles match, name the ones you want. Saved templates and groups need separate access in Builtiz Settings. The skills can save new drafts when you ask. None schedules or publishes a post. After saving, follow **Review in Builtiz** or open **Approvals** in Builtiz. Scheduling and posting through the connector require separate permission for the selected accounts and explicit confirmation.
 
 Builtiz counts confirmed deliveries separately from drafts. One draft delivered to two profiles counts as two deliveries. Public engagement counts are available for supported Bluesky and Mastodon posts. Missing counts stay unknown.
 

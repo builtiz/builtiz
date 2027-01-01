@@ -570,6 +570,9 @@ test.describe('Approvals', () => {
   });
 
   test('a connected writer can copy a request, return to Approvals and see the first draft', async ({ page }, info) => {
+    // This journey also runs on its own, without the preceding empty-state test.
+    const existing = [...ids.values()].map(id => `'${id}'`).join(', ');
+    if (existing) sql(`update drafts set deleted_at = now() where id in (${existing}) and deleted_at is null`);
     await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } },
     }));
@@ -589,6 +592,13 @@ test.describe('Approvals', () => {
       await expect(page.locator('html')).toHaveAttribute('data-copied', await request.inputValue());
       await expect(page.getByText('Copied. Paste it in your chat.')).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const idea = section.getByLabel('Your idea (optional)');
+      await idea.fill('Sunday hours start this week.');
+      await expect(request).toHaveValue(/Sunday hours start this week/);
+      await expect(request).toHaveValue(/Leave the accounts unselected/);
+      await expect(page.getByText('Copied. Paste it in your chat.')).toHaveCount(0);
+      await copy.press('Enter');
+      await expect(page.locator('html')).toHaveAttribute('data-copied', await request.inputValue());
       await section.screenshot({ path: info.outputPath(`connected-settings-${width}.png`), animations: 'disabled' });
       await page.getByRole('link', { name: 'Open Approvals' }).click();
       await expect(page).toHaveURL(/\/approvals$/);
@@ -603,13 +613,20 @@ test.describe('Approvals', () => {
     await expect(request).toBeFocused();
     await expect(page.getByText('Copy the selected request and paste it into your connected AI assistant.')).toBeVisible();
     const account = sql('select id from accounts order by created_at limit 1');
-    const title = 'First draft from chat';
+    const title = 'Sunday library hours';
     const id = sql(`insert into drafts (account_id, title, assistant_id) values ('${account}', '${title}', '${ASSISTANT}') returning id`).split('\n')[0]!;
     ids.set(title, id);
-    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'A first draft to review.')`);
+    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'Planning a weekend visit? Starting this week, the library opens on Sundays at 10 am.')`);
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
     await expect(row(page, title)).toBeVisible();
     await expect(copy).toHaveCount(0);
+    for (const width of [1280, 820, 375]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/approvals?draft=' + id);
+      await expect(page.locator('#approval-' + id)).toBeFocused();
+      await expect(row(page, title)).toBeInViewport();
+      await page.screenshot({ path: info.outputPath(`review-${width}.png`), fullPage: true, animations: 'disabled' });
+    }
     // The first draft has neither an account nor a posting time. Both choices are reachable without opening Show all.
     await expect(group(page, 'needs').filter({ hasText: title })).toHaveCount(1);
     await expect(row(page, title).getByRole('link', { name: /^Choose account\b/ })).toHaveAttribute('href', `/drafts/${id}?from=approvals&step=accounts`);
@@ -617,6 +634,8 @@ test.describe('Approvals', () => {
     await expect(approveAll(page)).toHaveCount(0);
     expect(postsOf(title)).toBe(0);
     sql(`update drafts set deleted_at = now() where id = '${id}'`);
+    await page.reload();
+    await expect(page.getByText('That draft is no longer in this list.', { exact: false })).toBeVisible();
   });
 
   test('deleting a newly arrived draft clears the previous batch confirmation', async ({ page }) => {

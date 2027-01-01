@@ -20,8 +20,8 @@ For example, a notice saying “Saturday photo walk, 9 am. Meet in the library a
 
 For a Builtiz length check, call `preview_post` separately with the final text of each version. If too long, trim the least useful detail and recheck. For Mastodon, distinguish an assumed limit from a known server limit. Do not send the source document.
 
-To save, resolve requested profiles with `list_social_accounts`. Ask which handle to use if several match. For a named saved group, use `list_account_groups` only with permission. If members are unavailable, ask which profiles to use. Never substitute an account. A draft without chosen profiles can stay unassigned.
+When saving, use `list_social_accounts` only to resolve requested profiles. Ask which handle to use if several match. For a named saved group, use `list_account_groups` only with permission. If members are unavailable, ask which profiles to use. Never substitute an account. A draft without chosen profiles can stay unassigned.
 
 Call `create_draft` once. Use a short title, one base `text`, lowercase network keys in `versions` and only chosen `socialAccountIds`. Different wording for two accounts on the same network needs separate drafts. Clarify that split before saving. Omit scheduling fields.
 
-Confirm the saved title and show the versions. For an uncertain result, reconcile with `list_drafts` and `get_draft` before any retry. If access fails, keep the copy in chat and explain what remains unsaved. Never schedule or publish.
+Confirm the saved title and show the versions. Include the returned `approveLink` as “Review in Builtiz” only on a confirmed save. If missing, direct the user to Approvals without guessing a URL. For an uncertain result, reconcile with `list_drafts` and `get_draft` before any retry. If access fails, keep the copy in chat and explain what remains unsaved. Never schedule or publish.

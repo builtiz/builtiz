@@ -61,6 +61,7 @@ export function StoryCopy({ text, what, label = 'Copy' }: { text: string; what: 
 }
 
 export function StoryExamplePanel({ assistant: original, networks, paidAvailable, sample: fallback }: StoryContentProps & { sample: Pick<AssistantStorySample, 'idea' | 'drafts'> }) {
+  const [saveRequest, setSaveRequest] = useState(false);
   const pair = useDraftSelection();
   const directory = !original && Boolean(pair?.client);
   const assistant = pair?.client ?? original;
@@ -74,7 +75,10 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
   const selected = choices.find(({ network }) => hash === `#draft-${network}`) ?? choices.find(one => one.network === pair?.network?.id) ?? choices[0];
   if (!selected) return null;
   const draft = sample.drafts[selected.network];
-  const prompt = `${sample.idea} Write a draft for ${selected.name}. Don’t schedule or post.`;
+  const destination = saveRequest
+    ? 'Save one draft in Builtiz for my review. Leave the accounts unselected.'
+    : 'Keep it in this chat. Don’t save it.';
+  const prompt = `${sample.idea} Write a draft for ${selected.name}. ${destination} Don’t schedule or post.`;
   const href = `/networks/${selected.network}${assistant ? `?assistant=${encodeURIComponent(assistant.id)}` : ''}`;
   function choose(network: ExampleNetwork) {
     pair?.chooseNetwork(network);
@@ -114,7 +118,13 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
             <strong>Your prompt</strong>
             <StoryCopy key={prompt} text={prompt} what="prompt" />
           </div>
-          <p>{prompt}</p>
+          <p id="example-request" aria-live="polite">{prompt}</p>
+          <label className={styles.saveRequest}>
+            <input type="checkbox" className="size-5 shrink-0 accent-foreground" disabled={!interactive}
+              checked={saveRequest} aria-controls="example-request" onChange={event => setSaveRequest(event.currentTarget.checked)} />
+            Ask to save a draft in Builtiz
+          </label>
+          {saveRequest && <small className={styles.saveHelp}>Send this prompt in your connected assistant. Review the draft in Approvals.</small>}
         </div>
         <svg className={styles.flight} viewBox="0 0 120 58" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M2 32C32 51 60 46 56 20C52 1 22 23 53 35C73 43 97 20 114 15M94 12L115 14L107 32" />
