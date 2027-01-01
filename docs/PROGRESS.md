@@ -10,6 +10,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local directory navigation.** Desktop menus show every eligible guide in a grid. On mobile, choose a category or search across all three. Larger assistant catalogs offer filters on the site and a searchable picker in Settings. Four clients have current checks. Each proposed client still needs an independent sign-in and publishing workflow check.
 
+- **Local assistant tool descriptions.** Each of the 24 tools describes its own action. Shared instructions explain how to handle missing group members, time zones and explicit confirmation before posting or canceling. Permissions are unchanged.
+
 - **Local MCP setup.** The public guide and Settings offer six JSON formats. Fourteen proposed guides have private examples. The newest are Grok chat, Mistral Vibe, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
 
 - **Local assistant sign-in.** Hosts that check for sign-in only during setup can request it on the first MCP call. The standard address still supports previews before sign-in. No new guide is enabled. Hosted verification is pending.
