@@ -582,7 +582,8 @@ for (const filtered of [false, true]) {
     await expect(status).toContainText(/0 posts in this period · 1 post in .+ \(-1\)/);
     const primary = page.locator('[data-slot="button"][data-variant="default"]:visible');
     await expect(primary).toHaveCount(1);
-    await expect(primary).toHaveText(filtered ? 'Reset filters' : 'Write a post');
+    await expect(primary).toHaveText(filtered ? 'Reset filters' : 'Open Calendar');
+    if (!filtered) await expect(primary).toHaveAttribute('href', '/calendar');
     await screenshot(page, filtered ? 'empty-filter' : 'empty-month-phone');
     expect(reads()).toHaveLength(2);
   });
@@ -740,7 +741,7 @@ for (const width of [375, 1280]) {
     const primary = page.locator('[data-slot="button"][data-variant="default"]:visible');
 
     async function verifyAction(action: ReturnType<Page['getByRole']>, variant: 'default' | 'outline', state: string) {
-      // The populated report uses a quiet export action; orange marks an invitation to write or reset an empty view.
+      // The populated report uses a quiet export action; orange marks the next step for an empty view.
       await expect(action).toHaveAttribute('data-variant', variant);
       await expect(action).toBeEnabled();
       await expect(primary).toHaveCount(variant === 'default' ? 1 : 0);
@@ -750,7 +751,13 @@ for (const width of [375, 1280]) {
     }
 
     await page.goto('/analytics');
-    await verifyAction(page.getByRole('link', { name: 'Write a post', exact: true }), 'default', 'empty');
+    const calendar = page.getByRole('link', { name: 'Open Calendar', exact: true });
+    await verifyAction(calendar, 'default', 'empty');
+    await expect(calendar).toHaveAttribute('href', '/calendar');
+    const write = page.getByRole('link', { name: 'Write a post', exact: true });
+    await expect(write).toBeVisible();
+    await expect(write).toHaveAttribute('data-variant', 'outline');
+    await expect(write).toHaveAttribute('href', '/drafts/new');
     await expect(csv(page)).toHaveCount(0);
 
     posts = samplePosts();
@@ -789,9 +796,12 @@ test('keeps a date reset available in an empty custom report and suppresses expo
 
   await page.goto('/analytics');
   const period = page.getByRole('combobox', { name: 'Period' });
-  await expect(page.getByRole('link', { name: 'Write a post' })).toBeVisible();
+  const calendar = page.getByRole('link', { name: 'Open Calendar', exact: true });
+  const write = page.getByRole('link', { name: 'Write a post', exact: true });
+  await expect(calendar).toBeVisible();
   await period.selectOption('custom');
-  await expect(page.getByRole('link', { name: 'Write a post' })).toHaveAttribute('data-variant', 'default');
+  await expect(calendar).toHaveAttribute('data-variant', 'default');
+  await expect(write).toHaveAttribute('data-variant', 'outline');
   const reset = page.getByRole('button', { name: 'Reset filters' });
   await expect(reset).toHaveAttribute('data-variant', 'ghost');
   posts = samplePosts();
@@ -805,7 +815,8 @@ test('keeps a date reset available in an empty custom report and suppresses expo
     await expect(page.getByText('Loading posts…')).toBeVisible();
     await expect(summary(page, RELEASE_TITLE)).toHaveCount(0);
     await expect(csv(page)).toBeDisabled();
-    await expect(page.getByRole('link', { name: 'Write a post' })).toHaveCount(0);
+    await expect(calendar).toHaveCount(0);
+    await expect(write).toHaveCount(0);
     await expect(reset).toBeVisible();
   } finally {
     unblock();

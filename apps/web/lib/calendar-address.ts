@@ -66,15 +66,14 @@ export function draftFrom(draftId: string, back: string): string {
   return `/drafts/${draftId}?${new URLSearchParams({ back }).toString()}`;
 }
 
-/** The lists of Write: drafts, and the posts made from them. Failed shows only when there are failed posts. */
+/** The lists of Write: drafts, and the posts made from them. */
 export const WRITE_LISTS = ['drafts', 'scheduled', 'posted', 'failed'] as const;
 export type WriteList = (typeof WRITE_LISTS)[number];
 
-/** The list Write shows: the one its address names (`/?view=scheduled`), else Drafts. Failed only when there are failed posts. */
-export function writeListOf(search: string, anyFailed: boolean): WriteList {
+/** The list Write shows: the one its address names (`/?view=scheduled`), else Drafts. Honor direct links even before the counts load. */
+export function writeListOf(search: string): WriteList {
   const named = new URLSearchParams(search).get('view');
-  if (named === 'failed') return anyFailed ? 'failed' : 'drafts';
-  return named === 'scheduled' || named === 'posted' ? named : 'drafts';
+  return named === 'failed' || named === 'scheduled' || named === 'posted' ? named : 'drafts';
 }
 
 /** The address of a list of Write. */

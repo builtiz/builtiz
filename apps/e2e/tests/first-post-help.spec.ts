@@ -29,24 +29,30 @@ for (const width of [390, 1280]) {
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await reopen.press('Enter');
 
-    const dialog = page.getByRole('dialog', { name: 'What are you writing for?' });
+    const dialog = page.getByRole('dialog', { name: 'Find your first post idea' });
     const text = dialog.getByRole('textbox', { name: 'Your starter text' });
     await expect(dialog).toBeVisible();
     const personal = dialog.getByRole('radio', { name: /^My own content/ });
     await expect(personal).toBeFocused();
     await expect(personal).toBeChecked();
-    await expect(text).toHaveValue(/\[insight\]/);
+    await expect(text).toHaveValue(/balcony garden/);
     await expect(text).toBeEditable();
+    const comparison = dialog.getByText('See the same idea on two networks');
+    await comparison.click();
+    await expect(dialog.getByText('Bluesky', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('LinkedIn', { exact: true })).toBeVisible();
+    await expect(text).toHaveValue(/balcony garden/);
+    await comparison.click();
     await text.fill('My personal announcement: a useful new guide.');
     await dialog.getByRole('radio', { name: /^My business/ }).check();
-    await expect(text).toHaveValue(/\[benefit\]/);
+    await expect(text).toHaveValue(/paper lantern workshop/);
     await text.fill('Our new class starts on Saturday.');
     await personal.check();
     await expect(text).toHaveValue('My personal announcement: a useful new guide.');
     await dialog.getByRole('radio', { name: /^My business/ }).check();
     await expect(text).toHaveValue('Our new class starts on Saturday.');
     await dialog.getByRole('radio', { name: /^Client work/ }).check();
-    await expect(text).toHaveValue(/\[approved update\]/);
+    await expect(text).toHaveValue(/Fern & Finch Bookshop/);
     await expect(dialog.getByText(/only the accounts you have permission to post to/)).toBeVisible();
 
     // A denied clipboard still lets the visitor select and copy the whole starter.
@@ -76,7 +82,7 @@ for (const width of [390, 1280]) {
 test('the dashboard examples shortcut opens the chooser without saving a draft', async ({ page, traffic }) => {
   await showEmptyWorkspace(page);
   await page.goto('/drafts/new?examples=1');
-  const dialog = page.getByRole('dialog', { name: 'What are you writing for?' });
+  const dialog = page.getByRole('dialog', { name: 'Find your first post idea' });
   await expect(dialog).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(dialog).toBeHidden();

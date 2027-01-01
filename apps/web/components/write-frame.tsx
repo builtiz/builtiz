@@ -1,6 +1,6 @@
 'use client';
 
-import { Ellipsis, Plus, Search } from 'lucide-react';
+import { Ellipsis, Plus, RefreshCw, Search } from 'lucide-react';
 import Link from 'next/link';
 import dynamic from 'next/dynamic';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
@@ -16,8 +16,9 @@ import { writeListAddress, writeListOf, type WriteList } from '../lib/calendar-a
 import { searchPosts, usePostCounts } from '../lib/posts-store';
 import { deleteWithUndo } from '../lib/delete-draft';
 import { createDraft, newId, readDraft, TITLE_MAX } from '../lib/drafts-api';
-import { timeAgo } from '../lib/draft-list';
-import { ageGroup, LIST_WORDS, listFolds, rowAfterKey } from '../lib/draft-list';
+import { activityDate } from '../lib/activity-date';
+import { useTimeZone } from '../lib/time-zone';
+import { ageGroup, timeAgo, LIST_WORDS, listFolds, rowAfterKey } from '../lib/draft-list';
 import { sectionsOf } from '../lib/list-sections';
 import { loadDrafts, loadMoreDrafts, searchDrafts, useDrafts } from '../lib/drafts-store';
 import { flushOpenDraft } from '../lib/use-draft-saver';
@@ -60,11 +61,12 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   const router = useRouter();
   const draftOpen = path.startsWith('/drafts/');
   const openId = draftOpen ? path.slice('/drafts/'.length) : null;
-  const { status, drafts, search, total, now, next, loadingMore } = useDrafts();
+  const { status, drafts, search, total, now, next, loadingMore, moreFailed, refreshing, stale } = useDrafts();
+  const { shown: zone } = useTimeZone();
   // The counts beside the filter come from one light read; a list of posts is read only when it is opened.
   const { counts: totals, search: postSearch } = usePostCounts();
-  const anyFailed = (totals?.failed ?? 0) > 0;
-  const view = writeListOf(useSearchParams().toString(), anyFailed);
+  const view = writeListOf(useSearchParams().toString());
+  const anyFailed = view === 'failed' || (totals?.failed ?? 0) > 0;
   const lists: WriteList[] = anyFailed ? ['drafts', 'scheduled', 'posted', 'failed'] : ['drafts', 'scheduled', 'posted'];
   const countOf = (name: WriteList) => (name === 'drafts' ? total : (totals?.[name] ?? null));
   const searching = search.trim() !== '';
@@ -76,8 +78,8 @@ export function WriteFrame({ children }: { children: ReactNode }) {
 
   // Nobody should meet an empty screen: with no drafts at all, a blank draft is ready to type in.
   useEffect(() => {
-    if (view === 'drafts' && status === 'ready' && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
-  }, [drafts.length, path, router, searching, status, total, view]);
+    if (view === 'drafts' && status === 'ready' && !stale && total === 0 && drafts.length === 0 && !searching && path === '/') router.replace('/drafts/new');
+  }, [drafts.length, path, router, searching, stale, status, total, view]);
 
   const moveInList = useCallback(
     (event: KeyboardEvent<HTMLDivElement>) => {
@@ -108,7 +110,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
         const title = original.title ? Array.from(`Copy of ${original.title}`).slice(0, TITLE_MAX).join('') : '';
         await createDraft({ id: copyId, title, text: original.text });
       } catch {
-        say("Builtiz couldn't duplicate this draft. Nothing was changed.", { tone: 'failed' });
+        say("Builtiz couldn't confirm the copy. Check Drafts before trying again.", { tone: 'failed' });
         return;
       }
       loadDrafts(true);
@@ -151,6 +153,13 @@ export function WriteFrame({ children }: { children: ReactNode }) {
   );
 
   const count = drafts.length;
+  const refreshDrafts = (
+    <Button variant="ghost" size="sm" aria-disabled={refreshing || loadingMore} className="h-8 text-xs text-ink-secondary pointer-coarse:h-11"
+      onClick={() => { if (!refreshing && !loadingMore) loadDrafts(true); }}>
+      <RefreshCw aria-hidden="true" className={refreshing ? 'motion-safe:animate-spin' : ''} />
+      {refreshing ? 'Refreshing…' : 'Refresh drafts'}
+    </Button>
+  );
   const listPane = (
           <Tabs value={view} onValueChange={(next) => router.replace(writeListAddress(next as WriteList, path), { scroll: false })} className="min-h-0 flex-1 gap-0">
             <div className="flex flex-col gap-2 rounded-t-2xl border-b border-input bg-rail p-2.5 lg:rounded-tr-none">
@@ -171,7 +180,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                     type="search"
                     value={view === 'drafts' ? search : postSearch}
                     aria-label={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
-                    placeholder={view === 'drafts' ? 'Search your drafts' : 'Search your posts'}
+                    placeholder={view === 'drafts' ? 'Search drafts' : 'Search posts'}
                     className="h-9 border-transparent bg-muted pl-8 text-body md:text-body"
                     // The store waits for typing to stop before it asks: no request per key.
                     onChange={(event) => (view === 'drafts' ? searchDrafts(event.target.value) : searchPosts(event.target.value))}
@@ -219,7 +228,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                   <p>This copy of Builtiz can't save drafts yet. Nothing was changed.</p>
                 </EmptyState>
               ) : null}
-              {status === 'ready' && count === 0 && searching ? (
+              {status === 'ready' && !stale && next === null && count === 0 && searching ? (
                 <EmptyState
                   title="No draft has these words"
                   action={
@@ -231,21 +240,30 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                   <p>Builtiz looked in every title and text.</p>
                 </EmptyState>
               ) : null}
-              {status === 'ready' && count === 0 && !searching ? (
-                <EmptyState title="Your drafts appear here">
+              {status === 'ready' && !stale && next === null && count === 0 && !searching ? (
+                <EmptyState title="Your drafts appear here" action={refreshDrafts}>
                   <p>Write your first draft. Builtiz saves it as you type.</p>
                 </EmptyState>
               ) : null}
-              {status === 'ready' && count > 0 ? (
+              {status === 'ready' && stale ? (
+                <div role="status" className="px-4 py-2 text-sm">
+                  <p>Builtiz couldn't refresh your drafts. This list may be out of date.</p>
+                  {refreshDrafts}
+                </div>
+              ) : null}
+              {status === 'ready' && (count > 0 || next !== null) ? (
                 <div ref={list} data-keep-scroll="drafts" onKeyDown={moveInList} className="flex min-h-0 flex-col gap-0.5 overflow-y-auto p-1.5">
                   {/* Rows are grouped by age, so a long list can be scanned: each group is a heading and its own list. */}
-                  {sectionsOf(drafts, (draft) => ageGroup(draft.updatedAt, now)).map((section, at) => (
+                  {sectionsOf(drafts, (draft) => ageGroup(draft.updatedAt, now, zone)).map((section, at) => (
                     <div key={`${section.label}-${section.items[0]!.index}`} className="flex flex-col gap-0.5">
-                      <h2 id={`${headingId}-${at}`} className={`px-3 pb-1 text-xs font-semibold text-ink-secondary ${at === 0 ? 'pt-1' : 'pt-2.5'}`}>
-                        {section.label}
-                      </h2>
+                      <div className={`flex items-center justify-between pl-3 pr-1 ${at === 0 ? '' : 'pt-2.5 pb-1'}`}>
+                        <h2 id={`${headingId}-${at}`} className="text-xs font-semibold text-ink-secondary">{section.label}</h2>
+                        {at === 0 && !stale ? refreshDrafts : null}
+                      </div>
                       <ul aria-labelledby={`${headingId}-${at}`} className="flex flex-col gap-0.5">
                         {section.items.map(({ item: draft }) => {
+                          const edited = activityDate(draft.updatedAt, zone);
+                          const editId = `${headingId}-edited-${draft.id}`;
                           const open = draft.id === openId;
                           const inTabOrder = draft.id === tabRow ? 0 : -1;
                           return (
@@ -262,9 +280,11 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                               className="flex min-w-0 flex-1 flex-col gap-0.5 rounded-lg px-3 py-2.5"
                             >
                               {/* A draft with no title is named by how it starts, so no two rows read the same. */}
-                              <span className={`truncate ${draft.title ? 'font-semibold' : 'text-foreground'}`}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
+                              <span className={draft.title ? 'truncate font-semibold' : 'line-clamp-2 [overflow-wrap:anywhere]'}>{draft.title || draft.excerpt || 'Untitled draft'}</span>
                               {draft.title ? <span className="truncate text-ink-secondary">{draft.excerpt || 'No text yet'}</span> : null}
-                              <span className="text-xs text-ink-secondary">{`Edited ${timeAgo(draft.updatedAt, now)}`}</span>
+                              <span id={editId} className="text-xs text-ink-secondary">
+                                {edited ? <time dateTime={draft.updatedAt} title={timeAgo(draft.updatedAt, now)}>Edited {edited}</time> : 'Edit time unavailable'}
+                              </span>
                             </Link>
                             <DropdownMenu>
                               <DropdownMenuTrigger asChild>
@@ -272,6 +292,7 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                                   variant="ghost"
                                   size="icon"
                                   tabIndex={inTabOrder}
+                                  aria-describedby={editId}
                                   aria-label={`More for ${draft.title || draft.excerpt || 'Untitled draft'}`}
                                   className="self-start mt-1.5 pointer-coarse:size-11"
                                 >
@@ -279,7 +300,10 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                                 </Button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => void duplicate(draft.id)}>Duplicate draft</DropdownMenuItem>
+                                <DropdownMenuItem className="flex-col items-start gap-0.5" onSelect={() => void duplicate(draft.id)}>
+                                  Duplicate draft
+                                  <span className="text-xs text-ink-secondary">Copies the title and text only</span>
+                                </DropdownMenuItem>
                                 <DropdownMenuItem variant="destructive" onSelect={() => void onDelete(draft.id)}>
                                   Delete draft
                                 </DropdownMenuItem>
@@ -294,8 +318,9 @@ export function WriteFrame({ children }: { children: ReactNode }) {
                   ))}
                   {next !== null ? (
                     <div className="p-1.5">
-                      <Button variant="secondary" className="w-full" disabled={loadingMore} onClick={loadMoreDrafts}>
-                        {loadingMore ? 'Loading more drafts…' : 'Show more drafts'}
+                      {moreFailed ? <p role="alert" className="mb-2 text-sm">Builtiz couldn't load more drafts.</p> : null}
+                      <Button variant="secondary" className="w-full" aria-disabled={loadingMore || refreshing} onClick={loadMoreDrafts}>
+                        {loadingMore ? 'Loading more drafts…' : moreFailed ? 'Try again' : 'Show more drafts'}
                       </Button>
                     </div>
                   ) : null}

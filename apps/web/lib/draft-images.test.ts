@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { AttachedMedia, MediaChoices } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, needsImageTab, smallPicture, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
+import { canTickMore, descriptionCount, descriptionLimit, imageFixesFor, imageFixWords, imageLeftSentence, imageProblemOn, imagesOn, previewMedia, needsImageTab, smallPicture, postsFirst, undescribedLine, withFirstImages, withoutImages, withoutVideos, withTick } from './draft-images';
 import { fixesFor, fixWords, leftOutOf, railNetworks } from './network-rail';
 import { chipStates } from './post-targets';
 import { mainButton, whatFits, type TargetAccount } from './schedule-actions';
@@ -28,6 +28,17 @@ describe('which images a network posts', () => {
     expect(ids(imagesOn('bluesky', { media: six, mediaChoices: { bluesky: { mode: 'chosen', mediaIds: ['f', 'b'] } } }))).toEqual(['b', 'f']);
     expect(imagesOn('bluesky', { media: six, mediaChoices: { bluesky: { mode: 'none' } } })).toEqual([]);
     expect(imagesOn('bluesky', {})).toEqual([]);
+  });
+
+  it('previews the media of the exact delivery, including an empty or missing older delivery list', () => {
+    const posts = [
+      { network: 'bluesky' as const, socialAccount: { id: 'studio', handle: 'studio.example', name: 'Studio', network: 'bluesky' as const, state: 'connected' as const }, media: [image('studio')] },
+      { network: 'bluesky' as const, socialAccount: { id: 'personal', handle: 'personal.example', name: 'Personal', network: 'bluesky' as const, state: 'connected' as const }, media: [image('personal')] },
+      { network: 'bluesky' as const, socialAccount: { id: 'empty', handle: 'empty.example', name: 'Empty', network: 'bluesky' as const, state: 'connected' as const } },
+    ];
+    expect(ids(previewMedia({ media: six }, posts, 'personal', 'bluesky', false))).toEqual(['personal']);
+    expect(previewMedia({ media: six }, posts, 'empty', 'bluesky', false)).toEqual([]);
+    expect(ids(previewMedia({ media: six }, posts, 'personal', 'bluesky', true))).toEqual(['a', 'b', 'c', 'd']);
   });
 
   it('a tick adds or takes one image, in the draft\'s order; the last one unticked posts the words alone', () => {

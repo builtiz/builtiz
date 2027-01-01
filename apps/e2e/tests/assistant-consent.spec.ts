@@ -118,6 +118,7 @@ for (const flow of flows) {
 
     await expect(drafts).toBeChecked();
     await expect(first).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Select all', exact: true })).toHaveCount(0);
     await posting.check();
     await expect(first).not.toBeChecked();
     await expect(second).not.toBeChecked();
@@ -151,6 +152,8 @@ for (const flow of flows) {
     const posting = page.getByRole('radio', { name: flow.posting });
     const first = page.getByRole('checkbox', { name: /consent-0\.example\.test/ });
     const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
+    const selectAll = page.getByRole('button', { name: 'Select all', exact: true });
+    const clearAll = page.getByRole('button', { name: 'Clear all', exact: true });
     const emails = page.getByRole('checkbox', { name: /Email me before an AI assistant posts/ });
     const allow = page.getByRole('button', { name: 'Allow', exact: true });
     const decline = page.getByRole('button', { name: 'Not now', exact: true });
@@ -164,10 +167,47 @@ for (const flow of flows) {
     const initialRegion = await warning.elementHandle();
     await expect(heading).toBeFocused();
     await expect(first).toBeChecked();
+    await expect(second).not.toBeChecked();
+    await expect(emails).toBeChecked();
+    await expect(page.getByRole('checkbox', { name: /review-tiktok/ })).toHaveCount(0);
+
     await page.keyboard.press('Tab');
     await expect(posting).toBeFocused();
     await page.keyboard.press('Tab');
+    await expect(selectAll).toBeFocused();
+    await expect(selectAll).toHaveAttribute('type', 'button');
+    await expect(clearAll).toHaveCount(0);
+    const bulkButton = await selectAll.elementHandle();
+
+    await page.keyboard.press('Space');
+    await expect(clearAll).toBeFocused();
+    await expect(selectAll).toHaveCount(0);
+    expect(await clearAll.evaluate((button, initial) => button === initial, bulkButton)).toBe(true);
+    await expect(first).toBeChecked();
+    await expect(second).toBeChecked();
+    await expect(warning).toBeEmpty();
+    await expect(emails).toBeChecked();
+
+    await page.keyboard.press('Enter');
+    await expect(selectAll).toBeFocused();
+    await expect(clearAll).toHaveCount(0);
+    expect(await selectAll.evaluate((button, initial) => button === initial, bulkButton)).toBe(true);
+    await expect(first).not.toBeChecked();
+    await expect(second).not.toBeChecked();
+    await expect(posting).toBeChecked();
+    await expect(warning).toHaveText(words);
+    await expect(emails).toBeChecked();
+    expect(fixture.legacyWrites).toEqual([]);
+    expect(fixture.reviewedWrites).toEqual([]);
+    expect(fixture.denials).toEqual([]);
+
+    // Restore the original partial selection, then exercise the individual checkbox.
+    await page.keyboard.press('Tab');
     await expect(first).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect(first).toBeChecked();
+    await expect(second).not.toBeChecked();
+    await expect(warning).toBeEmpty();
     await page.keyboard.press('Space');
     await expect(first).not.toBeChecked();
     await expect(warning).toHaveText(words);

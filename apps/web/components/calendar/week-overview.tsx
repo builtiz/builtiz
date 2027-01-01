@@ -1,19 +1,20 @@
 'use client';
 
 import { useState, type KeyboardEvent } from 'react';
-import { dateWords, weekdayWords } from '@/lib/calendar-dates';
+import { calendarCountWords, dateWords, weekdayWords } from '@/lib/calendar-dates';
 
 type Props = {
   days: readonly string[];
   today: string;
   selected: string;
+  exact?: boolean;
   countOf: (date: string) => number;
   onJump: (date: string) => void;
   sticky?: boolean;
 };
 
 /** A compact week index for the stacked calendar. Arrow keys move within it; Enter or Space jumps to a day. */
-export function WeekOverview({ days, today, selected, countOf, onJump, sticky = true }: Props) {
+export function WeekOverview({ days, today, selected, exact = true, countOf, onJump, sticky = true }: Props) {
   const [keyDay, setKeyDay] = useState<string | null>(null);
   const tabDay = keyDay && days.includes(keyDay) ? keyDay : selected;
 
@@ -35,7 +36,7 @@ export function WeekOverview({ days, today, selected, countOf, onJump, sticky = 
     <div aria-label="Week overview" role="group" className={`${sticky ? 'sticky top-0 z-10' : ''} rounded-t-2xl border-b bg-card p-2 lg:hidden`} onKeyDown={moveKey}>
       <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 px-1 text-xs">
         <span className="font-semibold">Jump to a day</span>
-        <span className="text-ink-secondary">Posts per day</span>
+        <span className="text-ink-secondary">{exact ? 'Posts per day' : 'Posts shown'}</span>
       </div>
       <div className="grid grid-cols-7 gap-0.5 sm:gap-1">
         {days.map(date => {
@@ -44,7 +45,7 @@ export function WeekOverview({ days, today, selected, countOf, onJump, sticky = 
           const picked = date === selected;
           return (
             <button key={date} type="button" data-week-date={date}
-              aria-label={`${dateWords(date, today)}, ${count === 1 ? '1 post' : `${count} posts`}`}
+              aria-label={`${dateWords(date, today)}, ${calendarCountWords(count, exact)}`}
               aria-current={isToday ? 'date' : undefined}
               aria-pressed={picked}
               tabIndex={date === tabDay ? 0 : -1}

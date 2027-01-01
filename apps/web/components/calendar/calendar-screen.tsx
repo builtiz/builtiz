@@ -1,7 +1,7 @@
 'use client';
 
 import type { PostNetwork, PostSummary } from '@builtiz/contracts';
-import { ChevronLeft, ChevronRight, FileText, Plus } from 'lucide-react';
+import { ChevronLeft, ChevronRight, FileText, Plus, RefreshCw } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -16,6 +16,7 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { addressOf, oldListAddress, panelAddress, readAddress, readPanel, rememberedView, rememberView, writeListAddress } from '../../lib/calendar-address';
 import {
+  calendarFailureNotice,
   daysOf,
   dayOf,
   draftDropTime,
@@ -35,14 +36,14 @@ import {
   type Drop,
 } from '../../lib/calendar-dates';
 import { readDroppedDraft, scheduleDropped, targetsChanged, type DroppedDraft } from '../../lib/calendar-moves';
-import { reloadRange, useCalendarRange } from '../../lib/calendar-store';
+import { refreshCalendar, reloadRange, useCalendarRange } from '../../lib/calendar-store';
 import { readDraft } from '../../lib/drafts-api';
 import { ownedBy } from '../../lib/owned-work';
 import { firstShown, focusPost } from '../../lib/focus';
 import { actionsFor, alreadyScheduledAll, changeWholeTimeWithUndo, moveOnCalendar, moveWholeToDraftsWithUndo, scheduledAll, changeTimeWithUndo } from '../../lib/post-actions';
 import { groupMove, groupRows, type PostGroup } from '../../lib/post-groups';
 import { dropChoice } from '../../lib/post-targets';
-import { failedToRead, loadPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
+import { failedToRead, loadCounts, loadPosts, searchPosts, usePostCounts, usePosts, OUT_OF_DATE } from '../../lib/posts-store';
 import { planRoomNote } from '../../lib/schedule-actions';
 import { canChangeTime, timesInWords } from '../../lib/schedule-times';
 import { browserStorage } from '../../lib/kept-text';
@@ -144,8 +145,8 @@ export function CalendarScreen() {
   const taken = useMemo(() => takenTimes([...shown.posts, ...upcoming.posts]), [shown.posts, upcoming.posts]);
   // Every failed post of the account, whatever its date (`view=failed`). A post the Calendar sees fail is read into it.
   const failedList = usePosts('failed').list;
-  const failedTotal = usePostCounts().counts?.failed ?? (failedList.status === 'ready' ? (failedList.total ?? 0) : 0);
-  const firstFailed = failedList.posts[0];
+  const { counts, search } = usePostCounts();
+  const failure = calendarFailureNotice(counts?.failed, failedList, search);
   // Each unknown failed post is asked about once (lib/posts-store.ts `failedToRead`), so the list is never read in a loop.
   const askedFailed = useRef(new Set<string>());
   useEffect(() => {
@@ -322,11 +323,12 @@ export function CalendarScreen() {
 
   const title = rangeTitle(view, date, first, today);
   const tray = view === 'week' || view === 'day';
-  const empty = shown.status === 'ready' && shown.posts.length === 0;
+  const exact = shown.complete && !shown.stale;
+  const empty = shown.status === 'ready' && exact && shown.posts.length === 0;
   const selectedAccount = accountOptions.find(account => account.id === filter.account);
   const status = [
     selectedAccount ? `${RULES[selectedAccount.network].name} · ${selectedAccount.name}.` : null,
-    filtered && shown.status === 'ready' ? (visibleCount ? `${visibleCount} ${visibleCount === 1 ? 'post' : 'posts'} shown. Posts stay together across networks. Failed posts and those on hold or being checked stay visible.` : 'No posts match these filters.') : empty ? emptyWords(view, days, today) : null,
+    filtered && shown.status === 'ready' ? (visibleCount ? `${visibleCount} ${visibleCount === 1 ? 'post' : 'posts'} shown. Posts stay together across networks. Failed posts and those on hold or being checked stay visible.` : exact ? 'No posts match these filters.' : 'No matching posts are shown.') : empty ? emptyWords(view, days, today) : null,
     !shown.complete ? 'These days hold more posts than Builtiz shows at once. Open a day to see all of its posts.' : null,
     shown.stale ? OUT_OF_DATE : null,
   ].filter(Boolean);
@@ -371,6 +373,15 @@ export function CalendarScreen() {
               </TabsTrigger>
             ))}
           </TabsList>
+          <Button variant="ghost" size="icon" aria-label="Refresh calendar" title="Refresh calendar" aria-busy={shown.refreshing} disabled={shown.status === 'loading' || shown.refreshing}
+            onClick={() => {
+              if (shown.status === 'ready') refreshCalendar();
+              else reloadRange(range.from, range.to, zone.account);
+              loadCounts();
+              loadPosts('failed', true);
+            }} className="pointer-coarse:size-11">
+            <RefreshCw aria-hidden="true" className={shown.status === 'loading' || shown.refreshing ? 'motion-safe:animate-spin' : ''} />
+          </Button>
           {tray ? (
             <Button variant="secondary" className="xl:hidden" onClick={() => setDraftsOpen(true)}>
               <FileText aria-hidden="true" />
@@ -409,26 +420,26 @@ export function CalendarScreen() {
 
       <div className="flex min-h-0 flex-1 gap-3">
         <Section aria-label={title} className="min-w-0 flex-1">
-          {failedTotal > 0 && firstFailed ? (
+          {failure ? (
             <div className="p-2 pb-0">
               <Notice
                 tone="not-posted"
                 role="status"
                 actions={
-                  failedTotal === 1 ? (
+                  failure.draftId ? (
                     <Button variant="outline" size="sm" asChild>
-                      <Link href={actions.postHref(firstFailed.draftId)} scroll={false}>
-                        Open it
+                      <Link href={actions.postHref(failure.draftId)} scroll={false}>
+                        Review post
                       </Link>
                     </Button>
                   ) : (
                     <Button variant="outline" size="sm" asChild>
-                      <Link href={writeListAddress('failed')}>See all</Link>
+                      <Link href={writeListAddress('failed')} onNavigate={() => searchPosts('')}>Review failed posts</Link>
                     </Button>
                   )
                 }
               >
-                {failedTotal === 1 ? '1 post failed. Nothing was posted.' : `${failedTotal} posts failed. Nothing was posted.`}
+                {failure.message}
               </Notice>
             </div>
           ) : null}
@@ -451,15 +462,15 @@ export function CalendarScreen() {
                 </EmptyState>
               ) : null}
               {shown.status === 'ready' && name === 'month' ? (
-                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} onOpenDay={openDay} />
+                <MonthView weeks={monthGrid(date, first)} month={date.slice(0, 7)} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} exact={exact} drag={drag} onOpenDay={openDay} />
               ) : null}
               {shown.status === 'ready' && name !== 'month' ? (
-                <DayColumns days={days} wide={name === 'day'} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} onOpenDay={(day) => go('day', day)} />
+                <DayColumns days={days} wide={name === 'day'} zone={tz} today={today} now={now} taken={taken} groupsOf={groupsOf} exact={exact} drag={drag} onOpenDay={(day) => go('day', day)} />
               ) : null}
             </TabsContent>
           ))}
         </Section>
-        {tray ? <DraftsTray drag={drag} /> : null}
+        {tray ? <DraftsTray drag={drag} zone={tz} /> : null}
       </div>
 
       {dropping ? (
@@ -497,7 +508,7 @@ export function CalendarScreen() {
           }}
         />
       ) : null}
-      <DraftsSheet open={draftsOpen} onOpenChange={setDraftsOpen} />
+      <DraftsSheet zone={tz} open={draftsOpen} onOpenChange={setDraftsOpen} />
       {panel ? <PostPanel panel={panel} onClose={closePanel} onCreated={onCreated} onScheduled={onScheduled} onOpen={onOpenInPanel} onNew={onNewInPanel} /> : null}
       {ghost}
     </Tabs>

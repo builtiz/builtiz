@@ -28,6 +28,7 @@ export interface CalendarRange {
   complete: boolean;
   /** True when the last quiet read failed: the posts shown are the last ones known. */
   stale: boolean;
+  refreshing: boolean;
 }
 
 /** A range read once, and not shown for this long, is read again quietly when it is shown again. */
@@ -46,7 +47,7 @@ interface Entry extends CalendarRange {
   readAt: number;
 }
 
-const LOADING: CalendarRange = Object.freeze({ status: 'loading', posts: [], complete: true, stale: false }) as CalendarRange;
+const LOADING: CalendarRange = Object.freeze({ status: 'loading', posts: [], complete: true, stale: false, refreshing: false }) as CalendarRange;
 const entries = new Map<string, Entry>();
 /** Counts every read and every change made here, so an answer knows which changes came after it was asked. */
 let clock = 0;
@@ -55,10 +56,13 @@ const changedAt = new Map<string, number>();
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let ticker: ReturnType<typeof setInterval> | undefined;
 let visibleForTest: boolean | null = null;
+/** A sheet dismissed while saving can still change the times after any intervening read. */
+const checking = new Map<string | null, number>();
+const timeIsUnconfirmed = (account: string | null) => (checking.get(account) ?? 0) > 0;
 
 const keyOf = (account: string | null, from: number, to: number) => `${account ?? ''}|${from}|${to}`;
 const isVisible = () => visibleForTest ?? (typeof document === 'undefined' || document.visibilityState === 'visible');
-const snapshot = (entry: Entry): CalendarRange => ({ status: entry.status, posts: entry.posts, complete: entry.complete, stale: entry.stale });
+const snapshot = (entry: Entry): CalendarRange => ({ status: entry.status, posts: entry.posts, complete: entry.complete, stale: entry.stale, refreshing: entry.refreshing });
 const shown = new Map<string, CalendarRange>();
 
 function changed(key: string, entry: Entry): void {
@@ -78,10 +82,9 @@ function load(key: string, quiet: boolean): void {
   if (!entry) return;
   const mine = ++entry.asked;
   const askedAt = ++clock;
-  if (!quiet || entry.status !== 'ready') {
-    entry.status = 'loading';
-    changed(key, entry);
-  }
+  entry.refreshing = quiet && entry.status === 'ready';
+  if (!entry.refreshing) entry.status = 'loading';
+  changed(key, entry);
   listPostRange(entry.from, entry.to, entry.account).then(
     (answer) => {
       if (entries.get(key) !== entry || mine !== entry.asked) return;
@@ -89,13 +92,14 @@ function load(key: string, quiet: boolean): void {
       const newer = new Set([...changedAt].filter(([, at]) => at > askedAt).map(([id]) => id));
       const kept = entry.posts.filter((post) => newer.has(post.id));
       const posts = [...answer.posts.filter((post) => !newer.has(post.id)), ...kept].sort(byTime);
-      Object.assign(entry, { status: 'ready', posts, complete: answer.complete, stale: false, readAt: Date.now() });
+      Object.assign(entry, { status: 'ready', posts, complete: answer.complete, stale: timeIsUnconfirmed(entry.account), refreshing: false, readAt: Date.now() });
       postsSeen(answer.posts);
       changed(key, entry);
       planPoll();
     },
     (problem: unknown) => {
       if (entries.get(key) !== entry || mine !== entry.asked) return;
+      entry.refreshing = false;
       if (quiet && entry.status === 'ready') entry.stale = true;
       else entry.status = isTurnedOff(problem) ? 'turned_off' : 'failed';
       changed(key, entry);
@@ -118,6 +122,37 @@ export function refreshCalendar(): void {
     if (entry.listeners.size > 0 && entry.status === 'ready') load(key, true);
     else entry.readAt = 0;
   }
+}
+
+/** A move may have been saved despite a missing answer. Mark cached times until they have been read again. */
+export function invalidateCalendar(): void {
+  const account = currentAccount();
+  for (const [key, entry] of entries) {
+    if (entry.account !== account) continue;
+    // An earlier read cannot confirm what happened to the move.
+    entry.asked += 1;
+    entry.readAt = -Infinity;
+    if (entry.status === 'ready') {
+      entry.stale = true;
+      entry.refreshing = false;
+      changed(key, entry);
+    }
+    if (entry.listeners.size > 0) load(key, entry.status === 'ready');
+    else if (entry.status === 'loading') {
+      entry.status = 'failed';
+      changed(key, entry);
+    }
+  }
+}
+
+/** Keep the warning even after a read while a dismissed time change is still on its way. */
+export function calendarTimeCheck(account: string | null): () => void {
+  checking.set(account, (checking.get(account) ?? 0) + 1);
+  return () => {
+    const left = (checking.get(account) ?? 1) - 1;
+    if (left > 0) checking.set(account, left);
+    else checking.delete(account);
+  };
 }
 
 /**

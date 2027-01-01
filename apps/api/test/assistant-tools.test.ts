@@ -1191,6 +1191,37 @@ describe('drafts from an assistant', () => {
     expect((await tool(token, 'create_draft', { text: '   ' })).text).toBe('The draft had no words in it. Nothing was saved. Send `text`.');
   });
 
+  it('lists the newest 100 approvals when requested, breaking a tie before taking the page', async () => {
+    const ada = await api.person();
+    await connect(ada);
+    const [assistant] = await handle.db.select().from(assistants);
+    // An Undo or restored older data can leave more waiting than the cap on new assistant drafts.
+    // Three share the oldest moment, with 99 newer drafts. Exactly one tied row fits in the newest page.
+    const sameMoment = new Date('2026-11-20T12:00:00.000Z');
+    const ids = Array.from({ length: 102 }, (_, i) =>
+      `10000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`);
+    await handle.db.insert(drafts).values(ids.map((id, i) => ({
+      id,
+      accountId: ada.accountId,
+      assistantId: assistant!.id,
+      createdAt: new Date(sameMoment.getTime() + Math.max(0, i - 2) * 1000),
+    })).reverse());
+
+    const oldPage = (await ada.agent.get('/api/approvals').expect(200)).body;
+    expect(oldPage.total).toBe(102);
+    expect(oldPage.drafts.map((draft: { id: string }) => draft.id)).toEqual(ids.slice(0, 100));
+
+    const newPage = (await ada.agent.get('/api/approvals?order=newest').expect(200)).body;
+    expect(newPage.total).toBe(102);
+    expect(newPage.drafts.map((draft: { id: string }) => draft.id)).toEqual(ids.slice(2).reverse());
+
+    const again = (await ada.agent.get('/api/approvals?order=newest').expect(200)).body;
+    expect(again).toEqual(newPage);
+    const anotherPerson = await api.person();
+    expect((await anotherPerson.agent.get('/api/approvals?order=newest').expect(200)).body).toEqual({ drafts: [], total: 0 });
+    await server().get('/api/approvals?order=newest').expect(401);
+  });
+
   it('keeps the cap when many different drafts arrive at the same moment', async () => {
     const ada = await api.person();
     const token = await connect(ada);

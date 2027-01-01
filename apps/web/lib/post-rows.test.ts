@@ -356,11 +356,18 @@ describe('Change time, for the whole post', () => {
     expect(refusedWords(result.refused, posts)).toBe("LinkedIn was not moved. This post's time changed somewhere else.");
   });
 
-  it('a post that got no answer is named as not moved, with what to do', async () => {
+  it('a post that got no answer is named as unconfirmed, with what to do', async () => {
     const api = deps({ changeTime: vi.fn(async (id: string, at: string) => (id === 'p-sky' ? post(SKY, { publishAt: at }) : Promise.reject(new Error('offline')))) });
     const posts = [post(SKY), post(SKY2)];
     const result = await changeWholeTime(api, posts, OTHER);
-    expect(refusedWords(result.refused, posts)).toBe('Bluesky (@work.bsky.social) was not moved. Builtiz did not answer. Try again.');
+    expect(refusedWords(result.refused, posts)).toBe('Builtiz could not confirm the time change for Bluesky (@work.bsky.social). Check Calendar before trying again.');
+  });
+
+  it('prioritizes reconciliation when no changes were confirmed and a refusal preceded a lost reply', async () => {
+    const api = deps({ changeTime: vi.fn(async (id: string) => Promise.reject(id === 'p-sky' ? new Refused('This post started posting.') : new Error('offline'))) });
+    const result = await changeWholeTime(api, [post(SKY), post(LINKED)], OTHER);
+    expect(result.moved).toEqual([]);
+    expect(result.problem).toBe("Builtiz couldn't confirm the change. Check Calendar before trying again.");
   });
 
   it('Undo moves each one back, only while it is still at the new time', async () => {

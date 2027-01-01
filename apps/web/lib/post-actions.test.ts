@@ -342,7 +342,7 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     expect(lastSaid()[0]).toMatch(/^Scheduled for /);
   });
 
-  it('an Undo that got no answer keeps "Try again" and the Undo in the menu; trying again puts it back', async () => {
+  it('an Undo with no answer requires checking the post before a new move', async () => {
     const { changeTimeWithUndo } = await import('./post-actions');
     const post = postOf();
     changePostTime.mockImplementation(async (id: string, publishAt: string) => ({ ...post, id, publishAt }));
@@ -351,16 +351,9 @@ describe('a move with Undo (Change time, a drag on the Calendar)', () => {
     readPost.mockResolvedValue({ ...post, socialAccount: { ...post.socialAccount, id: 'other' }, publishAt: new Date(NOW + 2 * HOUR).toISOString() });
     lastSaid()[1].undo!();
     await answered();
-    const [words, options] = lastSaid();
-    expect(words).toBe(NO_ANSWER);
-    expect(options.tone).toBe('failed');
-    expect(options.id).toBe(`move-${post.id}`);
-    expect(options.action?.label).toBe('Try again');
-    expect(undoFor(post.id)).not.toBeNull();
-    options.action!.onClick();
-    await answered();
-    expect(changePostTime).toHaveBeenLastCalledWith(post.id, post.publishAt, { network: post.network, ifPublishAt: new Date(NOW + 2 * HOUR).toISOString(), ifSocialAccountId: post.socialAccount!.id }, 'owner');
-    expect(lastSaid()[1].tone).toBe('worked');
+    expect(failureToast).toHaveBeenCalledWith(NO_ANSWER);
+    expect(dismissed).toHaveBeenCalledWith(`move-${post.id}`);
+    expect(changePostTime).toHaveBeenCalledTimes(2);
     expect(undoFor(post.id)).toBeNull();
   });
 

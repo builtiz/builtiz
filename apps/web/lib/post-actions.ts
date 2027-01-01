@@ -5,13 +5,14 @@ import { RULES } from '@builtiz/connectors/rules';
 import { POST_NOW_SECONDS, UNDO_SECONDS, type AttachedMedia, type DraftVersions, type MediaChoices, type NetworkDetails, type Post, type PostSummary, type ReviewedDestination, type SocialNetwork, type UpdatedPosts } from '@builtiz/contracts';
 import { toast } from 'sonner';
 import { createDraft, newId, readDraft, saveDraft } from './drafts-api';
+import { invalidateCalendar } from './calendar-store';
 import { draftCreated, draftReturned, draftScheduled, loadDrafts } from './drafts-store';
 import { NotThisAccount, ownedBy } from './owned-work';
 import { cancelDraft, onAlsoChanged, updateAndMoveDraftPosts, updateDraftPosts } from './posts-api';
 import { changeWholeTime, keptWords, movedWholeWords, unscheduledWholeWords, moveWholeToDrafts, refusedWords, UNCONFIRMED_UPDATE, UNDO_NOT_EVERY_ACCOUNT, undoWholeMove, undoWholeTime, updateAndMoveReviewed, updateWholePost, type MovedPost, type ReviewedScheduledTime, type ScheduledReview, type WholeLeavingOffer, type WholePostDeps } from './post-rows';
 import { sameMedia, type DraftSaver, type MediaSave } from './draft-saver';
 import { ApiRefusal, cancelPost, changePostTime, postAsPlanned, readPost, restorePost, schedulePost, sentenceOf, settlePost } from './posts-api';
-import { createMoveGuard, guardedMove, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
+import { createMoveGuard, guardedMove, NO_ANSWER, STILL_MOVING, undoMove, type MoveScreen } from './calendar-moves';
 import { goTo } from './go-to';
 import { offerUndo } from './undo-offers';
 import { createAlsoHeld } from './also-held';
@@ -19,7 +20,7 @@ import { whenPostGone, whenPostsSeen } from './posts-seen';
 import { isNotFound } from './drafts-api';
 import { focusPost } from './focus';
 import { takenOffWords } from './post-targets';
-import { postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
+import { invalidatePostLists, postChanged, postRemoved, refreshPostLists, rowOf } from './posts-store';
 import { expireMessageUndo, failureToast, say } from './toasts';
 import { nextSettleCheck, POLL_MS, visibleWatchDelay } from './post-watch';
 import { loadSocialAccounts } from './social-accounts-store';
@@ -461,6 +462,12 @@ function screenFor(owner: string | null): MoveScreen {
     show: (row) => postChanged(row, false, owner),
     gone: (id) => postRemoved(id, owner),
     stillTheirs: () => stillTheirs(owner),
+    invalidate: () => {
+      if (stillTheirs(owner)) {
+        invalidateCalendar();
+        invalidatePostLists();
+      }
+    },
     reread: async (id) => {
       try {
         return rowOf(await api.read(id));
@@ -477,8 +484,7 @@ const moves = createMoveGuard();
 /**
  * The toast of a move, with Undo for 30 seconds. One per post: a newer move of the same post replaces it. The same
  * Undo is offered in the post's "…" menu while the toast is up, so it is reached without a shortcut. Undo puts
- * the post back only while it is still where this move put it (the API checks); when nothing answered, the Undo
- * stays to try again.
+ * the post back only while it is still where this move put it (the API checks); when nothing answered, check Calendar before making a new change.
  */
 function offerMoveUndo(owner: string | null, before: string, after: Post, words: (post: Post) => string): void {
   const id = `move-${after.id}`;
@@ -489,7 +495,7 @@ function offerMoveUndo(owner: string | null, before: string, after: Post, words:
     const result = await undoMove(actionsFor(owner), moves, screenFor(owner), rowOf(after), before);
     busy = false;
     if (!result.ok) {
-      // Nothing answered: the same message says so, with Try again, and its Undo stays in the post's "…" menu.
+      // A move already in progress can be checked again. An unconfirmed write removes the offered Undo.
       if (result.keepUndo) return say(result.message, { tone: 'failed', id, onDismiss: () => takeBack(), action: { label: 'Try again', onClick: () => void run() } });
       takeBack();
       toast.dismiss(id);
@@ -915,7 +921,10 @@ async function rereadRefusedMove(screen: MoveScreen, id: string, before?: PostSu
   if (screen.stillTheirs?.() === false) return;
   if (current === null) screen.gone(id);
   else if (current) screen.show(current);
-  else if (before) screen.show(before);
+  else {
+    if (before) screen.show(before);
+    screen.invalidate?.();
+  }
 }
 
 /**
@@ -945,7 +954,10 @@ export async function changeWholeTimeWithUndo(posts: readonly (Post | PostSummar
     if (stillTheirs(owner)) for (const row of waiting) postChanged({ ...row, publishAt: new Date(at).toISOString() }, false, owner);
     result = await changeWholeTime(deps, rows, at);
     // Keep each move guarded until an older reread can no longer overwrite a new drag.
-    if (stillTheirs(owner)) await Promise.all(result.refused.map(({ post }) => rereadRefusedMove(screen, post.id, post)));
+    if (stillTheirs(owner)) {
+      await Promise.all(result.refused.map(({ post }) => rereadRefusedMove(screen, post.id, post)));
+      if (result.problem === NO_ANSWER) screen.invalidate?.();
+    }
   } finally {
     for (const row of taken) moves.end(row.id);
   }

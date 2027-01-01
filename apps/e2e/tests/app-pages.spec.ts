@@ -417,7 +417,7 @@ test('an uncertain send carries the server reference into the email follow-up', 
 });
 
 for (const status of [409, 502, 503, 504]) {
-  test(`an uncertain support handoff blocks another send after ${status}, even after edits`, async ({ page }) => {
+  test(`an uncertain support handoff keeps the original intact after ${status} until starting a new message`, async ({ page }) => {
     await page.route('**/api/support', route => route.fulfill({ status, json: { code: 'support_unconfirmed', reference: 'Submitted reference' } }));
     await page.goto('/settings/support');
     const message = page.getByLabel('Your message');
@@ -427,8 +427,15 @@ for (const status of [409, 502, 503, 504]) {
     const alert = page.getByRole('alert').filter({ hasText: 'could not confirm delivery' });
     await expect(alert).toBeVisible();
     await expect(alert).not.toContainText('Submitted reference');
-    await message.fill('Help please!');
+    await expect(message).not.toBeEditable();
+    await expect(message).toHaveValue('Help please');
     await expect(send).toBeDisabled();
+    await page.getByRole('button', { name: 'Write another message' }).click();
+    await expect(message).toBeFocused();
+    await expect(message).toHaveValue('');
+    await expect(alert).toHaveCount(0);
+    await message.fill('Different question');
+    await expect(send).toBeEnabled();
   });
 }
 

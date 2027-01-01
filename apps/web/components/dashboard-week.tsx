@@ -10,22 +10,22 @@ import { NetworkIcon } from './network-mark';
 import { Button } from './ui/button';
 import { FlightArt } from './flight-art';
 
-export function DashboardWeek({ zone }: { zone: string }) {
+export function DashboardWeek({ zone, compact = false }: { zone: string; compact?: boolean }) {
   const today = dayOf(useNow(), zone);
   const first = useMemo(() => firstWeekday(), []);
   const days = useMemo(() => weekOf(today, first), [today, first]);
   const { from, to } = useMemo(() => rangeOf(days, zone), [days, zone]);
   const range = useCalendarRange(from, to);
-  const week = useMemo(() => weekSummary(days, range.posts, zone, range.complete), [days, range.posts, range.complete, zone]);
+  const week = useMemo(() => weekSummary(days, range.posts, zone, range.complete && !range.stale), [days, range.posts, range.complete, range.stale, zone]);
   const ready = range.status === 'ready';
   return (
-    <section className="workspace-paper grid min-w-0 items-center gap-3 rounded-2xl p-3 shadow-card sm:gap-4 sm:p-5 lg:grid-cols-[minmax(18rem,0.85fr)_1.15fr]" aria-labelledby="week-title">
+    <section className={`${compact ? 'bg-card' : 'workspace-paper'} grid min-w-0 items-center gap-3 rounded-2xl p-3 shadow-card sm:gap-4 sm:p-5 lg:grid-cols-[minmax(18rem,0.85fr)_1.15fr]`} aria-labelledby="week-title">
       <div className="flex min-w-0 items-center gap-3">
-        <FlightArt scene="calendar" className="w-20 shrink-0 max-sm:order-last max-sm:ml-auto sm:w-24 xl:w-32" />
+        {!compact && <FlightArt scene="calendar" className="w-20 shrink-0 max-sm:order-last max-sm:ml-auto sm:w-24 xl:w-32" />}
         <div className="min-w-0">
           <h2 id="week-title" className="workspace-title text-xl sm:text-2xl">This week</h2>
           <p className="mt-0.5 text-xs text-ink-secondary">{rangeTitle('week', today, first, today)}</p>
-          {ready && <p className="mt-1 text-body font-semibold">{week.summary}</p>}
+          {ready && !range.stale && <p className="mt-1 text-body font-semibold">{week.summary}</p>}
           {range.status === 'loading' && <p role="status" className="text-body">Checking Calendar…</p>}
           {range.status === 'turned_off' && <p className="text-body">Calendar is unavailable.</p>}
           {(range.status === 'failed' || range.stale) && (
@@ -42,7 +42,7 @@ export function DashboardWeek({ zone }: { zone: string }) {
           const more = ready && networks.length > 2 ? ` +${networks.length - 1}` : '';
           const places = ready && networks.length ? `, ${networks.map(network => RULES[network].name).join(', ')}` : '';
           // Start with the day and number shown on the button, then name the full date and deliveries.
-          const details = `${rangeTitle('month', date, first, today)}${ready ? `, ${label}` : ''}${places}`;
+          const details = `${rangeTitle('month', date, first, today)}${ready ? `, ${label}` : ''}${range.stale ? ', last known' : ''}${places}`;
           const description = `${weekday} ${day}${more}, ${details}`;
           return (
             <Link key={date} href={addressOf('day', date)} title={description}

@@ -413,7 +413,8 @@ describe('what the proxy passes on', () => {
 
 describe('Approvals', () => {
   it('passes on the list, Approve all and its Undo, each by its one method', () => {
-    expect(planCall(call('GET', 'approvals'))).toEqual({ kind: 'forward', path: '/api/approvals', hasBody: false, search: 'none' });
+    expect(planCall(call('GET', 'approvals'))).toEqual({ kind: 'forward', path: '/api/approvals', hasBody: false, search: 'approvals-list' });
+    expect(SEARCH_NAMES['approvals-list']).toEqual(['order']);
     expect(planCall(call('POST', 'drafts/schedule-many'))).toEqual({ kind: 'forward', path: '/api/drafts/schedule-many', hasBody: true, search: 'none' });
     expect(planCall(call('POST', 'posts/cancel-many'))).toEqual({ kind: 'forward', path: '/api/posts/cancel-many', hasBody: true, search: 'none' });
     expect(planCall(call('GET', 'approvals/count'))).toEqual({ kind: 'forward', path: '/api/approvals/count', hasBody: false, search: 'none' });

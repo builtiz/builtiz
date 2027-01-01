@@ -2,7 +2,7 @@
 
 import type { PostSummary } from '@builtiz/contracts';
 import { memo, useCallback, useRef, useState, type KeyboardEvent } from 'react';
-import { chipsOf, dateWords, dropKey, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
+import { calendarCountWords, chipsOf, dateWords, dropKey, gridKeyMove, isPastDay, weekdayWords } from '../../lib/calendar-dates';
 import { NEEDS_YOU, STATE_DOT, STATE_WORDS, toneOf } from '../post-state';
 import { couldStillAppear, needsYou } from '../../lib/social-accounts';
 import { DayColumns } from './day-columns';
@@ -26,6 +26,7 @@ export function MonthView({
   now,
   taken,
   groupsOf,
+  exact,
   drag,
   onOpenDay,
 }: {
@@ -37,6 +38,7 @@ export function MonthView({
   now: number;
   taken: readonly number[];
   groupsOf: (date: string) => PostGroup<PostSummary>[];
+  exact: boolean;
   drag: DragControl;
   onOpenDay: (date: string) => void;
 }) {
@@ -45,13 +47,15 @@ export function MonthView({
   const [keyDay, setKeyDay] = useState<string | null>(null);
   const [said, setSaid] = useState('');
   const below = useRef<HTMLElement>(null);
-  const chosen = picked && dates.includes(picked) ? picked : dates.includes(today) ? today : null;
-  const tabDay = keyDay && dates.includes(keyDay) ? keyDay : dates.includes(today) ? today : (dates.find((date) => date.startsWith(month)) ?? dates[0]!);
+  const firstOfMonth = dates.find(date => date.startsWith(month)) ?? dates[0]!;
+  const defaultDay = dates.includes(today) && today.startsWith(month) ? today : firstOfMonth;
+  const chosen = picked && dates.includes(picked) ? picked : defaultDay;
+  const tabDay = keyDay && dates.includes(keyDay) ? keyDay : defaultDay;
 
   const pick = (date: string) => {
     setPicked(date);
     const count = groupsOf(date).length;
-    setSaid(`${dateWords(date, today)}: ${count === 1 ? '1 post' : `${count} posts`}, shown below.`);
+    setSaid(`${dateWords(date, today)}: ${calendarCountWords(count, exact)}, shown below.`);
     // The chosen day's posts are under the month: bring them into view.
     requestAnimationFrame(() => below.current?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }));
   };
@@ -94,6 +98,7 @@ export function MonthView({
                 zone={zone}
                 today={today}
                 groups={groupsOf(date)}
+                exact={exact}
                 drag={drag}
                 chosen={date === chosen}
                 tabStop={date === tabDay}
@@ -111,7 +116,7 @@ export function MonthView({
       {/* On a phone the chosen day's posts show under the month. */}
       {chosen ? (
         <section ref={below} aria-label={`Posts on ${dateWords(chosen, today)}`} className="scroll-mt-3 sm:hidden">
-          <DayColumns days={[chosen]} wide zone={zone} today={today} now={now} taken={taken} groupsOf={groupsOf} drag={drag} />
+          <DayColumns days={[chosen]} wide zone={zone} today={today} now={now} taken={taken} groupsOf={groupsOf} exact={exact} drag={drag} />
         </section>
       ) : null}
     </div>
@@ -124,6 +129,7 @@ const MonthDay = memo(function MonthDay({
   zone,
   today,
   groups,
+  exact,
   drag,
   chosen,
   tabStop,
@@ -136,6 +142,7 @@ const MonthDay = memo(function MonthDay({
   zone: string;
   today: string;
   groups: PostGroup<PostSummary>[];
+  exact: boolean;
   drag: DragControl;
   chosen: boolean;
   tabStop: boolean;
@@ -147,7 +154,7 @@ const MonthDay = memo(function MonthDay({
   const isToday = date === today;
   // One chip per post as people see it, with a mark per account (lib/post-groups.ts).
   const { shown, more } = chipsOf(groups);
-  const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
+  const count = calendarCountWords(groups.length, exact);
   const target = dropPlace(drag, { kind: 'day', date }, !past);
   const name = `${isToday ? 'Today, ' : ''}${dateWords(date, today)}, ${count}`;
   const number = (
@@ -223,6 +230,7 @@ const MonthDay = memo(function MonthDay({
     before.zone === after.zone &&
     before.today === after.today &&
     before.groups === after.groups &&
+    before.exact === after.exact &&
     before.chosen === after.chosen &&
     before.tabStop === after.tabStop &&
     before.onOpenDay === after.onOpenDay &&

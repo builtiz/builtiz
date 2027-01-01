@@ -146,7 +146,7 @@ function PreviewAccounts({ items, review }: { items: PreviewItem[]; review: Acco
 /**
  * The rail's Preview: one chosen network at a time, picked from a strip of their marks ("All" shows them side by
  * side), as on a phone or on a computer. A network left out says why, with its fixes, over its preview.
- * `extra(network)`: stage B's link card.
+ * `extra(item)`: the files or link card for that specific account.
  */
 export function PostPreviews({
   items,
@@ -169,12 +169,13 @@ export function PostPreviews({
   onChoose: (() => void) | null;
   /** Why a network is left out, with its fixes, over its preview. */
   problem: (one: RailNetwork<SocialAccount>) => ReactNode;
-  extra?: (network: PostNetwork) => ReactNode;
+  extra?: (item: PreviewItem) => ReactNode;
   /** One network connected: no strip, the network is named above. */
   solo?: boolean;
   review?: AccountReview;
 }) {
   const [frame, setFrame] = useState<Frame>('computer');
+  const [previewAccounts, setPreviewAccounts] = useState<Partial<Record<SocialNetwork, string>>>({});
   // The mark under the pointer and the one with the keyboard's focus, by network: their words beside the marks, so a
   // touch or a Tab shows a mark's name and state too (a tooltip shows them only to a mouse, and would cover the next
   // mark). Kept as networks, so the words follow a state that changes and fall back when a mark goes away.
@@ -183,6 +184,8 @@ export function PostPreviews({
   const nets = rail.filter((one) => one.on > 0 && items.some((item) => item.network === one.network));
   // A network's preview is of an account that gets the post, when one does: one left out by its own limit is not shown.
   const first = (network: SocialNetwork) => {
+    const selected = items.find(item => item.network === network && item.key === previewAccounts[network]);
+    if (selected) return selected;
     const out = nets.find((one) => one.network === network)?.problem?.accounts ?? [];
     return items.find((item) => item.network === network && !out.includes(item.key)) ?? items.find((item) => item.network === network)!;
   };
@@ -200,12 +203,14 @@ export function PostPreviews({
   }
   const all = shown === 'all' && nets.length > 1;
   const current = nets.find((one) => one.network === shown) ?? nets[0]!;
+  const currentAccounts = items.filter(item => item.network === current.network);
+  const accountProblem = review?.problems.get(first(current.network).key);
   const labelOf = (one: (typeof nets)[number]) => `${RULES[one.network].name}: ${one.state}`;
   // The hovered mark first, then the focused one, else the one shown.
   const pointed = nets.find((one) => one.network === hovered) ?? nets.find((one) => one.network === focused);
   const hintShown = pointed ? labelOf(pointed) : all ? null : labelOf(current);
   const frameSwitch = (
-    <div role="group" aria-label="Show it as on" className="inline-flex h-8 items-center rounded-lg bg-muted p-[3px]">
+    <div role="group" aria-label="Show it as on" className="inline-flex h-8 items-center rounded-lg bg-muted p-[3px] pointer-coarse:h-12">
       {(['phone', 'computer'] as const).map((value) => (
         <button
           key={value}
@@ -278,7 +283,9 @@ export function PostPreviews({
                   <span className="font-semibold text-ink-secondary">{RULES[one.network].name}</span>
                   <State one={one} />
                 </button>
-                <Preview item={first(one.network)} extra={extra?.(one.network)} />
+                {one.problem?.leftOut ? <div className="rounded-[10px] border border-not-posted bg-not-posted/50 px-3 py-2">{problem(one)}</div> : null}
+                <Preview item={first(one.network)} extra={extra?.(first(one.network))} />
+                {items.filter(item => item.network === one.network).length > 1 ? <p className="px-1 text-xs text-ink-secondary">Open this network to preview its other accounts.</p> : null}
               </section>
             ))}
           </div>
@@ -292,10 +299,19 @@ export function PostPreviews({
               </span>
               <State one={current} />
             </div>
+            {currentAccounts.length > 1 ? (
+              <label className="mb-3 grid gap-1 text-xs font-semibold text-ink-secondary">
+                Preview account
+                <select className="min-h-10 w-full min-w-0 rounded-lg border border-input-edge bg-card px-2 py-2 text-sm font-normal text-foreground pointer-coarse:min-h-11" value={first(current.network).key} onChange={event => setPreviewAccounts(before => ({ ...before, [current.network]: event.target.value }))}>
+                  {currentAccounts.map(item => <option key={item.key} value={item.key}>{item.account ? shownName(item.account) : item.network}</option>)}
+                </select>
+              </label>
+            ) : null}
+            {accountProblem && !current.problem?.leftOut ? <p className="mb-2 rounded-lg bg-not-posted/50 px-3 py-2 text-xs text-not-posted-foreground">{accountProblem}</p> : null}
             {current.problem?.leftOut ? <div className="mb-2 rounded-[10px] border border-not-posted bg-not-posted/50 px-3 py-2">{problem(current)}</div> : null}
             <div className={frame === 'phone' ? 'rounded-[30px] border-[7px] border-foreground bg-card px-1.5 pt-2 pb-3' : ''}>
               {frame === 'phone' ? <div aria-hidden="true" className="mx-auto mb-2 h-1 w-12 rounded-full bg-accent" /> : null}
-              <Preview item={first(current.network)} extra={extra?.(current.network)} />
+              <Preview item={first(current.network)} extra={extra?.(first(current.network))} />
             </div>
             <p className="mt-4 text-xs text-muted-foreground">{`This looks close to ${RULES[current.network].name}. It is not ${possessive(RULES[current.network].name)} own screen.`}</p>
           </div>

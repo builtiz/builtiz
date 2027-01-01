@@ -3,7 +3,7 @@
  * (docs/architecture.md, "AI assistants"). Plain code with tests; the screen only shows what this says.
  */
 
-import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
+import { isApprovals, isCanceledMany, isScheduledMany, type ApprovalDraft, type CanceledMany, type NetworkDetails, type ScheduledMany, type ScheduledOne, type SocialAccount, type SocialNetwork } from '@builtiz/contracts';
 import { send, type Answer } from './assistants';
 import { formattedOf } from './draft-saver';
 import { whatFits, WRITE_FIRST } from './schedule-actions';
@@ -11,8 +11,16 @@ import { EARLIEST_AHEAD_MS, refuseTime, TIME_PASSED, TIME_TOO_SOON, TOO_FAR, whe
 import { problemOf, problemTag } from './network-rail';
 import { RULES } from '@builtiz/connectors/rules';
 
-export const listApprovals = () => send('GET', 'approvals', isApprovals);
-export const scheduleMany = (items: ApproveItem[]) => send('POST', 'drafts/schedule-many', isScheduledMany, { items });
+export const listApprovals = () => send('GET', 'approvals?order=newest', isApprovals);
+/** Only a complete receipt for this batch can tell the writer what happened or offer Undo. */
+export function schedulingReceipt(value: unknown, items: readonly Pick<ApproveItem, 'id'>[]): value is ScheduledMany {
+  if (!isScheduledMany(value) || !items.length || value.results.length !== items.length) return false;
+  const expected = new Set(items.map(item => item.id));
+  return value.results.every(one => expected.delete(one.id) && (one.outcome !== 'scheduled' ||
+    (one.posts.length > 0 && one.posts.every(post => post.draftId === one.id))));
+}
+export const scheduleMany = (items: ApproveItem[]) => send('POST', 'drafts/schedule-many',
+  (value): value is ScheduledMany => schedulingReceipt(value, items), { items });
 export const cancelMany = (ids: string[]) => send('POST', 'posts/cancel-many', isCanceledMany, { ids });
 
 export interface ApproveItem {
@@ -22,6 +30,41 @@ export interface ApproveItem {
   socialAccountIds: string[];
 }
 
+/** Keep the review order and the corresponding batch aligned, even when the API lists oldest first. */
+export function newestDrafts(drafts: readonly ApprovalDraft[]): ApprovalDraft[] {
+  const created = (draft: ApprovalDraft) => {
+    const at = Date.parse(draft.createdAt);
+    return Number.isFinite(at) ? at : Number.NEGATIVE_INFINITY;
+  };
+  return [...drafts].sort((a, b) => created(b) - created(a));
+}
+
+/** A background read can restore an explicit Undo, but cannot revise the next approval batch. */
+export function approvalChanges(
+  reviewed: readonly ApprovalDraft[], incoming: readonly ApprovalDraft[], restored: ReadonlySet<string>,
+): boolean {
+  const known = new Map(reviewed.map(row => [row.id, row]));
+  for (const next of incoming) {
+    const before = known.get(next.id);
+    if (!before) {
+      if (!restored.has(next.id)) return true;
+      continue;
+    }
+    if (next.revision !== before.revision || next.proposedPublishAt !== before.proposedPublishAt ||
+      next.socialAccountIds.length !== before.socialAccountIds.length ||
+      next.socialAccountIds.some((id, index) => before.socialAccountIds[index] !== id)) return true;
+    known.delete(next.id);
+  }
+  return known.size > 0;
+}
+
+/** A count can tell us how many more drafts are waiting, but not which drafts changed. */
+export function changedListWords(menuCount: number, total: number): string {
+  const difference = menuCount - total;
+  if (difference <= 0) return 'The list of drafts has changed.';
+  return difference === 1 ? '1 more draft is waiting.' : `${difference} more drafts are waiting.`;
+}
+
 /** The time a row starts with: the one the assistant proposed, unless it has passed or is too close to keep. */
 export function startingAt(draft: Pick<ApprovalDraft, 'proposedPublishAt'>, now: number): number | null {
   if (!draft.proposedPublishAt) return null;
@@ -29,8 +72,13 @@ export function startingAt(draft: Pick<ApprovalDraft, 'proposedPublishAt'>, now:
   return Number.isNaN(at) || at - now < EARLIEST_AHEAD_MS ? null : at;
 }
 
+/** Only a time the person picked overrides a fresh proposal. An inherited proposal may change or disappear. */
+export function reviewTimes(drafts: readonly ApprovalDraft[], chosen: ReadonlyMap<string, number>, loadedAt: number) {
+  return new Map(drafts.map(draft => [draft.id, chosen.get(draft.id) ?? startingAt(draft, loadedAt)]));
+}
+
 export const NO_TIME = 'Choose a time for this post.';
-export const NO_ACCOUNT = 'Choose where this posts. Press Edit to choose.';
+export const NO_ACCOUNT = 'Choose a social account for this post.';
 const ACCOUNTS_UNAVAILABLE = "Builtiz couldn't load every social account for this draft.";
 
 /** The list and the social accounts load separately. Only a complete, unambiguous list can be approved. */
@@ -102,7 +150,7 @@ export const TIKTOK_TAG = 'Schedule in the post';
 export const CHOICES_TAG = 'Choices to make';
 
 const PROBLEM_TAGS: Record<string, string> = {
-  [NO_TIME]: 'No time yet',
+  [NO_TIME]: 'No posting time',
   [NO_ACCOUNT]: 'No social account',
   [TIME_PASSED]: 'Time has passed',
   [TIME_TOO_SOON]: 'Too soon',
@@ -167,7 +215,6 @@ export const DELETE_WAITS = 'Builtiz is scheduling your drafts. Delete it once t
 
 export const READY_HEADING = 'Ready';
 export const NEEDS_HEADING = 'Needs a change';
-export const NOTHING_READY_YET = 'Nothing is ready yet. Each draft below needs a change first.';
 
 /** The empty screen: connecting an AI assistant is offered only when none is connected (null: that could not be read; undefined: not read yet). */
 export function emptyWords(assistants: readonly string[] | null | undefined): { title: string; line: string | null; action: { label: string; href: string } | null } {
@@ -268,6 +315,7 @@ export function rowState(
  */
 export function approveLabel(ready: number, rows: number): string {
   if (ready === 0) return 'Approve & schedule';
+  if (ready === 2 && rows === 2) return 'Approve & schedule both';
   if (ready === rows && ready > 1) return `Approve & schedule all ${ready}`;
   return `Approve & schedule ${ready}`;
 }
@@ -461,12 +509,14 @@ export function approvalUndoNotice(made: readonly MadePost[], answer: Answer<Can
 
 /** Waiting rows past the ones shown. */
 export function moreWords(more: number): string {
-  return `${more === 1 ? '1 more waits.' : `${more} more wait.`} They appear here after you approve these.`;
+  return more === 1 ? '1 older draft is waiting. It will appear as you finish reviewing these drafts.'
+    : `${more} older drafts are waiting. They will appear as you finish reviewing these drafts.`;
 }
 
 /** What the person chose on this screen and has not approved yet: kept for the tab, so Edit and Back keep it. */
 export interface KeptChoices {
-  times: Array<[string, number | null]>;
+  /** Older tabs saved inherited proposals in "times". Those cannot be treated as manual choices. */
+  chosenTimes: Array<[string, number]>;
   skipped: string[];
 }
 
@@ -474,14 +524,14 @@ export interface KeptChoices {
 export const keptKey = (account: string) => `builtiz:approvals:${account}`;
 
 export function readKept(storage: Pick<Storage, 'getItem'> | null, account: string | null): KeptChoices {
-  const none: KeptChoices = { times: [], skipped: [] };
+  const none: KeptChoices = { chosenTimes: [], skipped: [] };
   if (!storage || !account) return none;
   try {
     const value: unknown = JSON.parse(storage.getItem(keptKey(account)) ?? 'null');
     if (typeof value !== 'object' || value === null) return none;
-    const { times, skipped } = value as Partial<KeptChoices>;
+    const { chosenTimes, skipped } = value as Partial<KeptChoices>;
     return {
-      times: Array.isArray(times) ? times.filter((one): one is [string, number | null] => Array.isArray(one) && typeof one[0] === 'string' && (one[1] === null || typeof one[1] === 'number')) : [],
+      chosenTimes: Array.isArray(chosenTimes) ? chosenTimes.filter((one): one is [string, number] => Array.isArray(one) && typeof one[0] === 'string' && Number.isFinite(one[1])) : [],
       skipped: Array.isArray(skipped) ? skipped.filter((id): id is string => typeof id === 'string') : [],
     };
   } catch {

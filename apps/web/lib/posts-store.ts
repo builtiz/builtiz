@@ -26,6 +26,7 @@ export interface PostList {
   total: number | null;
   next: string | null;
   loadingMore: boolean;
+  moreFailed: boolean;
   /** True when the last quiet read failed: the rows shown are the last ones known. */
   stale: boolean;
 }
@@ -46,7 +47,7 @@ export interface PostsState {
 export { DUE_SOON_MS, needsWatching, POLL_MS };
 const TICK_MS = 30_000;
 
-const empty = (): PostList => ({ status: 'idle', posts: [], total: null, next: null, loadingMore: false, stale: false });
+const empty = (): PostList => ({ status: 'idle', posts: [], total: null, next: null, loadingMore: false, moreFailed: false, stale: false });
 const VIEWS: readonly PostView[] = ['scheduled', 'posted', 'failed'];
 const SEARCH_AFTER_MS = 200;
 const start = (): PostsState => ({ scheduled: empty(), posted: empty(), failed: empty(), now: Date.now(), search: '', counts: null });
@@ -59,6 +60,9 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined;
 const countListeners = new Set<() => void>();
 let countsAsked = 0;
 let ticker: ReturnType<typeof setInterval> | undefined;
+const checking = new Map<string | null, number>();
+const invalidated = new Set<PostView>();
+const timeIsUnconfirmed = () => (checking.get(currentAccount()) ?? 0) > 0;
 
 function tell(): void {
   for (const group of Object.values(listeners)) for (const listener of group) listener();
@@ -213,43 +217,44 @@ function count(id: string, after: PostState | null, isNew: boolean, draftId?: st
  */
 export function searchPosts(words: string): void {
   if (words === state.search) return;
-  state = { ...state, search: words };
-  tell();
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(
-    () => {
-      for (const view of VIEWS) {
-        if (listeners[view].size > 0) loadPosts(view, true, true);
-        else {
-          asked[view] += 1;
-          set(view, empty());
-        }
-      }
-    },
-    words === '' ? 0 : SEARCH_AFTER_MS,
-  );
+  // A page for the previous query must not win while typing, even before the next request starts.
+  state = { ...state, search: words };
+  for (const view of VIEWS) {
+    asked[view] += 1;
+    state[view] = listeners[view].size ? { ...empty(), status: 'loading', posts: state[view].posts } : empty();
+  }
+  searchTimer = setTimeout(() => {
+    searchTimer = undefined;
+    for (const view of VIEWS) {
+      if (listeners[view].size) loadPosts(view);
+      else set(view, empty());
+    }
+  }, words === '' ? 0 : SEARCH_AFTER_MS);
+  tell();
+  planPoll();
 }
 
 /**
- * Reads the first page of a list. `quiet` keeps the rows on screen until the answer is here. `replace`: the
- * answer takes the place of every row shown (the search words changed), instead of joining them.
+ * Reads the first page of a list. A quiet refresh preserves pages already shown for the same query.
  */
-export function loadPosts(view: PostView, quiet = false, replace = false): void {
+export function loadPosts(view: PostView, quiet = false): void {
   const mine = ++asked[view];
   const list = state[view];
   if (!quiet || list.status !== 'ready') set(view, { status: 'loading' });
   listPosts(view, null, undefined, state.search).then(
     (page) => {
       if (mine !== asked[view]) return;
-      const merged = quiet && !replace && state[view].status === 'ready' ? mergeFirstPage(state[view], view, page) : page;
+      const merged = quiet && state[view].status === 'ready' && !invalidated.has(view) ? mergeFirstPage(state[view], view, page) : page;
       // A list's own total disagrees with the counts: a post changed by itself (it was posted), so they are read once more.
       if (state.counts && state.counts[view] !== page.total) loadCounts();
       postsSeen(page.posts);
-      set(view, { status: 'ready', ...merged, loadingMore: false, stale: false });
+      invalidated.delete(view);
+      set(view, { status: 'ready', ...merged, loadingMore: false, moreFailed: false, stale: timeIsUnconfirmed() });
     },
     (problem: unknown) => {
       if (mine !== asked[view]) return;
-      if (quiet && state[view].status === 'ready') return set(view, { stale: true });
+      if (quiet && state[view].status === 'ready' && !isTurnedOff(problem)) return set(view, { stale: true, loadingMore: false });
       set(view, { status: isTurnedOff(problem) ? 'turned_off' : 'failed' });
     },
   );
@@ -258,9 +263,9 @@ export function loadPosts(view: PostView, quiet = false, replace = false): void 
 /** Reads the next page of a list and adds it under the rows shown. */
 export function loadMorePosts(view: PostView): void {
   const list = state[view];
-  if (list.next === null || list.loadingMore) return;
+  if (list.status !== 'ready' || list.stale || list.next === null || list.loadingMore) return;
   const mine = ++asked[view];
-  set(view, { loadingMore: true });
+  set(view, { loadingMore: true, moreFailed: false });
   listPosts(view, list.next, undefined, state.search).then(
     ({ posts, total, next }) => {
       if (mine !== asked[view]) return;
@@ -269,7 +274,7 @@ export function loadMorePosts(view: PostView): void {
       set(view, { posts: [...state[view].posts, ...posts.filter((post) => !shown.has(post.id))], total, next, loadingMore: false });
     },
     () => {
-      if (mine === asked[view]) set(view, { loadingMore: false });
+      if (mine === asked[view]) set(view, { loadingMore: false, moreFailed: true });
     },
   );
 }
@@ -379,13 +384,36 @@ export function refreshPostLists(): void {
   if (state.counts) loadCounts();
 }
 
+/** A missing move reply makes every cached schedule uncertain until it is read again. */
+export function invalidatePostLists(): void {
+  for (const view of VIEWS) {
+    invalidated.add(view);
+    asked[view] += 1;
+    if (state[view].status === 'ready') set(view, { stale: true, loadingMore: false });
+    // An uncertain row may have crossed the first page's boundary. A stale list's next first page replaces it.
+    if (listeners[view].size > 0) loadPosts(view, state[view].status === 'ready');
+    else if (state[view].status === 'loading') set(view, { status: 'idle' });
+  }
+  if (state.counts) loadCounts();
+}
+
+/** Keep the warning even after a read while a dismissed time change is still on its way. */
+export function postListsTimeCheck(account: string | null): () => void {
+  checking.set(account, (checking.get(account) ?? 0) + 1);
+  return () => {
+    const left = (checking.get(account) ?? 1) - 1;
+    if (left > 0) checking.set(account, left);
+    else checking.delete(account);
+  };
+}
+
 /**
  * The Scheduled list as memory holds it, with no request: `complete` only when it was read to its end with no
  * search narrowing it, so a count taken from it is exact.
  */
 export function scheduledInMemory(): { complete: boolean; posts: readonly PostSummary[]; whole: { posts: readonly PostSummary[]; next: string | null } | null } {
   const list = state.scheduled;
-  const unnarrowed = list.status === 'ready' && state.search.trim() === '';
+  const unnarrowed = list.status === 'ready' && !list.stale && state.search.trim() === '';
   // `whole`: the list from its start with the mark of its next page, when it is read and no search narrows it.
   return { complete: unnarrowed && list.next === null, posts: list.posts, whole: unnarrowed ? { posts: list.posts, next: list.next } : null };
 }
@@ -396,7 +424,9 @@ export function resetPostsStore(): void {
   clearTimeout(pollTimer);
   pollTimer = undefined;
   clearTimeout(searchTimer);
+  searchTimer = undefined;
   countsAsked += 1;
+  invalidated.clear();
   state = start();
 }
 
@@ -404,7 +434,7 @@ function subscribeTo(view: PostView) {
   return (listener: () => void): (() => void) => {
     listeners[view].add(listener);
     // Opening a list reads it: the first time with grey shapes, after that quietly behind the rows.
-    if (listeners[view].size === 1) loadPosts(view, state[view].status === 'ready');
+    if (listeners[view].size === 1 && searchTimer === undefined) loadPosts(view, state[view].status === 'ready');
     // "Today", the groups and "due soon" follow the clock.
     ticker ??= setInterval(() => set(null), TICK_MS);
     return () => {

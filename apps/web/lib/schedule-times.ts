@@ -23,6 +23,7 @@ export const EARLIEST_AHEAD_MS = 2 * MINUTE_MS;
 const MORNING_HOUR = 9;
 const AFTERNOON_HOUR = 13;
 
+export const TIME_CHANGE_UNCONFIRMED = "Builtiz couldn't confirm the change. Check Calendar before trying again.";
 export const TIME_PASSED = 'That time has passed. Choose a later time.';
 /** A time still ahead, but nearer than Builtiz can post it on time: the person is told the rule, not that it "passed". */
 export const TIME_TOO_SOON = 'Choose a time at least 2 minutes from now.';

@@ -4,7 +4,7 @@ import type { PostSummary } from '@builtiz/contracts';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { addPostTime, dateWords, isPastDay, nowLineAt, showsSuggestions, suggestedTimes, weekdayWords, type Drop } from '../../lib/calendar-dates';
+import { addPostTime, calendarCountWords, dateWords, isPastDay, nowLineAt, showsSuggestions, suggestedTimes, weekdayWords, type Drop } from '../../lib/calendar-dates';
 import { rowAfterKey } from '../../lib/draft-list';
 import { timeWords, whenWords } from '../../lib/schedule-times';
 import { useCalendarActions } from './calendar-actions';
@@ -16,6 +16,7 @@ import { WeekOverview } from './week-overview';
 
 interface Common {
   zone: string;
+  exact: boolean;
   today: string;
   now: number;
   taken: readonly number[];
@@ -43,7 +44,7 @@ export function DayColumns({ days, wide, onOpenDay, ...common }: Common & { days
 
   return (
     <>
-      {!wide && days.length === 7 ? <WeekOverview days={days} today={common.today} selected={selected} countOf={date => common.groupsOf(date).length} onJump={jump} /> : null}
+      {!wide && days.length === 7 ? <WeekOverview days={days} today={common.today} selected={selected} countOf={date => common.groupsOf(date).length} exact={common.exact} onJump={jump} /> : null}
       {/* While something that can move is dragged, the suggested times show their dashed edge as places to drop on. */}
       <ol ref={list} aria-label={wide ? 'Day' : 'Week'} data-dragging={common.drag.dragged && !common.drag.blocked ? '' : undefined} className={`group/days grid min-h-0 flex-1 gap-1.5 p-1.5 ${wide ? 'grid-cols-1' : 'grid-cols-1 lg:grid-cols-7'}`}>
         {days.map((date) => (
@@ -57,7 +58,7 @@ export function DayColumns({ days, wide, onOpenDay, ...common }: Common & { days
 const ADD = 'add';
 const HEAD = 'head';
 
-function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, groupsOf, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
+function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, groupsOf, exact, drag }: Common & { date: string; wide?: boolean; onOpenDay?: (date: string) => void }) {
   const [active, setActive] = useState<string | null>(null);
   const { newHref } = useCalendarActions();
   const past = isPastDay(date, today);
@@ -69,7 +70,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, groupsOf, d
   const items = [...groups.map((group) => ({ at: group.minute, post: group })), ...slots.map((at) => ({ at, post: null }))].sort((a, b) => a.at - b.at);
   const nowAt = isToday ? nowLineAt(items.map((item) => ({ publishAt: new Date(item.at).toISOString() })), now) : -1;
   const target = dropPlace(drag, { kind: 'day', date }, !past);
-  const count = groups.length === 1 ? '1 post' : `${groups.length} posts`;
+  const count = calendarCountWords(groups.length, exact);
 
   const keyOf = (item: (typeof items)[number]) => (item.post ? item.post.key : `slot-${item.at}`);
   // A day that shows suggested times needs no "Add post": each time starts a post.
@@ -122,7 +123,7 @@ function DayColumn({ date, wide, onOpenDay, zone, today, now, taken, groupsOf, d
           Add post
         </Link>
       ) : past && groups.length === 0 ? (
-        <span className="shrink-0 px-1.5 py-1 text-xs text-muted-foreground">No posts</span>
+        <span className="shrink-0 px-1.5 py-1 text-xs text-muted-foreground">{exact ? 'No posts' : 'No posts shown'}</span>
       ) : null}
     </li>
   );

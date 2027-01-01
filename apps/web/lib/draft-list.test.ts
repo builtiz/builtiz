@@ -56,3 +56,11 @@ describe('the Write list beside an open draft', () => {
     expect(foldButton('drafts', 1200).count).toBe('1,200');
   });
 });
+
+it('groups by the displayed zone through midnight and the longer autumn day', () => {
+  const now = Date.parse('2026-11-07T05:30:00Z');
+  expect(ageGroup('2026-11-06T23:00:00Z', now, 'America/New_York')).toBe('This week');
+  expect(ageGroup('2026-11-01T04:05:00Z', now, 'America/New_York')).toBe('This week');
+  expect(ageGroup('2026-11-01T03:59:00Z', now, 'America/New_York')).toBe('Older');
+  expect(ageGroup('2026-11-06T23:00:00Z', now, 'America/Los_Angeles')).toBe('Today');
+});

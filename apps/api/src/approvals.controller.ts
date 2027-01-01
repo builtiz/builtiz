@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Inject, Post, Query, Req } from '@nestjs/common';
 import { APPROVE_MANY_MAX, type Approvals, type ApprovalsCount, type CanceledMany, type Post as ApiPost, type ScheduledMany } from '@builtiz/contracts';
 import type { Database } from '@builtiz/db';
 import type { Queue } from '@builtiz/queue';
@@ -33,8 +33,8 @@ export class ApprovalsController {
   }
 
   @Get('approvals')
-  async list(@Req() request: object): Promise<Approvals> {
-    return listApprovals(this.db, currentAccount(request));
+  async list(@Req() request: object, @Query('order') order: unknown): Promise<Approvals> {
+    return listApprovals(this.db, currentAccount(request), order === 'newest' ? 'newest' : 'oldest');
   }
 
   /** How many wait, alone: the menu's count, read again without the list. */

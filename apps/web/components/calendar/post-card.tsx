@@ -6,6 +6,7 @@ import { memo, useRef, type KeyboardEvent } from 'react';
 import Link from 'next/link';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { activityDate, latestConfirmation } from '../../lib/activity-date';
 import { canMove } from '../../lib/calendar-dates';
 import { rowActions } from '../../lib/schedule-actions';
 import { canChangeTime, timeWords } from '../../lib/schedule-times';
@@ -42,6 +43,7 @@ export function PostCard({ group, zone, long, drag, roving }: { group: PostGroup
   // One block per post as people see it: its first account's row speaks for the time and the state, which the rows share.
   const post = group.rows[0]!;
   const rows = group.rows;
+  const receipt = latestConfirmation(rows);
   const at = Date.parse(post.publishAt);
   // Every post can be picked up: one that cannot move says why when it is let go.
   const movable = drag.enabled;
@@ -111,12 +113,13 @@ export function PostCard({ group, zone, long, drag, roving }: { group: PostGroup
         */}
         <span className="flex items-center gap-1.5 text-xs font-semibold whitespace-nowrap text-foreground @min-[10rem]/card:pr-6 pointer-coarse:pr-10">
           <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${STATE_DOT[toneOf(post)]}`} />
-          {timeWords(at, zone)}
+          <time dateTime={post.publishAt}><span className="sr-only">Scheduled for </span>{timeWords(at, zone)}</time>
           <span className="ml-auto flex items-center gap-0.5 text-ink-secondary [&_svg]:size-3.5 @max-[7rem]/card:hidden @max-[10rem]/card:group-focus-within/card:hidden @max-[10rem]/card:group-hover/card:hidden">
             <NetworkMarks posts={rows} max={CARD_MARKS} />
           </span>
         </span>
         <span className="max-w-full [&>*]:h-auto [&>*]:max-w-full [&>*]:whitespace-normal [&>*]:[overflow-wrap:anywhere] @max-[7rem]/card:[&>*]:px-1 @max-[7rem]/card:[&>*]:tracking-tight"><StateBadge state={post.state} needsYou={needsYou(post)} deliveryUnconfirmed={deliveryUnconfirmed} /></span>
+        {receipt && <span className="text-xs text-ink-secondary [overflow-wrap:anywhere]">{rows.length > 1 ? 'Latest confirmation ' : 'Confirmed '}<time dateTime={receipt}>{activityDate(receipt, zone)}</time></span>}
         {post.title ? <span className="line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere] leading-tight">{post.title}</span> : null}
         <span className="flex min-w-0 items-start gap-1 text-ink-secondary @max-[7rem]/card:flex-col @max-[7rem]/card:gap-0.5">
           {/* The mark's place in a card too narrow to hold it on the time line: a line of its own above the words, so they keep the card's width and break between words. */}
@@ -172,6 +175,7 @@ export const PostChip = memo(
     const actions = useCalendarActions();
     const post = group.rows[0]!;
     const rows = group.rows;
+    const receipt = latestConfirmation(rows);
     const movable = drag.enabled;
     const now = Date.now();
     const deliveryUnconfirmed = couldStillAppear(post);
@@ -184,7 +188,8 @@ export const PostChip = memo(
       const note = rowNote(row, { zone, now });
       return note ? [note] : [];
     });
-    const notes = [...new Set([...delayNotes, ...(group.partly ? [group.partly] : [])])].join(' ');
+    const receiptNote = receipt ? `${rows.length > 1 ? 'Latest confirmation' : 'Confirmed'} ${activityDate(receipt, zone)}.` : null;
+    const notes = [...new Set([...delayNotes, ...(group.partly ? [group.partly] : []), ...(receiptNote ? [receiptNote] : [])])].join(' ');
     return (
       <Link
         href={actions.postHref(post.draftId)}
@@ -198,7 +203,7 @@ export const PostChip = memo(
         {...dragSource(drag, { kind: 'post', post, group: rows }, movable)}
         className={`flex min-w-0 items-center gap-1 rounded px-1.5 py-0.5 text-xs transition-[filter,opacity] duration-150 select-none hover:brightness-95 data-dragging:opacity-50 pointer-fine:min-h-6 pointer-coarse:min-h-11 ${movable && canMove(post) ? 'cursor-grab' : ''} ${STATE_FILL[toneOf(post)]}`}
       >
-        <span className="shrink-0 font-semibold">{timeWords(Date.parse(post.publishAt), zone)}</span>
+        <time dateTime={post.publishAt} className="shrink-0 font-semibold"><span className="sr-only">Scheduled for </span>{timeWords(Date.parse(post.publishAt), zone)}</time>
         <NetworkMarks posts={rows} max={CHIP_MARKS} />
         {word ? <span className="shrink-0 font-semibold">{word}</span> : <span className="sr-only">{`${STATE_WORDS[post.state]}. `}</span>}
         {rows.some((row) => row.changed && row.state === 'scheduled') ? (

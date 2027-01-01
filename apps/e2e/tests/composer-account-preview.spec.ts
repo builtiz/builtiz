@@ -41,6 +41,11 @@ for (const width of [320, 1280]) {
     const { tailored, shared, writes, open } = await openDraft(page, width);
     const expander = page.getByText('Selected accounts', { exact: true });
     await expect(expander).toBeVisible();
+    await page.getByRole('group', { name: 'Preview on' }).getByRole('button', { name: /^Bluesky/ }).click();
+    const chooser = page.getByLabel('Preview account');
+    await expect(chooser).toBeVisible();
+    await chooser.selectOption({ label: '@personal.example' });
+    await expect(page.getByRole('article', { name: 'Bluesky preview' })).toContainText('@personal.example');
     await expander.click();
     const list = page.getByRole('list', { name: 'Account versions' });
     const studio = list.getByRole('listitem').filter({ hasText: '@studio.example' });

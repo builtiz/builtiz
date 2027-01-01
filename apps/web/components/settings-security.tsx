@@ -8,7 +8,7 @@ import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Skeleton } from '@/components/ui/skeleton';
-import { ago } from '@/lib/ago';
+import { useTimeZone } from '@/lib/time-zone';
 import { theSession, useSession } from '@/lib/session-store';
 import { changePassword, connectNetworkAddress, fetchDevices, fetchSignInMethods, setFirstPassword, signOutDevice, signOutEverywhereElse } from '@/lib/sign-in-api';
 import type { Outcome } from '@/lib/sign-in-api';
@@ -36,11 +36,17 @@ export function SettingsSecurity() {
   const options = useSignInOptions();
   const [methods, setMethods] = useState<string[] | null | undefined>(undefined);
   const [devices, setDevices] = useState<Device[] | null | undefined>(undefined);
+  const [checking, setChecking] = useState(false);
+  const reads = useRef(0);
 
   const load = useCallback(async () => {
+    const mine = ++reads.current;
+    setChecking(true);
     const [m, d] = await Promise.all([fetchSignInMethods(), fetchDevices()]);
+    if (mine !== reads.current) return;
     setMethods(m);
     setDevices(d);
+    setChecking(false);
   }, []);
   useEffect(() => void load(), [load]);
   // A sign-in that ended while this page was open: after signing in again, everything here is read again.
@@ -57,8 +63,8 @@ export function SettingsSecurity() {
           role="alert"
           title="Builtiz did not answer"
           action={
-            <Button size="lg" variant="secondary" onClick={() => void load()}>
-              Try again
+            <Button size="lg" variant="secondary" disabled={checking} onClick={() => void load()}>
+              {checking ? 'Checking…' : 'Try again'}
             </Button>
           }
         >
@@ -69,14 +75,14 @@ export function SettingsSecurity() {
   }
   return (
     <div className="flex w-full max-w-column flex-col gap-3">
-      <PasswordSection hasPassword={methods ? methods.includes('credential') : undefined} onChanged={load} />
-      <DevicesSection devices={status === 'ended' && devices === null ? undefined : devices} onChanged={load} />
-      <MethodsSection email={me?.user.email ?? ''} methods={methods} offered={options?.networks ?? []} />
+      <PasswordSection hasPassword={methods === null ? null : methods?.includes('credential')} onChanged={load} checking={checking} />
+      <DevicesSection devices={status === 'ended' && devices === null ? undefined : devices} onChanged={load} checking={checking} />
+      <MethodsSection email={me?.user.email ?? ''} methods={methods} offered={options?.networks ?? []} retry={load} checking={checking} />
     </div>
   );
 }
 
-function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | undefined; onChanged: () => Promise<void> }) {
+function PasswordSection({ hasPassword, onChanged, checking }: { hasPassword: boolean | null | undefined; onChanged: () => Promise<void>; checking: boolean }) {
   const [problem, setProblem] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(false);
   const current = useRef<HTMLInputElement>(null);
@@ -121,6 +127,8 @@ function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | un
             ))}
             <Skeleton className="h-9 w-36" />
           </div>
+        ) : hasPassword === null ? (
+          <ReadFailed what="whether you have a password" retry={onChanged} checking={checking} />
         ) : (
           <form className="flex max-w-card flex-col gap-3.5" noValidate onSubmit={(event) => void submit(event)}>
             {hasPassword ? (
@@ -144,9 +152,17 @@ function PasswordSection({ hasPassword, onChanged }: { hasPassword: boolean | un
   );
 }
 
-function DevicesSection({ devices, onChanged }: { devices: Device[] | null | undefined; onChanged: () => Promise<void> }) {
+function DevicesSection({ devices, onChanged, checking }: { devices: Device[] | null | undefined; onChanged: () => Promise<void>; checking: boolean }) {
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLUListElement>(null);
+  const { shown: zone } = useTimeZone();
+  const clock = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone, year: 'numeric', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short',
+  });
+  const deviceTime = (device: Device) => {
+    const instant = Date.parse(device.signedInAt);
+    return Number.isFinite(instant) ? clock.format(instant) : 'at an unknown time';
+  };
   const others = devices?.filter((device) => !device.current).length ?? 0;
 
   const act = async (run: () => Promise<Outcome>, done: string) => {
@@ -172,16 +188,16 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
       </SectionHeader>
       <SectionBody className="gap-0 py-2">
         {devices === undefined ? <Skeleton className="my-2 h-10 w-full" /> : null}
-        {devices === null ? <p className="py-3 text-body text-ink-secondary">{UNREACHABLE}</p> : null}
+        {devices === null ? <ReadFailed what="your signed-in devices" retry={onChanged} checking={checking} /> : null}
         <ul ref={list} tabIndex={-1} aria-label="Signed-in devices" className="rounded-lg">
           {devices?.map((device) => (
             <li key={device.id} className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
-              <span className="text-body">
-                {device.browser} on {device.system}
-                <span className="ml-2 text-muted-foreground">
-                  Signed in {ago(device.signedInAt)}.{lastUsed(device.signedInAt, device.lastUsedAt)}
-                </span>
-              </span>
+              <div className="min-w-0 flex-1 text-body [overflow-wrap:anywhere]">
+                <p className="font-semibold">{device.browser} on {device.system}</p>
+                <p className="text-xs text-muted-foreground">
+                  Signed in <time dateTime={device.signedInAt}>{deviceTime(device)}</time>.{lastUsed(device.signedInAt, device.lastUsedAt)}
+                </p>
+              </div>
               {device.current ? (
                 <Badge variant="secondary">This device</Badge>
               ) : (
@@ -189,7 +205,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
                   variant="secondary"
                   size="sm"
                   disabled={busy}
-                  aria-label={`Sign out ${device.browser} on ${device.system}, signed in ${ago(device.signedInAt)}`}
+                  aria-label={`Sign out ${device.browser} on ${device.system}, signed in ${deviceTime(device)}`}
                   onClick={() => void act(() => signOutDevice(device.id), 'That device is signed out.')}
                 >
                   Sign out
@@ -203,7 +219,7 @@ function DevicesSection({ devices, onChanged }: { devices: Device[] | null | und
   );
 }
 
-function MethodsSection({ email, methods, offered }: { email: string; methods: string[] | null | undefined; offered: SignInNetwork[] }) {
+function MethodsSection({ email, methods, offered, retry, checking }: { email: string; methods: string[] | null | undefined; offered: SignInNetwork[]; retry: () => Promise<void>; checking: boolean }) {
   const [going, setGoing] = useState(false);
   const connect = async (network: SignInNetwork) => {
     setGoing(true);
@@ -222,7 +238,7 @@ function MethodsSection({ email, methods, offered }: { email: string; methods: s
       <SectionHeader title="Sign-in methods" />
       <SectionBody className="gap-0 py-2">
         {methods === undefined ? <Skeleton className="my-2 h-10 w-full" /> : null}
-        {methods === null ? <p className="py-3 text-body text-ink-secondary">{UNREACHABLE}</p> : null}
+        {methods === null ? <ReadFailed what="your sign-in methods" retry={retry} checking={checking} /> : null}
         {methods ? (
           <ul>
             <li className="flex min-h-12 flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b py-2 last:border-b-0">
@@ -249,5 +265,16 @@ function MethodsSection({ email, methods, offered }: { email: string; methods: s
         ) : null}
       </SectionBody>
     </Section>
+  );
+}
+
+function ReadFailed({ what, retry, checking }: { what: string; retry: () => Promise<void>; checking: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 py-2" role="status">
+      <p className="text-body text-ink-secondary">Builtiz couldn’t load {what}.</p>
+      <Button variant="outline" size="sm" disabled={checking} onClick={() => void retry()}>
+        {checking ? 'Checking…' : 'Try again'}
+      </Button>
+    </div>
   );
 }

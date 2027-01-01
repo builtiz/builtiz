@@ -4,6 +4,14 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Local return journey.** Dashboard gives one next action based on delivery checks, drafts awaiting review, unfinished writing or a scheduled post. First-time writers can compare two versions of an example. Approvals requests the newest drafts first. Choosing an account opens the editor at that step and leads back to the same row. A missing or incomplete scheduling reply asks the writer to check Scheduled and refresh before trying again.
+
+- **Local workspace review.** Write, Calendar, Dashboard, Analytics and media reuse distinguish record times from planned posting times. Write and Calendar explain stale lists and offer retries. Preview can switch between accounts on one network. Save warnings lead back to recovery. Check Calendar after a lost time change reply. Sign-in, billing, support and settings offer recovery at the point of failure. Public product images need fresh captures before release.
+
+- **Local assistant permissions.** When allowing scheduling, select or clear the listed accounts together and review the count before confirming. The same control appears when editing access in Settings. New connections still start with Drafts only.
+
+- **Local draft review.** Approvals shows the assistant and creation time down to the second, newest first within each group. Refresh drafts picks up changes while keeping manually chosen times. A new draft can never join a batch just because the user returned to the tab.
+
 - **Local assistant artwork and setup.** The homepage and assistant directory link to four verified guides around the puffin. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. All fourteen proposed clients still need verification before public release.
 
 - **Local publishing examples.** Visitors can preview a sample from an assistant, change networks and continue to either guide with the other choice selected. Larger catalogs group the choices by Chat, Work apps and Coding. Network examples show the relevant profile, channel or publishing limit. Examples never save or send a post. Test-only destinations stay out of the picker.

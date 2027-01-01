@@ -58,18 +58,50 @@ describe('the permission screen\'s starting choice', () => {
   });
 });
 
+describe('bulk posting account selection', () => {
+  const first: SocialAccount = {
+    id: 'first', network: 'bluesky', handle: 'one.example.test', name: '', avatarUrl: null,
+    state: 'connected', problem: null, connectedAt: '2026-12-01T00:00:00Z', signInEndsAt: null, textMax: null, onHold: 0,
+  };
+  const second: SocialAccount = { ...first, id: 'second', handle: 'two.example.test', state: 'needs_reconnecting' };
+  const unavailable: SocialAccount[] = [
+    { ...first, id: 'gone', state: 'disconnected' },
+    { ...first, id: 'video', network: 'tiktok' },
+  ];
+
+  it.each(['allow', 'settings'] as const)('counts only the accounts shown on %s and never submits the form', place => {
+    const render = (accounts: SocialAccount[] | null, ids: string[], canPost = true, disabled = false) =>
+      renderToStaticMarkup(createElement(AssistantChoices, {
+        name: 'Test assistant', place, socialAccounts: accounts, onChange: () => {}, disabled,
+        value: { canPost, socialAccountIds: ids },
+      }));
+    const available = [first, second, ...unavailable];
+    for (const accounts of [null, [], unavailable, [first, ...unavailable]]) {
+      expect(render(accounts, [])).not.toMatch(/Select all|Clear all/);
+    }
+    expect(render(available, [], false)).not.toMatch(/Select all|Clear all/);
+    const partial = render(available, ['second', 'gone']);
+    expect(partial).toContain('1 of 2 selected');
+    expect(partial).toMatch(/<button[^>]*type="button"[^>]*>Select all<\/button>/);
+    const all = render(available, ['first', 'second'], true, true);
+    expect(all).toContain('2 of 2 selected');
+    expect(all.split('<fieldset').at(-1)).toMatch(/^[^>]*disabled=""[\s\S]*>Clear all<\/button>/);
+    expect(render([...available, { ...first, id: 'new' }], ['first', 'second'])).toContain('2 of 3 selected');
+  });
+});
+
 describe('words', () => {
-  it('says when it was last used, by the account\'s days', () => {
+  it('shows recorded activity in the account\'s time zone', () => {
     const LA = 'America/Los_Angeles';
     // 4 Dec, 3:59 PM in Los Angeles.
     const now = Date.parse('2026-12-04T23:59:00Z');
     expect(lastUsedLine(null, now, LA)).toBe('Not used yet');
-    expect(lastUsedLine('2026-12-04T17:00:00Z', now, LA)).toBe('Last used today');
+    expect(lastUsedLine('2026-12-04T17:00:00Z', now, LA)).toBe('Activity recorded Fri, Dec 4, 9:00 AM (Los Angeles time)');
     // 4 Dec, 4:00 AM UTC is still 3 Dec in Los Angeles.
-    expect(lastUsedLine('2026-12-04T04:00:00Z', now, LA)).toBe('Last used yesterday');
-    expect(lastUsedLine('2026-11-24T20:00:00Z', now, LA)).toBe('Last used 10 days ago');
+    expect(lastUsedLine('2026-12-04T04:00:00Z', now, LA)).toBe('Activity recorded Thu, Dec 3, 8:00 PM (Los Angeles time)');
+    expect(lastUsedLine('2026-11-24T20:00:00Z', now, LA)).toBe('Activity recorded Tue, Nov 24, 12:00 PM (Los Angeles time)');
     // Just after midnight in Los Angeles, a use at 11 PM the evening before is yesterday.
-    expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Last used yesterday');
+    expect(lastUsedLine('2026-12-05T07:00:00Z', Date.parse('2026-12-05T08:00:01Z'), LA)).toBe('Activity recorded Fri, Dec 4, 11:00 PM (Los Angeles time)');
   });
 
   it.each(['allow', 'settings'] as const)('explains chat approval and the alternative on %s', place => {
@@ -139,10 +171,10 @@ describe('words', () => {
     expect(notAnsweredLine(false)).toBe('Builtiz did not answer. Press Not now again.');
   });
 
-  it('says when it was connected, with the weekday, and the year only when it is not this year', () => {
+  it('shows the connection date and time, including the year when needed', () => {
     const now = Date.parse('2026-12-04T20:00:00Z');
-    expect(connectedLine('2026-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Fri, Dec 4');
-    expect(connectedLine('2025-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Thu, Dec 4, 2025');
+    expect(connectedLine('2026-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Fri, Dec 4, 10:00 AM (Los Angeles time)');
+    expect(connectedLine('2025-12-04T18:00:00Z', now, 'America/Los_Angeles')).toBe('Connected Thu, Dec 4, 2025, 10:00 AM (Los Angeles time)');
   });
 
   it('gives the address to paste: the one this copy is given, else its own', () => {
@@ -161,7 +193,7 @@ describe("a Settings row's words", () => {
   it('shows the social accounts it may post to, in the order of Social accounts, and when it was last used', () => {
     const row = rowWords({ ...claude, socialAccountIds: ['s3', 's1'] }, accounts, now, LA);
     expect(row.mark).toBe('web');
-    expect(row.time).toBe('Last used today');
+    expect(row.time).toBe('Activity recorded Wed, Dec 9, 10:00 AM (Los Angeles time)');
     expect(row.reach).toEqual({ kind: 'accounts', accounts: [accounts[0], accounts[2]] });
     expect(row.problems).toEqual([]);
   });
@@ -219,7 +251,7 @@ describe("a Settings row's words", () => {
     ]);
   });
 
-  it('names each picture by network and name for hover and screen readers, and says one needs reconnecting', () => {
+  it('names each destination by network and account, and says when it needs reconnecting', () => {
     expect(mayPostToName(account('s1'))).toBe('Bluesky, @s1.example');
     expect(mayPostToName(account('s1', 'needs_reconnecting'))).toBe('Bluesky, @s1.example (needs reconnecting)');
   });

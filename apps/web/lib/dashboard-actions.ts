@@ -23,27 +23,49 @@ export function failureAction(page: PostPage | null): Action {
   };
 }
 
-export function nextDashboardAction({ waiting, drafts, approvals }: {
+export type DashboardTask =
+  | { kind: 'delivery' | 'attention'; title: string; detail: string; label: string; href: string }
+  | { kind: 'review'; title: string; detail: string; label: string; href: string }
+  | { kind: 'draft' | 'upcoming'; title: string; at: string; label: string; href: string };
+
+/** One route to the most useful record. Never turn a count into a guessed draft or delivery. */
+export function nextDashboardAction({ waiting, drafts, approvals, failed = 0, failedPost = null }: {
   waiting: readonly PostSummary[];
   drafts: readonly DraftSummary[];
   approvals: number;
-}, now: number): Action | null {
+  failed?: number;
+  failedPost?: PostPage | null;
+}, now: number): DashboardTask | null {
+  if (failed > 0) {
+    const action = failureAction(failed === 1 ? failedPost : null);
+    return {
+      kind: 'delivery', href: action.href, label: failed === 1 ? 'Review delivery' : 'Review deliveries',
+      title: failed === 1 ? 'Check delivery for one post' : `Check delivery for ${failed} posts`,
+      detail: action.detail ?? 'Check what happened on each account before trying again.',
+    };
+  }
   const needsReview = waiting.find((row) => needsYou(row, now));
   if (needsReview) {
     return {
-      href: draftHref(needsReview.draftId, 'scheduled'),
-      label: 'Review a scheduled post',
+      kind: 'attention', href: draftHref(needsReview.draftId, 'scheduled'), label: 'Review post',
+      title: needsReview.state === 'checking' ? 'Check whether this post went out' : 'A post needs your attention',
       detail: needsReview.title || needsReview.excerpt || 'Untitled post',
     };
   }
   if (approvals > 0) return {
-    href: '/approvals',
-    label: approvals === 1 ? 'Review an assistant draft' : 'Review assistant drafts',
-    detail: approvals === 1 ? '1 draft waiting for your approval' : `${approvals} drafts waiting for your approval`,
+    kind: 'review', href: '/approvals', label: approvals === 1 ? 'Review draft' : 'Review drafts',
+    title: approvals === 1 ? 'One draft is ready to review' : `${approvals} drafts are ready to review`,
+    detail: 'Check the text, choose where to post and confirm the time.',
   };
   const draft = drafts[0];
   if (draft) return {
-    href: draftHref(draft.id), label: 'Continue your draft', detail: draft.title || draft.excerpt || 'Untitled draft',
+    kind: 'draft', href: draftHref(draft.id), label: 'Continue writing',
+    title: draft.title || draft.excerpt || 'Untitled draft', at: draft.updatedAt,
+  };
+  const upcoming = waiting[0];
+  if (upcoming?.state === 'scheduled' && Date.parse(upcoming.publishAt) > now && !upcoming.problem) return {
+    kind: 'upcoming', href: draftHref(upcoming.draftId, 'scheduled'), label: 'View scheduled post',
+    title: upcoming.title || upcoming.excerpt || 'Untitled post', at: upcoming.publishAt,
   };
   return null;
 }

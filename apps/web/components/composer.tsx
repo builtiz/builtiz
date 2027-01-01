@@ -24,7 +24,7 @@ import { YoutubeFields } from './youtube-fields';
 import { TikTokFields } from './tiktok-fields';
 import { checkDeclaration, detailsMissing } from '../lib/tiktok-tab';
 import { useComposerImages } from '../lib/use-composer-images';
-import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
+import { canTickMore, descriptionLimit, dropWords, fullWords, imagesOn, previewMedia, NO_LINK_PREVIEW, postsFirst, tabsWithImages, undescribedLine } from '../lib/draft-images';
 import { filesNotReady, isImageFile } from '../lib/image-uploads';
 import { withEmoji } from '../lib/emoji';
 import { cardLink } from '../lib/link-card';
@@ -36,6 +36,7 @@ import { ToolsLine } from './tools-line';
 import type { EditorHandle, EditorMarks, EditorSuggestions } from './post-editor';
 import { marksOffered, marksShown, mentionNetworks, nameAccounts, strayMarks, strayMarksWords, withoutMarks, withoutMarksLabel } from '../lib/rich-words';
 import { readTags, searchNames } from '../lib/suggestions-api';
+import { approvalArrival } from '../lib/approval-arrival';
 import { addressOf, backAddress } from '../lib/calendar-address';
 import { dayOf } from '../lib/calendar-dates';
 import { markedParts } from '../lib/posted-text';
@@ -168,7 +169,13 @@ export type StarterAction = (starter: string) => boolean;
 export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?: React.Ref<StarterAction>; draftId?: string; startAt?: number | null; panel?: ComposerPanel }) {
   const router = useRouter();
   // A post opened from the Calendar goes back to the view it was opened from (`?back=`).
-  const backTo = backAddress(useSearchParams().get('back'));
+  const query = useSearchParams();
+  const approval = panel ? null : approvalArrival(draftId, query);
+  const calendarBack = backAddress(query.get('back'));
+  const backTo = approval?.back ?? calendarBack;
+  const arrivalOpened = useRef(false);
+  const [returning, setReturning] = useState(false);
+  const returnBusy = useRef(false);
   const { saver, draft } = useDraftSaver(draftId, panel?.onCreated);
   const [deleting, setDeleting] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState(false);
@@ -346,11 +353,12 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   const [cursorMarks, setCursorMarks] = useState({ bold: false, italic: false });
   const strays = activeTab === 'shared' ? strayMarks(networks, { text, versions, formattedWords }) : [];
   /** The one quiet line under the words (lib/network-words.ts `limitLine`). */
+  const savingIssue = saveState === 'failed' || saveState === 'changed_elsewhere' || saveState === 'gone' || saveState === 'too_long' || (!online && (saveState === 'unsaved' || saveState === 'saving'));
   const limit = firstUse
-    ? { over: null, fit: null, quiet: 'Your words are saved as you type.' }
+    ? { over: null, fit: null, quiet: savingIssue ? null : 'Drafts save automatically.' }
     : ready
     ? limitLine(counted, activeTab, shortestNamed(pressed))
-    : { over: null, fit: null, quiet: social.status === 'failed' ? 'Your words are saved as you type. Scheduling waits until your social accounts load.' : 'Your words are saved as you type.' };
+    : { over: null, fit: null, quiet: social.status === 'failed' ? 'Scheduling waits until your social accounts load.' : savingIssue ? null : 'Drafts save automatically.' };
 
   // The rail beside the words: one mark per connected network, the one count, what is left out (lib/network-rail.ts).
   const rail = useMemo(() => railNetworks(chips, words, posts), [chips, words, posts]);
@@ -645,6 +653,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     settled: headerSettled ? { kind: headerSettled.kind === 'posted' ? 'posted' : 'scheduled', pill: settledWords(headerSettled, zone.shown, Date.now()).pill } : null,
     changed: pane.changed,
   });
+  const saveNotice = useRef<HTMLDivElement>(null);
   const failedSince = useRef(false);
   const [savedNote, setSavedNote] = useState(false);
   useEffect(() => {
@@ -1084,6 +1093,14 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     else earlyBox.current?.focus();
   };
 
+  const postWithout = (shownRail: typeof rail) => {
+    const next = withoutLeftOut(targets.choice.chosen(), shownRail, lastOn.current);
+    lastOn.current = next.last;
+    setDock(null);
+    chooseWithUndo(next.chosen, withoutWords(shownRail));
+    // To the marks; with one network there are none: to its first account.
+    requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]') ?? document.querySelector<HTMLElement>('[role="group"][aria-label="Post to"] button'))?.focus());
+  };
   const railActions: RailActions = {
     onNetwork: (network, range) => {
       const chosen = targets.choice.chosen();
@@ -1135,14 +1152,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       if (next.changed.length === 0) return;
       chooseWithUndo(next.chosen, on ? addedWords(next.changed.length, lineFor(next.chosen)) : next.chosen.length === 0 ? GOES_NOWHERE : notGoingWords(next.changed));
     },
-    onPostWithout: () => {
-      const next = withoutLeftOut(targets.choice.chosen(), rail, lastOn.current);
-      lastOn.current = next.last;
-      setDock(null);
-      chooseWithUndo(next.chosen, withoutWords(rail));
-      // To the marks; with one network there are none: to its first account.
-      requestAnimationFrame(() => (document.querySelector<HTMLElement>('[data-network-mark][tabindex="0"]') ?? document.querySelector<HTMLElement>('[role="group"][aria-label="Post to"] button'))?.focus());
-    },
+    onPostWithout: () => postWithout(rail),
     onAccount,
     // In the phone layout a fix works on the words: the sheet shuts so they show, with the keyboard in them.
     onFix: (fix, network) => {
@@ -1225,6 +1235,59 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     setDeleteFailed(true);
   }, [panel, router, saver]);
 
+  // Let the loaded editor and account choices mount before opening the actual chooser.
+  useEffect(() => {
+    if (!approval?.chooseAccounts || arrivalOpened.current || phase !== 'ready' || !ready || !pane.editable) return;
+    const frame = requestAnimationFrame(() => {
+      const element = split.current;
+      if (!element) return;
+      arrivalOpened.current = true;
+      const isPhone = foldsRail(Math.round(element.getBoundingClientRect().width));
+      if (isPhone) openRailSheet(null);
+      else {
+        setRailMode('choose');
+        const side = composerBox.current?.querySelector<HTMLElement>('[data-composer-rail]');
+        const first = side?.querySelector<HTMLElement>('[data-network-mark][tabindex="0"], [data-account-chip], a[href], button:not([disabled])');
+        (first ?? side)?.focus();
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [approval?.chooseAccounts, phase, ready, pane.editable, openRailSheet]);
+
+  async function returnToApprovals() {
+    if (!approval || returnBusy.current || scheduling || updating || addingTo || deleting) return;
+    if (uploadingRef.current > 0) {
+      say('Wait for the files to finish uploading before returning to Approvals.', { tone: 'failed' });
+      return;
+    }
+    returnBusy.current = true;
+    setReturning(true);
+    try {
+      const choice = targets.choice;
+      const selected = [...choice.chosen()];
+      // A deselection may match the last saved set while the previous selection is still in flight.
+      await choice.flush();
+      if (!['saved', 'idle'].includes(saver.snapshot().saveState)) await saver.flush();
+      if (!['saved', 'idle'].includes(saver.snapshot().saveState)) {
+        say('Save your draft before returning to Approvals.', { tone: 'failed' });
+        if (sheet === 'rail') {
+          setSheet(null);
+          requestAnimationFrame(() => saveNotice.current?.focus());
+        } else saveNotice.current?.focus();
+        return;
+      }
+      if (choice.unsent() || selected.length !== choice.chosen().length || selected.some(id => !choice.chosen().includes(id))) {
+        say('Builtiz could not save the selected accounts. Review them before returning to Approvals.', { tone: 'failed' });
+        return;
+      }
+      if (uploadingRef.current > 0) return;
+      router.push(approval.back);
+    } finally {
+      returnBusy.current = false;
+      setReturning(false);
+    }
+  }
+
   if (phase === 'missing' || phase === 'load_failed') {
     return (
       <Section aria-label="Draft" className="flex-1 justify-center">
@@ -1238,7 +1301,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                 </Button>
               ) : (
                 <Button variant="secondary" asChild>
-                  <Link href="/">See your drafts</Link>
+                  <Link href={approval?.back ?? "/"}>{approval ? "Back to Approvals" : "See your drafts"}</Link>
                 </Button>
               )
             }
@@ -1257,6 +1320,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
           >
             <p>Nothing was changed. Check your internet, then try again.</p>
             {draft.keptText ? <p>Your text that was not saved is kept in this browser.</p> : null}
+            {approval ? <Link className="underline" href={approval.back}>Back to Approvals</Link> : null}
           </EmptyState>
         )}
       </Section>
@@ -1317,11 +1381,6 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     const videoTitle = account.network === 'youtube' ? networkDetails.youtube?.videoTitle : undefined;
     return { key: account.id, network: account.network, account, words: !pane.editable && own ? own.text : wordsFor(account.network, words), formatted, ...(videoTitle ? { videoTitle } : {}) };
   });
-  /** The images each previewed network posts (once posted, the ones that went). With images a network shows no link card. */
-  const previewImages = (network: PostNetwork) => {
-    const own = posts.find((post) => post.network === network);
-    return !pane.editable && own?.media ? own.media : imagesOn(network, words);
-  };
   // Accounts shown that need reconnecting: the post waits on hold for them, and the form opens over this post.
   const waiting = pressed.filter((account) => account.state === 'needs_reconnecting' && !posts.some((post) => post.socialAccount?.id === account.id && isLive(post)));
   // The line under the date and time: where it appears when the button cannot name it (the test network).
@@ -1368,7 +1427,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       {/* Some of its accounts are left out, the others still post: the same one-press fix as the left-out list. */}
       {one.problem && one.problem.accounts.length < one.on ? (
         <div>
-          <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={railActions.onPostWithout}>
+          <Button variant="secondary" size="sm" className="h-7 pointer-coarse:h-11" onClick={() => postWithout([one])}>
             {leftOutHeading(one.problem.accounts.length).button}
           </Button>
         </div>
@@ -1406,13 +1465,14 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
         problems: reviewProblems,
         ...(pane.editable ? { tailored: new Set(networks.filter((network) => typeof versions[network] === 'string')), onEdit: editPreviewWords } : {}),
       }}
-      extra={(network) =>
-        previewImages(network).length > 0 ? (
-          <PreviewImages images={previewImages(network)} fit={RULES[network].images?.fit?.ratio} />
+      extra={(item) => {
+        const images = previewMedia(words, posts, item.key, item.network, pane.editable);
+        return images.length > 0 ? (
+          <PreviewImages images={images} fit={RULES[item.network].images?.fit?.ratio} />
         ) : (
-          <LinkCard network={network} words={previews.find((item) => item.network === network)?.words ?? ''} textMax={cardLimit(network)} />
-        )
-      }
+          <LinkCard network={item.network} words={item.words} textMax={item.account ? item.account.textMax : cardLimit(item.network)} />
+        );
+      }}
     />
   );
 
@@ -1757,7 +1817,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   /** The list this item is in, for the folded list's button. */
   const inList = firstPost ? listOf(firstPost) : 'drafts';
   const fold = writeFold && !backTo ? foldButton(inList, writeFold.countOf(inList)) : null;
-  const writingDraft = pane.editable && !panel && !backTo;
+  const writingDraft = pane.editable && !panel && !calendarBack;
   // These are shortcuts to the real controls, in the usual writing order.
   // They never move a draft forward or mark a review as done.
   const showJourney = pane.editable && posts.length === 0 && phase === 'ready' && ready && social.turnedOn;
@@ -1801,7 +1861,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     <Section ref={composerBox} aria-label="Open draft" className="@container/compose flex-1 md:min-h-0">
       {/* What belongs to this draft: the way back on a narrow window, whether it is saved, and delete. */}
       {/* data-message-anchor: a message sits centred in this bar, between what is open and whether it is saved. */}
-      <div data-message-anchor className={`flex min-h-pane-header items-center gap-3 border-b px-4 py-2 ${panel ? 'justify-end' : 'justify-between'}`}>
+      <div data-message-anchor className={`flex min-h-pane-header flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-2 @min-[480px]/compose:flex-nowrap ${panel ? 'justify-end' : 'justify-between'}`}>
         {/* Where it is: the list folded into a button ("Drafts 3", until the list stays beside it from 1600 px), then
             what is open. Opened from the Calendar, the way back to it instead. */}
         <div className={panel ? 'hidden' : 'flex min-w-0 shrink-0 items-center gap-1 @min-[480px]/compose:shrink'}>
@@ -1814,6 +1874,11 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               </Button>
               <ChevronRight aria-hidden="true" className="hidden size-3 flex-none text-muted-foreground @min-[480px]/compose:block wide:hidden!" />
             </>
+          ) : approval ? (
+            <Button variant="ghost" size="sm" className="-ml-2 flex-none pointer-coarse:h-11" aria-disabled={returning || scheduling || updating || !!addingTo || deleting} onClick={() => void returnToApprovals()}>
+              <ArrowLeft aria-hidden="true" />
+              {returning ? 'Saving…' : 'Back to Approvals'}
+            </Button>
           ) : backTo ? (
             <Button variant="ghost" size="sm" asChild className="-ml-2 flex-none">
               <Link href={backTo}>
@@ -1826,7 +1891,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
         </div>
         <div className="flex min-w-0 items-center justify-end gap-2">
           {/* Saved, Saving…, Not saved yet, Offline, or the post's state in its own colour (lib/save-state.ts). */}
-          <SaveStateMark state={headerNow} />
+          <SaveStateMark state={headerNow} onSaveProblem={() => saveNotice.current?.focus()} />
           {exists && posts.length === 0 ? (
             <Button variant="secondary" size="sm" disabled={deleting} onClick={() => void onDelete()}>
               Delete draft
@@ -1865,7 +1930,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                   onClick={action}
                   className={`h-11 w-full min-w-0 gap-1 rounded-lg px-1 text-xs font-semibold @min-[480px]/compose:gap-2 @min-[480px]/compose:text-body ${nextAction === id ? 'bg-scheduled text-scheduled-foreground hover:bg-scheduled/80' : 'text-ink-secondary'}`}
                 >
-                  <Icon aria-hidden="true" className="size-3.5 @min-[480px]/compose:size-4" />
+                  <Icon aria-hidden="true" className="hidden size-3.5 @min-[380px]/compose:block @min-[480px]/compose:size-4" />
                   {label}
                 </Button>
               </li>
@@ -2026,70 +2091,72 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               </Notice>
             ) : null}
             {deleteFailed ? <Notice tone="not-posted">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</Notice> : null}
-            {saveState === 'failed' ? (
-              <Notice
-                tone="not-posted"
-                offline={!online}
-                actions={
-                  <Button variant="outline" size="sm" onClick={() => void saver.flush()}>
-                    Try again
-                  </Button>
-                }
-              >
-                {online
-                  ? "Builtiz couldn't save this draft. Your text is kept in this browser."
-                  : 'You are offline, so this draft is not saved yet. Your text is kept in this browser. Builtiz saves it when you are back online.'}
-              </Notice>
-            ) : null}
-            {savedNote ? (
-              <Notice tone="posted" role="status">
-                Saved. Builtiz has your newest text.
-              </Notice>
-            ) : null}
-            {saveState === 'changed_elsewhere' ? (
-              <Notice
-                actions={
-                  <>
-                    <Button variant="outline" size="sm" onClick={() => void saver.settle('mine')}>
-                      Save my text
+            <div ref={saveNotice} tabIndex={-1} className="flex flex-col gap-4 empty:hidden">
+              {saveState === 'failed' || (!online && (saveState === 'unsaved' || saveState === 'saving')) ? (
+                <Notice
+                  tone="not-posted"
+                  offline={!online}
+                  actions={online ? (
+                    <Button variant="outline" size="sm" onClick={() => void saver.flush()}>
+                      Try again
                     </Button>
-                    <Button variant="outline" size="sm" onClick={() => void saver.settle('theirs')}>
-                      Use the other text
+                  ) : null}
+                >
+                  {online
+                    ? "Builtiz couldn't save this draft. Keep this tab open until your text is saved."
+                    : 'You are offline, so this draft is not saved yet. Keep this tab open. Builtiz tries to save again when you are back online.'}
+                </Notice>
+              ) : null}
+              {savedNote ? (
+                <Notice tone="posted" role="status">
+                  Saved. Builtiz has your newest text.
+                </Notice>
+              ) : null}
+              {saveState === 'changed_elsewhere' ? (
+                <Notice
+                  actions={
+                    <>
+                      <Button variant="outline" size="sm" onClick={() => void saver.settle('mine')}>
+                        Save my text
+                      </Button>
+                      <Button variant="outline" size="sm" onClick={() => void saver.settle('theirs')}>
+                        Use the other text
+                      </Button>
+                    </>
+                  }
+                >
+                  This draft was changed somewhere else. Your text here was not saved.
+                  {draft.settleFailed ? <span className="mt-1 block font-semibold">Builtiz couldn't read the other text. Try again.</span> : null}
+                  {other ? (
+                    <span className="mt-2 block rounded-md bg-card/70 px-3 py-2 text-foreground">
+                      <span className="block text-xs font-semibold text-ink-secondary">The other text</span>
+                      {other.title ? <span className="block font-semibold">{other.title}</span> : null}
+                      <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">{other.text || 'No text'}</span>
+                      {Object.entries(other.versions).map(([network, own]) => (
+                        <span key={network} className="mt-1 block max-h-24 overflow-y-auto whitespace-pre-wrap">
+                          <span className="text-xs font-semibold text-ink-secondary">{`${RULES[network as SocialNetwork].name}: `}</span>
+                          {own}
+                        </span>
+                      ))}
+                    </span>
+                  ) : null}
+                </Notice>
+              ) : null}
+              {saveState === 'gone' ? (
+                <Notice
+                  actions={
+                    <Button variant="outline" size="sm" onClick={() => void saver.saveAsNew()}>
+                      Save as a new draft
                     </Button>
-                  </>
-                }
-              >
-                This draft was changed somewhere else. Your text here was not saved.
-                {draft.settleFailed ? <span className="mt-1 block font-semibold">Builtiz couldn't read the other text. Try again.</span> : null}
-                {other ? (
-                  <span className="mt-2 block rounded-md bg-card/70 px-3 py-2 text-foreground">
-                    <span className="block text-xs font-semibold text-ink-secondary">The other text</span>
-                    {other.title ? <span className="block font-semibold">{other.title}</span> : null}
-                    <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">{other.text || 'No text'}</span>
-                    {Object.entries(other.versions).map(([network, own]) => (
-                      <span key={network} className="mt-1 block max-h-24 overflow-y-auto whitespace-pre-wrap">
-                        <span className="text-xs font-semibold text-ink-secondary">{`${RULES[network as SocialNetwork].name}: `}</span>
-                        {own}
-                      </span>
-                    ))}
-                  </span>
-                ) : null}
-              </Notice>
-            ) : null}
-            {saveState === 'gone' ? (
-              <Notice
-                actions={
-                  <Button variant="outline" size="sm" onClick={() => void saver.saveAsNew()}>
-                    Save as a new draft
-                  </Button>
-                }
-              >
-                Builtiz couldn't find this draft. It may have been deleted. Your text is still here.
-              </Notice>
-            ) : null}
-            {saveState === 'too_long' ? (
-              <Notice>{`Builtiz saves at most ${TEXT_MAX.toLocaleString('en-US')} characters in a draft. Shorten the text, and Builtiz saves it again.`}</Notice>
-            ) : null}
+                  }
+                >
+                  Builtiz couldn't find this draft. It may have been deleted. Your text is still here.
+                </Notice>
+              ) : null}
+              {saveState === 'too_long' ? (
+                <Notice>{`Builtiz saves at most ${TEXT_MAX.toLocaleString('en-US')} characters in a draft. Shorten the text, and Builtiz saves it again.`}</Notice>
+              ) : null}
+            </div>
           </div>
 
           <div className={FIELD}>
@@ -2103,7 +2170,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               aria-describedby={titleId}
               placeholder={pane.editable ? 'Untitled draft' : 'Untitled post'}
               autoComplete="off"
-              className={`w-full bg-transparent text-display tracking-[-0.02em] focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground ${writingDraft ? 'font-bold' : 'font-semibold'}`}
+              className={`w-full text-ellipsis bg-transparent text-display tracking-[-0.02em] focus:text-clip focus:outline-hidden placeholder:font-normal placeholder:text-muted-foreground ${writingDraft ? 'font-bold' : 'font-semibold'}`}
               onChange={(event) => saver.change({ title: event.target.value })}
             />
             <span id={titleId} className="sr-only">
@@ -2433,9 +2500,20 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
           titleHidden
           style={sheet ? sheetPlace() : undefined}
           footer={
-            <SheetClose asChild>
-              <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Done</Button>
-            </SheetClose>
+            approval?.chooseAccounts ? (
+              <div className="flex flex-wrap gap-2">
+                <SheetClose asChild>
+                  <Button variant="outline" className="min-h-11 flex-1">Done</Button>
+                </SheetClose>
+                <Button className="min-h-11 flex-1" aria-disabled={returning} onClick={() => void returnToApprovals()}>
+                  {returning ? 'Saving…' : 'Back to Approvals'}
+                </Button>
+              </div>
+            ) : (
+              <SheetClose asChild>
+                <Button className="h-11 w-full bg-foreground text-lead font-medium text-card hover:bg-foreground/90">Done</Button>
+              </SheetClose>
+            )
           }
           onOpenAutoFocus={(event) => {
             const want = sheetFocus.current;
