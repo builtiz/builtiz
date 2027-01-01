@@ -1,3 +1,4 @@
+import { NewAssistant } from '@/components/new-assistant';
 import Image from 'next/image';
 import Link from 'next/link';
 import { ArrowDown, ArrowUp, MessagesSquare } from 'lucide-react';
@@ -58,7 +59,7 @@ function Directory({ shown, assistant }: Pick<StoryProps, 'shown' | 'assistant'>
               <Link prefetch={false} href={current ? '#setup' : assistantHref(one)}>
                 <span><AssistantLogo id={one.id} size="directory" /></span>
                 <div>
-                  <h3>{one.name}</h3>
+                  <h3>{one.name}<NewAssistant id={one.id} className="ml-2" /></h3>
                   <p>{assistantSample(one.id)?.description ?? 'Connect this assistant to your Builtiz account.'}</p>
                   <strong>{current ? 'See setup ↑' : `Open ${one.name} guide →`}</strong>
                 </div>

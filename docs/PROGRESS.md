@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Recent assistants (local preview).** The homepage, guide menus, directory and Settings show “New” for the first 14 UTC days after an assistant launches. The label expires on an open page. Retesting a connection does not restart it.
+
 - **Return journey.** Dashboard gives one next action based on delivery checks, drafts awaiting review, unfinished writing or a scheduled post. First-time writers can compare two versions of an example. Approvals requests the newest drafts first. Choosing an account opens the editor at that step and leads back to the same row. A missing or incomplete scheduling reply asks the writer to check Scheduled and refresh before trying again.
 
 - **Workspace review.** Write, Calendar, Dashboard, Analytics and media reuse distinguish record times from planned posting times. Write and Calendar explain stale lists and offer retries. Preview can switch between accounts on one network. Save warnings lead back to recovery. Check Calendar after a lost time change reply. Sign-in, billing, support and settings offer recovery at the point of failure.

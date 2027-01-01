@@ -1,3 +1,4 @@
+import { NewAssistant } from '@/components/new-assistant';
 import Link from 'next/link';
 import Image from 'next/image';
 import { AssistantLogo } from '@/components/assistant-logo';
@@ -24,6 +25,7 @@ export function AssistantMascot({ guides, eager = false }: { guides: Guide[]; ea
         <Link key={guide.id} href={guide.href} prefetch={false} className={styles.guide}>
           <span className={styles.tile}><AssistantLogo id={guide.id} size="directory" /></span>
           <span className={styles.label}>{guide.name}</span>
+          <NewAssistant id={guide.id} decorative className="absolute -top-2 -right-1 ring-2 ring-white" />
         </Link>
       ))}
     </nav>
