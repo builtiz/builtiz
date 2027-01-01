@@ -569,6 +569,46 @@ test.describe('Approvals', () => {
     expect(await action.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   });
 
+  test('brand voice is opt-in and reusable on another signed-in device', async ({ page, browser }, info) => {
+    await page.setViewportSize({ width: 375, height: 844 });
+    await page.goto('/settings#ai-assistants');
+    const name = 'Library voice';
+    const sample = 'Short on time? Drop by for a book.';
+    const request = page.getByRole('textbox', { name: 'Start a draft in chat' });
+    await expect(request).not.toHaveValue(/Drop by/);
+    await page.getByText('Brand voice (optional)', { exact: true }).click();
+    await page.getByLabel('Writing sample').fill(sample);
+    await expect(request).toHaveValue(/Drop by/);
+    await page.getByRole('button', { name: 'Save as template', exact: true }).click();
+    await page.getByLabel('Template name', { exact: true }).fill(name);
+    await page.getByRole('button', { name: 'Save template', exact: true }).click();
+    await expect(page.getByText('Saved across devices.', { exact: false })).toBeVisible();
+    const templateId = await page.getByRole('combobox', { name: 'Saved templates', exact: true }).inputValue();
+    expect(templateId).toMatch(/^[a-f0-9-]{36}$/);
+    const other = await browser.newContext({ storageState: '.auth/person.json', viewport: { width: 820, height: 1024 } });
+    try {
+      const tablet = await other.newPage();
+      await tablet.goto(E2E.appUrl + '/settings#ai-assistants');
+      const request2 = tablet.getByRole('textbox', { name: 'Start a draft in chat' });
+      await expect(request2).not.toHaveValue(/Drop by/);
+      await tablet.getByText('Brand voice (optional)', { exact: true }).click();
+      await tablet.getByRole('combobox', { name: 'Saved templates', exact: true }).selectOption({ label: name });
+      await expect(request2).toHaveValue(/Drop by/);
+      await tablet.getByRole('button', { name: 'Remove from request' }).click();
+      await expect(request2).not.toHaveValue(/Drop by/);
+      await expect(tablet.getByRole('combobox', { name: 'Saved templates', exact: true }).locator('option', { hasText: name })).toHaveCount(1);
+      for (const width of [1280, 820, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.getByLabel('Your idea (optional)').fill('Our Sunday hours start this week.');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.getByRole('region', {name: 'AI assistants', exact: true}).screenshot({path: info.outputPath(`voice-${width}.png`), animations: 'disabled'});
+      }
+    } finally {
+      await other.close();
+      sql(`delete from post_templates where id = '${templateId}'`);
+    }
+  });
+
   test('a connected writer can copy a request, return to Approvals and see the first draft', async ({ page }, info) => {
     // This journey also runs on its own, without the preceding empty-state test.
     const existing = [...ids.values()].map(id => `'${id}'`).join(', ');

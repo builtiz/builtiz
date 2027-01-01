@@ -64,6 +64,11 @@ for (const width of [375, 1280]) {
       }
       const tasks = page.getByRole('region', { name: 'What else can I ask?' });
       await expect(tasks.getByText('Use a saved template', { exact: true })).toBeVisible();
+      await tasks.getByText('Write in your brand voice', { exact: true }).click();
+      await expect(tasks.locator('#voice')).toContainText('Leave it in chat.');
+      await tasks.getByText('Turn a published post into a follow-up', { exact: true }).click();
+      await expect(tasks.locator('#voice')).toBeHidden();
+      await expect(tasks.locator('#follow-up')).toContainText('Don’t save, schedule or post.');
       await tasks.getByText('Check posting times', { exact: true }).click();
       await expect(tasks.locator('#times')).toContainText('Don’t schedule anything.');
       await tasks.getByText('Check a delivery', { exact: true }).click();

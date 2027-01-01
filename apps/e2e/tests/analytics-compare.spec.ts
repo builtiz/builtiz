@@ -69,6 +69,8 @@ test('compares only two requested Bluesky deliveries from the same account', asy
   const second = selector(page, 'Second post');
   await expect(first).toHaveValue('studio-latest');
   await expect(second).toHaveValue('studio-older');
+  await expect(page.getByRole('button', { name: 'Draft a follow-up to first post' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Draft a follow-up to second post' })).toBeVisible();
   await first.selectOption('lab-latest');
   await expect(second).toHaveValue('lab-older');
   await expect(second.locator('option[value="lab-latest"], option[value^="studio-"]')).toHaveCount(0);

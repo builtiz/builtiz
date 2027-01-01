@@ -1,5 +1,6 @@
 'use client';
 
+import { BrandVoice } from './brand-voice';
 import { Copy } from 'lucide-react';
 import Link from 'next/link';
 import { useId, useRef, useState } from 'react';
@@ -20,7 +21,8 @@ export function AssistantDraftRequest({ place, noSocialAccounts }: { place: 'set
   const prompt = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState('');
   const [idea, setIdea] = useState('');
-  const request = draftRequest(idea, noSocialAccounts);
+  const [voice, setVoice] = useState('');
+  const request = [draftRequest(idea, noSocialAccounts), voice].filter(Boolean).join('\n\n');
   const lastRequest = useRef(0);
   const copy = async () => {
     const attempt = ++lastRequest.current;
@@ -60,13 +62,18 @@ export function AssistantDraftRequest({ place, noSocialAccounts }: { place: 'set
           }}
         />
       </label>
+      <BrandVoice onChange={instruction => {
+        lastRequest.current++;
+        setVoice(instruction);
+        setStatus('');
+      }} />
       <textarea
         ref={prompt}
         id={id}
         readOnly
         value={request}
         rows={5}
-        className="block w-full min-w-0 max-h-48 min-h-16 resize-none [field-sizing:content] border-l-2 border-input-edge bg-transparent pl-3 text-body leading-6 text-ink-secondary"
+        className="block w-full min-w-0 max-h-80 min-h-16 resize-y [field-sizing:content] border-l-2 border-input-edge bg-transparent pl-3 text-body leading-6 text-ink-secondary"
       />
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" className="min-h-11 min-w-0 whitespace-normal max-sm:flex-1 max-sm:px-2 max-sm:leading-tight" onClick={() => void copy()}>

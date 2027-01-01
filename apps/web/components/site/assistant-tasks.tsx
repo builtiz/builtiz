@@ -5,6 +5,16 @@ import styles from './story-example.module.css';
 
 const tasks = [
   {
+    id: 'voice', art: 'draft', title: 'Write in your brand voice',
+    note: 'In Settings under AI assistants, open Brand voice to include a sample in a request. You choose which words to share.',
+    prompt: 'Use this example for tone only: “Grab a book and join us for coffee.” Announce that our library now opens on Sundays. Keep the wording friendly and short. Leave it in chat.',
+  },
+  {
+    id: 'follow-up', art: 'approval', title: 'Turn a published post into a follow-up',
+    note: 'In Analytics, choose a delivered post. Open Draft a follow-up, then Rewrite with AI to copy the original wording with your request.',
+    prompt: 'We announced Sunday hours last week. Write a fresh reminder for LinkedIn and Bluesky. Keep the facts unchanged and ask me for any missing details. Don’t save, schedule or post.',
+  },
+  {
     id: 'weekly', art: 'templates', title: 'Use a saved template',
     note: 'Allow template and account group access in Settings first.',
     prompt: 'Use my weekly update template in Builtiz. We fixed slow exports and added dark mode. Save a draft for review in Approvals. Don’t schedule or post.',

@@ -12,7 +12,7 @@
     "build": "pnpm -r run build",
     "typecheck": "pnpm -r run typecheck",
     "test": "pnpm --filter @builtiz/api run test && pnpm test:rest",
-    "test:rest": "pnpm -r --filter '!@builtiz/api' run test && node --test scripts/check-billing-launch.test.mjs scripts/check-web-lint.test.mjs scripts/check-deploy.test.mjs scripts/check-pins.test.mjs scripts/deploy-paths.test.mjs scripts/vercel-ignore.test.mjs scripts/check-pr-body.test.mjs scripts/self-host.test.mjs scripts/release-images.test.mjs && node scripts/check-claude-plugin.mjs",
+    "test:rest": "pnpm -r --filter '!@builtiz/api' run test && node --test scripts/activation-repeat.test.mjs scripts/check-billing-launch.test.mjs scripts/check-web-lint.test.mjs scripts/check-deploy.test.mjs scripts/check-pins.test.mjs scripts/deploy-paths.test.mjs scripts/vercel-ignore.test.mjs scripts/check-pr-body.test.mjs scripts/self-host.test.mjs scripts/release-images.test.mjs && node scripts/check-claude-plugin.mjs",
     "check:claude-plugin": "node scripts/check-claude-plugin.mjs",
     "check:copy": "node scripts/check-copy.mjs && node scripts/check-names.mjs",
     "check:captures": "node scripts/check-captures.mjs",

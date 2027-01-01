@@ -91,6 +91,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Worker rollout.** Hosted signup and the publishing monitor require one current matching worker policy. Each worker renews its own mode. Mixed modes and legacy reports block readiness through the ten-minute recovery window. Keep registration closed until the old processes have drained.
 
+- **Return to a draft.** Writers can reuse a writing sample from a template in a copied assistant request and start a follow-up from a confirmed delivery in Analytics. The [activation report](activation-report.md) includes a second week of activity and separates drafting from delivery.
 - **Claude plugin bundle.** Five skills in `plugins/claude/builtiz` cover launches, repurposing, weekly planning, brand voice and reporting. The first two can save drafts on request. The bundle uses the same remote connector and does not enable scheduling by default. Directory publication is separate. Assistant examples keep writing in chat by default. Settings and empty Approvals accept an optional idea to copy with a request. A saved draft now links directly to its review row.
 
 - **Launch post skill.** `/tools/claude-launch-post-skill` offers a free skill for Claude that writes launch posts for Bluesky, X and LinkedIn, and a follow-up. The bar's Free tools menu lists every free tool. The "Plugins" steps were walked in Claude on 29 Dec.
