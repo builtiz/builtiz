@@ -803,6 +803,7 @@ describe('post_now', () => {
       timeZone: 'America/Los_Angeles',
       undoLink: 'https://app.example/undo/x#y',
       settingsLink: 'https://app.example/settings#ai-assistants',
+      now: new Date('2026-12-08T20:00:00Z'),
     });
     expect(mail.subject).toBe('An AI assistant will post for you soon');
     expect(mail.text).toContain('Nothing is posted yet. Builtiz will post it at Wed, Dec 8, 2027, 2:08 PM (Los Angeles time) on @ada.test on Bluesky.');
