@@ -14,6 +14,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local MCP setup.** The public guide and Settings offer six JSON formats. Fourteen proposed guides have private examples. The newest are Grok chat, Mistral Vibe, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
 
+- **Local assistant sign-in.** Hosts that check for sign-in only during setup can request it on the first MCP call. The standard address still supports previews before sign-in. No new guide is enabled. Hosted verification is pending.
+
 - **Local assistant activation.** Settings and public guides share provider setup shortcuts. Settings rechecks the connection on return. The empty dashboard offers chat drafting when an assistant is connected. The [first-week report](activation-report.md) uses existing events. Live reporting, hosted signup through provider delivery and directory review are still pending. New clients stay hidden until verified.
 
 - **Assistant requests.** The guides show a different example for each verified client, plus requests for templates, photos, account groups, posting times and delivery checks. Connected users can copy a draft request in Settings and empty Approvals. The homepage moves directly from delivery results to available networks.
