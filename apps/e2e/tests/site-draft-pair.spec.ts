@@ -2,8 +2,8 @@ import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
 
 const networkNames = ['LinkedIn', 'Bluesky', 'Discord', 'Telegram', 'Mastodon', 'X'];
-const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini'];
-const featuredNames = ['ChatGPT', 'Claude', 'Gemini', 'Codex'];
+const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe'];
+const featuredNames = ['ChatGPT', 'Claude', 'Gemini', 'Mistral Vibe'];
 
 for (const width of [375, 820, 1280]) {
   test(`an assistant and network can be changed together and the selection follows its guide at ${width}px`, async ({ page }) => {

@@ -6,7 +6,7 @@ import { expect, test, watchErrors } from './traffic.ts';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
 const networkNames = ['Bluesky', 'Mastodon', 'Discord', 'LinkedIn', 'Telegram', 'X'];
-const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini'];
+const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe'];
 
 async function expectAllGuides(menu: Locator, path: string, names: readonly string[]) {
   for (const name of names) {
@@ -195,6 +195,8 @@ test('mobile search reaches guides across categories and clears when the menu cl
   await search.fill('Google Gemini');
   await expect(menu.getByRole('link', { name: 'Gemini', exact: true })).toHaveAttribute('href', '/assistants/gemini');
   await expect(menu.getByRole('link', { name: 'Google Antigravity', exact: true })).toHaveCount(0);
+  await search.fill('Le Chat');
+  await expect(menu.getByRole('link', { name: 'Mistral Vibe', exact: true })).toHaveAttribute('href', '/assistants/mistral-vibe');
   await search.fill('bio');
   await expect(menu.getByRole('link', { name: 'Social media bio generator' })).toBeVisible();
 
