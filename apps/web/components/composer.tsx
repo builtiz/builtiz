@@ -56,7 +56,7 @@ import {
   watchPost,
   watchVisibleDraftPosts,
 } from '../lib/post-actions';
-import { couldStillAppear, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { reviewOneAccount, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, previewForWords, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -816,10 +816,10 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
 
   /** "Add to this post" or "Try again now on LinkedIn": that one account alone. */
   const onOne = useCallback(
-    async (account: TargetAccount, at: number | 'now', checkAgain = false, retry?: Post) => {
+    async (account: TargetAccount, at: number | 'now', retry?: Post) => {
       if (addingTo) return;
       // Check the destination again before a possible duplicate, or when TikTok requires its declaration.
-      if (checkAgain || account.network === 'tiktok') {
+      if (reviewOneAccount(account.network, retry)) {
         setActionProblem(null);
         // Its choices not made yet: said here, with nothing to agree to.
         const fit = whatFits([account], words, posts);
@@ -2069,7 +2069,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
             {rowsRepeatBar(settledKind, postRows(posts, { zone: zone.shown, now: Date.now() }), addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
-              accounts={social.accounts}
+              accounts={social.status === 'ready' && social.turnedOn && social.owner === owner ? social.accounts : []}
               offered={social.status === 'ready' && social.owner === owner ? social.offered : undefined}
               zone={zone.shown}
               owner={owner}
@@ -2079,7 +2079,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                 const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
                 // Every press answers: an account no longer here says so instead of doing nothing.
                 const current = saver.snapshot().posts.find((one) => one.id === post.id);
-                if (account && sameDelivery(post, current)) void onOne(account, 'now', couldStillAppear(post), post);
+                if (account && sameDelivery(post, current)) void onOne(account, 'now', post);
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}

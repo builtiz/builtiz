@@ -589,12 +589,6 @@ function slotWords(at: number, when?: { zone: string; now: number }): string | n
   return when ? whenWithCity(at, when.zone, when.now).replace(/^(Today|Tomorrow|Yesterday)/, (day) => day.toLowerCase()) : null;
 }
 
-/** Where a person sees their own posts on a network; an address made from the @name only when there is one. */
-function ownPostsHref(network: Post['network'], handle: string): string | undefined {
-  const pattern = RULES[network].ownPosts;
-  return pattern && (!pattern.includes('{handle}') || handle) ? pattern.replace('{handle}', encodeURIComponent(handle)) : undefined;
-}
-
 /**
  * The sentence, button and link a post's own pane shows for its state. The state's badge sits beside it, so the
  * sentence does not repeat "On hold".
@@ -651,19 +645,16 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }, c
     // post may have gone out before the copy was made current, and then pick a time.
     if (post.problem === 'posting_paused') {
       const fact = 'Builtiz paused posting after it went back to a copy of its data';
-      // The post may be on its network either way (posted by hand since the copy was made, or sent before Builtiz
-      // went back to it), so the line never says "Nothing was posted", and links to where the person can look.
-      const ownPosts = ownPostsHref(post.network, account.handle);
-      const link = ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null;
+      // Only the editor has the connected identity needed to offer a safe place to look.
       if (pausedAhead(post, when?.now)) {
-        return { ...none, link, words: `${fact}. You may have changed or posted this post since. If it is still right and not on ${name} yet, post it as planned.`, asPlanned: 'Post as planned' };
+        return { ...none, words: `${fact}. You may have changed or posted this post since. If it is still right and not on ${name} yet, post it as planned.`, asPlanned: 'Post as planned' };
       }
       const look = `${fact}, and this post's time passed. Look for it on ${name}. If it is not there,`;
-      if (account.state === 'connected') return { ...none, link, words: `${look} pick a time and schedule it again.` };
+      if (account.state === 'connected') return { ...none, words: `${look} pick a time and schedule it again.` };
       // Schedule does nothing until the account can post, so the line names that step and offers it.
       return account.state === 'disconnected'
-        ? { ...none, link, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
-        : { ...none, link, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
+        ? { ...none, words: `${look} connect ${name} again, then pick a time and schedule it again.`, action: { label: 'Connect again', accountId: account.id } }
+        : { ...none, words: `${look} reconnect ${name}, then pick a time and schedule it again.`, action: { label: 'Reconnect', accountId: account.id } };
     }
     // Held by the network before anything was sent (TikTok): the line says what the network wants, whatever the
     // account's state, and Schedule again sends it once that is fixed. An account that needs reconnecting too says so
@@ -725,7 +716,6 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }, c
     return none;
   }
   if (unclear(post)) {
-    const ownPosts = ownPostsHref(post.network, account?.handle ?? '');
     // Asked again after Schedule again: the earlier upload may still become the video, so Builtiz sent nothing new.
     // The last sentence names the way on: that answer, then Schedule again, makes Builtiz ask the network about the
     // earlier upload once more before it sends anything.
@@ -734,18 +724,16 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }, c
         ...none,
         // The first two sentences are the ones an AI assistant is told too (`earlierUploadWords`).
         words: `${earlierUploadWords(name, 'person')} Look at your videos there. If it still isn't there later, press "It's not there" and schedule it again.`,
-        link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
         settle: { yes: `It's on ${name}`, no: "It's not there" },
       };
     }
     return {
       ...none,
-      words: ownPosts
+      words: post.network === 'linkedin' || post.network === 'x'
         ? `We don't know if this was posted on ${name}. Look at your recent posts there, then say which.`
         : RULES[post.network].place
           ? `We don't know if this was posted on ${name}. Check the ${name} ${RULES[post.network].place} there.`
           : `We don't know if this was posted on ${name}. Check your profile there.`,
-      link: ownPosts ? { label: `Your posts on ${name}`, href: ownPosts } : null,
       settle: { yes: `It's on ${name}`, no: "It's not there" },
     };
   }

@@ -77,6 +77,13 @@ describe('the post pane, one row per account', () => {
     expect(postRows([post(LINKED, { state: 'failed', problem: 'duplicate' })])[0]?.next).toBeNull();
   });
 
+  it('offers review before retrying a delivery that might still appear', () => {
+    for (const problem of ['not_on_network', 'not_found_after_check'] as const) {
+      const [row] = postRows([post(LINKED, { state: 'failed', problem })]);
+      expect(row?.next).toEqual({ kind: 'try_again', label: 'Review retry on LinkedIn' });
+    }
+  });
+
   it('offers it on a post on hold once its account is connected again, but not while it waits for the reconnect', () => {
     const held = post({ ...LINKED, state: 'needs_reconnecting' }, { state: 'on_hold', problem: 'needs_reconnecting' });
     expect(postRows([held])[0]?.next).toBeNull();
@@ -84,12 +91,12 @@ describe('the post pane, one row per account', () => {
     expect(postRows([{ ...held, socialAccount: { ...LINKED, state: 'connected' } }])[0]?.next).toEqual({ kind: 'try_again', label: 'Try again now on LinkedIn' });
   });
 
-  it('never offers Try again now on a TikTok post held until the person changes something; once TikTok takes posts again, it does', () => {
+  it('offers review on TikTok only once the account can post again', () => {
     const T: PostSocialAccount = { id: 't', network: 'tiktok', handle: 'maya', name: '', state: 'connected' };
     for (const problem of ['network_choice_changed', 'video_too_long', 'account_not_private'] as const) {
       expect(postRows([post(T, { state: 'on_hold', problem, publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toBeNull();
     }
-    expect(postRows([post(T, { state: 'on_hold', problem: 'cannot_post_now', publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toMatchObject({ kind: 'try_again' });
+    expect(postRows([post(T, { state: 'on_hold', problem: 'cannot_post_now', publishAt: '2026-12-10T12:00:00.000Z' })])[0]?.next).toMatchObject({ kind: 'try_again', label: 'Review retry on TikTok' });
   });
 
   it('never offers Try again now on a post held for a plan, whatever its account: a new time does not help, and on a plan with no X it is refused', () => {

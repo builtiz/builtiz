@@ -38,11 +38,12 @@ export function retryAfterOf(answer: unknown): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
-async function send(path: string, init: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object } = {}, account: string | null = currentAccount()): Promise<Response> {
+async function send(path: string, init: { method?: 'POST' | 'PUT' | 'DELETE'; body?: object; signal?: AbortSignal | undefined } = {}, account: string | null = currentAccount()): Promise<Response> {
   let response: Response;
   try {
     response = await fetch(`/api/social-accounts${path}`, {
       method: init.method ?? 'GET',
+      ...(init.signal ? { signal: init.signal } : {}),
       headers: {
         ...(init.method ? { [CLIENT_HEADER]: CLIENT_HEADER_VALUE } : {}),
         ...(init.body ? { 'content-type': 'application/json' } : {}),
@@ -82,8 +83,8 @@ export const readPictureAgain = async (avatarUrl: string, account?: string | nul
 export const refreshAccountPicture = async (id: string, owner: string): Promise<PictureRead> =>
   readAs(await send(`/${encodeURIComponent(id)}/picture/refresh`, { method: 'POST' }, owner), isPictureRead);
 
-export const checkAccountProfile = async (id: string, owner: string): Promise<ProfileCheck> =>
-  readAs(await send(`/${encodeURIComponent(id)}/profile/check`, { method: 'POST' }, owner), isProfileCheck);
+export const checkAccountProfile = async (id: string, owner: string, signal?: AbortSignal): Promise<ProfileCheck> =>
+  readAs(await send(`/${encodeURIComponent(id)}/profile/check`, { method: 'POST', signal }, owner), isProfileCheck);
 
 /** What one social account may choose for a post now, read from its network (TikTok's tab). */
 export const readAccountChoices = async (socialAccountId: string, account?: string | null): Promise<AccountChoices> =>

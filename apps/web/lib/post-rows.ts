@@ -17,6 +17,11 @@ import { couldStillAppear, fixFirst, heldPastItsTime, postLine, unclear, type Po
 
 export { couldStillAppear } from './social-accounts';
 
+/** The one-account button and the action behind it must agree on whether a review opens first. */
+export function reviewOneAccount(network: PostNetwork, retry?: Post): boolean {
+  return network === 'tiktok' || (!!retry && couldStillAppear(retry));
+}
+
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
 export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
 
@@ -98,8 +103,10 @@ export function postRows(posts: readonly Post[], when?: { zone: string; now: num
     const line = postLine(post, when, closed);
     let next: RowNext = null;
     if (line.asPlanned) next = { kind: 'as_planned', label: line.asPlanned };
-    else if (!closed && offersTryAgain(post, when?.now)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
-    else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
+    else if (!closed && offersTryAgain(post, when?.now)) {
+      const label = reviewOneAccount(post.network, post) ? `Review retry on ${RULES[post.network].name}` : tryAgainLabel(post.network);
+      next = { kind: 'try_again', label };
+    } else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
     const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && hasStarted(other)) : [];
     const note = started.length === 0 ? null : accountCount(started) === 1 ? `The ${accountNames(started, posts)} post will not be posted again.` : `The ${accountNames(started, posts)} posts will not be posted again.`;
     const waiting = post.state === 'scheduled';

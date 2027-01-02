@@ -222,7 +222,7 @@ export async function openCheckedProfile(
   profileChecks.set(owner, attempt);
   const stillCurrent = () => !signal.aborted && profileChecks.get(owner) === attempt && isCurrentRow(row, owner);
   try {
-    const { profile } = await checkAccountProfile(row.id, owner);
+    const { profile } = await checkAccountProfile(row.id, owner, signal);
     if (!stillCurrent()) return 'discarded';
     if (!profile) return 'failed';
     const address = checkedProfileHref(row, profile);
