@@ -249,7 +249,90 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     });
     await onCopy(built, other, async (person) => {
       expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('threads');
-      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('not set up');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('unavailable for this workspace');
+    });
+  });
+
+  it('returns to the original page without starting a new connection when testing ends during sign-in', async () => {
+    const person = await api.person();
+    const { back } = await startAndAllow(person, { returnPath: '/calendar?view=week' });
+    const offList = gated(randomUUID());
+    const finish = vi.spyOn(offList.connectors.threads, 'finishConnect');
+    await onCopy(offList, person, async (signedIn) => {
+      const landed = await comeBack(signedIn, back);
+      expect(landed.pathname).toBe('/calendar');
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ view: 'week', network: 'threads', problem: 'not_offered' });
+      expect(finish).not.toHaveBeenCalled();
+      expect((await signedIn.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
+      expect((await comeBack(signedIn, back)).searchParams.get('problem')).toBe('took_too_long');
+    });
+  });
+
+  it('respects a disconnect while away on a repair-only sign-in page', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const offList = gated(randomUUID());
+    const finish = vi.spyOn(offList.connectors.threads, 'finishConnect');
+    await onCopy(offList, person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'not_offered' });
+      expect(finish).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not reopen a profile disconnected while Threads completes a repair-only sign-in', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const offList = gated(randomUUID());
+    await onCopy(offList, person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      const connector = offList.connectors.threads;
+      const finish = connector.finishConnect!.bind(connector);
+      const signOut = vi.spyOn(connector, 'signOut');
+      connector.finishConnect = async (...args) => {
+        const answer = await finish(...args);
+        await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+        signOut.mockClear();
+        return answer;
+      };
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'not_offered' });
+      const [row] = await handle.db.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(row?.status).toBe('disconnected');
+      expect(await handle.db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets)).toEqual([]);
+      expect(signOut).toHaveBeenCalled();
+    });
+  });
+
+  it('keeps a deliberate disconnect made after an ordinary reconnect began, then allows a fresh start', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    expect(Object.fromEntries((await comeBack(person, back)).searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+    const again = await startAndAllow(person, { socialAccountId: id });
+    expect((await comeBack(person, again.back)).searchParams.get('connected')).toBe(id);
+  });
+
+  it('preserves a disconnect that completes during an ordinary network exchange', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    const listed = gated(person.accountId);
+    await onCopy(listed, person, async (signedIn) => {
+      const connector = listed.connectors.threads;
+      const finish = connector.finishConnect!.bind(connector);
+      connector.finishConnect = async (...args) => {
+        const answer = await finish(...args);
+        await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+        return answer;
+      };
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+      const [row] = await handle.db.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(row?.status).toBe('disconnected');
     });
   });
 
@@ -266,7 +349,7 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
       const { back } = await startAndAllow(signedIn, { socialAccountId: id });
       expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
       expectStatus(await signedIn.agent.delete(`/api/social-accounts/${id}`), 200);
-      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('not set up');
+      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('unavailable for this workspace');
     });
   });
 

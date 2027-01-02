@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Returning from a network (local).** When testing closes during sign-in, the person returns to the same page with a way to review Social accounts. A reconnect that began before a deliberate disconnect can no longer bring that profile back. Starting again remains available when the workspace is eligible. Messages stay inside the screen even when the tablet sidebar shifts the page header.
+
 - **Social accounts after testing (local).** Existing profiles keep advance posting checks when a network closes to new connections. An expired sign-in can still be repaired. If a profile was disconnected, the dashboard, account list and composer explain unavailable connections without inviting a retry. Uncertain deliveries still ask the person to check the network.
 
 - **Assistant prompts (local).** Start with a text check and try one unscheduled draft without choosing accounts. When copying fails, the page selects the prompt, address or command for manual copying. Permission notices explain that a request including X needs confirmation for all destinations in Builtiz.

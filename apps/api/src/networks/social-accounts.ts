@@ -128,6 +128,7 @@ export type ConnectResult =
       stillOnHold: number;
     }
   | { kind: 'refused'; problem: ConnectRefused['problem']; retryAfterSeconds?: number | undefined }
+  | { kind: 'unavailable'; problem: 'not_offered' | 'connection_changed' }
   | { kind: 'turned_off' };
 
 /**
@@ -213,6 +214,21 @@ async function keepOtherSignIn(db: Database, networks: Networks, accountId: stri
   if (!kept) await connector.signOut(connection.account, connection.secrets, networks.base).catch(() => undefined);
 }
 
+export interface ReconnectAttempt {
+  id: string;
+  startedAt: Date;
+  repairOnly: boolean;
+}
+
+/** Only a deliberate new attempt can connect again after Disconnect. Both times come from Postgres. */
+export function reconnectProblem(attempt: ReconnectAttempt, row: Pick<SocialAccountRow, 'status' | 'disconnectedAt'> | undefined) {
+  if (!row || row.status === 'disconnected') {
+    if (attempt.repairOnly) return 'not_offered' as const;
+    if (!row || (row.disconnectedAt && row.disconnectedAt > attempt.startedAt)) return 'connection_changed' as const;
+  }
+  return null;
+}
+
 export async function saveConnection(
   db: Database,
   queue: Pick<Queue, 'schedulePublish' | 'scheduleCheck'>,
@@ -221,6 +237,7 @@ export async function saveConnection(
   network: Network,
   connection: Connection,
   reconnecting?: SocialAccountRow,
+  attempt?: ReconnectAttempt,
 ): Promise<ConnectResult> {
   const { keys } = networks;
   if (!keys) return { kind: 'turned_off' };
@@ -246,6 +263,15 @@ export async function saveConnection(
   const write = () => inTransaction(db, async ({ db: tx, executor }) => {
     // A reconnect can still help settle an earlier send, but cannot resume a paused queue.
     const resume = await mayPublish(tx, accountId);
+    // A disconnect may have committed during the network exchange. Keep this row locked
+    // until the save finishes. A fresh Connect again still uses the original profile id.
+    if (attempt) {
+      const [existing] = await tx.select({ status: socialAccounts.status, disconnectedAt: socialAccounts.disconnectedAt })
+        .from(socialAccounts).where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network),
+          eq(socialAccounts.id, attempt.id))).for('update');
+      const problem = reconnectProblem(attempt, existing);
+      if (problem) return { kind: 'unavailable' as const, problem };
+    }
     // Take the owner's Telegram lock before any moved chat or plan locks, including on a reconnect.
     if (network === 'telegram') {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtext('telegram-connect'), hashtext(${accountId}))`);
@@ -390,7 +416,7 @@ export async function saveConnection(
     if ((!connection.movedFrom && !forgets) || !isUniqueBreak(error, 'social_accounts_account_network_idx')) throw error;
     result = await write();
   }
-  if (result.kind === 'refused') {
+  if (result.kind === 'refused' || result.kind === 'unavailable') {
     // Nothing was saved: the sign-in the network gave is ended there, so Builtiz keeps none nobody can use.
     await networks.connectors[network].signOut(account, secrets, networks.base).catch(() => console.log(networkFailureLine({ kind: 'refused_sign_out', network })));
     return result;

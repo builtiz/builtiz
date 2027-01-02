@@ -107,6 +107,23 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn(`?network=linkedin&connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
   });
 
+  it('explains when a connection or its availability changed during sign-in and leads to Social accounts', () => {
+    for (const problem of ['not_offered', 'connection_changed'] as const) {
+      const original = `?network=instagram&problem=${problem}`;
+      for (const search of [original, `${original}&newConnect=1`, `${original}&repairAccount=${ID}`, `${original}&newConnect=1&repairAccount=${ID}`]) {
+        const refused = readReturn(search);
+        expect(refused).toEqual({ kind: 'refused', network: 'instagram', problem });
+        if (refused?.kind !== 'refused') throw new Error('Expected an unavailable connection refusal');
+        expect(refusedReturnAction(refused)).toBe('accounts');
+        expect(refusedReturnAction({ ...refused, repairAccount: ID })).toBe('accounts');
+        expect(refusedReturnAction({ ...refused, newConnect: true })).toBe('accounts');
+      }
+      expect(returnPathOf({ pathname: '/social-accounts', search: `${original}&reconnect=${ID}&newConnect=1` })).toBe('/social-accounts');
+    }
+    expect(refusedBackWords('instagram', 'not_offered')).toEqual({ words: 'Instagram connections are unavailable for this workspace. Nothing was connected.', tryAgain: false });
+    expect(refusedBackWords('instagram', 'connection_changed')).toEqual({ words: 'This Instagram sign-in is no longer current. Nothing was connected.', tryAgain: false });
+  });
+
   it('keeps retrying a new connection separate from recovering a verified reconnect', () => {
     const original = '?network=linkedin&problem=posting_not_allowed';
     const repair = readReturn(`${original}&repairAccount=${ID}`);

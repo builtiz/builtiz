@@ -132,9 +132,17 @@ function namingDraft(path: string, id: string | null): string {
 /** The parts of the address the API adds when it sends the person back. */
 export const RETURN_NAMES = ['connected', 'again', 'held', 'network', 'problem', 'repairAccount', 'newConnect'] as const;
 
+type ChangedReturnProblem = 'not_offered' | 'connection_changed';
+type ReturnProblem = ConnectProblem | ChangedReturnProblem | 'other';
+
+/** A connection or its availability changed while the person was signing in. Start from Social accounts. */
+export function connectionChangedDuringSignIn(problem: string): problem is ChangedReturnProblem {
+  return problem === 'not_offered' || problem === 'connection_changed';
+}
+
 export type Returned =
   | { kind: 'connected'; network: SocialNetwork; accountId: string; scheduledAgain: number; stillOnHold: number }
-  | { kind: 'refused'; network: SocialNetwork; problem: ConnectProblem | 'other'; repairAccount?: string | null; newConnect?: boolean };
+  | { kind: 'refused'; network: SocialNetwork; problem: ReturnProblem; repairAccount?: string | null; newConnect?: boolean };
 
 type RefusedReturn = Extract<Returned, { kind: 'refused' }>;
 const ACCOUNT_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -152,6 +160,8 @@ export function readReturn(search: string): Returned | null {
   if (connected && known && ACCOUNT_ID.test(connected)) return { kind: 'connected', network: known, accountId: connected, scheduledAgain: count('again'), stillOnHold: count('held') };
   const problem = params.get('problem');
   if (known && problem) {
+    // When the connection or its availability changes, old return hints cannot restart the sign-in.
+    if (connectionChangedDuringSignIn(problem)) return { kind: 'refused', network: known, problem };
     const problems: ConnectProblem[] = ['canceled', 'took_too_long', 'posting_not_allowed', 'other_account', 'account_cannot_post', 'limited', 'network_unreachable', 'needs_plan', 'plan_accounts_used', 'no_professional_account', 'several_accounts', 'already_connected'];
     const repair = params.getAll('repairAccount');
     const fresh = params.getAll('newConnect');
@@ -190,9 +200,13 @@ export function connectedBackWords(account: Pick<SocialAccount, 'network' | 'han
  * The message after coming back without a connection, and whether "Try again" is worth offering. Not after a
  * reconnect as someone else: a plain Try again would connect that other person as a new account.
  */
-export function refusedBackWords(network: PostNetwork, problem: ConnectProblem | 'other', reconnect = false): { words: string; tryAgain: boolean } {
+export function refusedBackWords(network: PostNetwork, problem: ReturnProblem, reconnect = false): { words: string; tryAgain: boolean } {
   const name = RULES[network].name;
   switch (problem) {
+    case 'not_offered':
+      return { words: `${name} connections are unavailable for this workspace. Nothing was connected.`, tryAgain: false };
+    case 'connection_changed':
+      return { words: `This ${name} sign-in is no longer current. Nothing was connected.`, tryAgain: false };
     case 'canceled':
       return { words: `You canceled on ${possessive(name)} page. Nothing was connected.`, tryAgain: false };
     case 'took_too_long':
@@ -234,6 +248,7 @@ export function refusedBackWords(network: PostNetwork, problem: ConnectProblem |
 /** Choose recovery before offering an action that could start a new connection. */
 export function refusedReturnAction(returned: RefusedReturn): 'none' | 'account' | 'accounts' | 'retry' {
   if (returned.problem === 'canceled') return 'none';
+  if (connectionChangedDuringSignIn(returned.problem)) return 'accounts';
   if (returned.repairAccount && returned.newConnect === undefined) return 'account';
   if (returned.repairAccount !== undefined || returned.newConnect !== true || returned.problem === 'took_too_long' || returned.problem === 'other_account') return 'accounts';
   if (!refusedBackWords(returned.network, returned.problem).tryAgain) return 'none';
