@@ -10,6 +10,7 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
 import { recordCheckoutStage, stageForPaddleEvent } from '@/lib/checkout-stage';
+import { clearCompletion, completedInTab, rememberCompletion } from '@/lib/checkout-completion';
 import { watchCheckoutStatus } from '@/lib/checkout-status-watch';
 import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
@@ -29,18 +30,6 @@ function selectionLabel(selection: CheckoutSelection) {
 
 function sameSelection(left: CheckoutSelection, right: CheckoutSelection) {
   return left.plan === right.plan && left.billingInterval === right.billingInterval;
-}
-
-/** A completion seen in this tab can block reopening, but only the server can report an active plan. */
-function completionMarker(mode: PaddleMode, account: string, update?: string | null): string | null {
-  try {
-    const key = `builtiz:${mode}-checkout-completed:${account}`;
-    if (update === null) window.sessionStorage.removeItem(key);
-    else if (update !== undefined) window.sessionStorage.setItem(key, update);
-    return window.sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
 }
 
 export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, portalHref }: {
@@ -119,13 +108,12 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       // Only a verified resolution or a different open transaction releases a completion in this tab.
       // A provider lagging behind the callback can still report that same transaction as open.
       if (mode && (latest.subscription || (latest.checkoutAvailable && !latest.checkout))) {
-        completionMarker(mode, account, null);
+        clearCompletion(mode, account);
         setCompletedTransaction(null);
       } else if (mode && (latest.checkout?.state === 'open' || latest.checkout?.state === 'restart')) {
         const openId = latest.checkout.transactionId;
-        const saved = completionMarker(mode, account);
-        if (saved && saved !== openId) completionMarker(mode, account, null);
-        setCompletedTransaction((seen) => (seen ?? saved) === openId ? openId : null);
+        const completed = completedInTab(mode, account, openId);
+        setCompletedTransaction((seen) => seen === openId || completed ? openId : null);
       }
     } catch (failure) {
       if (active.current && !refreshQueued.current && completionsAtRead === checkoutCompletions.current) {
@@ -169,13 +157,18 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   const pastDue = subscription?.status === 'past_due';
   const xGrace = subscription?.xGrace;
   const cutoff = xGrace && !xGrace.expired ? xGrace.endsAt : null;
+  const choosing = checkout === 'idle' || checkout === 'closed';
+  const returningBuyer = mode !== null && status?.plan === 'free' && choosing;
   // Paddle may open in another tab or the browser may restore this page from its back cache.
   // A return refreshes every current plan; a past-due deadline also triggers a read.
   // Only the server decides whether X can post.
   useEffect(() => {
-    if (!subscription || waiting) return;
+    if (waiting || (!subscription && !returningBuyer)) return;
     const refresh = () => {
-      if (!document.hidden && currentAccount() === account) void readPlan({ quiet: true });
+      // A payment link in a different tab can settle an order while this page still offers Resume.
+      if (!document.hidden && !opening.current && currentAccount() === account) {
+        void readPlan({ quiet: !returningBuyer, refresh: true });
+      }
     };
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     document.addEventListener('visibilitychange', refresh);
@@ -187,11 +180,10 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', onShow);
     };
-  }, [account, cutoff, pastDue, subscription, waiting, readPlan]);
+  }, [account, cutoff, pastDue, returningBuyer, subscription, waiting, readPlan]);
 
   const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
-  const choosing = checkout === 'idle' || checkout === 'closed';
   const canChoose = Boolean(mode && checkoutConfig?.mode === mode && allowsPaddleCheckout(mode) && status?.checkoutAvailable && !subscription && !pending && !uncertain && !needsCheck && !loading);
 
   const unavailable = !loading && !problem && !canChoose && !pending && !uncertain && !subscription && checkout === 'idle';
@@ -228,7 +220,7 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         if (stage) recordStage(stage);
         if (event.name === 'checkout.completed') {
           checkoutCompletions.current += 1;
-          completionMarker(mode, account, transactionId);
+          rememberCompletion(mode, account, transactionId);
           setCompletedTransaction(transactionId);
           opening.current = false;
           setCheckout('idle');

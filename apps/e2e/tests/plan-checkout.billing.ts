@@ -856,3 +856,24 @@ test('a Free account with upgrades unavailable can continue writing or get billi
   await page.getByLabel('Your message').fill('When will upgrades be available?');
   await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeEnabled();
 });
+
+test('returning to a Free tab rechecks an open checkout before resuming a payment completed elsewhere', async ({ page }) => {
+  let settled = false;
+  let starts = 0;
+  await page.route('**/api/plan/checkout', route => { starts++; return route.abort(); });
+  await page.route('**/api/plan', route => route.fulfill({ json: settled ? {
+    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+  } : {
+    plan: 'free', checkoutAvailable: true,
+    checkout: { state: 'open', plan: 'builder', billingInterval: 'month', transactionId: 'txn_00000000000000000000000008' },
+  } }));
+  await page.goto('/settings/plan');
+  const resume = page.getByRole('button', { name: 'Resume sandbox checkout' });
+  await expect(resume).toBeVisible();
+  settled = true;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+  await expect(resume).toHaveCount(0);
+  expect(starts).toBe(0);
+});
