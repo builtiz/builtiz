@@ -24,6 +24,7 @@ describe('assistant guides', () => {
     ['chatgpt', 'ChatGPT', 'https://app.builtiz.test/mcp', 'web browser', 'Continue to Builtiz'],
     ['claude-code', 'Claude Code', 'claude mcp add --transport http --scope user builtiz https://app.builtiz.test/mcp', 'all your projects', 'claude mcp login builtiz'],
     ['codex', 'Codex', 'codex mcp add builtiz --url https://app.builtiz.test/mcp', '0.147 or later', 'sign in'],
+    ['opencode', 'OpenCode', 'opencode mcp add builtiz --url &quot;https://app.builtiz.test/mcp?auth=required&quot;', 'replace its address across projects', 'opencode mcp auth builtiz'],
     ['gemini', 'Gemini', 'https://app.builtiz.test/mcp', 'personal Google account', 'Connected Apps'],
     ['mistral-vibe', 'Mistral Vibe', 'https://app.builtiz.test/mcp?auth=required', 'permission to manage the organization', 'Add custom connector'],
   ] as const;
@@ -45,11 +46,11 @@ describe('assistant guides', () => {
     const { generateStaticParams } = await import('../app/(site)/site/assistants/[assistant]/page');
     expect(generateStaticParams().map((param) => param.assistant).sort()).toEqual(clients.map(([id]) => id).sort());
     vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
-    expect(generateStaticParams()).toEqual([{ assistant: 'mistral-vibe' }]);
+    expect(generateStaticParams()).toEqual([{ assistant: 'opencode' }, { assistant: 'mistral-vibe' }]);
     vi.setSystemTime(new Date('2027-04-02T12:00:00Z'));
     expect(generateStaticParams()).toEqual([]);
     vi.setSystemTime(new Date('2026-12-31T12:00:00Z'));
-    expect(generateStaticParams().map(({ assistant }) => assistant).sort()).toEqual(clients.filter(([id]) => !['gemini', 'mistral-vibe'].includes(id)).map(([id]) => id).sort());
+    expect(generateStaticParams().map(({ assistant }) => assistant).sort()).toEqual(clients.filter(([id]) => !['gemini', 'mistral-vibe', 'opencode'].includes(id)).map(([id]) => id).sort());
   });
 
   it('shows a sample first, followed by setup, authorization, the connection check and first saved draft', async () => {
@@ -105,6 +106,8 @@ describe('assistant guides', () => {
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'gemini' }) }));
     const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
     expect(renderedText(firstDraft)).toContain('@Builtiz');
+    expect(html).toContain('href="https://gemini.google.com/apps"');
+    expect(renderedText(html)).toContain('Open Gemini');
     expect(firstDraft).toContain('href="/?assistant=gemini&amp;pair=bluesky,discord#example"');
     expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
       .toEqual(['/networks/bluesky?assistant=gemini', '/networks/discord?assistant=gemini']);
@@ -116,12 +119,47 @@ describe('assistant guides', () => {
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'mistral-vibe' }) }));
     const text = renderedText(html);
     const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+    expect(html).toContain('href="https://chat.mistral.ai/connections"');
+    expect(text).toContain('Open Mistral Vibe');
+    expect(renderedText(firstDraft)).toContain('open Builtiz in “My connectors”, then choose “Try now” and send this message.');
+    const library = html.split('id="prompts"')[1]!.split('</section>')[0]!;
+    expect(renderedText(library)).toContain('open Builtiz in “My connectors”, then choose “Try now” and send it.');
     expect(firstDraft).toContain('href="/?assistant=mistral-vibe&amp;pair=bluesky,discord#example"');
     expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
       .toEqual(['/networks/bluesky?assistant=mistral-vibe', '/networks/discord?assistant=mistral-vibe']);
     expect(text).toContain('From mistral-mcp-client');
     expect(text).toContain('If Vibe can’t confirm the cancellation, check Scheduled in Builtiz.');
     expect(text).toContain('If the post is still there, open its menu and choose “Move to drafts”.');
+  });
+
+  it('connects the OpenCode terminal guide with the home comparison and cancellation recovery', async () => {
+    vi.stubEnv('SIGNUPS', 'closed');
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'opencode' }) }));
+    const text = renderedText(html);
+    const firstDraft = html.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+    expect(firstDraft).toContain('href="/?assistant=opencode&amp;pair=bluesky,discord#example"');
+    expect([...firstDraft.matchAll(/href="(\/networks\/[^"]+)"/g)].map(([, href]) => href))
+      .toEqual(['/networks/bluesky?assistant=opencode', '/networks/discord?assistant=opencode']);
+    expect(text).toContain('From OpenCode');
+    expect(text).toContain('opencode mcp auth list');
+    const setup = html.split('id="connect"')[1]!.split('</li>')[0]!;
+    expect(setup).toMatch(/<code[^>]*>opencode mcp list<\/code>/);
+    expect(renderedText(setup)).toMatch(/opencode mcp list.*skip this command.*opencode mcp add builtiz.*If the address differs, stop.*opencode mcp auth builtiz/);
+    expect(text).toContain('If OpenCode can’t confirm the cancellation, check Scheduled in Builtiz.');
+    expect(text).toContain('If the post is still there, open its menu and choose “Move to drafts”.');
+  });
+
+  it.each(['opencode', 'mistral-vibe'])('keeps sign-in and recovery consistent for %s', async (assistant) => {
+    const { default: guide } = await import('../app/(site)/site/assistants/[assistant]/page');
+    const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant }) }));
+    const help = renderedText(html.split('id="questions"')[1]!.split('</section>')[0]!);
+    expect(help).toContain('Sign in to Builtiz to preview, save or schedule posts');
+    expect(help).not.toContain('preview a post without signing in');
+    if (assistant === 'opencode') {
+      expect(help).toContain('https://app.builtiz.test/mcp?auth=required');
+      expect(help).not.toMatch(/builtiz\.test\/mcp(?!\?auth=required)/);
+    }
   });
 
   it('hides the cross-links if an example network is in review', async () => {
@@ -133,6 +171,9 @@ describe('assistant guides', () => {
       const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'chatgpt' }) }));
       expect(html).toContain('id="first-draft-title"');
       expect(renderedText(html)).toContain('Save a draft in Builtiz about my next product update. Don’t schedule or post.');
+      const mistral = renderToStaticMarkup(await guide({ params: Promise.resolve({ assistant: 'mistral-vibe' }) }));
+      const firstDraft = mistral.split('id="first-draft-title"')[1]!.split('</section>')[0]!;
+      expect(renderedText(firstDraft)).toContain('open Builtiz in “My connectors”, then choose “Try now” and send this message.');
       // The live Bluesky guide is still available in the broader network explorer.
       expect(html).not.toMatch(/href="\/networks\/discord(?:[?"#])/);
       expect(html).not.toContain('pair=bluesky,discord#example');
@@ -200,7 +241,7 @@ describe('assistant guides', () => {
       expect(steps).toContain('can’t schedule or post');
       const firstStep = steps.split('</li>')[0]!;
       expect(renderedText(firstStep)).toContain(setupText);
-      expect(firstStep.match(/<button/g)).toHaveLength(assistant === 'claude-code' ? 2 : 1);
+      expect(firstStep.match(/<button/g)).toHaveLength(assistant === 'claude-code' || assistant === 'opencode' ? 2 : 1);
       expect(firstStep).toMatch(/<button[^>]* disabled=""/);
       if (verified.method === 'command') expect(firstStep).toContain('focus-visible:outline-card');
       expect(main).not.toMatch(/(form|allow|approvals|calendar)-[\w-]+\.webp|Enlarge the permissions screenshot|Show the setup screen|never posts without your yes/i);

@@ -3,7 +3,7 @@ import { linkedPhotoWalk, photoWalkComparisonHref } from './site-comparison';
 
 describe('the photo walk guide link', () => {
   const places = ['linkedin', 'bluesky', 'discord'];
-  const assistants = ['claude', 'chatgpt', 'codex', 'claude-code', 'gemini', 'mistral-vibe'];
+  const assistants = ['claude', 'chatgpt', 'codex', 'claude-code', 'gemini', 'mistral-vibe', 'opencode'];
 
   it.each(assistants)('opens the actual comparison for %s', (assistant) => {
     const url = new URL(photoWalkComparisonHref(assistant)!, 'https://builtiz.test');
@@ -19,6 +19,7 @@ describe('the photo walk guide link', () => {
     const search = '?assistant=claude&pair=bluesky,discord';
     expect(linkedPhotoWalk(search, '#example', ['bluesky'], assistants)).toBeNull();
     expect(linkedPhotoWalk(search, '#example', places, ['chatgpt'])).toBeNull();
+    expect(linkedPhotoWalk('?assistant=opencode&pair=bluesky,discord', '#example', places, ['chatgpt'])).toBeNull();
     expect(linkedPhotoWalk('?assistant=mistral-vibe&pair=bluesky,discord', '#example', places, ['chatgpt'])).toBeNull();
     expect(linkedPhotoWalk('?assistant=gemini&pair=bluesky,discord', '#example', places, ['chatgpt'])).toBeNull();
     expect(linkedPhotoWalk(search, '#write', places, assistants)).toBeNull();

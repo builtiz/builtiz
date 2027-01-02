@@ -785,6 +785,7 @@ describe('the webhook and its job', () => {
     const now = new Date();
     const createdAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 2, 12, minute));
     await handle.db.update(accounts).set({ createdAt }).where(eq(accounts.id, maya.accountId));
+    // Next month, so every post is ahead: 148 went (as if), then 4 waiting.
     const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2, 12));
     const write = async (minutes: number, status: 'scheduled' | 'posted') => {
       const [d] = await handle.db.insert(drafts).values({ accountId: maya.accountId }).returning();

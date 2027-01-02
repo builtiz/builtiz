@@ -2,9 +2,9 @@ import { wordsWithCode } from '@/components/command-words';
 import { CopyText } from '@/components/site/copy-text';
 import { HelpRow } from '@/components/site/guide-help';
 import { TextLink } from '@/components/site/text-link';
-import { MCP_REDISCOVER, MCP_REQUIREMENTS, MCP_SAVED_ACCESS } from '@/lib/assistant-step';
+import { MCP_REDISCOVER, MCP_REQUIREMENTS, MCP_SAVED_ACCESS, withAddress } from '@/lib/assistant-step';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, isMcpAddress } from '@/lib/site-assistant-pages';
-import type { Assistant } from '@/lib/site-assistants';
+import { SIGN_IN_ADDRESS, type Assistant } from '@/lib/site-assistants';
 import { liveNetworks, networksAnswer, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
 import { NETWORKS_HREF } from '@/lib/site-networks';
 import { pricingStatus } from '@/lib/site-pricing';
@@ -15,6 +15,8 @@ type Props = { assistant?: Assistant; address: string; app?: string | null };
 export function StoryQuestions({ assistant, address, app }: Props) {
   const name = assistant?.name ?? 'my assistant';
   const networks = liveNetworks();
+  const needsSignIn = assistant?.step.copy?.includes(SIGN_IN_ADDRESS);
+  const recoveryAddress = needsSignIn ? withAddress(SIGN_IN_ADDRESS, address) : address;
   return (
     <section className={styles.questions} id="questions" aria-labelledby="help">
       <div>
@@ -25,9 +27,13 @@ export function StoryQuestions({ assistant, address, app }: Props) {
       <div>
         <HelpRow title="Can I try it without a Builtiz account?">
           <p>Yes. <a href="#example">Try a draft</a> or <a href="#journey">follow a sample delivery</a>. Nothing is sent to a social account.</p>
-          <p>You can also use the <TextLink href="/tools/social-media-bio-generator#skills">free AI writing skills</TextLink> in your own chat.
-            If your assistant supports it, you can preview a post without signing in to Builtiz. Ask “Use Builtiz to preview the post ‘Hello’.”
-            Sign in to Builtiz to save drafts or schedule posts.</p>
+          <p>You can also use the <TextLink href="/tools/social-media-bio-generator#skills">free AI writing skills</TextLink> in your own chat.</p>
+          {needsSignIn ? (
+            <p>Sign in to Builtiz to preview, save or schedule posts from {name}.</p>
+          ) : (
+            <p>If your assistant supports it, you can preview a post without signing in to Builtiz. Ask “Use Builtiz to preview the post ‘Hello’.”
+              Sign in to Builtiz to save drafts or schedule posts.</p>
+          )}
         </HelpRow>
         <HelpRow title="Does Builtiz charge extra for AI?">
           <p>No extra AI fees from Builtiz. You use your own assistant and your usual AI plan limits apply. You can also write each version yourself.</p>
@@ -47,7 +53,7 @@ export function StoryQuestions({ assistant, address, app }: Props) {
             <p>{MCP_REDISCOVER}</p>
             {assistant?.recovery ? <p>{wordsWithCode(assistant.recovery)}</p> : null}
             <p>Check the <a href="#setup">setup steps</a>, finish signing in and repeat the <a href="#check">connection check</a>. A free preview alone doesn’t confirm a connection.</p>
-            {assistant?.method ? <CopyText kind="address" text={address} what="the Builtiz MCP address" /> : null}
+            {assistant?.method ? <CopyText kind="address" text={recoveryAddress} what="the Builtiz MCP address" /> : null}
           </HelpRow>
         ) : null}
         <HelpRow title="Why does the check say I have no accounts?">
@@ -75,6 +81,7 @@ export function StoryQuestions({ assistant, address, app }: Props) {
         <HelpRow title="Can I undo a post?">
           {assistant?.id === 'gemini' ? <p>Closing Gemini doesn’t cancel a scheduled post. If Gemini asks to unschedule it, check the request and choose “Allow once”. If the post is still in Scheduled, open its menu in Builtiz and choose “Move to drafts”.</p> : null}
           {assistant?.id === 'mistral-vibe' ? <p>Review each request to schedule or unschedule and choose “Allow once”. If Vibe can’t confirm the cancellation, check Scheduled in Builtiz. If the post is still there, open its menu and choose “Move to drafts”.</p> : null}
+          {assistant?.id === 'opencode' ? <p>If OpenCode can’t confirm the cancellation, check Scheduled in Builtiz. If the post is still there, open its menu and choose “Move to drafts”.</p> : null}
           <p>When an assistant uses Post now, Builtiz waits five minutes. Unschedule it in Calendar during that window. For a later time, unschedule before it posts. You can’t recall a delivered post.</p>
         </HelpRow>
         <HelpRow title="What if one network fails?">

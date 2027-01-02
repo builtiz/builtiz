@@ -48,8 +48,8 @@ describe('which assistants are shown', () => {
     expect(shownAssistants(day('2026-12-31')).map(({ id }) => id)).not.toContain('gemini');
     expect(testDue(gemini, day('2027-03-16'))).toBe(false);
     expect(testDue(gemini, day('2027-03-17'))).toBe(true);
-    expect(pickerChoices(day('2027-03-31')).map(({ id }) => id)).toEqual(['gemini', 'mistral-vibe']);
-    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual(['mistral-vibe']);
+    expect(pickerChoices(day('2027-03-31')).map(({ id }) => id)).toEqual(['opencode', 'gemini', 'mistral-vibe']);
+    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual(['opencode', 'mistral-vibe']);
     expect(pickerChoices(day('2027-04-02'))).toEqual([]);
   });
 
@@ -71,9 +71,9 @@ describe('which assistants are shown', () => {
     expect(mistral.recovery).toContain('Don’t paste credentials');
     expect(testDue(mistral, day('2027-03-17'))).toBe(false);
     expect(testDue(mistral, day('2027-03-18'))).toBe(true);
-    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual([mistral.id]);
+    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual(['opencode', mistral.id]);
     expect(pickerChoices(day('2027-04-02'))).toEqual([]);
-    for (const client of ASSISTANTS.filter(({ id }) => id !== mistral.id)) {
+    for (const client of ASSISTANTS.filter(({ id }) => id !== mistral.id && id !== 'opencode')) {
       expect(stepWith(client.step, 'https://app.builtiz.test/mcp').copy, client.id).not.toContain('?auth=required');
     }
   });
@@ -252,11 +252,31 @@ describe('what every assistant needs before it can be shown', () => {
     expect(vscode.steps[0]?.words).toContain('Review any server trust prompt');
   });
 
-  it('explains where OpenCode adds the connection and how to sign in', () => {
+  it('includes the verified OpenCode terminal guide and its sign-in-required address in Settings', () => {
     const opencode = ASSISTANTS.find(({ id }) => id === 'opencode')!;
-    expect(opencode.lastTested).toBeNull();
-    expect(opencode.step.words).toContain('A profile-level entry applies across projects');
-    expect(opencode.steps[0]?.copy).toBe('opencode mcp auth builtiz');
+    const current = day('2027-01-02');
+    expect(opencode.lastTested).toBe('2027-01-02');
+    expect(opencode.method).toBe('command');
+    expect(shownAssistants(day('2027-01-01'))).not.toContain(opencode);
+    expect(shownAssistants(current)).toContain(opencode);
+    expect(assistantRows('https://app.builtiz.test/mcp', current).map(({ id }) => id)).toContain(opencode.id);
+    const choice = pickerChoices(current).find(({ id }) => id === opencode.id)!;
+    const first = stepWith(choice.step, 'https://app.builtiz.test/mcp');
+    expect(first.copy).toBe('opencode mcp add builtiz --url "https://app.builtiz.test/mcp?auth=required"');
+    expect(first.words).toContain('can use tools');
+    expect(first.words).toContain('`opencode mcp list`');
+    expect(first.words).toContain('skip this command');
+    expect(first.words).toContain('replace its address across projects');
+    expect(choice.more[0]?.words).toContain('If the address differs, stop');
+    expect(choice.more[0]?.copy).toBe('opencode mcp auth builtiz');
+    expect(choice.more[0]?.words).toContain('even if OpenCode already says connected');
+    expect(choice.checkHint).toContain('"From OpenCode" in Approvals');
+    expect(opencode.recovery).toMatch(/opencode mcp list.*opencode mcp auth list.*opencode mcp auth builtiz/);
+    expect(choice.sourceUrl).toBe('https://opencode.ai/docs/mcp-servers/');
+    expect(testDue(opencode, day('2027-03-17'))).toBe(false);
+    expect(testDue(opencode, day('2027-03-18'))).toBe(true);
+    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toContain('opencode');
+    expect(pickerChoices(day('2027-04-02'))).toEqual([]);
   });
 
   it('keeps unique public slugs and one source for each assistant', () => {

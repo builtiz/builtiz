@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { byAssistantName } from '@/lib/assistant-search';
 import { serverAddress } from '@/lib/assistants';
 import { isMcpAddress } from '@/lib/site-assistant-pages';
 import { shownAssistants } from '@/lib/site-assistants';
@@ -15,7 +16,7 @@ export function generateMetadata(): Metadata {
 export default function AssistantsPage() {
   const { siteHost, appUrl } = readSiteSettings(process.env);
   const address = serverAddress(appUrl ?? '');
-  const shown = isMcpAddress(address) ? shownAssistants().sort((a, b) => a.name.localeCompare(b.name, 'en')) : [];
+  const shown = isMcpAddress(address) ? shownAssistants().sort(byAssistantName) : [];
   return (
     <>
       {siteHost ? <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: jsonLd(assistantsStructuredData(siteOrigin(siteHost), shown)) }} /> : null}

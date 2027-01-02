@@ -1,5 +1,6 @@
 'use client';
 
+import { draftChatInstruction } from '@/lib/assistant-step';
 import { NetworkIcon } from '@/components/network-mark';
 import type { StoryContentProps, StoryNetwork } from './story-example-panel';
 import { StoryCopy } from './story-example-panel';
@@ -27,8 +28,9 @@ const prompts: Prompt[] = [
 
 export function StoryPromptLibrary({ assistant, networks }: Pick<StoryContentProps, 'assistant' | 'networks'>) {
   const available = prompts.filter((prompt) => prompt.networks.every((network) => networks.some((item) => item.network === network)));
-  const how = assistant?.id === 'chatgpt' || assistant?.id === 'gemini'
-    ? 'Copy a starting point, change the details and send it in a chat with @Builtiz.'
+  const chat = draftChatInstruction(assistant?.id);
+  const how = chat
+    ? `Copy a starting point, change the details, ${chat} and send it.`
     : `Copy a starting point, change the details and send it to ${assistant?.name ?? 'your assistant'} with Builtiz connected.`;
   if (!available.length) return null;
   return (

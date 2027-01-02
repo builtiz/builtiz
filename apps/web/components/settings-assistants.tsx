@@ -12,7 +12,7 @@ import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantDraftRequest } from '@/components/assistant-draft-request';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { AssistantMark } from '@/components/assistant-mark';
-import { commandWords } from '@/components/command-words';
+import { commandWords, wordsWithCode } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -65,7 +65,7 @@ import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS, remoteSettings, setupAction, stepWith, type PickerChoice } from '@/lib/assistant-step';
-import { assistantOrder, matchesAssistant } from '@/lib/assistant-search';
+import { assistantOrder, byAssistantName, matchesAssistant } from '@/lib/assistant-search';
 import { shownName } from '@/lib/shown-name';
 import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
@@ -313,6 +313,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             ) : null}
             <ConnectLine
               first={assistants.length === 0}
+              showXReview={socialAccounts?.some(account => account.network === 'x' && canChooseAssistantPostingAccount(account))}
               choices={choices}
               checking={checking}
               onCheck={refreshFailed ? undefined : () => void load()}
@@ -404,9 +405,10 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
 }
 
 /** The general MCP connection, with optional help from a recently verified client's official documentation. */
-export function ConnectLine({ first, choices, checking = false, onCheck }: {
+export function ConnectLine({ first, choices, showXReview = false, checking = false, onCheck }: {
   first: boolean;
   choices: PickerChoice[];
+  showXReview?: boolean;
   checking?: boolean;
   onCheck?: () => void;
 }) {
@@ -424,7 +426,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
   const choice = choices.find((one) => one.id === chosen);
   const activeChoice = chosen === another.id ? another : choice;
   const hasSelection = !!activeChoice;
-  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : choices;
+  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : [...choices].sort(byAssistantName);
 
   useEffect(() => {
     setAddress(serverAddress(window.location.origin));
@@ -470,12 +472,12 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
   };
   const addressReady = isMcpAddress(address);
   const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
-  const prefilled = setupAction(choice?.setupLink, address)?.prefilled;
+  const prefilled = setupAction(choice, address)?.prefilled;
   const manual = (
     <div className="flex min-w-0 flex-col gap-2">
       {choice ? steps.map(({ words, copy: value, download }, index) => (
         <div key={index} className="space-y-1.5">
-          <p className="text-body text-ink-secondary">{words}</p>
+          <p className="text-body text-ink-secondary">{wordsWithCode(words)}</p>
           {value ? (
             <CopyLine text={value} what={isMcpAddress(value) ? 'the address' : `command ${index + 1}`} onCopy={() => void copy(value, isMcpAddress(value) ? 'address' : 'command')} />
           ) : null}
@@ -526,7 +528,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
             </>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              {[...choices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
+              {[...matchingChoices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
             </div>
           )}
         </div>
@@ -553,6 +555,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
         <li>
           <p className="text-body font-semibold">2. Approve access</p>
           <p className="mt-1 text-body text-ink-secondary">{MCP_ALLOW} New connections start with Drafts only.</p>
+          {showXReview ? <p className="mt-1 text-body text-ink-secondary">{X_ASSISTANT_ACCESS}</p> : null}
           <p className="mt-1 text-body text-ink-secondary">{MCP_SAVED_ACCESS}</p>
         </li>
         <li className="flex min-w-0 flex-col gap-1.5">
@@ -595,9 +598,12 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
 
 /** One line of text to copy: an address, a command, or a few lines of settings. */
 function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: () => void }) {
+  const pathStart = isMcpAddress(text) ? text.lastIndexOf('/mcp') : -1;
   return (
     <div className="flex min-w-0 items-start gap-2">
-      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(text)}</code>
+      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {pathStart > 0 ? <>{text.slice(0, pathStart)}<wbr />{text.slice(pathStart)}</> : commandWords(text)}
+      </code>
       <Button variant="secondary" className="min-h-11" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
         Copy<span className="sr-only">{` ${what}`}</span>
