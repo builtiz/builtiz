@@ -229,13 +229,10 @@ body:has(> [data-site]) {
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
   }
-  /* The composer's action bar stays at the foot of the window from 640 px up, on a page (not in the Calendar's sheet,
-     where it follows the words): the caret and the keyboard's focus are scrolled into view above it, by the bar's own
-     measured height (`--compose-bar`, written by the bar). */
-  @media (min-width: 40rem) {
-    html:has(#main [data-compose-bar]) {
-      scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
-    }
+  /* A page scrolls behind the schedule bar on phones too. Leave the measured bar height
+     plus room for the focus ring. Calendar sheets have their own scroll container. */
+  html:has(#main [data-compose-bar]) {
+    scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
   }
   /* Approvals' bar stays at the foot of the window at every width: the keyboard's focus is scrolled into view above it. */
   html:has(#main [data-approve-bar]) {
@@ -320,6 +317,17 @@ body:has(> [data-site]) {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+/* Reserve less blank space above the tools on phones. Both the initial textarea and
+   rich editor start at three to eight lines and the rich editor grows with the draft. */
+.draft-writing-area {
+  min-height: 12rem;
+}
+@media (width < 64rem) {
+  .draft-writing-area {
+    min-height: clamp(4.5rem, 100svh - 44rem, 12rem);
   }
 }
 

@@ -1366,8 +1366,8 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       aria-labelledby={textId}
       aria-describedby={countId}
       placeholder="Write what you want to say."
-      rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      rows={3}
+      className="block draft-writing-area w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -2235,7 +2235,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               {strip}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-2">
+          <div className="flex flex-wrap items-center gap-x-1 sm:gap-x-2">
             {toolsLine}
             {writingDraft && activeTab === 'shared' && owner && theSession().stillSignedInAs(owner) ? (
               <PostTemplates
