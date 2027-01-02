@@ -4,6 +4,11 @@
  * apart. No code here touches a database or a browser.
  */
 
+/** X account labels in an assistant are owned by Builtiz, independent of provider names and handles. */
+export function xAccountLabel(id: string | null | undefined): string {
+  return id ? `X account · ${id.toLowerCase().slice(0, 8)}` : 'X account';
+}
+
 export const REVIEW_ACCESS_LABELS = {
   assistant: 'Manage assistant access',
   social: 'Reconnect account',

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AssistantChoices } from '../components/assistant-choices';
-import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine } from './assistants';
+import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine, xAssistantAccountLabel } from './assistants';
 import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
@@ -119,6 +119,29 @@ describe('words', () => {
     expect(POSTING_LIMITS.join(' ')).toContain('until posting starts');
     expect(DRAFTS_ONLY_LIMIT).toBe("It can't schedule or post.");
     expect([html, ASSISTANTS_PROMISE, ...POSTING_LIMITS].join(' ')).not.toMatch(/never posts without|only after you confirm/i);
+  });
+
+  it.each(['allow', 'settings'] as const)('explains the X posting review and private label for both access levels on %s', place => {
+    const account: SocialAccount = {
+      id: 'b7eea127-47da-4d6f-8c86-d87bf0dee456', network: 'x', handle: 'studio', name: 'Studio',
+      avatarUrl: null, state: 'connected', problem: null, connectedAt: '2026-12-01T00:00:00Z',
+      signInEndsAt: null, textMax: null, onHold: 0,
+    };
+    for (const canPost of [true, false]) {
+      const html = renderToStaticMarkup(createElement(AssistantChoices, {
+        name: 'Claude', value: { canPost, socialAccountIds: canPost ? [account.id] : [] },
+        onChange: () => {}, socialAccounts: [account], place,
+      }));
+      expect(html).toContain('Assistants see a private label for each X account.');
+      expect(html).toContain('Review and confirm X posts in Builtiz.');
+      if (canPost) {
+        expect(html).toContain('@studio');
+        expect(html).toContain('X account · b7eea127');
+        expect(html).toContain('Review in Builtiz');
+      }
+    }
+    expect(ASSISTANTS_PROMISE).toContain('Review and confirm X posts in Builtiz.');
+    expect(xAssistantAccountLabel(account.id.toUpperCase())).toBe('X account · b7eea127');
   });
 
   it.each(['allow', 'settings'] as const)('shows the full account name and network together on %s', place => {

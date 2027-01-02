@@ -4,6 +4,7 @@ import { assistantActions, assistants, assistantSocialAccounts, inTransaction, p
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { xAccountLabel } from './assistant-account-label.js';
 import type { PostingDeps, ToolAnswer } from './assistant-posting.js';
 import { localTime, zoneOf } from './assistant-time.js';
 import type { LiveAssistant } from './assistants.js';
@@ -97,7 +98,7 @@ type LinkAccount = Pick<Row, 'handle' | 'networkAccountId' | 'discordGuildId' | 
 
 export function deliveryLink(network: Row['network'], url: string | null, expected: LinkAccount | null = null): { url: string | null; linkKind: LinkKind } {
   const unavailable = { url: null, linkKind: 'unavailable' } as const;
-  if (!url || url.length > 2048 || /[\s\p{C}]/u.test(url)) return unavailable;
+  if (network === 'x' || !url || url.length > 2048 || /[\s\p{C}]/u.test(url)) return unavailable;
   let parsed: URL;
   try { parsed = new URL(url); } catch { return unavailable; }
   if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.hash) return unavailable;
@@ -152,13 +153,6 @@ export function deliveryLink(network: Row['network'], url: string | null, expect
       if (post && post[1]!.toLowerCase() === handle && post[2] === externalId) return { url, linkKind: 'post' };
       return path.toLowerCase() === `/@${handle}` && externalId ? { url, linkKind: 'profile' } : unavailable;
     }
-    case 'x': {
-      if (!exactHost('x.com', 'www.x.com') || !noQuery()) return unavailable;
-      const match = /^\/(i\/web|[^/]+)\/status\/(\d+)$/.exec(path);
-      return match && match[2] === externalId
-        && (match[1] === 'i/web' || (!!handle && match[1]!.toLowerCase() === handle))
-        ? { url, linkKind: 'post' } : unavailable;
-    }
     case 'youtube':
       return exactHost('youtube.com', 'www.youtube.com') && path === '/watch'
         && parsed.searchParams.size === 1 && parsed.searchParams.get('v') === externalId && !!externalId
@@ -187,14 +181,22 @@ function describeReceipt(appUrl: string, assistant: LiveAssistant, receipt: Rece
     const same = row && belongsToReceipt(row, receipt, original, assistant);
     const state = same ? displayState[row.status] : row ? 'changed' : 'unavailable';
     const canUndo = !!same && row.canUndo && assistant.canPost && row.version === receipt.undoVersions[row.id];
-    const originalAccount = { network: original.network ?? null, handle: original.handle ?? null, accountName: original.accountName ?? null };
-    const account = same ? { network: isNetwork(row.network) ? RULES[row.network].name : 'Test', handle: row.handle, accountName: row.accountName } : originalAccount;
+    const socialAccountId = receipt.destinations[original.id] ?? null;
+    const network = same ? (isNetwork(row.network) ? RULES[row.network].name : 'Test') : original.network ?? null;
+    // Receipts created before account labels were restricted can still hold provider names and handles.
+    // When the original network cannot be established, omit the old labels as well.
+    const privateAccount = network?.toLowerCase() === 'x' || original.network?.toLowerCase() === 'x';
+    const account = {
+      network,
+      handle: privateAccount || !network ? null : same ? row.handle : original.handle ?? null,
+      accountName: privateAccount ? xAccountLabel(socialAccountId) : !network ? null : same ? row.accountName : original.accountName ?? null,
+    };
     return {
       ...account,
-      id: original.id, socialAccountId: receipt.destinations[original.id] ?? null,
+      id: original.id, socialAccountId,
       state, canUndo, publishAt: original.publishAt, ...(timeZone ? { publishAtLocal: localTime(original.publishAt, timeZone) } : {}),
       undoUntil: canUndo ? original.publishAt : null, postedAt: same ? row.postedAt?.toISOString() ?? null : null,
-      ...deliveryLink(same ? row.network : 'test', same && row.status === 'posted' ? row.url : null, same ? row : null),
+      ...deliveryLink(same && !privateAccount ? row.network : 'test', same && row.status === 'posted' && !privateAccount ? row.url : null, same ? row : null),
     };
   });
   const summary = undone

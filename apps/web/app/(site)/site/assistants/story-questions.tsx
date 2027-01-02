@@ -5,7 +5,7 @@ import { TextLink } from '@/components/site/text-link';
 import { MCP_REDISCOVER, MCP_REQUIREMENTS, MCP_SAVED_ACCESS } from '@/lib/assistant-step';
 import { ASSISTANT_CAN, DISCONNECT_IN_BUILTIZ, isMcpAddress } from '@/lib/site-assistant-pages';
 import type { Assistant } from '@/lib/site-assistants';
-import { liveNetworks, networksAnswer } from '@/lib/site-claims';
+import { liveNetworks, networksAnswer, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
 import { NETWORKS_HREF } from '@/lib/site-networks';
 import { pricingStatus } from '@/lib/site-pricing';
 import styles from './assistant-story.module.css';
@@ -62,7 +62,7 @@ export function StoryQuestions({ assistant, address, app }: Props) {
           <p>Connect each network in Builtiz. Your assistant uses the permissions you approve. Never paste a social password or access key into a chat.</p>
         </HelpRow>
         <HelpRow title={`Can ${name} post without asking me?`}>
-          <p>With “Drafts only”, your assistant can’t schedule or post. If you allow scheduling, your assistant can post to the accounts you select. Builtiz tells your assistant to ask first but can’t confirm your answer in chat. <a href="#permissions">Compare permissions</a>.</p>
+          <p>With “Drafts only”, your assistant can’t schedule or post. If you allow scheduling, your assistant can post to the accounts you select. Builtiz tells your assistant to ask first but can’t confirm your answer in chat. {X_ASSISTANT_ACCESS} <a href="#permissions">Compare permissions</a>.</p>
         </HelpRow>
         <HelpRow title="Why can’t my assistant read templates or account groups?">
           <p>{MCP_SAVED_ACCESS}</p>
