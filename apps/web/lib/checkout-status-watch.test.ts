@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { watchCheckoutStatus } from './checkout-status-watch';
+import { watchCheckoutStatus, watchPlanDeadline } from './checkout-status-watch';
 
 let page: EventTarget & { hidden: boolean };
 
@@ -109,5 +109,30 @@ describe('checking an existing checkout', () => {
     await vi.advanceTimersByTimeAsync(100_000);
     expect(read).toHaveBeenCalledTimes(1);
     expect(finished).not.toHaveBeenCalled();
+  });
+});
+
+describe('checking a plan at its next change', () => {
+  it('checks a distant cancellation once, without overflowing a browser timer', () => {
+    const read = vi.fn();
+    const year = 365 * 24 * 60 * 60 * 1000;
+    watchPlanDeadline(new Date(year).toISOString(), read);
+    vi.advanceTimersByTime(year - 1);
+    expect(read).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(read).toHaveBeenCalledOnce();
+    vi.advanceTimersByTime(year);
+    expect(read).toHaveBeenCalledOnce();
+  });
+
+  it('does not repeat past dates or refresh after a different plan replaced this one', () => {
+    const read = vi.fn();
+    watchPlanDeadline(null, read);
+    watchPlanDeadline(new Date(0).toISOString(), read);
+    watchPlanDeadline(new Date(-1).toISOString(), read);
+    const stop = watchPlanDeadline(new Date(1_000).toISOString(), read);
+    stop();
+    vi.advanceTimersByTime(5_000);
+    expect(read).not.toHaveBeenCalled();
   });
 });

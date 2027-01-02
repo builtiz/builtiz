@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **After a payment (local).** Plan and billing shows a scheduled cancellation even when payment is past due. Customers can review scheduled posts and see what changes on Free. The page checks the server at the subscription end and refreshes X usage when a payment hold starts or ends. Invoices and the refund policy remain available through the configured billing page after a return to Free. Paid sales are still closed.
+
 - **Email signup recovery (local).** When public signup is closed, invited visitors can see where to start. An email link waits for the account check. If signup succeeds without a session, the reply is lost, the account exists or registration closes, the page offers sign-in instead of another password submission. Private invitations still work only once.
 
 - **Returning from a network (local).** When testing closes during sign-in, the person returns to the same page with a way to review Social accounts. A reconnect that began before a deliberate disconnect can no longer bring that profile back. Starting again remains available when the workspace is eligible. Messages stay inside the screen even when the tablet sidebar shifts the page header.

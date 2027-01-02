@@ -160,6 +160,28 @@ describe('sandbox checkout', () => {
     expect(fixtureFetch).not.toHaveBeenCalled();
   });
 
+  it('keeps a scheduled cancellation distinct from a later X grace deadline when payment is past due', async () => {
+    allowlist.set(person.accountId, 'free');
+    const day = 86_400_000;
+    const now = Date.now();
+    const endsAt = new Date(now + day);
+    await handle.db.insert(subscriptions).values({
+      accountId: person.accountId, provider: 'paddle', providerEnv: 'sandbox',
+      providerSubscriptionId: randomUUID(), providerCustomerId: 'test-customer',
+      plan: 'builder', billingInterval: 'month', status: 'past_due', providerUpdatedAt: new Date(now),
+      pastDueSince: new Date(now - 5 * day), endsAt,
+    });
+    const { body } = await person.agent.get('/api/plan').expect(200);
+    expect(body).toMatchObject({
+      plan: 'builder', checkoutAvailable: false,
+      subscription: {
+        status: 'past_due', cancelAt: endsAt.toISOString(),
+        xGrace: { endsAt: new Date(now + 2 * day).toISOString(), expired: false },
+      },
+    });
+    expect(fixtureFetch).not.toHaveBeenCalled();
+  });
+
   it('distinguishes a test plan from an active subscription for the selected billing period', async () => {
     allowlist.set(person.accountId, 'builder');
     await person.agent.get('/api/plan').expect(200, { plan: 'builder', checkoutAvailable: false });

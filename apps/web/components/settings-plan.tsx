@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { PLAN_PRICES_USD, PLANS, type CheckoutPlanStatus, type CheckoutSelection, type PlanName, type StartCheckoutRequest } from '@builtiz/contracts';
@@ -11,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { currentAccount } from '@/lib/current-account';
 import { recordCheckoutStage, stageForPaddleEvent } from '@/lib/checkout-stage';
 import { clearCompletion, completedInTab, rememberCompletion } from '@/lib/checkout-completion';
-import { watchCheckoutStatus } from '@/lib/checkout-status-watch';
+import { watchCheckoutStatus, watchPlanDeadline } from '@/lib/checkout-status-watch';
 import { allowsPaddleCheckout, type PaddleCheckoutConfig, type PaddleMode } from '@/lib/billing-config';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 import { CheckoutUnconfirmed, fetchCheckoutPlan, startPlanCheckout } from '@/lib/plan-checkout';
@@ -156,12 +157,13 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
 
   const pastDue = subscription?.status === 'past_due';
   const xGrace = subscription?.xGrace;
-  const cutoff = xGrace && !xGrace.expired ? xGrace.endsAt : null;
+  const cancelAt = subscription?.cancelAt ?? null;
+  const cutoff = xGrace && !xGrace.expired && (!cancelAt || xGrace.endsAt < cancelAt) ? xGrace.endsAt : null;
   const choosing = checkout === 'idle' || checkout === 'closed';
   const returningBuyer = mode !== null && status?.plan === 'free' && choosing;
   // Paddle may open in another tab or the browser may restore this page from its back cache.
-  // A return refreshes every current plan; a past-due deadline also triggers a read.
-  // Only the server decides whether X can post.
+  // Recheck on return and at the earlier of the plan end or the X payment deadline.
+  // Only the server decides when the plan changes and whether X can post.
   useEffect(() => {
     if (waiting || (!subscription && !returningBuyer)) return;
     const refresh = () => {
@@ -173,14 +175,15 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
     const onShow = (event: PageTransitionEvent) => { if (event.persisted) refresh(); };
     document.addEventListener('visibilitychange', refresh);
     window.addEventListener('pageshow', onShow);
-    const delay = pastDue && cutoff ? Date.parse(cutoff) - Date.now() : 0;
-    const timer = delay > 0 && delay < 2_147_483_647 ? setTimeout(refresh, delay) : undefined;
+    const stopGrace = watchPlanDeadline(cutoff, refresh);
+    const stopCancellation = watchPlanDeadline(cancelAt, refresh);
     return () => {
-      clearTimeout(timer);
+      stopGrace();
+      stopCancellation();
       document.removeEventListener('visibilitychange', refresh);
       window.removeEventListener('pageshow', onShow);
     };
-  }, [account, cutoff, pastDue, returningBuyer, subscription, waiting, readPlan]);
+  }, [account, cancelAt, cutoff, returningBuyer, subscription, waiting, readPlan]);
 
   const restart = reservation?.state === 'restart' ? reservation : null;
   const replacement = reservation?.state === 'open' && !sameSelection(reservation, choice) ? reservation : null;
@@ -263,10 +266,15 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
   };
 
   const cutoffLabel = cutoff ? billingTimeWords(cutoff, zone) : null;
-  const subscriptionDate = subscription?.status === 'active' ? subscription.cancelAt ?? subscription.periodEndsAt : null;
+  const subscriptionDate = cancelAt ?? (subscription?.status === 'active' ? subscription.periodEndsAt : null);
   const subscriptionDateLabel = subscriptionDate ? billingTimeWords(subscriptionDate, zone) : null;
   const prices = PLAN_PRICES_USD[choice.plan];
   const price = prices[choice.billingInterval];
+  // A missed renewal can change X limits without changing the plan name.
+  const usage = status?.plan && account ? (
+    <PlanUsagePanel key={`${account}:${status.plan}:${xGrace?.expired ? 'hold' : 'normal'}`} account={account} plan={status.plan} zone={zone} />
+  ) : null;
+  const showBillingFirst = Boolean(cancelAt || pastDue || subscription?.status === 'paused');
 
   if (!mode && unavailable && status?.plan === 'free' && !reservation && !needsCheck) {
     return (
@@ -301,11 +309,11 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
         {status?.plan && me?.accountId === account ? (
           <p className="text-ink-secondary">Billing account · <span className="break-all">{me.user.email}</span></p>
         ) : null}
-        {status?.plan && account ? <PlanUsagePanel key={`${account}:${status.plan}`} account={account} plan={status.plan} zone={zone} /> : null}
+        {!showBillingFirst ? usage : null}
         {checkout === 'closed' && !reservation && !pending && !subscription ? <Notice tone="note" role="status">Checkout closed.</Notice> : null}
         {subscription ? (
           <>
-            {subscription.status === 'active' ? <Notice tone="posted" role="status">{sandbox ? 'Your sandbox plan is active.' : 'Your plan is active.'}</Notice> : null}
+            {subscription.status === 'active' && !cancelAt ? <Notice tone="posted" role="status">{sandbox ? 'Your sandbox plan is active.' : 'Your plan is active.'}</Notice> : null}
             {pastDue ? (
               <Notice>
                 <span className="block font-semibold">Payment is past due. Update your payment method in Paddle.</span>
@@ -313,16 +321,28 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
                   ? 'Posting on X is on hold.'
                   : cutoff
                     ? <>Posting on X will pause on <time dateTime={cutoff}>{cutoffLabel}</time> unless payment goes through.</>
-                    : 'Posting on X pauses after 7 days without payment.'}
+                    : xGrace ? null : 'Posting on X pauses after 7 days without payment.'}
                 {' '}Your limits on other networks stay the same while payment is past due.
-                <span className="mt-2 block">Once payment is confirmed, only eligible X posts scheduled for later resume automatically. Reschedule any missed posts.</span>
+                {(!cancelAt || xGrace?.expired || cutoff) ? (
+                  <span className="mt-2 block">Once payment is confirmed, only eligible X posts scheduled for later resume automatically. Reschedule any missed posts.</span>
+                ) : null}
               </Notice>
             ) : null}
             {subscription.status === 'paused' ? <Notice>{sandbox ? 'Your sandbox plan is paused.' : 'Your plan is paused.'} Contact support below to check how to resume it.</Notice> : null}
+            {cancelAt ? (
+              <Notice tone="note" role="status">
+                <span className="block font-semibold">Renewal is canceled.</span>
+                {subscription.status === 'paused'
+                  ? 'Your plan is already on Free.'
+                  : 'When your subscription ends, your account switches to Free.'}
+                {' '}X posts and posts beyond the monthly limit of {PLANS.free.postsPerMonth} on other networks go on hold. Nothing is deleted.
+                <Link href="/?view=scheduled" className="mt-1 flex min-h-11 w-fit items-center font-semibold text-link underline underline-offset-4">Review scheduled posts</Link>
+              </Notice>
+            ) : null}
             <dl className="space-y-2">
               <div><dt className="font-semibold">Billing period</dt><dd>{subscription.billingInterval === 'month' ? 'Monthly' : 'Yearly'}</dd></div>
               {subscriptionDate && subscriptionDateLabel ? (
-                <div><dt className="font-semibold">{subscription.cancelAt ? 'Access ends' : 'Next renewal'}</dt><dd><time dateTime={subscriptionDate}>{subscriptionDateLabel}</time></dd></div>
+                <div><dt className="font-semibold">{cancelAt ? 'Subscription ends' : 'Next renewal'}</dt><dd><time dateTime={subscriptionDate}>{subscriptionDateLabel}</time></dd></div>
               ) : null}
             </dl>
             {!portalHref ? <p className="text-ink-secondary">Use the link in your Paddle receipt to manage your subscription or download invoices.</p> : null}
@@ -460,9 +480,11 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
           <section aria-labelledby="billing-history" className="space-y-2 border-t pt-4">
             <h2 id="billing-history" className="font-semibold">Payments and invoices</h2>
             <p className="text-ink-secondary">
-              {subscription
-                ? 'See past payments, download invoices, update your payment method or cancel renewal.'
-                : 'If you paid for a plan before, you can still see past payments and download invoices.'}
+              {cancelAt
+                ? 'See past payments, download invoices or update your payment method.'
+                : subscription
+                  ? 'See past payments, download invoices, update your payment method or cancel renewal.'
+                  : 'If you paid for a plan before, you can still see past payments and download invoices.'}
             </p>
             <p className="text-ink-secondary">Sign in to Paddle with the email you used at checkout.</p>
             <Button asChild variant={subscription ? 'default' : 'outline'} className="h-auto min-h-11 w-full whitespace-normal py-2 text-center sm:w-auto">
@@ -470,10 +492,11 @@ export function SettingsPlan({ initialChoice, mode, checkoutConfig, refundHref, 
             </Button>
           </section>
         ) : null}
-        {refundHref && (canChoose || subscription || pending) ? (
+        {refundHref && (canChoose || subscription || pending || (portalHref && status?.plan)) ? (
           <a className="w-fit text-link underline underline-offset-4" href={refundHref}>Refund policy</a>
         ) : null}
         {!unavailable && !waiting ? <a className="w-fit text-link underline underline-offset-4" href={supportHref}>Get help with billing</a> : null}
+        {showBillingFirst ? usage : null}
       </SectionBody>
     </Section>
   );

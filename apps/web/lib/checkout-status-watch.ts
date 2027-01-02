@@ -31,3 +31,19 @@ export function watchCheckoutStatus(read: () => Promise<void | 'busy'>, finished
     document.removeEventListener('visibilitychange', check);
   };
 }
+
+/** A date on this device can prompt a status read. Only the server can change the plan. */
+export function watchPlanDeadline(when: string | null, read: () => void): () => void {
+  const at = when ? Date.parse(when) : NaN;
+  // A delayed provider update may still report the same deadline after it passes.
+  if (!(at > Date.now())) return () => {};
+  let timer: ReturnType<typeof setTimeout>;
+  function wait() {
+    const remaining = at - Date.now();
+    if (remaining <= 0) return read();
+    // Annual subscriptions can outlast the browser's maximum timeout.
+    timer = setTimeout(wait, Math.min(remaining, 2_147_483_647));
+  }
+  wait();
+  return () => clearTimeout(timer);
+}
