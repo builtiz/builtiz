@@ -599,7 +599,7 @@ function ownPostsHref(network: Post['network'], handle: string): string | undefi
  * The sentence, button and link a post's own pane shows for its state. The state's badge sits beside it, so the
  * sentence does not repeat "On hold".
  */
-export function postLine(post: LinePost, when?: { zone: string; now: number }): PostLineWords {
+export function postLine(post: LinePost, when?: { zone: string; now: number }, connectionNotice?: string): PostLineWords {
   const name = RULES[post.network].name;
   const account = post.socialAccount;
   const none: PostLineWords = { words: null, action: null, link: null };
@@ -639,6 +639,12 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
       // The month by its end, never "until": on a plan with no X, no X posts come back when it ends.
       const month = end ? ` in the month ending ${end}` : ' at its time';
       return { ...none, words: `Your plan did not cover this ${name} post${month}. Nothing was posted. Move it to drafts.` };
+    }
+    if (connectionNotice) {
+      if (post.problem === 'posting_paused') {
+        return { ...none, words: `This post may already be on ${name}. Check there before posting again. ${connectionNotice}` };
+      }
+      return { ...none, words: `${shownName(account)} is disconnected. Nothing was posted. ${connectionNotice}` };
     }
     // Paused after Builtiz went back to a copy of its data: said before anything about its account, since only the
     // person's yes sends it. Ahead of its time, one button; past it, they look on the network first, because the
@@ -680,25 +686,29 @@ export function postLine(post: LinePost, when?: { zone: string; now: number }): 
     return { ...none, words, action: { label: 'Reconnect', accountId: account.id } };
   }
   if (post.state === 'failed') {
-    if (post.problem === 'refused') return { ...none, words: `${name} refused this post. Nothing was posted. Edit it, then schedule it again.` };
-    if (post.problem === 'duplicate') return { ...none, words: `${name} refused this post because it matches one of your earlier posts there. Nothing was posted. Edit it, then schedule it again.` };
-    if (post.problem === 'too_long') return { ...none, words: `This post is too long for ${name}. Nothing was posted. Cut it, then schedule it again.` };
+    const failed = (reason: string, recovery: string): PostLineWords => ({
+      ...none, words: `${reason} Nothing was posted. ${connectionNotice ?? recovery}`,
+    });
+    if (post.problem === 'refused') return failed(`${name} refused this post.`, 'Edit it, then schedule it again.');
+    if (post.problem === 'duplicate') return failed(`${name} refused this post because it matches one of your earlier posts there.`, 'Edit it, then schedule it again.');
+    if (post.problem === 'too_long') return failed(`This post is too long for ${name}.`, 'Cut it, then schedule it again.');
     if (couldStillAppear(post)) {
       // The scheduled time is not the time the network received this attempt.
       const checked = post.problem === 'not_on_network' ? `You said this post isn't on ${name}.` : `Builtiz couldn't find this post on ${name}.`;
-      return { ...none, words: `${checked} It may still appear. Check ${name} before trying again.` };
+      return { ...none, words: `${checked} It may still appear. Check ${name} before trying again.${connectionNotice ? ` ${connectionNotice}` : ''}` };
     }
-    if (post.problem === 'network_unreachable') return { ...none, words: `Builtiz could not post this on ${name} for 24 hours. Nothing was posted. Pick a time and schedule it again.` };
-    if (post.problem === 'image_changed') return { ...none, words: 'An image in this post changed or is gone. Nothing was posted. Add the image again, then schedule it again.' };
-    if (post.problem === 'image_too_large') return { ...none, words: `Builtiz couldn't make an image small enough for ${name}. Nothing was posted. Use a smaller image, then schedule it again.` };
-    if (post.problem === 'image_refused') return { ...none, words: `${name} can't take an image in this post. Nothing was posted. Change or remove the image, then schedule it again.` };
+    if (post.problem === 'network_unreachable') return failed(`Builtiz could not post this on ${name} for 24 hours.`, 'Pick a time and schedule it again.');
+    if (post.problem === 'image_changed') return failed('An image in this post changed or is gone.', 'Add the image again, then schedule it again.');
+    if (post.problem === 'image_too_large') return failed(`Builtiz couldn't make an image small enough for ${name}.`, 'Use a smaller image, then schedule it again.');
+    if (post.problem === 'image_refused') return failed(`${name} can't take an image in this post.`, 'Change or remove the image, then schedule it again.');
     if (post.problem === 'images_not_taken') {
+      if (connectionNotice) return { ...none, words: `${name} couldn't use these images. Nothing was posted. ${connectionNotice}` };
       const takes = RULES[post.network as PostNetwork]?.images;
       return { ...none, words: takes ? tooManyImages(name, takes.max) : `Builtiz can't post images on ${name} yet. Nothing was posted. Remove the images, then schedule it again.` };
     }
-    if (post.problem === 'video_refused') return { ...none, words: `${name} couldn't use a file in this post. Nothing was posted. Change the video or images, then schedule it again.` };
-    if (post.problem === 'fetch_failed') return { ...none, words: `${name} couldn't get this post's video or images. Nothing was posted. Pick a time and schedule it again.` };
-    return { ...none, words: FAILED_LINE };
+    if (post.problem === 'video_refused') return failed(`${name} couldn't use a file in this post.`, 'Change the video or images, then schedule it again.');
+    if (post.problem === 'fetch_failed') return failed(`${name} couldn't get this post's video or images.`, 'Pick a time and schedule it again.');
+    return { ...none, words: connectionNotice ? `Nothing was posted. ${connectionNotice}` : FAILED_LINE };
   }
   if (post.state === 'scheduled') {
     if (waitsForAnotherPost(post)) return { ...none, words: 'Builtiz is waiting for another post on this account to be resolved. This post stays scheduled. Its delivery time is uncertain.' };

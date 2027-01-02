@@ -28,6 +28,39 @@ const post = (account: PostSocialAccount, more: Partial<Post> = {}): Post => ({
 });
 
 describe('the post pane, one row per account', () => {
+  it('distinguishes a disconnected profile from an expired sign-in when new connections close', () => {
+    const account = { ...LINKED, network: 'threads' as const, state: 'disconnected' as const };
+    const held = post(account, { state: 'on_hold', problem: 'disconnected' });
+    const when = { zone: 'UTC', now: NOW };
+    const [blocked] = postRows([held], when, ['bluesky']);
+    expect(blocked?.line.action).toBeNull();
+    expect(blocked?.line.words).toContain('New Threads connections are unavailable');
+    expect(blocked?.next).toBeNull();
+    expect(postRows([held], when, ['threads'])[0]?.line.action?.label).toBe('Connect again');
+    const expired = post({ ...account, state: 'needs_reconnecting' }, { state: 'on_hold', problem: 'needs_reconnecting' });
+    expect(postRows([expired], when, [])[0]?.line.action?.label).toBe('Reconnect');
+    const paused = post(account, { state: 'on_hold', problem: 'posting_paused' });
+    const [restore] = postRows([paused], when, []);
+    expect(restore?.next).toBeNull();
+    expect(restore?.line.words).toContain('may already be on Threads');
+    expect(restore?.line.words).not.toContain('Nothing was posted');
+  });
+
+  it('keeps a refusal or uncertain delivery visible without suggesting an unavailable retry', () => {
+    const account = { ...LINKED, network: 'threads' as const, state: 'disconnected' as const };
+    for (const problem of ['refused', 'not_on_network', 'not_found_after_check'] as const) {
+      const [row] = postRows([post(account, { state: 'failed', problem })], undefined, []);
+      expect(row?.next).toBeNull();
+      expect(row?.line.words).toContain('New Threads connections are unavailable');
+      expect(row?.line.words).not.toContain('schedule it again');
+      if (problem === 'refused') expect(row?.line.words).toContain('Threads refused this post.');
+      else {
+        expect(row?.line.words).toContain('It may still appear.');
+        expect(row?.line.words).not.toContain('Nothing was posted');
+      }
+    }
+  });
+
   it('names the network and the account, with the words of its state', () => {
     const rows = postRows([post(SKY, { state: 'posted', url: 'https://bsky.app/p/1' }), post(LINKED)]);
     expect(rows.map((row) => [row.network, row.name, row.state, row.line.words, row.line.link?.href ?? null, row.next])).toEqual([

@@ -153,6 +153,10 @@ export class SocialAccountsController {
     const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
     const everyNetwork = plan?.limits.postsPerMonth != null;
     const offered = offeredTo(this.networks, accountId);
+    // Closing new connections leaves existing profiles usable. Their limits and visibility still apply.
+    const relevant = new Set(offered);
+    for (const { row } of accounts) if (row.status !== 'disconnected') relevant.add(row.network);
+    const privateOnly = this.networks.privateOnly?.filter((network) => relevant.has(network));
     return {
       accounts: accounts.map(({ row, displayName, onHold, channelUrl, recentPostUrl }) => ({
         ...toSocialAccount(row, onHold, displayName),
@@ -161,9 +165,9 @@ export class SocialAccountsController {
       })),
       turnedOn: this.networks.keys !== undefined,
       offered,
-      ...(this.networks.privateOnly?.length ? { privateOnly: this.networks.privateOnly } : {}),
+      ...(privateOnly?.length ? { privateOnly } : {}),
       onTestNetwork,
-      counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: [...relevant].filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.
       ...(this.storage ? { images: true } : {}),
       // Videos too, where they are also turned on (VIDEO_OFFERED).

@@ -24,7 +24,7 @@ import { listAssistants } from '../lib/assistants';
 import { assistantAccountAccess, assistantAccountAccessHref, networkAccountAccess, socialAccountAccessHref, verifiedNetworkAccess } from '../lib/social-account-access';
 import { askName, namedByPerson } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
-import { formAsked, openConnectForm } from '../lib/connect-form';
+import { connectionClosed, connectionClosedWords, formAsked, openConnectForm } from '../lib/connect-form';
 import { ownedBy } from '../lib/owned-work';
 import { refreshPostLists, scheduledInMemory } from '../lib/posts-store';
 import { readOnReturn } from '../lib/read-on-return';
@@ -110,7 +110,9 @@ export function SocialAccountsScreen() {
     if (reconnect !== null) setReconnectUnavailable(turnedOn && asked.open === null);
     const target = asked.open?.accountId ? accounts.find((account) => account.id === asked.open?.accountId) : undefined;
     // A link never sends the person off to another site by itself: for LinkedIn the row's own Reconnect takes the keyboard.
-    if (target && signsInOnItsPage(target.network)) {
+    if (target && connectionClosed(target, social.offered)) {
+      requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(target.id)}"]`)?.focus());
+    } else if (target && signsInOnItsPage(target.network)) {
       requestAnimationFrame(() => list.current?.querySelector<HTMLElement>(`[data-account="${CSS.escape(target.id)}"] [data-reconnect]`)?.focus());
     } else if (asked.open) openConnectForm(asked.open.accountId);
     if (asked.clear) router.replace(SOCIAL_ACCOUNTS, { scroll: false });
@@ -271,7 +273,7 @@ export function SocialAccountsScreen() {
                   onToggleAccess={() => toggleAccess(account.id)}
                   owner={owner}
                   upcoming={upcomingForAccount(account, upcoming, now)}
-                  canConnect={turnedOn}
+                  canConnect={turnedOn && !connectionClosed(account, social.offered)}
                   busy={busy}
                   zone={zone}
                   leaving={leaving}
@@ -430,7 +432,7 @@ function AccountRow({ accessOpen, onToggleAccess, account, owner, upcoming, canC
   // A sign-in that ends on a date (LinkedIn's) says until when, and from 7 days before asks for a reconnect.
   const words = soon ? { ...rowWords(account), state: 'Reconnect soon', needsYou: false, button: 'Reconnect' as const } : rowWords(account);
   const until = untilWords(account, zone, now);
-  const line = words.line ?? until;
+  const line = !canConnect && account.state === 'disconnected' ? connectionClosedWords(account.network) : words.line ?? until;
   const { name: network, removeAccessAt } = RULES[account.network];
   const profile = socialProfileHref(account);
   const linkedChannel = account.network === 'discord' && profile !== null;

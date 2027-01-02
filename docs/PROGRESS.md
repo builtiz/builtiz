@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Social accounts after testing (local).** Existing profiles keep advance posting checks when a network closes to new connections. An expired sign-in can still be repaired. If a profile was disconnected, the dashboard, account list and composer explain unavailable connections without inviting a retry. Uncertain deliveries still ask the person to check the network.
+
 - **Assistant prompts (local).** Start with a text check and try one unscheduled draft without choosing accounts. When copying fails, the page selects the prompt, address or command for manual copying. Permission notices explain that a request including X needs confirmation for all destinations in Builtiz.
 
 - **Reviewing attachments (local).** In Approvals, Show all now shows each saved image description and a link to the original file. A failed image or video preview keeps the link available. A browser check covers opening a draft with two versions and no assigned account, returning from the account picker and following an outdated link.

@@ -1,6 +1,6 @@
 'use client';
 
-import type { Post, SocialAccount } from '@builtiz/contracts';
+import type { Post, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -31,6 +31,7 @@ import { scheduledByAlike, scheduledByLine } from '@/lib/assistants';
 export function PostRowsPane({
   posts,
   accounts = [],
+  offered,
   zone,
   owner,
   addable,
@@ -41,6 +42,7 @@ export function PostRowsPane({
 }: {
   posts: Post[];
   accounts?: readonly SocialAccount[];
+  offered?: readonly SocialNetwork[] | undefined;
   zone: string;
   owner: string | null;
   /** Chosen accounts with no post of this draft yet. */
@@ -55,7 +57,7 @@ export function PostRowsPane({
   onUpdate?: () => void;
 }) {
   const now = Date.now();
-  const rows = postRows(posts, { zone, now });
+  const rows = postRows(posts, { zone, now }, offered);
   const whole = writeSummary(posts);
   // Count destinations from the same rows that drive the delivery badges and actions.
   const posted = posts.filter(post => post.state === 'posted').length;

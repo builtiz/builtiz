@@ -2053,6 +2053,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
               accounts={social.accounts}
+              offered={social.status === 'ready' && social.owner === owner ? social.offered : undefined}
               zone={zone.shown}
               owner={owner}
               addable={addable}
