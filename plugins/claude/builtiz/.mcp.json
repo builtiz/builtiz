@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "builtiz": {
+      "type": "http",
+      "url": "https://app.builtiz.com/mcp"
+    }
+  }
+}

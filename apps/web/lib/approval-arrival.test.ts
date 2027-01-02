@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { approvalArrival, approvalEditHref } from './approval-arrival';
+import { approvalArrival, approvalEditHref, approvalTarget } from './approval-arrival';
+import { nextPlace } from './next-place';
 
 const id = '01234567-89ab-4cde-8012-3456789abcde';
 const arrival = (query: string, draftId = id) => approvalArrival(draftId, new URLSearchParams(query));
@@ -25,5 +26,14 @@ it('round trips the action and the exact record without adding destinations', ()
     const url = new URL(approvalEditHref(id, chooseAccounts), 'https://example.test');
     expect(url.pathname).toBe('/drafts/' + id);
     expect(approvalArrival(id, url.searchParams)).toEqual({ chooseAccounts, back: '/approvals#approval-' + id });
+  }
+});
+
+it('keeps one specific review target across sign-in and existing editor returns', () => {
+  const next = nextPlace('/approvals?draft=' + id);
+  expect(approvalTarget(new URL(next, 'https://example.test'))).toBe('approval-' + id);
+  expect(approvalTarget({ hash: '#approval-' + id, search: '' })).toBe('approval-' + id);
+  for (const search of ['', '?draft=bad', '?draft=' + id + '&draft=' + id]) {
+    expect(approvalTarget({ hash: '', search })).toBeNull();
   }
 });

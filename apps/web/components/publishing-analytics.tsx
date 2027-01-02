@@ -196,6 +196,11 @@ function PostCounts({ id, network, owner }: { id: string; network: keyof typeof 
   );
 }
 
+function VisibleFollowUp({ posts, owner }: { posts: PostSummary[]; owner: string }) {
+  const ids = posts.map(post => post.id);
+  return <FollowUp key={ids.join(',')} draftId={posts[0]!.draftId} deliveryIds={ids} owner={owner} />;
+}
+
 function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string; owner: string }) {
   const first = posts[0]!;
   return (
@@ -226,7 +231,7 @@ function PostGroup({ posts, zone, owner }: { posts: PostSummary[]; zone: string;
             </div>
           );
         })}
-        <div className="flex justify-start pt-1"><FollowUp draftId={first.draftId} owner={owner} /></div>
+        <div className="flex justify-start pt-1"><VisibleFollowUp posts={posts} owner={owner} /></div>
       </div>
     </details>
   );
@@ -420,7 +425,7 @@ function History({ owner, zone, linked }: { owner: string; zone: string; linked:
                 <p className={`${hint} mt-1`}>Continue the conversation with a follow-up to your latest post in this view.</p>
                 <p className="mt-2 truncate font-semibold">{groups[0][0].title || groups[0][0].excerpt || 'Media post'}</p>
               </div>
-              <FollowUp key={groups[0][0].draftId} draftId={groups[0][0].draftId} owner={owner} />
+              <VisibleFollowUp posts={groups[0]} owner={owner} />
               <Button variant="ghost" asChild><Link href="/calendar">Open calendar</Link></Button>
             </div>
           </section>}

@@ -79,6 +79,12 @@ for (const width of [375, 1280]) {
   });
 }
 
+test('an assistant review link keeps its draft when sign-in is needed', async ({ page }) => {
+  const path = '/approvals?draft=01234567-89ab-4cde-8012-3456789abcde';
+  await page.goto(path);
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === path);
+});
+
 test('signed-out recovery links preserve the selected Write view through sign-in', async ({ page }) => {
   for (const view of ['failed', 'scheduled', 'posted']) {
     const path = `/?view=${view}`;

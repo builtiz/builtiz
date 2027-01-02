@@ -1,0 +1,19 @@
+{
+  "name": "builtiz",
+  "displayName": "Builtiz",
+  "version": "1.0.1",
+  "description": "Turn one announcement into posts for each network, plan a week of content and review confirmed deliveries and available engagement.",
+  "author": {
+    "name": "Builtiz",
+    "url": "https://builtiz.com"
+  },
+  "homepage": "https://builtiz.com",
+  "repository": "https://github.com/builtiz/builtiz",
+  "license": "AGPL-3.0-only",
+  "keywords": ["social media", "content planning", "writing", "analytics"],
+  "icon": "./icon.png",
+  "documentationUrl": "https://builtiz.com/assistants/claude",
+  "supportUrl": "https://builtiz.com/support",
+  "privacyPolicyUrl": "https://builtiz.com/privacy",
+  "termsOfServiceUrl": "https://builtiz.com/terms"
+}

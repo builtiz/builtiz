@@ -64,6 +64,11 @@ for (const width of [375, 1280]) {
       }
       const tasks = page.getByRole('region', { name: 'What else can I ask?' });
       await expect(tasks.getByText('Use a saved template', { exact: true })).toBeVisible();
+      await tasks.getByText('Write in your brand voice', { exact: true }).click();
+      await expect(tasks.locator('#voice')).toContainText('Leave it in chat.');
+      await tasks.getByText('Turn a published post into a follow-up', { exact: true }).click();
+      await expect(tasks.locator('#voice')).toBeHidden();
+      await expect(tasks.locator('#follow-up')).toContainText('Don’t save, schedule or post.');
       await tasks.getByText('Check posting times', { exact: true }).click();
       await expect(tasks.locator('#times')).toContainText('Don’t schedule anything.');
       await tasks.getByText('Check a delivery', { exact: true }).click();
@@ -116,5 +121,30 @@ for (const width of [320, 375, 1280]) {
     await expect(choices.getByRole('button', { name: 'Discord' })).toHaveAttribute('aria-pressed', 'true');
     await linkedIn.click();
     await expect(linkedinChoice).toHaveAttribute('aria-pressed', 'true');
+  });
+}
+
+for (const width of [375, 820, 1280]) {
+  test(`the assistant example keeps the save choice explicit at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 880 });
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } },
+    }));
+    await page.goto(E2E.siteUrl + '/assistants/claude');
+    const example = page.locator('#example');
+    const option = example.getByLabel('Ask to save a draft in Builtiz');
+    const copy = example.getByRole('button', { name: 'Copy prompt' });
+    await expect(option).not.toBeChecked();
+    await copy.click();
+    await expect(page.locator('html')).toHaveAttribute('data-copied', /Keep it in this chat/);
+    await option.press('Space');
+    await example.getByRole('button', { name: 'Bluesky', exact: true }).click();
+    await copy.click();
+    await expect(page.locator('html')).toHaveAttribute('data-copied', /Bluesky.*Save one draft in Builtiz.*Don’t schedule or post/);
+    await expect(example.getByText(/Review the draft in Approvals/)).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await example.screenshot({ path: info.outputPath(`example-${width}.png`), animations: 'disabled' });
+    await option.uncheck();
+    await expect(example.locator('#example-request')).toContainText('Keep it in this chat');
   });
 }

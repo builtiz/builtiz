@@ -712,9 +712,10 @@ async function createDraftFor(db: Database, appUrl: string, assistant: LiveAssis
       const chosen = await chosenNetworks(tx, assistant.accountId, draft.socialAccountIds);
       const noChannel = youtube && Object.keys(youtube).length > 0 && !chosen.includes('youtube') ? ` ${NO_YOUTUBE_ACCOUNT}` : '';
       const tiktok = chosen.includes('tiktok') ? ` ${TIKTOK_PERSON_ONLY}` : '';
-      const result = answer(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: ${appUrl}/approvals${noChannel}${tiktok}`, {
+      const approveLink = `${appUrl}/approvals?draft=${draft.id}`;
+      const result = answer(`Saved the draft. Nothing was scheduled. Review this draft in Builtiz: ${approveLink}${noChannel}${tiktok}`, {
         draft: { id: draft.id, title: draft.title, revision: draft.revision, socialAccountIds: draft.socialAccountIds, proposedPublishAt: at?.toISOString() ?? null, ...(at && timeZone ? { proposedPublishAtLocal: localTime(at.toISOString(), timeZone) } : {}), link: `${appUrl}/drafts/${draft.id}` },
-        approveLink: `${appUrl}/approvals`,
+        approveLink,
         timeZone,
       });
       await tx.insert(assistantActions).values({ accountId: assistant.accountId, assistantId: assistant.id, tool: 'create_draft', requestHash: hash, draftId: draft.id, outcome: 'drafted', answer: result });
