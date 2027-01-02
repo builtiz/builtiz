@@ -223,7 +223,6 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
       const draft = ask(runDatabase(), "select id from drafts where title = 'Which network next'");
       await page.goto(`/drafts/${draft}`);
       await expect(page.getByRole('textbox', { name: 'Text', exact: true }).and(page.locator('[contenteditable=true]'))).toContainText('Which network should Builtiz');
-      await expect(page.getByRole('button', { name: 'Schedule on Bluesky', exact: true })).toBeVisible();
       break;
     }
     case 'editor-delivery': {
@@ -244,6 +243,13 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
       break;
     }
     default: throw new Error(`No full-screen route for ${id}`);
+  }
+  if (screen === 'editor-draft' || screen === 'editor-delivery') {
+    // The suggested time loads after the saved text and delivery result. Avoid capturing the disabled first frame.
+    await expect(page.getByLabel('Time', { exact: true })).toHaveValue(/^\d{2}:\d{2}$/);
+    const schedule = page.getByRole('button', { name: 'Schedule on Bluesky', exact: true });
+    await expect(schedule).toBeVisible();
+    await expect(schedule).toBeEnabled();
   }
   await page.evaluate(() => document.fonts.ready);
   const actual = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio }));

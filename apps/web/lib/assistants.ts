@@ -285,7 +285,7 @@ export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assist
 
 /** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
 export const disconnectWords = (name: string, address?: string) =>
-  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, ${connectAgain({ name, ...(address ? { address } : {}) })}.`;
+  `This connection will lose access to Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, ${connectAgain({ name, ...(address ? { address } : {}) })}.`;
 
 /** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
 export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');

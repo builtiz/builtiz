@@ -87,6 +87,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [emails, setEmails] = useState<boolean | null>(null);
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [changeWarning, setChangeWarning] = useState<string | null>(null);
+  const { shown: zone } = useTimeZone();
   const [asking, setAsking] = useState<Assistant | null>(null);
   const [checking, setChecking] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -184,27 +185,29 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
-    // Not found: already disconnected, from another tab or device. Either way it is gone.
-    if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
-      afterAssistantChange();
-      setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
-      say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
-      heading.current?.focus();
-      return;
-    }
     if (answer.kind === 'signed_out') return;
-    if (answer.kind === 'refused' && answer.status !== 408) {
+    if (answer.kind === 'refused' && answer.status !== 408 && answer.status !== 404) {
       say(answer.message, { tone: 'failed' });
       return;
     }
-    // A lost response can follow a successful disconnect. Never repeat the request.
-    const latest = await load();
-    if (latest && !latest.some(item => item.id === assistant.id)) {
-      say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
-      heading.current?.focus();
+    let connections = assistants;
+    if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
+      afterAssistantChange();
+      setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
     } else {
-      say(latest ? `${assistant.name} is still connected.` : "Builtiz couldn't confirm the disconnection. Check connections before trying again.", { tone: 'failed' });
+      // A lost response can follow a successful disconnect. Never repeat the request.
+      connections = await load();
+      if (!connections || connections.some(item => item.id === assistant.id)) {
+        say(connections ? `${assistant.name} is still connected.` : "Builtiz couldn't confirm the disconnection. Check connections before trying again.", { tone: 'failed' });
+        return;
+      }
     }
+    // The same client can reconnect with a new ID while the first disconnect is in flight.
+    const another = connections?.some(item => item.id !== assistant.id && item.name === assistant.name);
+    say(another
+      ? `Connection removed. Another connection named ${assistant.name} is still listed.`
+      : `Removed this connection to ${assistant.name}.`, { tone: 'worked' });
+    heading.current?.focus();
   };
 
   const linkedAccount = target
@@ -349,6 +352,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
       ) : null}
       <AlertDialog open={asking !== null} onOpenChange={(isOpen) => (isOpen ? undefined : setAsking(null))}>
         <AlertDialogContent
+          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]"
           onCloseAutoFocus={(event) => {
             // After Keep connected or Escape, back to the row's "…"; after Disconnect the row is gone and the
             // keyboard goes to the section's heading (`disconnect`).
@@ -358,9 +362,11 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
         >
           {asking ? (
             <>
-              <AlertDialogHeader>
-                <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
+              <AlertDialogHeader role="region" aria-label="Connection details" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+                <AlertDialogTitle>Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
+                  <span className="block">{asking.address}</span>
+                  <span className="mb-3 block">{connectedLine(asking.connectedAt, Date.now(), zone)}</span>
                   {disconnectWords(asking.name, asking.address)}
                 </AlertDialogDescription>
               </AlertDialogHeader>

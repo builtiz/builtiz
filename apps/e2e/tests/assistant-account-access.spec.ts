@@ -482,3 +482,58 @@ test('a lost disconnect reply checks whether the assistant is still connected', 
   await expect(page.locator('#ai-assistants')).toBeFocused();
   expect(deletes).toBe(1);
 });
+
+for (const result of ['reply lost', 'removed', 'already gone'] as const) {
+  test(`disconnect reports another connection with the same name (${result})`, async ({ page }) => {
+    let deletes = 0;
+    const replacement = { ...assistant, id: 'd1f726aa-b392-4444-971f-9b04b99a5317', canPost: false, socialAccountIds: [] };
+    await page.route('**/api/assistants', route => route.fulfill({ json:
+      deletes ? [replacement] : result === 'reply lost' ? [assistant] : [assistant, replacement],
+    }));
+    await page.route('**/api/assistants/*', route => {
+      expect(route.request().url()).toContain(`/api/assistants/${assistantId}`);
+      expect(route.request().method()).toBe('DELETE');
+      deletes++;
+      return result === 'reply lost' ? route.abort() : route.fulfill({ status: result === 'removed' ? 204 : 404 });
+    });
+    await page.goto('/settings#ai-assistants');
+    const more = page.getByRole('button', { name: 'More for Draft helper' });
+    await more.first().click();
+    await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(page.locator('[data-sonner-toast]').last()).toContainText('Another connection named Draft helper is still listed.');
+    await expect(more).toHaveCount(1);
+    await expect(page.locator('#ai-assistants')).toBeFocused();
+    expect(deletes).toBe(1);
+  });
+}
+
+test('the disconnect review identifies the connection and keeps both decisions reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const current = {
+    ...assistant, name: 'Reading room newsletter and community events planning assistant',
+    address: 'reading-room-helper-with-a-long-provider-address.example.test',
+  };
+  let deletes = 0;
+  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    deletes++;
+    return route.abort();
+  });
+  await page.goto('/settings#ai-assistants');
+  const more = page.getByRole('button', { name: `More for ${current.name}` });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByText(current.address, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/^Connected /)).toBeVisible();
+  const cancel = dialog.getByRole('button', { name: 'Keep connected' });
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await cancel.press('Enter');
+  await expect(more).toBeFocused();
+  expect(deletes).toBe(0);
+});
