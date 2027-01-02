@@ -176,7 +176,7 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
         <h2>{client.sample.title}</h2>
         <p>{client.sample.lead}</p>
         <div className={css.actions}>
-          <Link className={buttonVariants({ className: css.guideAction })} data-slot="button" prefetch={false} href={guideHref}>{client.name} guide <ArrowUpRight aria-hidden="true" size={18} /></Link>
+          <Link className={buttonVariants({ className: css.guideAction })} data-slot="button" data-main="" prefetch={false} href={guideHref}>{client.name} guide <ArrowUpRight aria-hidden="true" size={18} /></Link>
           {network.id !== currentNetwork ? <Link className={css.detail} prefetch={false} href={networkHref}>{network.name} guide</Link>
             : <a className={css.detail} href="#example">{network.name} example</a>}
         </div>

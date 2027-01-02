@@ -174,3 +174,44 @@ for (const width of [320, 375, 820, 1280]) {
     }
   });
 }
+
+test('network names fit on one line on both sides of the diagram', async ({ page }) => {
+  await page.goto(E2E.siteUrl + '/assistants/claude#networks');
+  const group = page.getByRole('group', { name: 'Choose an account type' });
+  await expect(group).toBeVisible();
+  await expect(group.getByRole('button')).toHaveCount(networkNames.length);
+  await page.evaluate(() => document.fonts.ready);
+  for (const width of [320, 390, 768, 900, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    const wrapped = await group.getByRole('button').evaluateAll(buttons => buttons.filter(button => {
+      const text = [...button.childNodes].find(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+      if (!text) return true;
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      return range.getClientRects().length !== 1;
+    }).map(button => button.textContent));
+    expect.soft(wrapped, `broken labels at ${width}px`).toEqual([]);
+  }
+});
+
+test('larger text keeps every network button separate on a small phone', async ({ page, context }) => {
+  await page.setViewportSize({ width: 320, height: 844 });
+  const browser = await context.newCDPSession(page);
+  await browser.send('Page.enable');
+  await browser.send('Page.setFontSizes', { fontSizes: { standard: 20, fixed: 13 } });
+  await page.goto(E2E.siteUrl + '/#networks');
+  const group = page.getByRole('group', { name: 'Choose an account type' });
+  await expect(group).toBeVisible();
+  await expect(group.getByRole('button')).toHaveCount(networkNames.length);
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => group.getByRole('button').evaluateAll(buttons => {
+    const boxes = buttons.map(button => button.getBoundingClientRect());
+    return boxes.every((box, index) => box.left >= 0 && box.right <= window.innerWidth &&
+      boxes.slice(index + 1).every(other => box.bottom <= other.top || box.top >= other.bottom || box.left >= other.right || box.right <= other.left));
+  })).toBe(true);
+  for (const name of networkNames) {
+    const button = group.getByRole('button', { name, exact: true });
+    await button.click();
+    await expect(button).toHaveAttribute('aria-pressed', 'true');
+  }
+});

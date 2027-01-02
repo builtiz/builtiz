@@ -48,8 +48,8 @@ import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import calendarWeekTablet from '@/public/site/calendar-week-tablet.webp';
 import { numbersFont } from '@/components/site/numbers-font';
-import { TEXT_LINK, TextLink } from '@/components/site/text-link';
-import { H2, LEAD } from '@/components/site/site-pieces';
+import { TextLink } from '@/components/site/text-link';
+import { H2, LEAD, STANDALONE_LINK } from '@/components/site/site-pieces';
 
 /** Show one idea in two voices, or open the existing editor without sending a post. */
 export const metadata: Metadata = pageMetadata('/');
@@ -131,8 +131,8 @@ export default function SiteHome() {
                 <Link href="/assistants" data-slot="button" className={buttonVariants({variant: 'secondary'})}>
                   Explore AI assistants <ArrowRight size={17} aria-hidden="true" />
                 </Link>
-                {guides.length > 0 && <TextLink href="#assistant-sample">Try a sample with AI</TextLink>}
-                <TextLink href="#write">Try the editor</TextLink>
+                {guides.length > 0 && <a href="#assistant-sample" className={STANDALONE_LINK}>Try a sample with AI</a>}
+                <a href="#write" className={STANDALONE_LINK}>Try the editor</a>
               </div>
             </div>
             <AssistantMascot guides={featured} />
@@ -160,7 +160,7 @@ export default function SiteHome() {
                 <p>{HOME_WORDS.chat}</p>
                 <p className="mt-3">{dailyAssistantExample()}</p>
                 <p className="mt-3">{HOME_WORDS.disconnect}</p>
-                <Link href="/assistants" className={`mt-3 inline-flex min-h-6 items-center pointer-coarse:min-h-11 ${TEXT_LINK}`}>
+                <Link href="/assistants" className={`mt-3 ${STANDALONE_LINK}`}>
                   Check assistant access and setup
                 </Link>
               </div>
@@ -179,7 +179,7 @@ export default function SiteHome() {
         </h2>
         <div className="mt-3 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
           <p className={`max-w-[36rem] ${LEAD}`}>{PRODUCT_LINES.week}</p>
-          <TextLink href="/tour">Take the product tour</TextLink>
+          <Link href="/tour" className={STANDALONE_LINK}>Take the product tour</Link>
         </div>
         <figure className="m-0 mt-7 rounded-[1.6rem] bg-linear-to-br from-[#efedff] to-[#dfe6ff] p-3 sm:p-7">
           {/* The whole window from 1024px, the seven days alone from 640px and four of them on a phone, each at a size that
@@ -209,7 +209,7 @@ export default function SiteHome() {
                 {HOME_WORDS.deliveryTitle}
               </h2>
               <p className={`mt-4 max-w-[32rem] ${LEAD}`}>{PRODUCT_LINES.delivery}</p>
-              <p className="mt-3"><TextLink href="/support#before-writing">What to check before trying again</TextLink></p>
+              <p className="mt-3"><Link href="/support#before-writing" className={STANDALONE_LINK}>What to check before trying again</Link></p>
             </div>
             <DeliveryExample />
           </div>
@@ -225,8 +225,8 @@ export default function SiteHome() {
             </p>
             <ul className="mt-4 divide-y divide-input-edge/30">
               {free.map((page) => (
-                <li key={page.slug} className="flex flex-wrap items-baseline justify-between gap-x-4 py-2 text-body">
-                  <TextLink href={page.href}>{page.name}</TextLink>
+                <li key={page.slug} className="flex flex-wrap items-center justify-between gap-x-4 text-body">
+                  <Link href={page.href} className={STANDALONE_LINK}>{page.name}</Link>
                   <span className="text-ink-secondary">{page.destination}</span>
                 </li>
               ))}
@@ -234,13 +234,13 @@ export default function SiteHome() {
           </div>
           <div className="space-y-4 text-lead">
             <h3 className="text-step font-semibold">Other networks</h3>
-            {networks.includes('x') ? <p><TextLink href="/networks/x">X</TextLink> {HOME_WORDS.xPaid} {!paidAvailable ? HOME_WORDS.paidClosed : null}</p> : null}
+            {networks.includes('x') ? <p><Link href="/networks/x" className={STANDALONE_LINK}>X {HOME_WORDS.xPaid}</Link> {!paidAvailable ? HOME_WORDS.paidClosed : null}</p> : null}
             {soon ? <p>{soon}</p> : null}
             {restricted ? <p>{HOME_WORDS.restricted(restricted)}</p> : null}
             <div className="flex flex-wrap gap-x-6 gap-y-2">
-              <TextLink href="/networks">See setup and permissions</TextLink>
-              <TextLink href="/pricing">Compare plans and X limits</TextLink>
-              <TextLink href="/compare">Compare Builtiz with Postiz and Buffer</TextLink>
+              <Link href="/networks" className={STANDALONE_LINK}>See setup and permissions</Link>
+              <Link href="/pricing" className={STANDALONE_LINK}>Compare plans and X limits</Link>
+              <Link href="/compare" className={STANDALONE_LINK}>Compare Builtiz with Postiz and Buffer</Link>
             </div>
           </div>
         </div>

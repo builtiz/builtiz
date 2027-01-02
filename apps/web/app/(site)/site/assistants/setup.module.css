@@ -35,7 +35,9 @@
 }
 
 .header a {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
   font-size: 1rem;
   font-weight: 700;
   padding: 0.25rem 0;
