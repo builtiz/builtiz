@@ -7,7 +7,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ASSISTANT_STATS_NOTICE, canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
-import { CHOICES, type COMMAND_LINE_CHOICES, X_ASSISTANT_ACCESS, xAssistantAccountLabel } from '@/lib/assistants';
+import { CHOICES, type COMMAND_LINE_CHOICES, SHARED_ASSISTANT_ACCESS, X_ASSISTANT_ACCESS, xAssistantAccountLabel } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
 export interface Choice {
@@ -53,8 +53,11 @@ export function AssistantChoices({
     onChange({ ...value, socialAccountIds: on ? [...value.socialAccountIds, accountId] : value.socialAccountIds.filter((other) => other !== accountId) });
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled}>
-        <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">What {name} may do</legend>
+      <fieldset className="flex min-w-0 flex-col gap-2" disabled={disabled} aria-describedby={choices === CHOICES ? `${id}-shared` : undefined}>
+        <legend className={place === 'settings' ? 'sr-only' : 'mb-2 text-body font-semibold [overflow-wrap:anywhere]'}>What {name} may do</legend>
+        {choices === CHOICES ? (
+          <p id={`${id}-shared`} className="text-body text-ink-secondary">{SHARED_ASSISTANT_ACCESS}</p>
+        ) : null}
         {choices.map((choice) => (
           <label
             key={String(choice.canPost)}

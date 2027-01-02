@@ -118,7 +118,8 @@ describe('words', () => {
     }));
     expect(html).toContain('Allow scheduling');
     expect(html).toContain('schedule, post and unschedule');
-    expect(html.match(/see connected accounts, read posts and edit drafts/g)).toHaveLength(2);
+    expect(html.match(/see connected accounts, read posts and edit drafts/g)).toHaveLength(1);
+    expect(html).toContain('You schedule or post them yourself.');
     expect(html).toContain('ask you first');
     expect(html).toContain('cannot check what you agreed to in chat');
     expect(html).toContain('Drafts only');
@@ -201,8 +202,8 @@ describe('words', () => {
     expect(onThisComputer('an-app-on-this-computer.example')).toBe(false);
   });
   it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
-    expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
-    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you allow it to schedule and Claude then says it can't schedule, connect Builtiz again from Claude.");
+    expect(changeLine({ name: 'Claude', canPost: true })).toBe('Changes apply on the next request.');
+    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Changes apply on the next request. If you allow scheduling, you may need to reconnect Builtiz from Claude.");
     expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe("Saved. If Claude says it can't schedule yet, connect Builtiz again from Claude.");
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: false })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: true })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
@@ -419,7 +420,15 @@ describe('calls', () => {
     expect(settingsAccessChange(assistant, { canPost: true, socialAccountIds: ['s2'] }, null, true)).toBeNull();
     expect(settingsAccessChange(assistant, { canPost: false, socialAccountIds: [] }, null, true))
       .toEqual({ canPost: false, canReadSavedContent: true });
-    expect(settingsAccessChange(ASSISTANT, { canPost: false, socialAccountIds: [] }, null, true)).toEqual({ canPost: false });
+  });
+
+  it('avoids resaving the same access after reopening, undoing an edit or reordering accounts', () => {
+    expect(settingsAccessChange(ASSISTANT, { canPost: false, socialAccountIds: [] }, null, true)).toBeNull();
+    const posting = { ...ASSISTANT, canPost: true, socialAccountIds: ['s1', 's2'], canReadSavedContent: true };
+    const accounts = ['s1', 's2'].map(id => ({ id, network: 'bluesky', state: 'connected' } as const));
+    expect(settingsAccessChange(posting, { canPost: true, socialAccountIds: ['s2', 's1'] }, accounts, true)).toBeNull();
+    expect(settingsAccessChange(posting, { canPost: true, socialAccountIds: ['s2'] }, accounts, true))
+      .toEqual({ canPost: true, socialAccountIds: ['s2'] });
   });
 
   it('sends saved-content permission alone with its reviewed access snapshot', async () => {
@@ -524,14 +533,16 @@ describe('choicesFor', () => {
   it("gives the command line its own words, with no chat, and every other assistant the chat's", () => {
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].label).toBe('Schedule when you say so');
     expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Allow scheduling');
-    expect(choicesFor({ address: 'builtiz login, in a terminal' })[1]).toBe(CHOICES[1]);
+    const drafts = choicesFor({ address: 'builtiz login, in a terminal' })[1];
+    expect(drafts.label).toBe(CHOICES[1].label);
+    expect(drafts.hint).toContain('see connected accounts, read posts and edit drafts');
   });
 });
 
 describe('the command line in Settings', () => {
   const terminal = { name: 'Command line', address: 'builtiz login, in a terminal' };
   it('says to run builtiz login again, never to connect Builtiz again from Command line', () => {
-    expect(changeLine({ ...terminal, canPost: false })).toBe("Your changes apply the next time Command line uses Builtiz. If you allow it to schedule and Command line then says it can't schedule, run builtiz login again in your terminal.");
+    expect(changeLine({ ...terminal, canPost: false })).toBe("Changes apply on the next command. If you allow scheduling, you may need to run builtiz login again in your terminal.");
     expect(savedLine({ canPost: false }, { ...terminal, canPost: true })).toBe("Saved. If Command line says it can't schedule yet, run builtiz login again in your terminal.");
     expect(disconnectWords(terminal.name, terminal.address)).toMatch(/To use it again, run builtiz login again in your terminal\.$/);
   });

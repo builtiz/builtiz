@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant access in Settings (local).** The actions stay visible while people review long account lists. The assistant’s shared access appears once. Save stays off until a valid choice changes. After a lost reply to Save or Disconnect, Settings checks the connection without sending a second change. Isolated browser checks cover keyboard use, conflicts and lost replies.
+
 - **Assistant stats notice (local).** The homepage access summary, assistant guides, consent screen and Settings explain that a check on Bluesky or Mastodon can save public counts and the time. This applies with Drafts only as well as scheduling. Neither permission changed. The command line keeps its own instructions.
 
 - **Public page artwork (local).** Phones can load a smaller puffin while high-density displays keep the detail. The homepage, both directories and draft examples share responsive artwork. A browser check verifies a single request per page at phone width and compares the actual pixels with the space used.

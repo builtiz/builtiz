@@ -145,16 +145,18 @@ export { X_ASSISTANT_ACCESS };
 
 export { xAccountLabel as xAssistantAccountLabel } from '@builtiz/contracts';
 
+export const SHARED_ASSISTANT_ACCESS = 'Your assistant can see connected accounts, read posts and edit drafts.';
+
 /** The two levels of access a person can choose for an assistant. */
 export const CHOICES = [
-  { canPost: true, label: 'Allow scheduling', hint: 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
-  { canPost: false, label: 'Drafts only', hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
+  { canPost: true, label: 'Allow scheduling', hint: 'It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
+  { canPost: false, label: 'Drafts only', hint: 'You schedule or post them yourself.' },
 ] as const;
 
 /** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
 export const COMMAND_LINE_CHOICES = [
   { canPost: true, label: 'Schedule when you say so', hint: 'It may write drafts. It may schedule a draft only when you run builtiz schedule and say yes.' },
-  CHOICES[1],
+  { ...CHOICES[1], hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
 ] as const;
 
 /**
@@ -264,8 +266,11 @@ export function rowWords(
  * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
  */
 export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'> & { address?: string }): string {
-  const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
-  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, ${connectAgain(assistant)}.`;
+  const terminal = assistant.address === COMMAND_LINE_ADDRESS;
+  const next = terminal ? 'Changes apply on the next command.' : 'Changes apply on the next request.';
+  if (assistant.canPost) return next;
+  const reconnect = terminal ? connectAgain(assistant) : `reconnect Builtiz from ${assistant.name}`;
+  return `${next} If you allow scheduling, you may need to ${reconnect}.`;
 }
 
 /** How to connect an assistant again: from the assistant, or, for the command line, `builtiz login` in a terminal. */

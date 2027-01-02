@@ -22,7 +22,7 @@ export function settingsAccessChange(
   const savedContentChanged = assistant.canReadSavedContent !== undefined && savedContent !== assistant.canReadSavedContent;
   const postingEdited = choice.canPost !== assistant.canPost || (choice.canPost &&
     (choice.socialAccountIds.length !== assistant.socialAccountIds.length || choice.socialAccountIds.some(id => !assistant.socialAccountIds.includes(id))));
-  if (savedContentChanged && !postingEdited) return { canReadSavedContent: savedContent };
+  if (!postingEdited) return savedContentChanged ? { canReadSavedContent: savedContent } : null;
 
   const postingChange = settingsPostingChange(choice, accounts);
   return postingChange && { ...postingChange, ...(savedContentChanged ? { canReadSavedContent: savedContent } : {}) };
