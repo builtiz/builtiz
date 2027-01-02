@@ -1,6 +1,7 @@
 // First public launch (UTC), independent of verification renewals. Never adds a guide.
 export const assistantReleases: ReadonlyMap<string, string> = new Map([
   ['gemini', '2027-01-01'],
+  ['mistral-vibe', '2027-01-02'],
 ]);
 
 export function newUntil(id: string, now: number): number | null {
