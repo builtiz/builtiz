@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Accessible draft examples (local).** The picker buttons now include the selected assistant and network in their accessible names. The homepage link to assistant setup has a larger target. Browser checks cover changes of both selections and returning keyboard focus to the picker.
+
 - **X plan months (local tests).** The downgrade test now fixes the start of the plan month. It checks which posts wait when a renewal falls at the first, second or third post in a batch. The billing rules are unchanged.
 
 - **Editor screenshots (local).** The public first draft, saved draft and delivery images now track the component that opens a verified profile. Phone and tablet versions inherit the same source check.

@@ -12,15 +12,24 @@ for (const width of [375, 820, 1280]) {
     const pair = page.locator('[data-draft-pair]');
     const draft = pair.locator('[data-pair-draft]');
     const networks = pair.getByRole('group', { name: 'Preview a network draft', exact: true });
-    const chooser = pair.getByRole('button', { name: 'Choose assistant', exact: true });
+    const destination = pair.getByRole('button', { name: /, choose network$/ });
+    const chooser = pair.getByRole('button', { name: /, choose assistant$/ });
     const dialog = page.getByRole('dialog', { name: 'Choose an assistant', exact: true });
 
     await expect(pair).toHaveCount(1);
+    const access = page.locator('summary').filter({ hasText: 'How assistant access works' });
+    await access.press('Enter');
+    const setup = page.getByRole('link', { name: 'Check assistant access and setup' });
+    await expect(setup).toHaveAttribute('href', '/assistants');
+    await expect.poll(() => setup.evaluate(link => link.getBoundingClientRect().height)).toBeGreaterThanOrEqual(24);
+    await access.press('Enter');
     await expect(networks.getByRole('button')).toHaveCount(networkNames.length);
     for (const name of networkNames) {
       await expect(networks.getByRole('button', { name, exact: true })).toBeVisible();
     }
 
+    await expect(chooser).toHaveAccessibleName('ChatGPT, choose assistant');
+    await expect(destination).toHaveAccessibleName('LinkedIn, choose network');
     await chooser.click();
     await expect(dialog).toBeVisible();
     for (const name of assistantNames) {
@@ -31,6 +40,8 @@ for (const width of [375, 820, 1280]) {
     await dialog.getByRole('button', { name: 'Claude', exact: true }).click();
     await expect(dialog).toBeHidden();
     await networks.getByRole('button', { name: 'Bluesky', exact: true }).click();
+    await expect(chooser).toHaveAccessibleName('Claude, choose assistant');
+    await expect(destination).toHaveAccessibleName('Bluesky, choose network');
     await expect(draft).toContainText('Try reading your draft aloud.');
 
     await chooser.click();
@@ -61,7 +72,7 @@ test('the assistant picker accepts keyboard selection and restores focus after d
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(E2E.siteUrl + '/networks');
   const pair = page.locator('[data-draft-pair]');
-  const trigger = pair.getByRole('button', { name: 'Choose assistant', exact: true });
+  const trigger = pair.getByRole('button', { name: /, choose assistant$/ });
   const dialog = page.getByRole('dialog', { name: 'Choose an assistant', exact: true });
   await expect(trigger).toBeEnabled();
   await trigger.focus();
@@ -100,7 +111,7 @@ test('the directories and individual guides show the eligible demo on the right 
     await expect(network.getByRole('button', { name: 'YouTube', exact: true })).toHaveCount(0);
     if (assistantPaths.includes(path)) {
       const assistantId = path.split('/').at(-1)!;
-      await expect(pair.getByRole('button', { name: 'Choose assistant', exact: true })).toHaveCount(0);
+      await expect(pair.getByRole('button', { name: /, choose assistant$/ })).toHaveCount(0);
       await network.getByRole('button', { name: 'Discord', exact: true }).click();
       await expect(pair.locator('[data-pair-draft]')).toBeVisible();
       if (assistantId === 'chatgpt') {
@@ -111,7 +122,7 @@ test('the directories and individual guides show the eligible demo on the right 
       }
       await expect(page.locator('#story-draft-result').getByRole('link')).toHaveAttribute('href', '/networks/discord?assistant=' + assistantId);
     } else {
-      await expect(pair.getByRole('button', { name: 'Choose assistant', exact: true })).toBeVisible();
+      await expect(pair.getByRole('button', { name: /, choose assistant$/ })).toBeVisible();
     }
   }
 

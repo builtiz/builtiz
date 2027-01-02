@@ -98,7 +98,7 @@ export function ExampleAssistant() {
   return (
     <div className={css.exampleChooser}>
       <div className={css.pair}>
-        <button type="button" aria-label="Choose assistant" aria-description={client.name} aria-haspopup="dialog"
+        <button type="button" aria-label={`${client.name}, choose assistant`} aria-haspopup="dialog"
           disabled={!interactive} onClick={() => setOpen(true)}>
           <Source client={client} /><ChevronDown aria-hidden="true" size={15} />
         </button>
@@ -127,7 +127,7 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
   const networkHref = '/networks/' + network.id + '?assistant=' + encodeURIComponent(client.id);
   const price = network.id === 'x' ? ' X requires a paid plan.' + (paidAvailable ? '' : ' Paid plans aren’t available yet.') : '';
   const source = (
-    <button type="button" aria-label="Choose assistant" aria-haspopup="dialog" disabled={!interactive} onClick={() => open('assistant')}>
+    <button type="button" aria-label={`${client.name}, choose assistant`} aria-haspopup="dialog" disabled={!interactive} onClick={() => open('assistant')}>
       <Source client={client} /><ChevronDown aria-hidden="true" size={15} />
     </button>
   );
@@ -169,7 +169,7 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
       {!hero && <div className={css.copy}>
         <div className={css.pair}>
           {source}<ArrowRight aria-hidden="true" size={17} />
-          <button type="button" aria-label="Choose network" aria-haspopup="dialog" disabled={!interactive} onClick={() => open('network')}>
+          <button type="button" aria-label={`${network.name}, choose network`} aria-haspopup="dialog" disabled={!interactive} onClick={() => open('network')}>
             <Destination network={network} /><ChevronDown aria-hidden="true" size={15} />
           </button>
         </div>

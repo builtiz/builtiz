@@ -48,7 +48,7 @@ import calendarWeek from '@/public/site/calendar-week.webp';
 import calendarWeekPhone from '@/public/site/calendar-week-phone.webp';
 import calendarWeekTablet from '@/public/site/calendar-week-tablet.webp';
 import { numbersFont } from '@/components/site/numbers-font';
-import { TextLink } from '@/components/site/text-link';
+import { TEXT_LINK, TextLink } from '@/components/site/text-link';
 import { H2, LEAD } from '@/components/site/site-pieces';
 
 /** Show one idea in two voices, or open the existing editor without sending a post. */
@@ -160,7 +160,9 @@ export default function SiteHome() {
                 <p>{HOME_WORDS.chat}</p>
                 <p className="mt-3">{dailyAssistantExample()}</p>
                 <p className="mt-3">{HOME_WORDS.disconnect}</p>
-                <p className="mt-3"><TextLink href="/assistants">Check assistant access and setup</TextLink></p>
+                <Link href="/assistants" className={`mt-3 inline-flex min-h-6 items-center pointer-coarse:min-h-11 ${TEXT_LINK}`}>
+                  Check assistant access and setup
+                </Link>
               </div>
             </div>
           </details>

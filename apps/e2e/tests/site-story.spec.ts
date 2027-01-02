@@ -20,8 +20,10 @@ for (const width of [375, 1280]) {
       await expect(page).toHaveURL(E2E.siteUrl + '/assistants' + hash);
       await expect(button).toBeInViewport();
     }
-    await example.getByRole('button', { name: 'Choose assistant' }).click();
+    const chooser = example.getByRole('button', { name: /, choose assistant$/ });
+    await chooser.click();
     await page.getByRole('dialog').getByRole('button', { name: 'Claude', exact: true }).click();
+    await expect(chooser).toHaveAccessibleName('Claude, choose assistant');
     await expect(example.getByRole('link', { name: 'Claude setup' })).toHaveAttribute('href', '/assistants/claude?network=x');
     await expect(draft.getByRole('link')).toHaveAttribute('href', '/networks/x?assistant=claude');
     const journey = page.locator('#journey');
