@@ -140,10 +140,14 @@ async function queriesDuring(run: () => Promise<unknown>): Promise<number> {
 const inHours = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
 
 describe('what a tool that failed says', () => {
-  it('tells a tool that only reads that nothing changed, and every other tool to check first', () => {
+  it('distinguishes reads, possible snapshots and changes to drafts or posts', () => {
     expect(toolFailedLine('list_posts')).toBe("Builtiz couldn't answer this right now. Nothing was changed. Try again in 1 minute.");
     // A new draft has no id to read again yet, so the lists are named.
     for (const tool of ASSISTANT_TOOLS_THAT_CHANGE) {
+      if (tool === 'get_post_performance') {
+        expect(toolFailedLine(tool)).toContain('may have saved a snapshot. The post is unchanged.');
+        continue;
+      }
       expect(toolFailedLine(tool)).toBe("Builtiz couldn't confirm whether this worked. Check with list_drafts or list_posts before you try again, or the person can check in Builtiz.");
     }
   });
@@ -159,6 +163,10 @@ describe('the tool list', () => {
     // The web app tells a lost call that nothing changed only for a tool that reads (packages/contracts): the two lists
     // together are every tool, and each sits in the list its annotations say.
     expect([...ASSISTANT_TOOLS_THAT_CHANGE, ...ASSISTANT_TOOLS_THAT_READ].sort()).toEqual(tools.map((one) => one.name).sort());
+    expect(tools.find((one) => one.name === 'get_post_performance')).toMatchObject({
+      description: expect.stringContaining('save one snapshot of the public counts per post per UTC hour'),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    });
     const writes = new Set(ASSISTANT_TOOLS_THAT_CHANGE);
     const titles = new Map([
       ['attach_draft_media', 'Add existing files to a draft'],
@@ -1236,6 +1244,31 @@ describe('drafts from an assistant', () => {
     expect((await ada.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 1 });
     expect((await bea.agent.get('/api/approvals/count').expect(200)).body).toEqual({ total: 0 });
     await server().get('/api/approvals/count').expect(401);
+  });
+
+  it('keeps both versions of a first draft in Approvals without a connected social account', async () => {
+    const owner = await api.person();
+    const token = await connect(owner, { canPost: false });
+    const args = {
+      title: 'Sunday hours',
+      text: 'The reading room opens at 10 this Sunday.',
+      versions: {
+        linkedin: 'Our reading room opens at 10 this Sunday. Bring your library card.',
+        bluesky: 'Sunday plans? The reading room opens at 10!',
+      },
+    };
+    const saved = await tool(token, 'create_draft', args);
+    expect(saved.isError).toBe(false);
+    const id = saved.data.draft.id;
+    expect(saved.data.approveLink).toBe(`http://builtiz.test/approvals?draft=${id}`);
+    expect((await tool(token, 'create_draft', args)).data.draft.id).toBe(id);
+    const found = await tool(token, 'list_drafts', { search: args.title });
+    expect(found.data.drafts).toMatchObject([{ id }]);
+    expect((await tool(token, 'get_draft', { id })).data.draft).toMatchObject({ ...args, socialAccountIds: [] });
+    expect((await owner.agent.get('/api/approvals').expect(200)).body).toMatchObject({
+      total: 1, drafts: [{ ...args, id, socialAccountIds: [], proposedPublishAt: null, revision: 1 }],
+    });
+    expect(await handle.db.select().from(posts)).toEqual([]);
   });
 
   it('answers the same create_draft sent again within 10 minutes with the first answer, also when both arrive at once', async () => {

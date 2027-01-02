@@ -127,8 +127,8 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
 
   server.registerTool('get_post_performance', {
     title: 'Get post performance',
-    description: 'Reads public engagement counts for one confirmed Bluesky or Mastodon delivery, with the time observed and recent saved observations. Requires the individual post ID for that network delivery. Null means the network did not report a count. Historical readings exist only when Builtiz read the post.',
-    annotations: { ...READ, title: 'Get post performance', openWorldHint: true },
+    description: 'Reads public engagement counts for one confirmed Bluesky or Mastodon delivery, with the time observed and recent saved observations. Requires the individual post ID for that network delivery. Null means the network did not report a count. Builtiz can save one snapshot of the public counts per post per UTC hour. This does not change the post.',
+    annotations: { title: 'Get post performance', readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     inputSchema: z.object({ id: uuid }),
   }, forAssistant('get_post_performance', async ({ accountId }, args: { id: string }) => {
     const id = args.id.toLowerCase();

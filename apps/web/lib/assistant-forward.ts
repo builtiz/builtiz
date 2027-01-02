@@ -1,4 +1,4 @@
-import { ASSISTANT_TOOLS_THAT_READ, mcpVersionOf, speaksModernMcp } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, PERFORMANCE_NOT_ANSWERED, mcpVersionOf, speaksModernMcp } from '@builtiz/contracts';
 import type { NextRequest } from 'next/server';
 import { clientAddress, isAssistantAnswer, notReachedLine, planAssistantCall } from './proxy-rules';
 
@@ -61,7 +61,8 @@ export function unansweredToolCall(body: string | undefined, protocolVersion: st
   if (method !== 'tools/call' || (typeof id !== 'string' && typeof id !== 'number')) return null;
   // A name it does not know is taken as a change: telling it to check is never wrong.
   const reads = typeof params?.name === 'string' && ASSISTANT_TOOLS_THAT_READ.includes(params.name);
-  const text = reads ? READ_NOT_ANSWERED : TOOL_NOT_ANSWERED;
+  const text = params?.name === 'get_post_performance' ? PERFORMANCE_NOT_ANSWERED
+    : reads ? READ_NOT_ANSWERED : TOOL_NOT_ANSWERED;
   const result = { ...(speaksModernMcp(mcpVersionOf(protocolVersion, message)) ? { resultType: 'complete' } : {}), content: [{ type: 'text', text }], isError: true };
   return Response.json({ jsonrpc: '2.0', id, result }, { headers: { 'cache-control': 'no-store' } });
 }

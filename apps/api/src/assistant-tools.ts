@@ -8,7 +8,7 @@ import { reportToolCalled } from './analytics-events.js';
 import { errorLabel, reportError } from './error-reports.js';
 import type { Http } from '@builtiz/connectors';
 import { NETWORKS, RULES, YOUTUBE_TITLE_MAX, YOUTUBE_VISIBILITIES, countText, linksOver, overLimit, readYoutubeDetails, textMaxOf, youtubeDetailsProblem, youtubeDetailsSentence, type YoutubeDetailsDraft } from '@builtiz/connectors/rules';
-import { ASSISTANT_TOOLS_THAT_READ, earlierUploadWords, POST_VIEWS, REVIEW_ACCESS_LABELS, reviewAccessPath, type ReviewAccessAction, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
+import { ASSISTANT_TOOLS_THAT_READ, PERFORMANCE_NOT_ANSWERED, earlierUploadWords, POST_VIEWS, REVIEW_ACCESS_LABELS, reviewAccessPath, type ReviewAccessAction, type Draft, type DraftVersions, type Post, type PostSummary, type SocialNetwork } from '@builtiz/contracts';
 import { assistantActions, assistantSocialAccounts, draftNetworkDetails, drafts, inTransaction, socialAccounts, type Database, type TxDatabase } from '@builtiz/db';
 import { McpServer, type CallToolResult } from '@modelcontextprotocol/server';
 import { and, asc, desc, eq, gt, inArray, isNull, ne, sql } from 'drizzle-orm';
@@ -101,6 +101,7 @@ const CANNOT_READ = "Builtiz couldn't answer this right now. Nothing was changed
  * may have done it before the failure, so it is told to check first; a new draft has no id yet, so the lists are named.
  */
 export function toolFailedLine(tool: string): string {
+  if (tool === 'get_post_performance') return PERFORMANCE_NOT_ANSWERED;
   return ASSISTANT_TOOLS_THAT_READ.includes(tool) ? CANNOT_READ : CANNOT_ANSWER;
 }
 /**

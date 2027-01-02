@@ -1143,7 +1143,7 @@ export function mcpVersionOf(header: string | null, message: unknown): unknown {
  * changed only for a tool that reads; any other, a new one too, is told to check before sending it again. The API's
  * tests tie both lists to the tools it serves and their annotations.
  */
-export const ASSISTANT_TOOLS_THAT_CHANGE: readonly string[] = ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post', 'undo_delivery', 'attach_draft_media'];
+export const ASSISTANT_TOOLS_THAT_CHANGE: readonly string[] = ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post', 'undo_delivery', 'attach_draft_media', 'get_post_performance'];
 export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
   'find_mastodon_limit',
   'get_approve_link',
@@ -1156,13 +1156,15 @@ export const ASSISTANT_TOOLS_THAT_READ: readonly string[] = [
   'review_draft',
   'check_schedule_availability',
   'get_delivery',
-  'get_post_performance',
   'get_publishing_summary',
   'list_draft_media',
   'list_post_templates',
   'get_post_template',
   'list_account_groups',
 ];
+
+// A missing response can hide a saved observation. Checking draft or post lists cannot resolve it.
+export const PERFORMANCE_NOT_ANSWERED = "Builtiz couldn't return the public counts. It may have saved a snapshot. The post is unchanged. Try again in 1 minute.";
 
 /** The API's answer (403, `{ message }`) to a call that did not come through the web app at its own address. */
 export const NOT_THROUGH_THE_APP = 'Builtiz answers this address only through its own app, so nothing was changed.';

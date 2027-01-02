@@ -166,13 +166,21 @@ it('shares the web and MCP provider reader, keeps zero and missing counts separa
   const hidden = await tool(other, 'get_post_performance', { id });
   expect(hidden).toEqual(missing);
   expect(upstream).not.toHaveBeenCalled();
-  await owner.agent.get(`/api/posts/${id}/engagement`).expect(200, { status: 'available', ...expected });
-  const performance = await tool(owner, 'get_post_performance', { id });
-  expect(performance.structuredContent).toMatchObject({
-    status: 'available', network: 'bluesky', counts: expected, observedAt: expect.any(String),
-    coverage: { reported: ['likes', 'replies', 'quotes'] },
-    history: { complete: true, observations: [{ network: 'bluesky', counts: expected, observedAt: expect.any(String) }] },
-  });
+  // Keep the assistant and web refresh in the same UTC hour even across an hour boundary.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(AT);
+    const performance = await tool(owner, 'get_post_performance', { id });
+    expect(performance.structuredContent).toMatchObject({
+      status: 'available', network: 'bluesky', counts: expected, observedAt: expect.any(String),
+      coverage: { reported: ['likes', 'replies', 'quotes'] },
+      history: { complete: true, observations: [{ network: 'bluesky', counts: expected, observedAt: expect.any(String) }] },
+    });
+    // The assistant alone can create the first observation. A web refresh shares its hourly limit.
+    await owner.agent.get(`/api/posts/${id}/engagement`).expect(200, { status: 'available', ...expected });
+  } finally {
+    vi.useRealTimers();
+  }
   const observations = await handle.db.select().from(postEngagementObservations).where(eq(postEngagementObservations.postId, id));
   expect(observations).toHaveLength(1);
   expect(observations[0]).toMatchObject({ postId: id, accountId: owner.accountId, counts: expected });

@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant performance checks (local).** The tool tells assistants that it can save a snapshot of public counts. If a reply gets lost, the message explains what could have been saved and confirms the post is unchanged.
+
 - **X in assistants.** Assistants see Builtiz labels for X accounts. A request that includes X waits for the person to review every destination and confirm in Builtiz. The Claude plugin source includes the same guidance.
 
 - **Recent assistants (local preview).** The homepage, guide menus, directory and Settings show “New” for the first 14 UTC days after an assistant launches. The label expires on an open page. Retesting a connection does not restart it.
