@@ -25,7 +25,7 @@ function Step({ number, title, children, id }: { number: number; title: string; 
 export function Setup({ assistant, address }: { assistant?: Assistant; address: string }) {
   const inputs = assistant ? [assistant.step, ...assistant.steps].map((step) => stepWith(step, address))
     : [{ words: 'Add a remote MCP server in your assistant. Paste this address and choose "OAuth" to sign in.', copy: address }];
-  const prefilled = setupAction(assistant?.setupLink, address)?.prefilled;
+  const prefilled = setupAction(assistant, address)?.prefilled;
   const kind = assistant?.method ?? 'address';
   const manual = inputs.map(({ words, copy }, index) => (
     <div key={index} className={styles.input}>

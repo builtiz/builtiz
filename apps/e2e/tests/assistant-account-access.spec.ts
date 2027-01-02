@@ -375,3 +375,50 @@ for (const width of [375, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+for (const width of [375, 1280]) {
+  test('assistant setup explains X review only for available X accounts at ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const base = {
+      id: accountId, network: 'x', handle: 'studio-example', name: 'Studio',
+      state: 'connected', problem: null, signInEndsAt: null, textMax: null, senderName: null,
+      avatarUrl: null, connectedAt: assistant.connectedAt, onHold: 0,
+    };
+    let accounts = [{ ...base, network: 'bluesky' }, { ...base, id: otherId, state: 'disconnected' }];
+    const writes: string[] = [];
+    await page.route('**/api/assistants', route => {
+      if (route.request().method() !== 'GET') writes.push('assistant');
+      return route.fulfill({ json: [] });
+    });
+    await page.route('**/api/social-accounts', route => {
+      if (route.request().method() !== 'GET') writes.push('account');
+      return route.fulfill({ json: { accounts, turnedOn: true, offered: ['bluesky', 'x'], onTestNetwork: 0, counted: [] } });
+    });
+    await page.goto('/settings#ai-assistants');
+    const section = page.getByRole('region', { name: 'AI assistants' });
+    const picker = section.getByRole('group', { name: 'Which assistant do you use?' });
+    const first = picker.getByRole('button').first();
+    await first.focus();
+    await page.keyboard.press('Space');
+    await expect(first).toHaveAttribute('aria-pressed', 'true');
+    const notice = section.getByText('Assistants see a private label for each X account. Review and confirm X posts in Builtiz.', { exact: true });
+    await expect(section.getByText('2. Approve access', { exact: true })).toBeVisible();
+    await expect(notice).toHaveCount(0);
+    const refresh = section.getByRole('button', { name: 'Check connections' });
+    accounts = [base, { ...base, id: otherId, state: 'needs_reconnecting' }];
+    await refresh.click();
+    await expect(notice).toBeVisible();
+    await expect(first).toHaveAttribute('aria-pressed', 'true');
+    await expect(section).not.toContainText(base.handle);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    const dir = process.env.LABEL_CAPTURE_DIR;
+    if (dir) await section.screenshot({ path: `${dir}/x-setup-${width}.png`, animations: 'disabled' });
+    await picker.getByRole('button', { name: 'Another assistant' }).click();
+    await expect(notice).toBeVisible();
+    accounts = [];
+    await refresh.click();
+    await expect(notice).toHaveCount(0);
+    await expect(section.getByText('3. Check your connection')).toBeVisible();
+    expect(writes).toEqual([]);
+  });
+}

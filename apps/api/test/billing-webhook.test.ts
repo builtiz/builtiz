@@ -777,6 +777,9 @@ describe('the webhook and its job', () => {
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'builder', billingInterval: 'month', status: 'active', providerUpdatedAt: new Date() });
     const [x] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'x', networkAccountId: 'x-maya', handle: 'maya' }).returning();
     const now = new Date();
+    // With no subscription period, the plan renews at the account's sign-up time.
+    // Anchor it to the first so the posts on the 2nd and 3rd share one plan month.
+    await handle.db.update(accounts).set({ createdAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1)) }).where(eq(accounts.id, maya.accountId));
     // Next month, so every post is ahead: 148 went (as if), then 4 waiting.
     const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2, 12));
     const write = async (minutes: number, status: 'scheduled' | 'posted') => {

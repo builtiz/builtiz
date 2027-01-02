@@ -18,7 +18,7 @@ import { AssistantMascot, featuredGuides } from '@/components/site/assistant-mas
 import { PairPreview } from '@/components/site/pair-preview';
 import { FlightArt } from '@/components/flight-art';
 import { NetworkIcon } from '@/components/site/network-icon';
-import { setupAction } from '@/lib/assistant-step';
+import { draftChatInstruction, setupAction } from '@/lib/assistant-step';
 import { assistantSample } from '@/lib/site-assistant-stories';
 import { preferred } from '@/lib/site-story-drafts';
 import { StoryExample, StoryPrompts } from '@/components/site/story-example';
@@ -157,12 +157,14 @@ function Permissions({ assistant }: Pick<StoryProps, 'assistant'>) {
 
 function ExtraExample({ assistant }: Pick<StoryProps, 'assistant'>) {
   const pair = firstDraftNetworks();
+  const chat = draftChatInstruction(assistant?.id);
   const networks = liveNetworks();
   return (
     <ExtraExamplePanel>
       {!pair ? (
         <section>
           <h2 id="first-draft-title" className="text-step">Your first draft request</h2>
+          {chat ? <p>After connecting, {chat} and send this message.</p> : null}
           <CopyText inCard joined kind="message" text="Save a draft in Builtiz about my next product update. Don’t schedule or post." what="the example draft request" />
           <p>Find your saved draft in Approvals.</p>
         </section>
@@ -181,7 +183,7 @@ function ExtraExample({ assistant }: Pick<StoryProps, 'assistant'>) {
 export function AssistantStory({ assistant, address, appUrl, shown }: StoryProps) {
   const sample = assistantSample(assistant?.id);
   const configured = isMcpAddress(address);
-  const shortcut = setupAction(assistant?.setupLink, address);
+  const shortcut = setupAction(assistant, address);
   const prelaunch = phaseFrom(process.env.SIGNUPS) === 'prelaunch';
   const app = prelaunch ? null : appUrl;
   const launch = prelaunch && emailListOpen();

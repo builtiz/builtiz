@@ -11,6 +11,11 @@ describe('New assistant labels', () => {
     expect(newUntil('gemini', end - 1)).toBe(end);
     expect(newUntil('gemini', end)).toBeNull();
     expect(newUntil('another', start)).toBeNull();
+    const january2 = Date.parse('2027-01-02T00:00:00Z');
+    const january16 = Date.parse('2027-01-16T00:00:00Z');
+    expect(newUntil('opencode', january2 - 1)).toBeNull();
+    expect(newUntil('opencode', january2)).toBe(january16);
+    expect(newUntil('opencode', january16)).toBeNull();
   });
 
   it('only records real launches and keeps verification independent', () => {

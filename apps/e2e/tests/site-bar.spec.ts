@@ -6,7 +6,7 @@ import { expect, test, watchErrors } from './traffic.ts';
 const phone = { width: 390, height: 844 };
 const desktop = { width: 1280, height: 800 };
 const networkNames = ['Bluesky', 'Mastodon', 'Discord', 'LinkedIn', 'Telegram', 'X'];
-const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe'];
+const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe', 'OpenCode'];
 
 async function expectAllGuides(menu: Locator, path: string, names: readonly string[]) {
   for (const name of names) {

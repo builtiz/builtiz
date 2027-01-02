@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { ConnectLine } from '../components/settings-assistants';
 import { MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS } from './assistant-step';
+import { X_ASSISTANT_ACCESS } from './assistant-account-access';
 import { pickerChoices } from './site-assistants';
 import { renderedText } from './rendered-text.test-helper';
 
@@ -24,6 +25,17 @@ describe('assistant setup in Settings', () => {
     expect(words).toContain(MCP_REDISCOVER);
     expect(html).not.toContain("<details");
     expect(html).not.toContain('<select');
+  });
+
+  it('explains X review once before the account check when an X account is available', () => {
+    const render = (showXReview: boolean) => renderedText(renderToStaticMarkup(
+      createElement(ConnectLine, { first: true, choices: [], showXReview }),
+    ));
+    expect(render(false)).not.toContain(X_ASSISTANT_ACCESS);
+    const words = render(true);
+    expect(words.split(X_ASSISTANT_ACCESS)).toHaveLength(2);
+    expect(words.indexOf(X_ASSISTANT_ACCESS)).toBeGreaterThan(words.indexOf(MCP_ALLOW));
+    expect(words.indexOf(X_ASSISTANT_ACCESS)).toBeLessThan(words.indexOf(MCP_CHECK));
   });
 
   it('offers connected accounts optional setup for another assistant in a closed disclosure', () => {
