@@ -724,7 +724,9 @@ test.describe('Approvals', () => {
     expect(postsOf(title)).toBe(0);
     sql(`update drafts set deleted_at = now() where id = '${id}'`);
     await page.reload();
-    await expect(page.getByText('That draft is no longer in this list.', { exact: false })).toBeVisible();
+    const warning = 'That draft is no longer in this list. Check Write for its current status.';
+    await expect(message(page).getByText(warning, { exact: true })).toBeVisible();
+    await expect(page.locator('#messages-alert')).toHaveText(warning);
   });
 
   test('deleting a newly arrived draft clears the previous batch confirmation', async ({ page }) => {
