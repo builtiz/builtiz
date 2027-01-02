@@ -1003,7 +1003,9 @@ The launch form records the address, the time and the consent text. Send only wh
 |---|---|
 | `mastodon_server_limits` | `server` (the key: a host from `LISTED_SERVERS`), `max_characters` and `read_at` (both empty until a server states its limit, a check says so; above 0), `tried_at`. Row-level security on, no account: not a person's data |
 
-### The legal pages (26 Nov 2026)
+### The legal pages (2 Jan 2027)
+
+The privacy page describes public count history only for the networks that support it. The app and connected assistants share the same limit of one saved observation per post per UTC hour. Deleting the underlying post record or account deletes the observations. The disclosure does not change the collection or retention rules.
 
 `/privacy`, `/data-deletion`, `/terms` and `/refunds` on the site host (`app/(site)/site/<page>`), static, built from `LegalPage` (`components/site/legal-page.tsx`). Each sentence says what is true on the hosted copy today: a network's lines show while it is `live` in `HOSTED_NETWORKS` or built and connectable before the landing page opens it (`BUILT_NOT_OPEN`, `lib/site-demo.ts`; Mastodon from #45 until it went live on 28 Nov 2026, X from #46 until 29 Nov, Threads since #44, Telegram from #92 until it went live on 8 Dec; or `BUILT_NOT_SHOWN`, connectable and covered but kept out of the demo, Discord from #96 until it went live on 8 Dec; a network leaves these lists by itself once `HOSTED_NETWORKS` marks it live), so the privacy policy and the deletion page cover an account before anyone can connect it (`lib/legal-networks.test.ts`), the ways to sign in come from `HOSTED_SIGN_IN`, and Paddle's lines only once `FEATURES.billing` is on (all in `lib/site-claims.ts`). The governing-law section of the terms is the one place the country is named. The create-account screen links the terms and the privacy policy on the site host when `SITE_HOST` is set (none on a self-hosted copy). `pnpm check:copy` reads these pages with the key `site.legal.page`, where the names of the services Builtiz runs on are allowed.
 

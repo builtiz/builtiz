@@ -7,7 +7,7 @@ import { LegalPage } from '../components/site/legal-page';
 describe('privacy policy', () => {
   it('shows the effective date and normal public metadata', () => {
     const html = renderToStaticMarkup(createElement(PrivacyPage));
-    expect(html).toContain('Effective <time dateTime="2026-12-31">December 31, 2026</time>');
+    expect(html).toContain('Effective <time dateTime="2027-01-02">January 2, 2027</time>');
     expect(html).not.toContain('Proposed update');
     expect(metadata.title).toBe('Privacy policy');
     expect(metadata.robots).not.toEqual({ index: false });
@@ -26,6 +26,10 @@ describe('privacy policy', () => {
     expect(html).toContain('Automatic renewals keep your choice.');
     expect(html).toContain('This choice does not give an assistant permission to schedule or post.');
     expect(html).toContain('It never gets the image or the video itself.');
+    expect(html).toContain('When you or a connected assistant check public stats');
+    expect(html).toContain('It saves at most one set of counts per post');
+    expect(html).toContain('in each hour of the day, measured in <abbr title="Coordinated Universal Time">UTC</abbr>.');
+    expect(html).toContain('Builtiz removes them when it deletes that record or your account.');
     expect(html).toContain('If you share usage, Builtiz can count how you use the app');
     expect(html).toContain('The estimate stays in your browser');
   });
