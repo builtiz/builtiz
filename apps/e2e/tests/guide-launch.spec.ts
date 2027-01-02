@@ -2,19 +2,19 @@ import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
 
 const launchers = [
-  ['gemini', 'Gemini', 'https://gemini.google.com/apps'],
-  ['mistral-vibe', 'Mistral Vibe', 'https://chat.mistral.ai/connections'],
-  ['opencode', 'OpenCode', ''],
+  { slug: 'gemini', name: 'Gemini', href: 'https://gemini.google.com/apps' },
+  { slug: 'mistral-vibe', name: 'Mistral Vibe', href: 'https://chat.mistral.ai/connections' },
+  { slug: 'opencode', name: 'OpenCode', href: '' },
 ] as const;
 
 for (const width of [375, 1280]) {
   test('web launches and terminal instructions match Settings at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
-    for (const [slug, name, href] of launchers) {
+    for (const { slug, name, href } of launchers) {
       await page.goto(E2E.siteUrl + '/assistants/' + slug);
       const setup = page.locator('#setup');
       await expect(setup.getByRole('heading', { name: 'Connect ' + name + ' to Builtiz' })).toBeVisible();
-      const launch = page.getByRole('link', { name: new RegExp('^Open ' + name + ' ') });
+      const launch = page.getByRole('link', { name: 'Open ' + name + ' ' });
       const checkSetup = async () => {
         if (href) {
           await expect(launch).toHaveAttribute('href', href);
@@ -40,7 +40,7 @@ for (const width of [375, 1280]) {
         expect(names).toContain('Gemini');
         expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b, 'en')));
       }
-      const choice = picker.getByRole('button', { name: new RegExp(name) });
+      const choice = picker.getByRole('button', { name });
       await choice.focus();
       await page.keyboard.press('Space');
       await expect(choice).toHaveAttribute('aria-pressed', 'true');
