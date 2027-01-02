@@ -17,6 +17,7 @@ Each rule here is a mistake already made once. `docs/slice-recipe.md` says when 
 ## Traps already hit here
 
 - **`history.replaceState` changes the address, not the screen.** Next.js keeps the old route's component; going back or to the same route again reuses it.
+- **A link's `#target` must be in the page's first draw.** After a click from another page, Next.js looks for it once and, if it is missing, keeps the old page's scroll. An id inside `<noscript>`, or one an effect adds later, is missing then (31 Dec).
 - **Keys typed before a text field's code has loaded must not be lost.** A stand-in that cannot be typed in drops them without a sign: on the hosted copy the editor's code arrives after the page, and Claude.ai's test lost 22 of 300 characters typed at once (23 Nov). The post editor's early form is a plain text box, drawn by the server too, bound to the draft; the editor starts from its text with the cursor at the end (`lib/early-text.ts`). A field whose code fills it from outside must still never overwrite what was typed.
 - **A shortcut that is one letter, or a letter with Alt or Option, takes a key away from someone.** None without a setting to change it.
 - **A field's `autoFocus` does nothing on a page drawn before its code loaded,** and nothing when the field appears after grey shapes. Place the cursor in an effect, once, when the field is there (`SignInCard`).

@@ -260,6 +260,8 @@ As of 19 Dec 2026; a line added later carries its own date. Built one thin slice
 
 ## Done
 
+- **31 Dec · Links to the home page's editor.** From another page, every link to the editor (the footer's "Try the editor", the menus, the network and assistant guides) kept the old page's scroll and landed far below it. Those links now land on it, as a direct visit does (`apps/e2e/tests/site-editor-link.spec.ts`). With JavaScript off, they open the top of the page, where the note about JavaScript is in view. Not changed: after opening the editor and scrolling down, leaving and coming Back can return to the editor, not to the place left.
+
 - **29 Dec · CI image builds (#359).** If the only final build error reports a 429 on a HEAD or GET request for the pinned Node manifest during Amazon ECR metadata lookup, CI retries once on Docker Hub with the same digest. A refusal there fails the build. Render still uses ECR.
 
 - **28 Dec · Making the public pages' pictures readable.** Enlarge now shows a screenshot at least as large as in the app and 1.4 times its size on the page, and it moves under a finger or the arrow keys while Close stays in view. The home page's Calendar opens larger too, and from 640 to 1023 px it shows the seven days alone. Captures end in the card itself, with no line of shadow. Thirteen Approvals pictures no page had drawn since 17 Dec are gone, and a test fails on a listed picture that no page draws.
