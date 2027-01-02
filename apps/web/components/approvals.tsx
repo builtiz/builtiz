@@ -4,7 +4,7 @@ import { approvalEditHref, approvalTarget } from '@/lib/approval-arrival';
 import { activityDate } from '../lib/activity-date';
 import { RULES } from '@builtiz/connectors/rules';
 import type { ApprovalDraft, AttachedMedia, SocialAccount, SocialNetwork } from '@builtiz/contracts';
-import { ChevronDown, Clock3, Ellipsis, Play, RefreshCw } from 'lucide-react';
+import { ChevronDown, Clock3, Ellipsis, ImageOff, Play, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -734,6 +734,54 @@ function VideoFrame({ url }: { url: string }) {
   return <video ref={frame} src={near ? url : undefined} muted playsInline preload="metadata" aria-hidden="true" draggable={false} className="pointer-events-none size-full object-cover" />;
 }
 
+type ApprovalFile = AttachedMedia | { id: string; url: string; description: string; kind?: undefined };
+
+/** A failed thumbnail must not hide the saved description or make the original file unreachable. */
+function ApprovalAttachment({ file, place, open }: { file: ApprovalFile; place: number; open: boolean }) {
+  const [failed, setFailed] = useState(false);
+  const video = file.kind === 'video';
+  const label = `Open ${video ? 'video' : 'image'} ${place}`;
+  return (
+    <li className={open ? 'flex min-w-0 items-center gap-3 text-body' : ''} data-kind={file.kind ?? 'image'}>
+      <div
+        className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-md border border-border bg-secondary ${open ? 'size-16' : 'size-11'}`}
+        onErrorCapture={() => setFailed(true)}
+        aria-hidden="true"
+      >
+        {failed ? (
+          <ImageOff className="size-5 text-ink-secondary" />
+        ) : video && !file.smallUrl ? (
+          <VideoFrame url={file.url} />
+        ) : (
+          <img src={(file.kind !== undefined && file.smallUrl) || file.url} alt="" loading="lazy" decoding="async"
+            className={`size-full ${open ? 'object-contain' : 'object-cover'}`} />
+        )}
+        {open && video && typeof file.durationMs === 'number' ? (
+          <span className="pointer-events-none absolute top-0.5 left-0.5 rounded-sm bg-foreground/80 px-0.5 text-xs leading-4 text-card tabular-nums">
+            {videoLength(file.durationMs)}
+          </span>
+        ) : null}
+        {video && !failed ? (
+          <span className="pointer-events-none absolute right-0.5 bottom-0.5 flex size-4 items-center justify-center rounded-full bg-foreground/80 text-card">
+            <Play className="size-2.5 fill-current" />
+          </span>
+        ) : null}
+      </div>
+      {open ? (
+        <div className="flex min-w-0 flex-col gap-0.5">
+          <a href={file.url} target="_blank" rel="noopener noreferrer" className="inline-flex min-h-6 items-center self-start font-medium text-link underline pointer-coarse:min-h-11">{label}</a>
+          {failed && <span className="text-xs text-ink-secondary">Preview unavailable</span>}
+          {file.description.trim() || !video ? (
+            <span className="text-ink-secondary [overflow-wrap:anywhere]">{file.description.trim() || 'No image description'}</span>
+          ) : null}
+        </div>
+      ) : (
+        <span className="sr-only">{fileName(file, place)}{failed ? '. Preview unavailable' : ''}</span>
+      )}
+    </li>
+  );
+}
+
 /**
  * One draft: its networks' marks and time, its title, two lines of its words, its files, and one button. A row that
  * can go has Approve; a row that cannot has the press that fixes it (Edit, Choose time, Change time) and a chip per
@@ -796,7 +844,7 @@ function ApprovalRow({
   const youtube = shownChoices(draft, accounts).youtube;
   const hint = ownWordsHint(draft, accounts);
   // From an API older than this web app: its files without their kind, drawn as images, as before.
-  const files: Array<AttachedMedia | { id: string; url: string; description: string; kind?: undefined }> = draft.media ?? draft.images ?? [];
+  const files: ApprovalFile[] = draft.media ?? draft.images ?? [];
   const timeLabel = at !== null ? 'Change time' : 'Choose time';
   const details = `details-${draft.id}`;
   // A refusal with no chip of its own (Builtiz's answer at the last press) is said in its sentence, always.
@@ -860,28 +908,9 @@ function ApprovalRow({
       )}
       {/* Its files, in the order they post, always in view: a video is its first frame with a play mark, and its length once open. */}
       {files.length > 0 ? (
-        <ul aria-label={filesLabel(files)} className="flex flex-wrap gap-1.5">
+        <ul aria-label={filesLabel(files)} className={open ? 'flex flex-col gap-2' : 'flex flex-wrap gap-1.5'}>
           {files.map((file, place) => (
-            <li key={file.id} className={`group/tile relative overflow-hidden rounded-md border border-border bg-secondary ${open ? 'size-16' : 'size-11'}`} data-kind={file.kind ?? 'image'}>
-              {file.kind === 'video' && !file.smallUrl ? (
-                // A video with no kept first frame: the frame is read from the file itself, once its row is near.
-                <VideoFrame url={file.url} />
-              ) : (
-                // A plain image for the person's own file, read through the app's address
-                <img src={(file.kind !== undefined && file.smallUrl) || file.url} alt="" loading="lazy" decoding="async" className="size-full object-cover" />
-              )}
-              {open && file.kind === 'video' && typeof file.durationMs === 'number' ? (
-                <span aria-hidden="true" className="pointer-events-none absolute top-0.5 left-0.5 rounded-sm bg-foreground/80 px-0.5 text-xs leading-4 text-card tabular-nums">
-                  {videoLength(file.durationMs)}
-                </span>
-              ) : null}
-              {file.kind === 'video' ? (
-                <span aria-hidden="true" className="pointer-events-none absolute right-0.5 bottom-0.5 flex size-4 items-center justify-center rounded-full bg-foreground/80 text-card">
-                  <Play className="size-2.5 fill-current" />
-                </span>
-              ) : null}
-              <span className="sr-only">{fileName(file, place + 1)}</span>
-            </li>
+            <ApprovalAttachment key={file.id} file={file} place={place + 1} open={open} />
           ))}
         </ul>
       ) : null}

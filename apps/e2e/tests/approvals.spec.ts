@@ -92,6 +92,13 @@ test.describe('Approvals', () => {
   });
 
   test('the menu counts the drafts that wait, and a row says what each chosen network still needs', async ({ page }, info) => {
+    // This fixture has no stored bytes. Hold the first-frame request until we have checked the video element.
+    let releaseVideo = () => {};
+    const waiting = new Promise<void>((resolve) => { releaseVideo = resolve; });
+    await page.route(`**/api/media/${VIDEO}/file`, async (route) => {
+      await waiting;
+      await route.fulfill({ status: 404 });
+    });
     await page.goto('/');
     // On Write, before Approvals is opened: the count is there, beside the place.
     await expect(menuCount(page)).toHaveText('6');
@@ -155,12 +162,17 @@ test.describe('Approvals', () => {
     await expect(row(page, NO_CHANNEL).getByText('On YouTube', { exact: true })).toHaveCount(0);
     await expect(row(page, NO_CHANNEL).locator('[data-row-needs]')).toHaveCount(0);
 
-    // Its video is drawn as a video with a play mark and its length, never as a picture, without opening the row.
+    // A video without a poster reads its own first frame. A missing file must not hide its duration or original link.
     const files = youtube.getByRole('list', { name: '1 video' });
     await expect(files.locator('li[data-kind="video"] video')).toBeAttached();
     await expect(files.locator('img')).toHaveCount(0);
     await expect(files.getByText('0:30')).toBeVisible();
-    await expect(files.getByText('Video 1, no description')).toBeAttached();
+    await expect(files.getByRole('link', { name: 'Open video 1' })).toHaveAttribute('href', `/api/media/${VIDEO}/file`);
+    await files.scrollIntoViewIfNeeded();
+    releaseVideo();
+    await expect(files.getByText('Preview unavailable')).toBeVisible();
+    await expect(files.getByText('0:30')).toBeVisible();
+    await expect(files.getByRole('link', { name: 'Open video 1' })).toBeVisible();
 
     // Four of the six can go: the button says so before the press.
     // The whole Ready card goes, so the button says all; the time is heard with the row, as it is seen.

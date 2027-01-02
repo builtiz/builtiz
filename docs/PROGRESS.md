@@ -4,6 +4,10 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Reviewing attachments (local).** In Approvals, Show all now shows each saved image description and a link to the original file. A failed image or video preview keeps the link available. A browser check covers opening a draft with two versions and no assigned account, returning from the account picker and following an outdated link.
+
+- **App domain verification (local).** The hosted web app can serve an optional OpenAI domain challenge at the app origin. The route is off without a configured proof. Assistant sign-in and account permissions are unchanged.
+
 - **Payment confirmation (local).** A customer who completes a payment link and signs in on the same tab waits for confirmation when the same order still appears open. Returning to a Free plan page refreshes the order before offering another payment. Only the server can confirm a subscription. Live checkout remains closed.
 
 - **Threads connection visibility (local).** On `app.builtiz.com`, a missing or blank `THREADS_OFFERED` keeps new connections closed. Explicit tester lists and self-hosted defaults still work. Existing connections keep their publishing and reconnect paths.
