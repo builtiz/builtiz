@@ -12,7 +12,7 @@ import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { AssistantDraftRequest } from '@/components/assistant-draft-request';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { AssistantMark } from '@/components/assistant-mark';
-import { commandWords } from '@/components/command-words';
+import { commandWords, wordsWithCode } from '@/components/command-words';
 import { Section, SectionBody, SectionHeader } from '@/components/section';
 import { SettingSwitch } from '@/components/setting-switch';
 import {
@@ -296,6 +296,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
             ) : null}
             <ConnectLine
               first={assistants.length === 0}
+              showXReview={socialAccounts?.some(account => account.network === 'x' && canChooseAssistantPostingAccount(account))}
               choices={choices}
               checking={checking}
               onCheck={refreshFailed ? undefined : () => void load()}
@@ -384,9 +385,10 @@ function EmailsSwitch({ on, onSaved }: { on: boolean; onSaved: (on: boolean) => 
 }
 
 /** The general MCP connection, with optional help from a recently verified client's official documentation. */
-export function ConnectLine({ first, choices, checking = false, onCheck }: {
+export function ConnectLine({ first, choices, showXReview = false, checking = false, onCheck }: {
   first: boolean;
   choices: PickerChoice[];
+  showXReview?: boolean;
   checking?: boolean;
   onCheck?: () => void;
 }) {
@@ -455,7 +457,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
     <div className="flex min-w-0 flex-col gap-2">
       {choice ? steps.map(({ words, copy: value, download }, index) => (
         <div key={index} className="space-y-1.5">
-          <p className="text-body text-ink-secondary">{words}</p>
+          <p className="text-body text-ink-secondary">{wordsWithCode(words)}</p>
           {value ? (
             <CopyLine text={value} what={isMcpAddress(value) ? 'the address' : `command ${index + 1}`} onCopy={() => void copy(value, isMcpAddress(value) ? 'address' : 'command')} />
           ) : null}
@@ -533,6 +535,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
         <li>
           <p className="text-body font-semibold">2. Approve access</p>
           <p className="mt-1 text-body text-ink-secondary">{MCP_ALLOW} New connections start with Drafts only.</p>
+          {showXReview ? <p className="mt-1 text-body text-ink-secondary">{X_ASSISTANT_ACCESS}</p> : null}
           <p className="mt-1 text-body text-ink-secondary">{MCP_SAVED_ACCESS}</p>
         </li>
         <li className="flex min-w-0 flex-col gap-1.5">

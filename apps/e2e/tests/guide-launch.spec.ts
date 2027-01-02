@@ -23,6 +23,10 @@ for (const width of [375, 1280]) {
           await launch.focus();
           await expect(launch).toBeFocused();
         } else {
+          const inventory = page.locator('p code').filter({ hasText: /^opencode mcp list$/ });
+          await expect(inventory.first()).toBeVisible();
+          await expect(page.getByText(/skip this command/).first()).toBeVisible();
+          await expect(page.getByText(/If the address differs, stop/).first()).toBeVisible();
           await expect(page.getByText(/opencode mcp add builtiz --url/).first()).toBeVisible();
           await expect(page.getByText('opencode mcp auth builtiz', { exact: true }).first()).toBeVisible();
         }
@@ -30,7 +34,14 @@ for (const width of [375, 1280]) {
       };
       await checkSetup();
       const dir = process.env.LABEL_CAPTURE_DIR;
-      if (dir) await setup.screenshot({ path: `${dir}/${slug}-setup-${width}.png`, animations: 'disabled' });
+      if (dir) {
+        // Center the whole section so the sticky navigation stays outside the screenshot.
+        const height = await setup.evaluate(node => node.scrollHeight);
+        await page.setViewportSize({ width, height: height + 220 });
+        await setup.evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
+        await setup.screenshot({ path: `${dir}/${slug}-setup-${width}.png`, animations: 'disabled' });
+        await page.setViewportSize({ width, height: 844 });
+      }
       await page.goto('/settings#ai-assistants');
       const picker = page.getByRole('group', { name: 'Which assistant do you use?' });
       if (slug === 'gemini') {

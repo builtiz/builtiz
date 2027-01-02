@@ -24,7 +24,7 @@ describe('assistant guides', () => {
     ['chatgpt', 'ChatGPT', 'https://app.builtiz.test/mcp', 'web browser', 'Continue to Builtiz'],
     ['claude-code', 'Claude Code', 'claude mcp add --transport http --scope user builtiz https://app.builtiz.test/mcp', 'all your projects', 'claude mcp login builtiz'],
     ['codex', 'Codex', 'codex mcp add builtiz --url https://app.builtiz.test/mcp', '0.147 or later', 'sign in'],
-    ['opencode', 'OpenCode', 'opencode mcp add builtiz --url &quot;https://app.builtiz.test/mcp?auth=required&quot;', 'A profile-level entry applies across projects', 'opencode mcp auth builtiz'],
+    ['opencode', 'OpenCode', 'opencode mcp add builtiz --url &quot;https://app.builtiz.test/mcp?auth=required&quot;', 'replace its address across projects', 'opencode mcp auth builtiz'],
     ['gemini', 'Gemini', 'https://app.builtiz.test/mcp', 'personal Google account', 'Connected Apps'],
     ['mistral-vibe', 'Mistral Vibe', 'https://app.builtiz.test/mcp?auth=required', 'permission to manage the organization', 'Add custom connector'],
   ] as const;
@@ -143,6 +143,9 @@ describe('assistant guides', () => {
       .toEqual(['/networks/bluesky?assistant=opencode', '/networks/discord?assistant=opencode']);
     expect(text).toContain('From OpenCode');
     expect(text).toContain('opencode mcp auth list');
+    const setup = html.split('id="connect"')[1]!.split('</li>')[0]!;
+    expect(setup).toMatch(/<code[^>]*>opencode mcp list<\/code>/);
+    expect(renderedText(setup)).toMatch(/opencode mcp list.*skip this command.*opencode mcp add builtiz.*If the address differs, stop.*opencode mcp auth builtiz/);
     expect(text).toContain('If OpenCode can’t confirm the cancellation, check Scheduled in Builtiz.');
     expect(text).toContain('If the post is still there, open its menu and choose “Move to drafts”.');
   });

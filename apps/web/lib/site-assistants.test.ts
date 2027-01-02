@@ -264,7 +264,10 @@ describe('what every assistant needs before it can be shown', () => {
     const first = stepWith(choice.step, 'https://app.builtiz.test/mcp');
     expect(first.copy).toBe('opencode mcp add builtiz --url "https://app.builtiz.test/mcp?auth=required"');
     expect(first.words).toContain('can use tools');
-    expect(first.words).toContain('A profile-level entry applies across projects');
+    expect(first.words).toContain('`opencode mcp list`');
+    expect(first.words).toContain('skip this command');
+    expect(first.words).toContain('replace its address across projects');
+    expect(choice.more[0]?.words).toContain('If the address differs, stop');
     expect(choice.more[0]?.copy).toBe('opencode mcp auth builtiz');
     expect(choice.more[0]?.words).toContain('even if OpenCode already says connected');
     expect(choice.checkHint).toContain('"From OpenCode" in Approvals');
