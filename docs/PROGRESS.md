@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Draft length (local).** A long draft stays unmarked until a destination is chosen. The editor and counter use the same networks and account limits. The test network keeps its own limit when it is the destination.
+
 - **Writing on a phone (local).** The empty editor leaves room for Templates and Posting setups on common phone sizes. Keyboard focus scrolls above the schedule bar, even on shorter screens. Browser checks cover a failed save on a long draft and reusing an image with its description after a failed lookup.
 
 - **After a payment (local).** Plan and billing shows a scheduled cancellation even when payment is past due. Customers can review scheduled posts and see what changes on Free. The page checks the server at the subscription end and refreshes X usage when a payment hold starts or ends. Invoices and the refund policy remain available through the configured billing page after a return to Free. Paid sales are still closed.

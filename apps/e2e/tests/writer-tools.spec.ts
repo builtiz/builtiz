@@ -84,6 +84,8 @@ test('a phone keeps a long edit through a failed save, reopening tools and retur
     await page.goBack();
     await expect(page).toHaveURL(draft);
     await expect(editor).toHaveText(text);
+    await expect(page.getByText('Connect one to post', { exact: true })).toBeVisible();
+    await expect(editor.locator('.decoration-dotted')).toHaveCount(0);
     expect(traffic.sent.some(item => item.method === 'POST' && new URL(item.url).pathname.startsWith('/api/posts'))).toBe(false);
   } finally {
     await page.request.delete(url, { headers: { 'x-builtiz-client': 'web', origin: new URL(page.url()).origin } });

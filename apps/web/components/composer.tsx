@@ -251,7 +251,9 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
+  const countedNetworks: readonly PostNetwork[] = onTest ? ['test'] : networks;
+  const networkLimits = limitsOf(pressed, { media, mediaChoices });
+  const counted = counters(countedNetworks, words, networkLimits);
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
   const currentReview = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
   const [previousReview, setPreviousReview] = useState<typeof currentReview | null>(null);
@@ -1575,7 +1577,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed, { media, mediaChoices }))}
+            limit={markFrom(activeTab, countedNetworks, words, networkLimits)}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}

@@ -247,8 +247,8 @@ export function previewForWords(tab: WordsTab, networks: readonly PostNetwork[],
 
 /**
  * Where the editor starts marking text past a limit, in the editor's own units: on a network's tab, that network's
- * limit; on the shared words, the smallest limit of the networks that post them (the test network when none is
- * chosen). Words no chosen network posts are not marked. `limits`: the chosen accounts' own limits (`limitsOf`).
+ * limit; on the shared words, the smallest limit of the networks that post them. Pass the test network explicitly in
+ * test mode. With no destination the draft has no network limit. `limits`: the chosen accounts’ limits (`limitsOf`).
  */
 export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft: Words, limits: Limits = {}): number {
   // Formatted words sent without their marks (Telegram) are marked from where the words without marks pass the limit.
@@ -257,7 +257,7 @@ export function markFrom(tab: WordsTab, networks: readonly PostNetwork[], draft:
     return formattedFor(network, draft) && RULES[network].marks === 'entities' ? placeWithMarks(words, mark) : mark;
   };
   if (tab !== 'shared') return from(tab, wordsFor(tab, draft));
-  const sharing = networks.length === 0 ? (['test'] as PostNetwork[]) : networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
+  const sharing = networks.filter((network) => !isSocial(network) || typeof draft.versions[network] !== 'string');
   if (sharing.length === 0) return Number.MAX_SAFE_INTEGER;
   return Math.min(...sharing.map((network) => from(network, draft.text)));
 }
