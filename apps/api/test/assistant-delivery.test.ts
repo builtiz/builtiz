@@ -109,7 +109,15 @@ describe('assistant delivery receipts', () => {
     const { assistant, records, submissionId } = await submission();
     await handle.db.delete(posts).where(eq(posts.id, records[1]!.id));
     expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
-      data: { posts: [{}, { state: 'unavailable', url: null, linkKind: 'unavailable' }, {}] },
+      data: { posts: [{}, {
+        id: records[1]!.id,
+        socialAccountId: records[1]!.socialAccountId,
+        publishAt: records[1]!.publishAt.toISOString(),
+        state: 'unavailable',
+        canUndo: false,
+        url: null,
+        linkKind: 'unavailable',
+      }, {}] },
     });
   });
 
@@ -122,10 +130,24 @@ describe('assistant delivery receipts', () => {
     expect(answers.flatMap((answer) => answer.data?.undone ?? [])).toEqual([records[0]!.id]);
     expect(changed).toHaveBeenCalledTimes(1);
     const receipt = await getDelivery(handle.db, appUrl, assistant, { submissionId });
-    expect(receipt.data).toMatchObject({ posts: [{ state: 'unscheduled' }, { state: 'posted' }, { state: 'changed' }] });
+    expect(receipt.data).toMatchObject({ posts: [{ state: 'unscheduled' }, { state: 'posted' }, {
+      id: records[2]!.id,
+      socialAccountId: records[2]!.socialAccountId,
+      publishAt: records[2]!.publishAt.toISOString(),
+      state: 'changed',
+      canUndo: false,
+    }] });
     // The Builtiz Restore button keeps the original approval time. This old receipt must still lose permission to undo it.
     await handle.db.update(posts).set({ status: 'scheduled', canceledAt: null }).where(eq(posts.id, records[0]!.id));
-    expect((await undo()).data).toMatchObject({ undone: [], posts: [{ state: 'scheduled', canUndo: false }, {}, {}] });
+    const restoredPost = {
+      id: records[0]!.id,
+      socialAccountId: records[0]!.socialAccountId,
+      publishAt: records[0]!.publishAt.toISOString(),
+      state: 'scheduled',
+      canUndo: false,
+    };
+    expect((await getDelivery(handle.db, appUrl, assistant, { submissionId })).data).toMatchObject({ posts: [restoredPost, {}, {}] });
+    expect((await undo()).data).toMatchObject({ undone: [], posts: [restoredPost, {}, {}] });
   });
 
   it('waits for a worker claim and leaves the started delivery alone', async () => {
