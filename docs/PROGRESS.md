@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant prompts (local).** Start with a text check and try one unscheduled draft without choosing accounts. When copying fails, the page selects the prompt, address or command for manual copying. Permission notices explain that a request including X needs confirmation for all destinations in Builtiz.
+
 - **Reviewing attachments (local).** In Approvals, Show all now shows each saved image description and a link to the original file. A failed image or video preview keeps the link available. A browser check covers opening a draft with two versions and no assigned account, returning from the account picker and following an outdated link.
 
 - **App domain verification (local).** The hosted web app can serve an optional OpenAI domain challenge at the app origin. The route is off without a configured proof. Assistant sign-in and account permissions are unchanged.

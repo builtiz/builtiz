@@ -133,14 +133,14 @@ describe('words', () => {
         onChange: () => {}, socialAccounts: [account], place,
       }));
       expect(html).toContain('Assistants see a private label for each X account.');
-      expect(html).toContain('Review and confirm X posts in Builtiz.');
+      expect(html).toContain('If you include X, review and confirm all destinations in Builtiz.');
       if (canPost) {
         expect(html).toContain('@studio');
         expect(html).toContain('X account · b7eea127');
         expect(html).toContain('Review in Builtiz');
       }
     }
-    expect(ASSISTANTS_PROMISE).toContain('Review and confirm X posts in Builtiz.');
+    expect(ASSISTANTS_PROMISE).toContain('If you include X, review and confirm all destinations in Builtiz.');
     expect(xAssistantAccountLabel(account.id.toUpperCase())).toBe('X account · b7eea127');
   });
 

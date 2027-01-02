@@ -123,6 +123,8 @@ async function approvals(page: Page, name: string, phone = false): Promise<Shot>
   // The Ready card alone: a card with its own corners, so the page's rounding cuts nothing (the 16 Dec audit).
   const section = page.locator('section[data-group="ready"]');
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
+  // The clock above controls the browser, not PostgreSQL. The visible creation time must belong to the sample week.
+  await expect(section.locator('time[datetime]').first()).toHaveAttribute('datetime', '2026-12-10T17:00:00.000Z');
   // Shown as it is on the screen: its own card, at the width the screen gives it.
   await section.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
   return section;

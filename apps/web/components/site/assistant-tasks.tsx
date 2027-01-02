@@ -57,9 +57,9 @@ export function AssistantTasks() {
               <ChevronDown size={19} aria-hidden="true" />
             </summary>
             <div id={id}>
-              <p>{prompt}</p>
+              <p id={`task-prompt-${id}`}>{prompt}</p>
               <small>{note}</small>
-              <StoryCopy text={prompt} what={`to ${title.toLowerCase()}`} label="Copy prompt" />
+              <StoryCopy textId={`task-prompt-${id}`} text={prompt} what={`to ${title.toLowerCase()}`} label="Copy prompt" />
             </div>
           </details>
         ))}

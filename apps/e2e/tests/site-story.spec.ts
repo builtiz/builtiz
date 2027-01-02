@@ -148,3 +148,76 @@ for (const width of [375, 820, 1280]) {
     await expect(example.locator('#example-request')).toContainText('Keep it in this chat');
   });
 }
+
+for (const width of [375, 820, 1280]) {
+  test(`assistant prompts copy only the requested words and recover when the clipboard is blocked at ${width}px`, async ({ page }, info) => {
+    await page.setViewportSize({ width, height: 880 });
+    await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+      value: { writeText: async (text: string) => {
+        if (document.documentElement.dataset.blocked) throw new Error('Clipboard unavailable');
+        document.documentElement.dataset.copied = text;
+      } },
+    }));
+    await page.goto(E2E.siteUrl + '/assistants/claude#plan');
+    const prompts = page.locator('#prompts');
+    await expect(prompts.locator('article')).toHaveCount(3);
+    await expect(prompts.locator('#plan')).toBeInViewport();
+    await expect(prompts.getByText('Text check only')).toBeVisible();
+    await expect(prompts.getByText('Drafts only')).toHaveCount(2);
+    await expect(prompts).not.toContainText('Scheduling access');
+    // Show the entire section below the sticky header for the screenshot, then test the original viewport.
+    await page.setViewportSize({ width, height: 1280 });
+    await prompts.evaluate(element => element.scrollIntoView({ block: 'start', behavior: 'instant' }));
+    await prompts.screenshot({ path: info.outputPath(`assistant-prompts-${width}.png`), animations: 'disabled' });
+    await page.setViewportSize({ width, height: 880 });
+    const sample = prompts.locator('#plan');
+    await sample.getByRole('button').click();
+    await expect(page.locator('html')).toHaveAttribute('data-copied', (await sample.locator('p').textContent())!);
+    await expect(page.locator('html')).toHaveAttribute('data-copied', /Don’t save, schedule or post/);
+    await page.evaluate(() => { document.documentElement.dataset.blocked = 'true'; });
+    for (const id of ['release', 'community']) {
+      const card = prompts.locator('#' + id);
+      await card.getByRole('button').press('Enter');
+      await expect(card.getByRole('status')).toHaveText('Copy the highlighted text.');
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await card.locator('p').textContent());
+      await expect(prompts.getByText('Copy the highlighted text.')).toHaveCount(1);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+    const example = page.locator('#example');
+    await example.getByRole('button', { name: 'Copy prompt' }).click();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await example.locator('#example-request').textContent());
+    await example.getByRole('button', { name: /Copy draft for/ }).click();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await example.locator('#example-result').textContent());
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await page.goto(E2E.siteUrl + '/assistants/claude#weekly');
+    const template = page.locator('#weekly');
+    await page.evaluate(() => { document.documentElement.dataset.blocked = 'true'; });
+    await template.getByRole('button').click();
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await template.locator('p').textContent());
+    await expect(template).toContainText('Allow template and account group access');
+    await page.evaluate(() => { delete document.documentElement.dataset.blocked; });
+    await template.getByRole('button').click();
+    await expect(template.getByRole('status')).toHaveText('Copied.');
+    await expect(page.locator('html')).toHaveAttribute('data-copied', (await template.locator('p').textContent())!);
+  });
+}
+
+test('a denied clipboard selects just the setup address or command on a small phone', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
+    value: { writeText: async () => { throw new Error('Clipboard unavailable'); } },
+  }));
+  for (const slug of ['claude', 'claude-code', 'codex']) {
+    await page.goto(E2E.siteUrl + '/assistants/' + slug + '#connect');
+    const fallback = page.locator('#connect summary').filter({ hasText: /Set up manually|Use the terminal instead/ });
+    if (await fallback.count()) await fallback.click();
+    const code = page.locator('#connect pre code').first();
+    await expect(code).toBeVisible();
+    const box = code.locator('../..');
+    const button = box.getByRole('button').first();
+    await button.click();
+    await expect(box.getByRole('status')).toHaveText('Copy the highlighted text.');
+    expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(await code.textContent());
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+  }
+});

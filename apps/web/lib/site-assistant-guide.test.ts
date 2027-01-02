@@ -229,6 +229,20 @@ describe('assistant guides', () => {
       expect(renderedText(journey)).toContain('No time set');
       expect(renderedText(demo)).toContain('Don’t schedule or post.');
       expect(renderedText(demo)).toContain('Example only. Nothing is saved or posted.');
+      const prompts = html.split('id="prompts"')[1]!.split('</section>')[0]!;
+      const cards = [...prompts.matchAll(/<article[^>]*>(.*?)<\/article>/gs)].map(match => renderedText(match[1]!));
+      expect(cards).toHaveLength(3);
+      expect(cards[0]).toContain('Mastodon');
+      expect(cards[0]).toContain('X post');
+      expect(cards[0]).toContain('Don’t save, schedule or post.');
+      for (const card of cards.slice(1)) {
+        expect(card).toContain('one draft');
+        expect(card).toContain('Approvals');
+        expect(card).toContain('Don’t schedule or post.');
+        expect(card).toContain('Drafts only');
+      }
+      expect(prompts).not.toMatch(/Scheduling access|X paid plan unavailable|approval before scheduling/i);
+      expect(renderedText(html)).toContain('If you include X, review and confirm all destinations in Builtiz.');
       expect(html).toContain('href="/pricing"');
       expect(html).not.toMatch(/id="(?:pricing|plans)"|<table\b|\$29\b|\$49\b/);
     });

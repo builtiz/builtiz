@@ -67,7 +67,8 @@ test('keyboard users can change both draft previews, recover from a blocked copy
     if (name === 'A fix') {
       await page.keyboard.press('Enter');
       await expect(copy).toHaveAccessibleName(/^Not copied\b/);
-      await expect(demo.getByRole('status').filter({ hasText: /select it and copy it/i })).toBeVisible();
+      await expect(demo.getByRole('status').filter({ hasText: 'Copy the highlighted text.' })).toBeVisible();
+      expect(await page.evaluate(() => window.getSelection()?.toString())).toBe(text);
       await expect(copy).toBeFocused();
       await expect(prompt).toHaveText(text);
       messages.push(text);

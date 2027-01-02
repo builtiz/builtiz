@@ -1,7 +1,8 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useId, useSyncExternalStore } from 'react';
+import { usePublicCopy } from './use-public-copy';
 import { commandWords } from '@/components/command-words';
 import { Button } from '@/components/ui/button';
 import { ON_CANVAS } from '@/components/site/site-pieces';
@@ -32,20 +33,8 @@ export type CopyKind = 'command' | 'address' | 'lines' | 'message';
  */
 export function CopyText({ text, what, kind, inCard = false, bubble = false, joined = false, showLabel = false }: { text: string; what: string; kind: CopyKind; inCard?: boolean; bubble?: boolean; joined?: boolean; showLabel?: boolean }) {
   const interactive = useSyncExternalStore(subscribe, ready, pending);
-  const [copied, setCopied] = useState<'yes' | 'no' | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
-  const copy = async () => {
-    let worked = true;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch {
-      worked = false;
-    }
-    setCopied(worked ? 'yes' : 'no');
-    clearTimeout(timer.current ?? undefined);
-    timer.current = setTimeout(() => setCopied(null), worked ? 2000 : 4000);
-  };
+  const textId = useId();
+  const { copy, copied, manual, message } = usePublicCopy(textId, text);
   // Lines of settings keep their lines and scroll sideways on a phone: `url = "…"` broken after `=` reads as 3 lines.
   // A one-line command wraps instead. A block that scrolls takes the keyboard's focus, so keys can scroll it too.
   const lines = text.includes('\n');
@@ -58,7 +47,7 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
   return (
     <div className={joined ? `flex min-w-0 flex-wrap items-center rounded-xl pr-2 py-1 ${strip}` : bubble ? 'flex flex-col items-start gap-3 rounded-2xl rounded-bl-sm bg-foreground p-5 text-card shadow-card sm:flex-row sm:gap-5' : `${inCard ? '' : 'mt-3 '}flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start`}>
       {kind === 'message' ? (
-        <p className={bubble ? 'flex-1 text-lead leading-6 selection:bg-card! selection:text-foreground' : `min-w-0 flex-1 rounded-lg px-3.5 py-2 text-title leading-7 ${box}`}>{text}</p>
+        <p id={textId} className={bubble ? 'flex-1 text-lead leading-6 selection:bg-card! selection:text-foreground' : `min-w-0 flex-1 rounded-lg px-3.5 py-2 text-title leading-7 ${box}`}>{text}</p>
       ) : (
         // `translate="no"`: a browser that translates the page leaves what is copied and typed as it is.
         <pre
@@ -66,7 +55,7 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
           tabIndex={lines ? 0 : undefined}
           className={`min-w-0 flex-1 rounded-lg px-3.5 py-2.5 font-mono text-body leading-6 ${kind === 'address' && showLabel ? 'max-sm:px-2 max-sm:text-xs' : ''} ${box} ${lines ? 'overflow-x-auto whitespace-pre' : 'whitespace-pre-wrap [overflow-wrap:anywhere]'}`}
         >
-          <code>{commandWords(text)}</code>
+          <code id={textId}>{commandWords(text)}</code>
         </pre>
       )}
       {/* `outline`: the page's grey is the same as `secondary`'s fill, which drew the button with no edge. Its hover is
@@ -76,12 +65,12 @@ export function CopyText({ text, what, kind, inCard = false, bubble = false, joi
           from 640 px, so the box beside it does not move or rewrap when "Copy" turns to "Copied" or "Not copied". A
           one-line box is 44 px tall, as the button is. */}
       <Button type="button" disabled={!interactive} variant="outline" className={joined ? `h-11 shrink-0 ${showLabel ? "max-sm:px-2 max-sm:[&>svg]:hidden" : "max-sm:w-11 max-sm:p-0"} sm:w-24 ${joinedButton}` : `h-11 shrink-0 self-start sm:w-28 ${bubble ? 'border-transparent bg-card text-foreground focus-visible:-outline-offset-4' : inCard ? 'transition-colors hover:bg-accent' : ON_CANVAS}`} onClick={() => void copy()}>
-        {copied === 'yes' ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
-        <span className={joined && !showLabel ? 'max-sm:sr-only' : undefined}>{copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy'}</span>
+        {copied ? <Check className="size-4" aria-hidden="true" /> : <Copy className="size-4" aria-hidden="true" />}
+        <span className={joined && !showLabel ? 'max-sm:sr-only' : undefined}>{copied ? 'Copied' : manual ? 'Not copied' : 'Copy'}</span>
         <span className="sr-only">{` ${what}`}</span>
       </Button>
-      <span role="status" className={joined && copied === 'no' ? 'w-full px-3 pb-2 text-body' : bubble && copied === 'no' ? 'text-body text-card' : 'sr-only'}>
-        {copied === 'yes' ? 'Copied.' : copied === 'no' ? 'Builtiz couldn\'t copy it. Select it and copy it.' : ''}
+      <span role="status" className={!manual ? 'sr-only' : joined ? 'w-full px-3 pb-2 text-body' : bubble ? 'text-body text-card' : 'text-body'}>
+        {message}
       </span>
     </div>
   );
