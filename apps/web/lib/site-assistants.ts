@@ -252,18 +252,18 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'mistral-vibe',
     name: 'Mistral Vibe',
-    lastTested: null,
-    // Vibe Work on the web supports custom remote MCP with OAuth. Formerly Le Chat.
+    lastTested: '2027-01-02',
     step: {
-      words: 'Open Vibe Work on the web with a personal account or permission to manage connections. Select "Connectors". Choose "Add Connector", then "Custom MCP Connector". Name the connection builtiz and paste this address.',
-      copy: ADDRESS,
+      words: 'You need permission to manage the organization. On Free, Pro and Max, the account owner has this by default. Open "Connectors" in the Vibe Work sidebar. Choose "New connector", then "Add custom connector".',
+      copy: `${ADDRESS}?auth=required`,
     },
     steps: [
-      { words: 'Choose "Connect". Sign in to Builtiz when asked and review its permissions.', copy: null },
-      { words: 'Keep approval prompts on for each tool in the connection settings.', copy: null },
+      { words: 'Paste the address in "Server" and check the title is Builtiz. Wait for Vibe to check the address. If you see "No Authentication" and can’t select "OAuth2.1", stop. Vibe may list tools without access to your Builtiz account.', copy: null },
+      { words: 'With "OAuth2.1" selected, choose "Add connector". Builtiz may call this connection mistral-mcp-client. Check that the return address belongs to Mistral before allowing access.', copy: null },
     ],
-    checkHint: 'Open a new Vibe Work chat and ask this question.',
-    source: { url: 'https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors', readOn: '2026-12-31' },
+    checkHint: 'Select Builtiz in "My connectors" and choose "Try now". Ask this question. A "Connected" label alone doesn’t confirm access. Look for drafts marked "From mistral-mcp-client" in Approvals. Check each request before choosing "Allow once". If canceling is unclear, check Scheduled in Builtiz and move the post to drafts if needed.',
+    recovery: 'If the request expires, open Builtiz in "My connectors" and choose "Connect" again. Don’t paste credentials into the chat or a custom header.',
+    source: { url: 'https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors', readOn: '2027-01-01' },
   },
   {
     id: 'notion',

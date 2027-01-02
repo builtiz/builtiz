@@ -455,7 +455,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
         <div key={index} className="space-y-1.5">
           <p className="text-body text-ink-secondary">{words}</p>
           {value ? (
-            <CopyLine text={value} what={value === address ? 'the address' : `command ${index + 1}`} onCopy={() => void copy(value, value === address ? 'address' : 'command')} />
+            <CopyLine text={value} what={isMcpAddress(value) ? 'the address' : `command ${index + 1}`} onCopy={() => void copy(value, isMcpAddress(value) ? 'address' : 'command')} />
           ) : null}
           {download ? <a href={download} download className="inline-flex min-h-11 items-center text-body font-medium text-link underline">{downloadLabel(download)}</a> : null}
         </div>

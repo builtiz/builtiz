@@ -28,7 +28,7 @@ afterEach(() => {
 });
 
 describe('finding a setup guide', () => {
-  it.each([walked, new Date('2027-01-01T12:00:00Z')])('lists the same public names in the grid and structured data before the demo on %s', async (now) => {
+  it.each([walked, new Date('2027-01-01T12:00:00Z'), new Date('2027-01-02T12:00:00Z')])('lists the same public names in the grid and structured data before the demo on %s', async (now) => {
     const html = await directory('open', now);
     const names = shownAssistants(now).sort((a, b) => a.name.localeCompare(b.name, 'en'));
     const setup = html.split('id="assistants"')[1]!.split('</ul>')[0]!;

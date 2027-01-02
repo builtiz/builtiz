@@ -14,6 +14,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Draft review.** Approvals shows the assistant and creation time down to the second, newest first within each group. Refresh drafts picks up changes while keeping manually chosen times. Returning to the tab does not add new drafts to a batch. Each press covers up to 50 reviewed drafts and 250 posts so Undo can cover the entire batch. Larger groups show which drafts wait for a later press.
 
+- **Mistral Vibe web verification, January 2.** Mistral Vibe Work has a named guide in the assistant directory and Settings. Its setup uses the address that requires sign-in. The guide explains the connection label in Approvals, review before scheduling and the recovery path in Builtiz when cancellation is unclear.
+
 - **Gemini web verification, January 1.** The assistant directory and Settings include Gemini. The web app connected, read accounts, saved two drafts and returned a scheduled post to drafts. The guide explains the Google label in Approvals and the separate confirmation for cancellation.
 
 - **Local assistant artwork and setup.** The puffin artwork links to at most four verified guides on the homepage and assistant directory. The full directory and Settings list all five verified assistants. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. Thirteen proposed clients still need verification before public release.
@@ -24,7 +26,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Local assistant tool descriptions.** Each of the 24 tools describes its own action. Shared instructions explain how to handle missing group members, time zones and explicit confirmation before posting or canceling. Permissions are unchanged.
 
-- **Local MCP setup.** The public guide and Settings offer six JSON formats. Thirteen proposed guides have private examples. The newest are Grok chat, Mistral Vibe, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
+- **Local MCP setup.** The public guide and Settings offer six JSON formats. Twelve proposed guides have private examples. The newest are Grok chat, Notion Custom Agents, Figma Make, Replit Agent, Qwen Code and Kimi Code CLI. The public pages and Settings setup picker share the same product artwork. Named visibility still requires a completed client test. OpenCode reached tool discovery locally. End-to-end sign-in and draft verification remain pending.
 
 - **Local assistant sign-in.** Hosts that check for sign-in only during setup can request it on the first MCP call. The standard address still supports previews before sign-in. No new guide is enabled. Hosted verification is pending.
 

@@ -241,12 +241,13 @@ describe("the assistants' test days in the copy check (step 7)", () => {
   });
 });
 
-describe('Perplexity settings labels', () => {
+describe('Assistant settings labels', () => {
   it('keeps the exact quoted labels in the guide and flags those words in general copy', () => {
     const path = 'apps/web/lib/site-assistants.ts';
     const source = readFileSync(join(repo, path), 'utf8');
     const quoted = check({ [path]: source + `
 export const tip = 'Choose "Add MCP connector", then "Streamable HTTP".';
+export const choice = 'Open "My connectors". Choose "New connector", "Add custom connector", "OAuth2.1" and "Add connector".';
 ` });
     expect(quoted.errors).toEqual([]);
     const plain = check({ [path]: source + `
