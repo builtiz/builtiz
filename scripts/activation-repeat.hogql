@@ -1,0 +1,76 @@
+-- Four weeks of signups with 14 full days of observation. All counts are distinct accounts.
+-- The existing event catalogue defines which events can be observed under the sharing preference.
+WITH observations AS (
+    SELECT
+        distinct_id AS account_id,
+        toUnixTimestamp(timestamp) AS seconds,
+        CASE
+            WHEN event = 'account_created' THEN 'signup'
+            WHEN event = 'draft_created' THEN 'editor_draft'
+            WHEN event = 'assistant_tool_called' AND properties.tool = 'create_draft'
+                AND properties.outcome = 'drafted' THEN 'assistant_draft'
+            WHEN event = 'post_scheduled' AND toString(properties.post_now) IN ('false', '0') THEN 'future_schedule'
+            WHEN event = 'post_scheduled' AND toString(properties.post_now) IN ('true', '1') THEN 'post_now'
+            WHEN event = 'post_posted' THEN 'posted'
+            ELSE 'other'
+        END AS milestone
+    FROM events
+    WHERE event IN ('account_created', 'draft_created', 'assistant_tool_called', 'post_scheduled', 'post_posted')
+        AND coalesce(toString(person.properties.internal), '') NOT IN ('true', '1')
+        AND coalesce(properties.network, '') != 'fake'
+        AND timestamp >= now() - INTERVAL 42 DAY
+        AND timestamp < now()
+),
+cohort AS (
+    SELECT account_id, min(seconds) AS signed_up_at
+    FROM observations
+    WHERE milestone = 'signup'
+    GROUP BY account_id
+    HAVING min(seconds) <= toUnixTimestamp(now()) - 1209600
+),
+timeline AS (
+    SELECT observations.account_id AS account_id, observations.milestone AS milestone,
+        observations.seconds - cohort.signed_up_at AS age_seconds
+    FROM observations
+    INNER JOIN cohort ON observations.account_id = cohort.account_id
+    WHERE observations.seconds >= cohort.signed_up_at
+        AND observations.seconds < cohort.signed_up_at + 1209600
+),
+weekly AS (
+    SELECT account_id,
+        max(CASE WHEN age_seconds < 604800 AND milestone = 'editor_draft' THEN 1 ELSE 0 END) AS first_editor_draft,
+        max(CASE WHEN age_seconds < 604800 AND milestone = 'assistant_draft' THEN 1 ELSE 0 END) AS first_assistant_draft,
+        max(CASE WHEN age_seconds < 604800 AND milestone = 'future_schedule' THEN 1 ELSE 0 END) AS first_future_schedule,
+        max(CASE WHEN age_seconds < 604800 AND milestone = 'post_now' THEN 1 ELSE 0 END) AS first_post_now,
+        max(CASE WHEN age_seconds < 604800 AND milestone = 'posted' THEN 1 ELSE 0 END) AS first_posted,
+        max(CASE WHEN age_seconds >= 604800 AND milestone = 'editor_draft' THEN 1 ELSE 0 END) AS second_editor_draft,
+        max(CASE WHEN age_seconds >= 604800 AND milestone = 'assistant_draft' THEN 1 ELSE 0 END) AS second_assistant_draft,
+        max(CASE WHEN age_seconds >= 604800 AND milestone IN ('future_schedule', 'post_now') THEN 1 ELSE 0 END) AS second_schedule
+    FROM timeline
+    GROUP BY account_id
+),
+activity AS (
+    SELECT *,
+        CASE WHEN first_editor_draft = 1 OR first_assistant_draft = 1 OR first_future_schedule = 1 OR first_post_now = 1 THEN 1 ELSE 0 END AS first_active,
+        CASE WHEN second_editor_draft = 1 OR second_assistant_draft = 1 OR second_schedule = 1 THEN 1 ELSE 0 END AS second_active
+    FROM weekly
+)
+SELECT
+    count(*) AS signups,
+    coalesce(sum(CASE WHEN first_editor_draft = 1 OR first_assistant_draft = 1 THEN 1 ELSE 0 END), 0) AS first_week_drafted,
+    coalesce(sum(first_editor_draft), 0) AS first_week_editor_drafted,
+    coalesce(sum(first_assistant_draft), 0) AS first_week_assistant_drafted,
+    coalesce(sum(first_future_schedule), 0) AS first_week_future_scheduled,
+    coalesce(sum(first_post_now), 0) AS first_week_post_now_requested,
+    coalesce(sum(first_posted), 0) AS first_week_posted,
+    coalesce(sum(first_active), 0) AS first_week_active,
+    coalesce(sum(second_active), 0) AS second_week_active,
+    coalesce(sum(CASE WHEN first_active = 1 AND second_active = 1 THEN 1 ELSE 0 END), 0) AS returned,
+    coalesce(sum(CASE WHEN first_active = 0 AND second_active = 1 THEN 1 ELSE 0 END), 0) AS first_observed_activity_in_week_two,
+    coalesce(sum(CASE WHEN first_editor_draft = 1 AND second_active = 1 THEN 1 ELSE 0 END), 0) AS returned_after_editor_draft,
+    coalesce(sum(CASE WHEN first_assistant_draft = 1 AND second_active = 1 THEN 1 ELSE 0 END), 0) AS returned_after_assistant_draft,
+    coalesce(sum(CASE WHEN first_posted = 1 AND second_active = 1 THEN 1 ELSE 0 END), 0) AS second_week_active_after_delivery,
+    coalesce(sum(CASE WHEN first_active = 1 AND second_editor_draft = 1 THEN 1 ELSE 0 END), 0) AS returned_with_editor_draft,
+    coalesce(sum(CASE WHEN first_active = 1 AND second_assistant_draft = 1 THEN 1 ELSE 0 END), 0) AS returned_with_assistant_draft,
+    coalesce(sum(CASE WHEN first_active = 1 AND second_schedule = 1 THEN 1 ELSE 0 END), 0) AS returned_with_schedule
+FROM activity

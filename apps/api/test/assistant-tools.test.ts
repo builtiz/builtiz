@@ -1001,7 +1001,10 @@ describe('drafts from an assistant', () => {
     const at = inHours(26);
     const made = await tool(token, 'create_draft', { title: 'Dark mode', text: 'Shipped dark mode.', versions: { x: 'Dark mode is here.' }, socialAccountIds: [bluesky], publishAt: at });
     expect(made.isError).toBe(false);
-    expect(made.text).toMatch(/^Saved the draft\. Nothing was scheduled\. The person approves it in Builtiz: http:\/\/builtiz\.test\/approvals/);
+    const approveLink = `http://builtiz.test/approvals?draft=${made.data.draft.id}`;
+    expect(made.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. Review this draft in Builtiz: ${approveLink}`);
+    expect(made.data.approveLink).toBe(approveLink);
+    expect(made.data.draft.link).toBe(`http://builtiz.test/drafts/${made.data.draft.id}`);
     const waiting = await ada.agent.get('/api/approvals').expect(200);
     expect(waiting.body).toEqual({
       total: 1,
@@ -1184,12 +1187,15 @@ describe('drafts from an assistant', () => {
     const args = { text: 'Same words', title: 'Once' };
     const [first, second] = await Promise.all([tool(token, 'create_draft', args), tool(token, 'create_draft', { title: 'Once', text: 'Same words' })]);
     expect(second.text).toBe(first.text);
+    expect(first.data.approveLink).toBe(`http://builtiz.test/approvals?draft=${first.data.draft.id}`);
+    expect(second.data.approveLink).toBe(first.data.approveLink);
     expect(await handle.db.select().from(drafts)).toHaveLength(1);
     expect(await handle.db.select().from(assistantActions)).toHaveLength(1);
     // Ten minutes later by the database clock, the same words are a new request.
     await handle.db.update(assistantActions).set({ createdAt: sql`now() - interval '10 minutes 1 second'` });
     const later = await tool(token, 'create_draft', args);
     expect(later.data.draft.id).not.toBe(first.data.draft.id);
+    expect(later.data.approveLink).toBe(`http://builtiz.test/approvals?draft=${later.data.draft.id}`);
     expect(await handle.db.select().from(drafts)).toHaveLength(2);
     // Just inside the window, still the stored answer.
     await handle.db.update(assistantActions).set({ createdAt: sql`now() - interval '9 minutes 59 seconds'` }).where(eq(assistantActions.draftId, later.data.draft.id));
@@ -1893,11 +1899,11 @@ describe('YouTube from an assistant', () => {
     const token = await connect(ada, { socialAccountIds: [channel, bluesky] });
     const none = "YouTube's choices are saved, but this draft posts to no YouTube account. Send one in `socialAccountIds` with update_draft, or the person chooses one in Builtiz.";
     const made = await tool(token, 'create_draft', { text: 'What shipped this week', socialAccountIds: [bluesky], youtube: { videoTitle: 'Week 12', visibility: 'unlisted' } });
-    expect(made.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals ${none}`);
+    expect(made.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. Review this draft in Builtiz: http://builtiz.test/approvals?draft=${made.data.draft.id} ${none}`);
     expect((await tool(token, 'get_draft', { id: made.data.draft.id })).text.split('\n')[0]).toBe(`Here is the draft. ${none} Nothing was changed.`);
     // With a YouTube account chosen, neither says it.
     const withChannel = await tool(token, 'create_draft', { text: 'What shipped next week', socialAccountIds: [channel], youtube: { videoTitle: 'Week 13', visibility: 'unlisted' } });
-    expect(withChannel.text.split('\n')[0]).toBe('Saved the draft. Nothing was scheduled. The person approves it in Builtiz: http://builtiz.test/approvals');
+    expect(withChannel.text.split('\n')[0]).toBe(`Saved the draft. Nothing was scheduled. Review this draft in Builtiz: http://builtiz.test/approvals?draft=${withChannel.data.draft.id}`);
   });
 
   it('refuses schedule_post and post_now on YouTube without the video or the made for kids answer: nothing is written', async () => {

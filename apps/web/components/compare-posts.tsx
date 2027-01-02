@@ -9,6 +9,7 @@ import { shownName } from '../lib/shown-name';
 import { NetworkIcon } from './network-mark';
 import { Button } from './ui/button';
 import { NativeSelect } from './ui/native-select';
+import { FollowUp } from './follow-up';
 
 const note = 'text-sm text-ink-secondary';
 type Pair = [PostSummary, PostSummary];
@@ -116,6 +117,9 @@ function PickPosts({ options, network, owner, zone }: {
               </NativeSelect>
             </label>
             <p>{post.excerpt || post.title || 'Media post'}</p>
+            <div className="flex justify-start">
+              <FollowUp key={post.id} draftId={post.draftId} deliveryIds={[post.id]} owner={owner} title={i ? 'second post' : 'first post'} />
+            </div>
           </div>
         ))}
       </div>

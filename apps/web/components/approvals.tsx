@@ -1,6 +1,6 @@
 'use client';
 
-import { approvalEditHref } from '@/lib/approval-arrival';
+import { approvalEditHref, approvalTarget } from '@/lib/approval-arrival';
 import { activityDate } from '../lib/activity-date';
 import { RULES } from '@builtiz/connectors/rules';
 import type { ApprovalDraft, AttachedMedia, SocialAccount, SocialNetwork } from '@builtiz/contracts';
@@ -132,8 +132,8 @@ export function Approvals() {
   useEffect(() => {
     if (returned.current || !drafts) return;
     returned.current = true;
-    const id = window.location.hash.slice(1);
-    if (!id.startsWith('approval-')) return;
+    const id = approvalTarget(window.location);
+    if (!id) return;
     const row = document.getElementById(id);
     if (row?.hasAttribute('data-approval-row')) {
       row.focus({ preventScroll: true });
@@ -222,7 +222,6 @@ export function Approvals() {
   // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps rows under
   // review by itself: Approve all sends only rows, and revisions, the person has had in front of them.
   const behind = drafts != null && listBehind(menuCount, total);
-  useEffect(() => theSession().onSignedInAgain(() => void load({})), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -416,16 +415,27 @@ export function Approvals() {
   const skippedReady = readyRows.filter((one) => skipped.has(one.draft.id)).length;
 
   // Only with nothing waiting: the empty screen offers to connect an AI assistant only when none is connected.
-  const [assistants, setAssistants] = useState<string[] | null | undefined>(undefined);
+  const [connectionRead, setConnectionRead] = useState<{ account: string | null; names: string[] | null; stale: boolean }>();
+  const [connectionCheck, setConnectionCheck] = useState(0);
+  const assistants = connectionRead?.account === account ? connectionRead.names : undefined;
+  const assistantsStale = connectionRead?.account === account && connectionRead.stale;
   const empty = drafts !== undefined && drafts !== null && drafts.length === 0;
-  // A person who returns from their assistant should see the first saved draft as soon as the menu sees it.
+  // An arrival must not replace an in-progress idea or writing sample.
+  const [editingRequest, setEditingRequest] = useState(false);
+  useEffect(() => setEditingRequest(false), [account, empty]);
+  const holdRequest = editingRequest && Boolean(assistants?.length);
+  // SessionGate remounts this page for a different account. On same-account return,
+  // refresh the connection below, but let the writer choose when to show new rows.
+  useEffect(() => theSession().onSignedInAgain(() => {
+    if (!holdRequest) void load({});
+  }), [holdRequest, load]);
   // With no rows under review it is safe to refresh automatically. A nonempty list still waits for an explicit press.
   useEffect(() => {
-    if (empty && behind) void load();
-  }, [empty, behind, load]);
+    if (empty && behind && !holdRequest) void load();
+  }, [empty, behind, holdRequest, load]);
   useEffect(() => {
     if (!empty) {
-      setAssistants(undefined);
+      setConnectionRead(undefined);
       return;
     }
     let live = true;
@@ -434,7 +444,11 @@ export function Approvals() {
       const mine = ++asked;
       const answer = await listAssistants();
       if (!live || mine !== asked) return;
-      setAssistants(answer.kind === 'ok' ? answer.value.map((one) => one.name) : null);
+      setConnectionRead(before => {
+        if (answer.kind === 'ok') return { account, names: answer.value.map(one => one.name), stale: false };
+        const names = before?.account === account && before.names?.length ? before.names : null;
+        return { account, names, stale: names !== null };
+      });
     };
     void read();
     // The assistant can finish connecting while the empty screen is open. Keep the menu's own count refresh
@@ -446,7 +460,7 @@ export function Approvals() {
       stop();
       resumed();
     };
-  }, [empty, account]);
+  }, [empty, account, connectionCheck]);
 
   /** `from`: where the keyboard goes back to when the sheet closes; a menu item is gone by then, so its menu's button. */
   const chooseTime = (draft: ApprovalDraft, from?: HTMLElement | null) => {
@@ -564,7 +578,23 @@ export function Approvals() {
               }
             >
               <p role="status" className="max-w-card text-balance empty:sr-only">{words.line}</p>
-              {hasAssistant ? <AssistantDraftRequest place="approvals" noSocialAccounts={accounts !== null && !accounts.some(account => account.state !== 'disconnected')} /> : null}
+              {assistantsStale ? (
+                <div role="status" className="flex flex-wrap items-center justify-center gap-2 text-body">
+                  <p>Builtiz couldn't check your AI assistants. The connections shown may have changed.</p>
+                  <Button variant="outline" size="sm" onClick={() => setConnectionCheck(n => n + 1)}>Check connections</Button>
+                </div>
+              ) : null}
+              {hasAssistant ? (
+                <div key={account} className="w-full min-w-0" onChangeCapture={() => setEditingRequest(true)}>
+                  {behind && holdRequest && (
+                    <div role="status" className="mb-3 flex flex-wrap items-center justify-center gap-2 text-body">
+                      <p>A draft is ready. Copy your request before leaving this screen.</p>
+                      <Button variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>Review drafts</Button>
+                    </div>
+                  )}
+                  <AssistantDraftRequest place="approvals" noSocialAccounts={accounts !== null && !accounts.some(account => account.state !== 'disconnected')} />
+                </div>
+              ) : null}
             </EmptyState>
           )}
         </Section>
@@ -795,12 +825,13 @@ function ApprovalRow({
       </Button>
     );
   const chosenNetworks = new Set(chosen.map((account) => account.network));
-  const versions = Object.entries(draft.versions).filter(([network]) => accounts === null || chosenNetworks.has(network as SocialNetwork));
+  const unassigned = draft.socialAccountIds.length === 0;
+  const versions = Object.entries(draft.versions).filter(([network]) => unassigned || accounts === null || chosenNetworks.has(network as SocialNetwork));
   const created = activityDate(draft.createdAt, zone);
   const timeWords = at !== null ? rowWords(at, zone, now) : 'Set posting time';
   return (
     <li id={`approval-${draft.id}`} tabIndex={-1} aria-label={name} aria-describedby={createdId}
-      className="flex scroll-mt-24 flex-col gap-1.5 py-3.5 focus:rounded-lg focus:bg-scheduled/40 focus:outline-offset-2" data-approval-row={draft.id}>
+      className="flex scroll-mt-24 flex-col gap-1.5 py-3.5 focus:-mx-2 focus:rounded-lg focus:bg-scheduled/40 focus:px-2 focus:outline-offset-2" data-approval-row={draft.id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-body">
           <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -944,7 +975,7 @@ function ApprovalRow({
         <div id={details} className="flex flex-col gap-2">
           {versions.map(([network, words]) => (
             <div key={network} className="flex flex-col gap-0.5 rounded-md bg-secondary px-2.5 py-2">
-              <p className="text-xs font-semibold text-ink-secondary">{RULES[network as SocialNetwork].name} posts these words instead</p>
+              <p className="text-xs font-semibold text-ink-secondary">{RULES[network as SocialNetwork].name} {unassigned ? 'version' : 'posts these words instead'}</p>
               <p className="text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{words}</p>
             </div>
           ))}

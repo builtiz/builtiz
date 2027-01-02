@@ -1,9 +1,19 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { AssistantDraftRequest, FIRST_DRAFT_REQUEST } from '../components/assistant-draft-request';
+import { AssistantDraftRequest, draftRequest, FIRST_DRAFT_REQUEST } from '../components/assistant-draft-request';
 
 describe('the connected assistant draft request', () => {
+  it('keeps ideas local, skips redundant questions and leaves accounts unselected', () => {
+    expect(draftRequest('  ', false)).toBe(FIRST_DRAFT_REQUEST);
+    for (const noAccounts of [true, false]) {
+      const request = draftRequest('  Open Sunday at 10.  ', noAccounts);
+      expect(request).toContain('Open Sunday at 10.');
+      expect(request).not.toContain('Ask what');
+      expect(request).toContain('Don’t schedule or post. Leave the accounts unselected.');
+    }
+  });
+
   it('offers one chat request that asks for details and explicitly keeps the result as a draft', () => {
     const html = renderToStaticMarkup(createElement(AssistantDraftRequest, { place: 'settings', noSocialAccounts: false }));
     expect(html).toContain('Copy request');
@@ -18,7 +28,8 @@ describe('the connected assistant draft request', () => {
 
   it('retains the manual draft and assistant access paths on empty Approvals', () => {
     const html = renderToStaticMarkup(createElement(AssistantDraftRequest, { place: 'approvals', noSocialAccounts: true }));
-    expect(html).toContain(FIRST_DRAFT_REQUEST);
+    expect(html).toContain(draftRequest('', true));
+    expect(html).not.toContain('which accounts to use');
     expect(html).toContain('href="/drafts/new"');
     expect(html).toContain('href="/settings#ai-assistants"');
     expect(html).toContain('href="/social-accounts"');

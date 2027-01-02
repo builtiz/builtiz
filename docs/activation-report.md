@@ -36,3 +36,27 @@ Compare `drafted_and_social_connected` to `scheduled_after_both`, and `scheduled
 - Assistant connection records are created when authorization completes. A successful draft call is evidence of use. A replay can report an existing draft, but each account can add only one to the corresponding count. The editor's creation event covers the initial save. The report cannot establish whether the first saved text was ready to publish.
 - `post_scheduled` means a committed schedule, including Post now, even if the post is on hold or due after the first week. `post_posted` means the network took it, a later check found it, or the person settled it as posted. Failed, unconfirmed, on-hold and merely approved posts do not satisfy the delivery step. Manual positive settlement is included as recorded by the existing event.
 - Report values do not change publication behavior, account grants, sharing preferences or the events sent. Query only the existing PostHog event data and do not export per-account IDs, properties or draft text. Treat counts in a small cohort as private operational information.
+
+## Second-week repeat usage
+
+Use the companion [repeat-usage query](../scripts/activation-repeat.hogql) for a weekly Retention dashboard report. It uses the same source events as activation and returns only aggregate counts. It covers a rolling four-week signup cohort from 42 to 14 days ago. Every account has had two full weeks to act. The first-week activation report above uses a newer cohort, so compare first- and second-week counts within the repeat-usage report itself.
+
+The windows use elapsed time since observed signup. Week one is day 0 through the end of day 6. Week two is day 7 through the end of day 13. A qualifying activity is a committed editor draft, a successful assistant `create_draft` response, or an accepted scheduling request (including Post now). A delivery may happen automatically after someone has left Builtiz, so delivery events alone do not establish a return. The definition works across all assistants and includes users who switch between the editor and an assistant.
+
+| Field | Meaning |
+|---|---|
+| `signups` | Observed signups with both weeks elapsed |
+| `first_week_drafted`, `first_week_editor_drafted`, `first_week_assistant_drafted` | Accounts reaching each draft milestone within week one |
+| `first_week_future_scheduled`, `first_week_post_now_requested`, `first_week_posted` | Future schedules, immediate requests and observed deliveries within week one |
+| `first_week_active`, `second_week_active` | Accounts with qualifying activity during each week |
+| `returned` | Accounts with qualifying activity in both weeks |
+| `first_observed_activity_in_week_two` | Accounts with qualifying activity in week two and no observed qualifying activity in week one |
+| `returned_after_editor_draft`, `returned_after_assistant_draft` | Accounts returning in week two after an observed draft on each of those surfaces in week one |
+| `second_week_active_after_delivery` | Accounts with a confirmed delivery in week one and qualifying activity in week two, including accounts missing an earlier schedule or draft event |
+| `returned_with_editor_draft`, `returned_with_assistant_draft`, `returned_with_schedule` | How accounts active in week one used Builtiz in week two |
+
+Calculate repeat usage among activated writers as `returned / first_week_active`. For users who drafted in week one, compare `returned_after_editor_draft / first_week_editor_drafted` with `returned_after_assistant_draft / first_week_assistant_drafted`. For the first-delivery hypothesis use `second_week_active_after_delivery / first_week_posted`. Denominators of zero yield unavailable rates. These groups overlap, so percentages cannot be added. Compare results over multiple mature cohorts before drawing conclusions from small samples.
+
+All the first-week report's privacy and data-coverage limits apply. This is observed repeat productive activity, and edits, read-only sessions, and assistant conversations without a saved draft or schedule are outside its coverage. Repeated assistant calls are emitted separately, and a stored-answer replay across a window boundary can contribute a return observation. Each account still counts once per window. A canceled or unscheduled post remains an observed scheduling request, and a failed, uncertain or deleted post cannot be inferred as delivered from that request. An account that has deleted its analytics disappears from the observed cohort when the deletion completes. Incomplete analytics coverage can hide genuine activity even within mature windows, so an absence cannot establish churn. Mark internal and test accounts using the established `internal` person property before reporting either result. Unmarked test accounts may enter the counts.
+
+The repeat-usage report is prepared locally. To verify with synthetic fixtures run `node --test scripts/activation-repeat.test.mjs` using the repository's supported Node version. The test exercises the aggregate SQL in an in-memory SQLite database with source syntax adapted for the fixture. Validate the HogQL expressions in the approved PostHog project when the report is enabled. No new event, consent field, database read, export of individual identifiers, or dashboard setup is required to calculate the local fixture counts.

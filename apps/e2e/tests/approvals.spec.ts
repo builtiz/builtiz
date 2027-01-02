@@ -75,6 +75,8 @@ test.describe('Approvals', () => {
       sql(`insert into draft_texts (draft_id, text) values ('${id}', 'What shipped this week, in a few words.')`);
       for (const one of accounts) sql(`insert into draft_social_accounts (draft_id, social_account_id) values ('${id}', '${one}')`);
     });
+    // A saved version on a different network should not appear for a draft already assigned to Bluesky.
+    sql(`insert into draft_versions (draft_id, network, text) values ('${ids.get(NO_CHANNEL)}', 'linkedin', 'Unused LinkedIn version')`);
     sql(`insert into draft_media (draft_id, media_id, position) values ('${ids.get(FOR_YOUTUBE)}', '${VIDEO}', 0)`);
     // The title and who can watch, as an assistant sends them; made for kids is the person's alone, so it is missing.
     for (const title of [FOR_YOUTUBE, NO_CHANNEL]) sql(`insert into draft_network_details (draft_id, network, details) values ('${ids.get(title)}', 'youtube', '{"videoTitle":"One minute of shipping","visibility":"unlisted"}')`);
@@ -147,7 +149,9 @@ test.describe('Approvals', () => {
     await expect(youtube.locator('[data-preview-images]')).toBeVisible();
     await expect(youtube.locator('[data-row-needs]')).toHaveText('YouTube asks whether the video is made for kids.Press Edit to change it.');
     // The same choices saved on a draft that posts to no YouTube channel: no box, and nothing asked.
+    await expect(row(page, NO_CHANNEL).getByText('Unused LinkedIn version', { exact: true })).toHaveCount(0);
     await showAll(page, NO_CHANNEL).click();
+    await expect(row(page, NO_CHANNEL).getByText('Unused LinkedIn version', { exact: true })).toHaveCount(0);
     await expect(row(page, NO_CHANNEL).getByText('On YouTube', { exact: true })).toHaveCount(0);
     await expect(row(page, NO_CHANNEL).locator('[data-row-needs]')).toHaveCount(0);
 
@@ -569,7 +573,50 @@ test.describe('Approvals', () => {
     expect(await action.evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
   });
 
+  test('brand voice is opt-in and reusable on another signed-in device', async ({ page, browser }, info) => {
+    await page.setViewportSize({ width: 375, height: 844 });
+    await page.goto('/settings#ai-assistants');
+    const name = 'Library voice';
+    const sample = 'Short on time? Drop by for a book.';
+    const request = page.getByRole('textbox', { name: 'Start a draft in chat' });
+    await expect(request).not.toHaveValue(/Drop by/);
+    await page.getByText('Brand voice (optional)', { exact: true }).click();
+    await page.getByLabel('Writing sample').fill(sample);
+    await expect(request).toHaveValue(/Drop by/);
+    await page.getByRole('button', { name: 'Save as template', exact: true }).click();
+    await page.getByLabel('Template name', { exact: true }).fill(name);
+    await page.getByRole('button', { name: 'Save template', exact: true }).click();
+    await expect(page.getByText('Saved across devices.', { exact: false })).toBeVisible();
+    const templateId = await page.getByRole('combobox', { name: 'Saved templates', exact: true }).inputValue();
+    expect(templateId).toMatch(/^[a-f0-9-]{36}$/);
+    const other = await browser.newContext({ storageState: '.auth/person.json', viewport: { width: 820, height: 1024 } });
+    try {
+      const tablet = await other.newPage();
+      await tablet.goto(E2E.appUrl + '/settings#ai-assistants');
+      const request2 = tablet.getByRole('textbox', { name: 'Start a draft in chat' });
+      await expect(request2).not.toHaveValue(/Drop by/);
+      await tablet.getByText('Brand voice (optional)', { exact: true }).click();
+      await tablet.getByRole('combobox', { name: 'Saved templates', exact: true }).selectOption({ label: name });
+      await expect(request2).toHaveValue(/Drop by/);
+      await tablet.getByRole('button', { name: 'Remove from request' }).click();
+      await expect(request2).not.toHaveValue(/Drop by/);
+      await expect(tablet.getByRole('combobox', { name: 'Saved templates', exact: true }).locator('option', { hasText: name })).toHaveCount(1);
+      for (const width of [1280, 820, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.getByLabel('Your idea (optional)').fill('Our Sunday hours start this week.');
+        expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+        await page.getByRole('region', {name: 'AI assistants', exact: true}).screenshot({path: info.outputPath(`voice-${width}.png`), animations: 'disabled'});
+      }
+    } finally {
+      await other.close();
+      sql(`delete from post_templates where id = '${templateId}'`);
+    }
+  });
+
   test('a connected writer can copy a request, return to Approvals and see the first draft', async ({ page }, info) => {
+    // This journey also runs on its own, without the preceding empty-state test.
+    const existing = [...ids.values()].map(id => `'${id}'`).join(', ');
+    if (existing) sql(`update drafts set deleted_at = now() where id in (${existing}) and deleted_at is null`);
     await page.addInitScript(() => Object.defineProperty(navigator, 'clipboard', {
       value: { writeText: async (text: string) => { document.documentElement.dataset.copied = text; } },
     }));
@@ -589,6 +636,13 @@ test.describe('Approvals', () => {
       await expect(page.locator('html')).toHaveAttribute('data-copied', await request.inputValue());
       await expect(page.getByText('Copied. Paste it in your chat.')).toBeVisible();
       await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      const idea = section.getByLabel('Your idea (optional)');
+      await idea.fill('Sunday hours start this week.');
+      await expect(request).toHaveValue(/Sunday hours start this week/);
+      await expect(request).toHaveValue(/Leave the accounts unselected/);
+      await expect(page.getByText('Copied. Paste it in your chat.')).toHaveCount(0);
+      await copy.press('Enter');
+      await expect(page.locator('html')).toHaveAttribute('data-copied', await request.inputValue());
       await section.screenshot({ path: info.outputPath(`connected-settings-${width}.png`), animations: 'disabled' });
       await page.getByRole('link', { name: 'Open Approvals' }).click();
       await expect(page).toHaveURL(/\/approvals$/);
@@ -603,13 +657,53 @@ test.describe('Approvals', () => {
     await expect(request).toBeFocused();
     await expect(page.getByText('Copy the selected request and paste it into your connected AI assistant.')).toBeVisible();
     const account = sql('select id from accounts order by created_at limit 1');
-    const title = 'First draft from chat';
+    const title = 'Sunday library hours';
     const id = sql(`insert into drafts (account_id, title, assistant_id) values ('${account}', '${title}', '${ASSISTANT}') returning id`).split('\n')[0]!;
     ids.set(title, id);
-    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'A first draft to review.')`);
+    sql(`insert into draft_texts (draft_id, text) values ('${id}', 'Planning a weekend visit? Starting this week, the library opens on Sundays at 10 am.')`);
+    const linkedin = 'Make time for a good book. Sunday activities at our library begin this week at 10 am.';
+    const bluesky = 'More reading time! The library now opens Sundays at 10 am.';
+    sql(`insert into draft_versions (draft_id, network, text) values
+      ('${id}', 'linkedin', '${linkedin}'), ('${id}', 'bluesky', '${bluesky}')`);
+    const ideaInProgress = page.getByLabel('Your idea (optional)');
+    await ideaInProgress.fill('An unrelated announcement');
+    await page.getByText('Brand voice (optional)', { exact: true }).click();
+    const sample = page.getByLabel('Writing sample');
+    await sample.fill('Come join us on Sunday.');
+    // When the session ends, the user may sign back into the same account in another tab.
+    await page.route('**/api/assistants', route => route.fulfill({ status: 401, json: {} }), { times: 1 });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const dialog = page.getByRole('dialog', { name: 'Sign in again' });
+    await expect(dialog).toBeVisible();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(dialog).toHaveCount(0);
+    await expect(sample).toHaveValue('Come join us on Sunday.');
+    const reviewDrafts = page.getByRole('button', { name: 'Review drafts', exact: true });
+    await expect(reviewDrafts).toBeVisible();
+    await expect(ideaInProgress).toHaveValue('An unrelated announcement');
+    await reviewDrafts.click();
     await expect(row(page, title)).toBeVisible();
     await expect(copy).toHaveCount(0);
+    for (const width of [1280, 820, 375]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto('/approvals?draft=' + id);
+      await expect(page.locator('#approval-' + id)).toBeFocused();
+      const review = row(page, title);
+      await expect(review).toBeInViewport();
+      for (const [network, words] of [['LinkedIn', linkedin], ['Bluesky', bluesky]] as const) {
+        await expect(review.getByText(`${network} version`, { exact: true })).toBeVisible();
+        await expect(review.getByText(words, { exact: true })).toBeVisible();
+      }
+      await showAll(page, title).click();
+      for (const [network, words] of [['LinkedIn', linkedin], ['Bluesky', bluesky]] as const) {
+        await expect(review.getByText(`${network} version`, { exact: true })).toBeVisible();
+        await expect(review.getByText(words, { exact: true })).toBeVisible();
+      }
+      await expect(review.getByRole('tablist')).toHaveCount(0);
+      await expect(review.getByRole('link', { name: /^Choose account\b/ })).toBeVisible();
+      await review.getByRole('button', { name: `Show less: ${title}` }).click();
+      await page.screenshot({ path: info.outputPath(`review-${width}.png`), fullPage: true, animations: 'disabled' });
+    }
     // The first draft has neither an account nor a posting time. Both choices are reachable without opening Show all.
     await expect(group(page, 'needs').filter({ hasText: title })).toHaveCount(1);
     await expect(row(page, title).getByRole('link', { name: /^Choose account\b/ })).toHaveAttribute('href', `/drafts/${id}?from=approvals&step=accounts`);
@@ -617,6 +711,8 @@ test.describe('Approvals', () => {
     await expect(approveAll(page)).toHaveCount(0);
     expect(postsOf(title)).toBe(0);
     sql(`update drafts set deleted_at = now() where id = '${id}'`);
+    await page.reload();
+    await expect(page.getByText('That draft is no longer in this list.', { exact: false })).toBeVisible();
   });
 
   test('deleting a newly arrived draft clears the previous batch confirmation', async ({ page }) => {
@@ -740,6 +836,35 @@ test.describe('Approvals', () => {
     } finally {
       release();
     }
+  });
+
+  test('a temporary connection lookup failure keeps an unsent assistant request', async ({ page }) => {
+    const connected = {
+      id: ASSISTANT, name: 'Claude', address: 'claude.ai', canPost: false, canReadSavedContent: false,
+      socialAccountIds: [], connectedAt: new Date().toISOString(), lastUsedAt: null, postsToday: 0, disconnectedSocialAccounts: 0,
+    };
+    let failed = false;
+    await page.route(url => url.pathname === '/api/approvals', (route) => route.fulfill({ json: { drafts: [], total: 0 } }));
+    await page.route('**/api/assistants', (route) => failed ? route.fulfill({ status: 503, json: {} }) : route.fulfill({ json: [connected] }));
+    await page.goto('/approvals');
+    const idea = page.getByLabel('Your idea (optional)');
+    const request = page.getByRole('textbox', { name: 'Start a draft in chat' });
+    await idea.fill('The library opens on Sundays.');
+    await page.getByText('Brand voice (optional)', { exact: true }).click();
+    const sample = page.getByLabel('Writing sample');
+    await sample.fill('A warm welcome awaits.');
+    const original = await request.inputValue();
+    failed = true;
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const warning = page.getByText('The connections shown may have changed.', { exact: false });
+    await expect(warning).toBeVisible();
+    await expect(idea).toHaveValue('The library opens on Sundays.');
+    await expect(sample).toHaveValue('A warm welcome awaits.');
+    await expect(request).toHaveValue(original);
+    failed = false;
+    await page.getByRole('button', { name: 'Check connections', exact: true }).click();
+    await expect(warning).toHaveCount(0);
+    await expect(request).toHaveValue(original);
   });
 
   test('with no assistants connected, the primary action opens the AI assistants settings section', async ({ page }) => {
