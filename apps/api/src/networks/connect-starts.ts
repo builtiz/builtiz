@@ -287,7 +287,9 @@ export async function finishConnect(
     if (start.socialAccountId) {
       [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     }
-    return finished(await saveConnection(db, queue, networks, accountId, network, connection, reconnecting, attempt), back);
+    // Connect can return the same profile as a later Disconnect even when no profile was chosen at the start.
+    const origin = attempt ?? { id: null, startedAt: start.startedAt };
+    return finished(await saveConnection(db, queue, networks, accountId, network, connection, reconnecting, origin), back);
   } catch (error) {
     // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
     if (connector.rules.newSignInEachConnect) {

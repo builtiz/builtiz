@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Pending connections (local).** A sign-in that started before Disconnect can no longer restore the same profile or its held posts when it returns. A fresh connection still works. Isolated tests cover Threads and YouTube.
+
 - **Disconnecting an assistant (local).** Settings identifies the connection by address and time, keeps both choices in view, and calls out another connection with the same name after removal. Browser tests cover a lost response, an already removed connection and cancellation on a narrow screen. All six draft and delivery captures now wait for the suggested time and an enabled schedule action.
 
 - **Assistant access in Settings (local).** The actions stay visible while people review long account lists. The assistant’s shared access appears once. Save stays off until a valid choice changes. After a lost reply to Save or Disconnect, Settings checks the connection without sending a second change. Isolated browser checks cover keyboard use, conflicts and lost replies.

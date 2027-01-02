@@ -316,10 +316,33 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     expect((await comeBack(person, again.back)).searchParams.get('connected')).toBe(id);
   });
 
-  it('preserves a disconnect that completes during an ordinary network exchange', async () => {
+  it('keeps a later disconnect when a generic Connect returns for the same profile', async () => {
     const person = await api.person();
     const id = await connectThreads(person);
-    const { back } = await startAndAllow(person, { socialAccountId: id });
+    const postId = await schedule(person, id, 'Keep this scheduled post on hold');
+    const { back } = await startAndAllow(person);
+
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    const post = async () => (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0];
+    const profile = async () => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0];
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+
+    const landed = await comeBack(person, back);
+    expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+    expect(await profile()).toMatchObject({ status: 'disconnected' });
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id))).toHaveLength(0);
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+
+    const again = await startAndAllow(person);
+    expect((await comeBack(person, again.back)).searchParams.get('connected')).toBe(id);
+    expect(await profile()).toMatchObject({ status: 'connected' });
+    expect(await post()).toMatchObject({ status: 'scheduled', problem: null });
+  });
+
+  it.each([true, false])('preserves a disconnect during the network exchange (explicit reconnect: %s)', async (explicit) => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const { back } = await startAndAllow(person, explicit ? { socialAccountId: id } : {});
     const listed = gated(person.accountId);
     await onCopy(listed, person, async (signedIn) => {
       const connector = listed.connectors.threads;
