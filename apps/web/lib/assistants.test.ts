@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AssistantChoices } from '../components/assistant-choices';
 import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine, xAssistantAccountLabel } from './assistants';
 import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
-import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
+import { assistantPostEmailsOf, isAccountSettings, isAssistantRequest, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 import { saveAssistantAccess, settingsAccessChange } from './settings-assistant-access';
 
@@ -18,6 +18,14 @@ function answer(status: number, body?: unknown) {
   vi.stubGlobal('fetch', fetch);
   return fetch;
 }
+
+it('distinguishes an explicit drafts-only request from the regular choice without guessing at malformed values', () => {
+  const request = { name: 'Library', address: 'demo.example.test', connected: null };
+  expect(isAssistantRequest(request)).toBe(true);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: true })).toBe(true);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: 'true' })).toBe(false);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: null })).toBe(false);
+});
 
 describe('the shared daily assistant request count', () => {
   it('only shows the count while an assistant may post', () => {

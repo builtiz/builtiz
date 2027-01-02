@@ -43,7 +43,7 @@ const flows = [
 type Flow = (typeof flows)[number];
 type Scenario = 'saved content' | 'new connection' | 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
 
-async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
+async function consentFixture(page: Page, flow: Flow, scenario: Scenario, draftsOnlySignIn = false) {
   const connected = {
     id: assistantId, ...flow.client, canPost: true, socialAccountIds: [firstId],
     ...(scenario === 'saved content' ? { canReadSavedContent: true } : {}),
@@ -80,7 +80,7 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
       accountId,
       accessVersion: fresh ? 'absent:fixture' : 'active:fixture',
     };
-    return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed } });
+    return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed, ...(draftsOnlySignIn ? { draftsOnlySignIn } : {}) } });
   });
   await page.route(`**${flow.endpoint}/reviewed`, route => {
     reviewedWrites.push(route.request().postDataJSON());
@@ -104,6 +104,42 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
   }
   await expect(page.getByRole('heading', { name: `Allow ${flow.client.name} to use Builtiz?` })).toBeVisible();
   return { reviewedWrites, legacyWrites, denials, expectedAccess, descriptions: () => descriptions };
+}
+
+for (const scenario of ['new connection', 'saved content', 'stale'] as const) {
+  test(`drafts-only browser request keeps posting settings separate · ${scenario}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let accountReads = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/social-accounts') accountReads++; });
+    const flow = flows[0];
+    const fixture = await consentFixture(page, flow, scenario, true);
+    const allow = page.getByRole('button', { name: 'Allow', exact: true });
+    const kept = page.getByText('Other sign-ins keep their existing posting access.');
+    await expect(page.getByRole('heading', { name: 'Drafts only' })).toBeVisible();
+    await expect(page.getByText(/schedule or post with this sign-in/)).toBeVisible();
+    await expect(page.getByText('Assistants see a private label for each X account.')).toBeVisible();
+    await expect(page.getByRole('radio')).toHaveCount(0);
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(kept).toHaveCount(scenario === 'new connection' ? 0 : 1);
+    await expect(page.getByText(/Allowing again turns off/)).toHaveCount(scenario === 'saved content' ? 1 : 0);
+    expect(accountReads).toBe(0);
+    expect(fixture.reviewedWrites).toHaveLength(0);
+    await allow.click();
+    await expect.poll(() => fixture.reviewedWrites.length).toBe(1);
+    const fresh = scenario === 'new connection';
+    expect(fixture.reviewedWrites[0]).toEqual({
+      ...flow.input, expectedAccountId: accountId, expectedClient: flow.client, expectedVersion: fresh ? 'absent:fixture' : 'active:fixture',
+      expectedAccess: fresh ? null : fixture.expectedAccess, canPost: !fresh, socialAccountIds: fresh ? [] : [firstId],
+    });
+    if (scenario === 'stale') {
+      await expect(page.getByText(/Assistant access changed/)).toBeVisible();
+      await expect(kept).toHaveCount(0);
+      await expect(page.getByRole('radio')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Not now' }).click();
+      await expect.poll(() => fixture.denials.length).toBe(1);
+      expect(fixture.reviewedWrites).toHaveLength(1);
+    }
+  });
 }
 
 for (const flow of flows) {

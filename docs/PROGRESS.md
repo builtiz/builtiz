@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Drafts-only sign-in (local).** An assistant asking only for drafts gets a shorter permission screen. Allow keeps the existing posting settings for other sign-ins, including disconnected destinations and email preferences. New connections start without posting access. The same warning and reset apply to saved templates and account groups. Stale reviews must be checked again.
+
 - **Assistant access before the first connection (local).** Asking for social accounts now reports Drafts only access even in an empty workspace. The answer distinguishes that limit from a sign-in that needs reconnecting. Permissions and per-account posting checks are unchanged.
 
 - **Checking a delivery (local).** An uncertain post opens review from the Failed menu. The editor can open the connected profile or channel in a separate tab when it can verify the destination. The draft stays open and the answer remains up to the person. If a previous attempt may still appear, the final confirmation focuses that warning. The keyboard shortcut moves focus without sending. Old X usernames and the current LinkedIn browser login no longer serve as account links.

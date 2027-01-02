@@ -286,6 +286,87 @@ describe('connecting an assistant', () => {
     expect(listed.text).not.toContain('"isError":true');
   });
 
+  it('describes a drafts-only sign-in and never turns it into a posting permission', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const signed = await startSignIn(ada, clientId, pkce().challenge, 'offline_access drafts');
+    const shown = await ada.agent.get('/api/assistants/allow').query({ request: signed }).expect(200);
+    expect(shown.body.draftsOnlySignIn).toBe(true);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] }, 409);
+    expect(await handle.db.select().from(assistants)).toEqual([]);
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    expect(await handle.db.select({ canPost: assistants.canPost }).from(assistants)).toEqual([{ canPost: false }]);
+  });
+
+  it.each([undefined, 'drafts posts'])('keeps the scheduling choice with scope %s', async (scope) => {
+    const ada = await api.person();
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: await register(), redirect_uri: REDIRECT,
+      code_challenge: pkce().challenge, code_challenge_method: 'S256', state: 'choice', resource: TEST_MCP_URL,
+      ...(scope ? { scope } : {}),
+    });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const shown = await ada.agent.get('/api/assistants/allow').query({ request: signed }).expect(200);
+    expect(shown.body).not.toHaveProperty('draftsOnlySignIn');
+    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
+  });
+
+  it('a drafts-only sign-in starts fresh after an unfinished posting connection', async () => {
+    const ada = await api.person();
+    const clientId = await register();
+    const visible = await socialAccount(ada);
+    const initial = await startSignIn(ada, clientId, pkce().challenge);
+    await reviewedConsent(ada, 'allow', { request: initial, canPost: true, socialAccountIds: [visible] });
+    expect((await ada.agent.get('/api/assistants').expect(200)).body).toEqual([]);
+    const { challenge, verifier } = pkce();
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: clientId, redirect_uri: REDIRECT, code_challenge: challenge,
+      code_challenge_method: 'S256', state: 'retry', scope: 'drafts', resource: TEST_MCP_URL, prompt: 'consent',
+    });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    const code = new URL(allowed.body.url as string).searchParams.get('code');
+    await server().post('/api/auth/oauth2/token').type('form').send({
+      grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: clientId, resource: TEST_MCP_URL,
+    }).expect(200);
+    expect((await ada.agent.get('/api/assistants').expect(200)).body).toMatchObject([{ canPost: false, socialAccountIds: [] }]);
+  });
+
+  it.each([true, false])('keeps existing posting access (%s) on a drafts-only sign-in without granting a posting token', async (canPost) => {
+    const ada = await api.person();
+    const visible = await socialAccount(ada);
+    const hidden = await socialAccount(ada, 'hidden.test');
+    const first = await connect(ada, { canPost, socialAccountIds: canPost ? [visible, hidden] : [] });
+    await handle.db.update(socialAccounts).set({ status: 'disconnected' }).where(eq(socialAccounts.id, hidden));
+    const { verifier, challenge } = pkce();
+    const query = new URLSearchParams({
+      response_type: 'code', client_id: first.clientId, redirect_uri: REDIRECT, code_challenge: challenge,
+      code_challenge_method: 'S256', state: 'again', scope: 'drafts', resource: TEST_MCP_URL, prompt: 'consent',
+    });
+    const opened = await ada.agent.get(`/api/auth/oauth2/authorize?${query}`).expect(302);
+    const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
+    const ids = canPost ? [visible] : [];
+    const review = await consentReviewBody(ada, 'allow', { request: signed, canPost, socialAccountIds: ids });
+    const route = '/api/assistants/allow/reviewed';
+    await ada.agent.post(route).send({ ...review, canPost: !canPost }).expect(409);
+    await ada.agent.post(route).send({ ...review, socialAccountIds: canPost ? [] : [visible] }).expect(409);
+    await ada.agent.post(route).send({ ...review, assistantPostEmails: false }).expect(409);
+    // A parallel settings change requires a fresh review and the saved-content warning.
+    const [before] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    await ada.agent.patch(`/api/assistants/${before.id}/access`).send({ expectedAccess: before, canReadSavedContent: true }).expect(200);
+    await ada.agent.post(route).send(review).expect(409);
+    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost, socialAccountIds: ids });
+    const code = new URL(allowed.body.url as string).searchParams.get('code');
+    const tokens = await server().post('/api/auth/oauth2/token').type('form').send({
+      grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: first.clientId, resource: TEST_MCP_URL,
+    }).expect(200);
+    expect(tokens.body.scope).toBe('drafts');
+    const [current] = (await ada.agent.get('/api/assistants').expect(200)).body;
+    expect(current).toMatchObject({ canPost, socialAccountIds: ids, disconnectedSocialAccounts: canPost ? 1 : 0, canReadSavedContent: false });
+  });
+
   it('signs a connected assistant in again without asking, and keeps one assistant per app', async () => {
     const ada = await api.person();
     const first = await connect(ada, { canPost: true });
