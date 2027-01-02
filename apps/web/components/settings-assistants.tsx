@@ -1,5 +1,6 @@
 'use client';
 
+import { NewAssistant } from '@/components/new-assistant';
 import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
@@ -434,7 +435,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
       className={`h-auto min-h-11 min-w-0 whitespace-normal px-2 py-2 leading-tight aria-pressed:ring-2 aria-pressed:ring-foreground aria-pressed:font-semibold ${className}`}
       aria-pressed={chosen === id} onClick={() => selectChoice(id)}>
       <AssistantLogo id={id} size="picker" />
-      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}<NewAssistant id={id} className="ml-1" /></span>
     </Button>
   );
   const copy = async (text: string, what: string) => {

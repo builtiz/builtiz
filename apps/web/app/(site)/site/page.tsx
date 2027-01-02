@@ -1,3 +1,4 @@
+import { NewAssistant } from '@/components/new-assistant';
 import { AssistantMascot, featuredGuides } from '@/components/site/assistant-mascot';
 import { DraftPair } from '@/components/site/draft-pair';
 import { IntegrationLinks } from '@/components/site/integration-links';
@@ -141,6 +142,7 @@ export default function SiteHome() {
                   <Link key={guide.id} href={guide.href} prefetch={false} className={css.assistantCard}>
                     <AssistantLogo id={guide.id} size="home" />
                     {guide.name}
+                    <NewAssistant id={guide.id} decorative />
                   </Link>
                 ))}
               </div>

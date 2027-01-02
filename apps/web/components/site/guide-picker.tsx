@@ -1,3 +1,4 @@
+import { NewAssistant } from '@/components/new-assistant';
 import type { ReactNode } from 'react';
 import { ASSISTANT_CATEGORIES, assistantCategory } from '@/lib/assistant-categories';
 import type { FooterLink } from '@/lib/site-map';
@@ -15,6 +16,7 @@ export function GuidePickerMarks({ item }: { item: FooterLink }) {
   return (
     <>
       {item.mark && <span aria-hidden="true" className="grid size-6 shrink-0 place-items-center [&>*]:size-full"><SiteMark mark={item.mark} /></span>}
+      {item.mark && 'assistant' in item.mark && <NewAssistant id={item.mark.assistant} decorative className="order-last ml-auto" />}
       {isPaidNetwork(item) && <span aria-hidden="true" className="order-last ml-auto shrink-0 rounded-md bg-[#fff0cf] px-1.5 py-0.5 text-xs font-semibold text-[#78450a]">Paid</span>}
     </>
   );
