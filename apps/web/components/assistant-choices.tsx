@@ -6,7 +6,7 @@ import { useId } from 'react';
 import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
+import { ASSISTANT_STATS_NOTICE, canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { CHOICES, type COMMAND_LINE_CHOICES, X_ASSISTANT_ACCESS, xAssistantAccountLabel } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
@@ -74,7 +74,10 @@ export function AssistantChoices({
           </label>
         ))}
       </fieldset>
-      <p className="text-body text-muted-foreground">{X_ASSISTANT_ACCESS}</p>
+      <div className="flex flex-col gap-1 text-body text-muted-foreground">
+        <p>{X_ASSISTANT_ACCESS}</p>
+        {choices === CHOICES ? <p>{ASSISTANT_STATS_NOTICE}</p> : null}
+      </div>
       {value.canPost ? (
         <fieldset className="flex min-w-0 flex-col gap-1" disabled={disabled}>
           <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">Social accounts {name} may post to</legend>

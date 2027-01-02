@@ -118,6 +118,11 @@ for (const scenario of ['new connection', 'saved content', 'stale'] as const) {
     await expect(page.getByRole('heading', { name: 'Drafts only' })).toBeVisible();
     await expect(page.getByText(/schedule or post with this sign-in/)).toBeVisible();
     await expect(page.getByText('Assistants see a private label for each X account.')).toBeVisible();
+    await expect(page.getByText('When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time.')).toBeVisible();
+    if (scenario === 'new connection') {
+      await expect(allow).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Not now' })).toBeInViewport({ ratio: 1 });
+    }
     await expect(page.getByRole('radio')).toHaveCount(0);
     await expect(page.getByRole('checkbox')).toHaveCount(0);
     await expect(kept).toHaveCount(scenario === 'new connection' ? 0 : 1);
@@ -153,9 +158,12 @@ for (const flow of flows) {
     const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
 
     await expect(drafts).toBeChecked();
+    const statsNotice = page.getByText(/save the public counts and time/);
+    await expect(statsNotice).toHaveCount(flow.label === 'browser' ? 1 : 0);
     await expect(first).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Select all', exact: true })).toHaveCount(0);
     await posting.check();
+    await expect(statsNotice).toHaveCount(flow.label === 'browser' ? 1 : 0);
     await expect(first).not.toBeChecked();
     await expect(second).not.toBeChecked();
     await first.check();

@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { choicesReader, consentFingerprint, keepChoices } from '@/lib/allow-choices';
-import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
+import { ASSISTANT_STATS_NOTICE, canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
 import { allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
@@ -237,6 +237,7 @@ function DraftSignIn({ name, keepsPosting, savedContentOn }: { name: string; kee
         <p>{name} can see connected accounts, read posts and edit drafts. It can’t schedule or post with this sign-in.</p>
       </div>
       <p>Assistants see a private label for each X account.</p>
+      <p>{ASSISTANT_STATS_NOTICE}</p>
       {keepsPosting ? <p>Other sign-ins keep their existing posting access.</p> : null}
       {savedContentOn ? <SavedContentReset /> : null}
       <p>You can review access or disconnect {name} in Settings, under AI assistants.</p>

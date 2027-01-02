@@ -256,6 +256,16 @@ main:has(> .story) {
 .returning a { font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
 .permissions .permissionScope { margin: -1.25rem auto 1.25rem; max-width: 40rem; color: var(--ink-secondary); }
 .permissions .note { margin-top: 0; }
+.accessNotes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem 1.25rem;
+  margin-top: 1.25rem;
+  text-align: left;
+  font-size: 1rem;
+}
+.accessNotes dt { font-weight: 700; }
+.accessNotes dd { color: var(--ink-secondary); margin-top: .25rem; }
 
 .disclosureSummary {
   list-style: none;

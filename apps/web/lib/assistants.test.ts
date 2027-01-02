@@ -129,6 +129,18 @@ describe('words', () => {
     expect([html, ASSISTANTS_PROMISE, ...POSTING_LIMITS].join(' ')).not.toMatch(/never posts without|only after you confirm/i);
   });
 
+  it.each(['allow', 'settings'] as const)('explains the saved public counts once for either assistant permission on %s', place => {
+    const render = (address: string, canPost: boolean) => renderToStaticMarkup(createElement(AssistantChoices, {
+      name: 'Studio', value: { canPost, socialAccountIds: [] }, onChange: () => {},
+      socialAccounts: [], place, choices: choicesFor({ address }),
+    }));
+    for (const canPost of [true, false]) {
+      const html = render('claude.ai', canPost);
+      expect(html.match(/When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time\./g)).toHaveLength(1);
+      expect(render('builtiz login, in a terminal', canPost)).not.toContain('save the public counts');
+    }
+  });
+
   it.each(['allow', 'settings'] as const)('explains the X posting review and private label for both access levels on %s', place => {
     const account: SocialAccount = {
       id: 'b7eea127-47da-4d6f-8c86-d87bf0dee456', network: 'x', handle: 'studio', name: 'Studio',

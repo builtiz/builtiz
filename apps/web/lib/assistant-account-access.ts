@@ -1,5 +1,7 @@
 import type { Assistant, SocialAccount } from '@builtiz/contracts';
 
+export const ASSISTANT_STATS_NOTICE = 'When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time.';
+
 export const X_ASSISTANT_ACCESS = 'Assistants see a private label for each X account. If you include X, review and confirm all destinations in Builtiz.';
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;

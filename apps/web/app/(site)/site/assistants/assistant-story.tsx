@@ -26,7 +26,7 @@ import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/s
 import { TextLink } from '@/components/site/text-link';
 import { approvalsHref, isMcpAddress } from '@/lib/site-assistant-pages';
 import { assistantHref, ASSISTANTS_WORDS, type Assistant } from '@/lib/site-assistants';
-import { emailListOpen, liveNetworks, phaseFrom, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
+import { ASSISTANT_STATS_NOTICE, emailListOpen, liveNetworks, phaseFrom, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
 import { sampleTopics } from '@/lib/site-draft-examples';
 import { ExtraExamplePanel } from './extra-example';
 import { FirstDraftPreview, firstDraftNetworks } from './first-draft-preview';
@@ -106,7 +106,7 @@ function Permissions({ assistant }: Pick<StoryProps, 'assistant'>) {
         <div className={styles.wrap}>
           <h2>Can {name} post for me?</h2>
           <p>Only if you allow it. Start with drafts, then decide which accounts {name} can post to.</p>
-          <p className={styles.permissionScope}>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts. {X_ASSISTANT_ACCESS}</p>
+          <p className={styles.permissionScope}>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts.</p>
           <div className={styles.modes}>
             <article>
               <div><Image src="/brand/story/approval.svg" alt="" loading="eager" width={78} height={66} unoptimized /><small>Default for new connections</small></div>
@@ -120,6 +120,10 @@ function Permissions({ assistant }: Pick<StoryProps, 'assistant'>) {
               <p>Unschedule in Calendar before posting starts.</p>
             </article>
           </div>
+          <dl className={styles.accessNotes}>
+            <div><dt>X accounts</dt><dd>{X_ASSISTANT_ACCESS}</dd></div>
+            <div><dt>Public stats</dt><dd>{ASSISTANT_STATS_NOTICE}</dd></div>
+          </dl>
           <details className={styles.more}>
             <summary>Access to templates and groups</summary>
             <p className={styles.note}>Turn on access under AI assistants in Settings. It starts off and resets when you approve the connection again. It doesn’t grant posting access.</p>

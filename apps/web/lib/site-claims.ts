@@ -11,9 +11,9 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { PAID_CHECKOUT_READY } from '@builtiz/contracts';
 
-import { X_ASSISTANT_ACCESS } from './assistant-account-access';
+import { ASSISTANT_STATS_NOTICE, X_ASSISTANT_ACCESS } from './assistant-account-access';
 
-export { X_ASSISTANT_ACCESS };
+export { ASSISTANT_STATS_NOTICE, X_ASSISTANT_ACCESS };
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
 /**
@@ -223,7 +223,7 @@ export const HOME_WORDS = {
   xPaid: 'requires a paid plan.',
   paidClosed: 'Paid plans aren’t available yet.',
   restricted: (names: string) => `Only Builtiz test accounts can connect to ${names}.`,
-  access: 'You can write and edit every version without AI. A connected assistant can read your drafts, posts and connected accounts.',
+  access: `You can write and edit every version without AI. A connected assistant can read your drafts, posts and connected accounts. ${ASSISTANT_STATS_NOTICE}`,
   chat: `With scheduling enabled, your assistant can post to the accounts you select. Builtiz can’t check what you agreed to in chat. ${X_ASSISTANT_ACCESS}`,
   scheduling: 'New connections start with “Drafts only”. If you don’t see “Allow scheduling”, review and schedule your drafts in Builtiz.',
   disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',

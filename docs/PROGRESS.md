@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Assistant stats notice (local).** The homepage access summary, assistant guides, consent screen and Settings explain that a check on Bluesky or Mastodon can save public counts and the time. This applies with Drafts only as well as scheduling. Neither permission changed. The command line keeps its own instructions.
+
 - **Public page artwork (local).** Phones can load a smaller puffin while high-density displays keep the detail. The homepage, both directories and draft examples share responsive artwork. A browser check verifies a single request per page at phone width and compares the actual pixels with the space used.
 
 - **Public assistant and network guides (local).** The sticky header keeps the main action as readers scroll through the examples. Setup and recovery links have larger touch targets. Browser checks cover all three pages with an assistant picker and the Claude setup shortcuts. Network names stay whole on both sides of the diagram. On narrow phones with larger text the buttons switch to a grid.
