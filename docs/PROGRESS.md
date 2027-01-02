@@ -4,7 +4,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
-- **Checking a delivery (local).** An uncertain post opens review from the Failed menu. The editor can open the connected profile or channel in a separate tab when it can verify the destination. The draft stays open and the answer remains up to the person. Old X usernames and the current LinkedIn browser login no longer serve as account links.
+- **Checking a delivery (local).** An uncertain post opens review from the Failed menu. The editor can open the connected profile or channel in a separate tab when it can verify the destination. The draft stays open and the answer remains up to the person. If a previous attempt may still appear, the final confirmation focuses that warning. The keyboard shortcut moves focus without sending. Old X usernames and the current LinkedIn browser login no longer serve as account links.
 
 - **TikTok audience checks (local).** Select the audience explicitly, even when the only choice is private. Check again after changing account privacy without leaving the editor. A failed refresh stops the affected account from using a saved audience until the check succeeds. Changing to a different account requires a new choice. Tests use simulated accounts and cover Threads refusing a publish request without sending twice.
 

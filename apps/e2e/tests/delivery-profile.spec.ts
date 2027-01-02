@@ -190,7 +190,13 @@ test.describe('check a delivery without leaving the draft', () => {
     await expect(row(page)).toContainText('Nothing posts until you confirm.');
     const before = read();
     await row(page).getByRole('button', { name: /Review retry on Threads/ }).click();
-    await expect(page.getByRole('dialog').getByRole('button', { name: /Post now on Threads/ })).toBeVisible();
+    const dialog = page.getByRole('dialog');
+    const confirm = dialog.getByRole('button', { name: /Post now on Threads/ });
+    await expect(dialog.getByText(/An earlier post may still appear/)).toBeFocused();
+    await expect(confirm).toHaveAccessibleDescription(/Check @paper.walks on Threads before sending again/);
+    await page.keyboard.press('Control+Enter');
+    await expect(confirm).toBeFocused();
+    await expect(dialog).toBeVisible();
     await page.keyboard.press('Escape');
     expect(read()).toBe(before);
   });

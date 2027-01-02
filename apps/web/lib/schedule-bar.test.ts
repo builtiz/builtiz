@@ -86,6 +86,19 @@ describe('the check before Schedule and Post now', () => {
     expect(plan.accounts).toBe(2);
   });
 
+  it('warns only for the exact destinations at risk and makes the shortcut stop for review', () => {
+    const previous = { state: 'failed' as const, problem: 'not_on_network' as const, network: SKY.network, socialAccount: SKY };
+    const single = checkPlan([SKY, LI], [], [previous, previous]);
+    expect(single.repeatWarning).toBe('An earlier post may still appear. Check @sky.bsky.social on Bluesky before sending again.');
+    expect(checkKeys(single)).toEqual({ startOn: 'warning', shortcutConfirms: false });
+    const multiple = checkPlan([SKY, SKY2], [], [previous, { ...previous, problem: 'not_found_after_check', socialAccount: SKY2 }]);
+    expect(multiple.repeatWarning).toContain('2 accounts');
+    expect(checkPlan([SKY2], [], [previous]).repeatWarning).toBeUndefined();
+    expect(checkPlan([SKY], [], [
+      { ...previous, network: LI.network }, { ...previous, socialAccount: null }, { ...previous, problem: 'refused' },
+    ]).repeatWarning).toBeUndefined();
+  });
+
   it('says this post will be scheduled on how many accounts, when, and in which zone', () => {
     const plan = checkPlan([SKY, SKY2, LI], rail(['sky', 'sky2', 'li']));
     expect(checkWords(plan, WED_905, ZONE, NOW)).toEqual({ title: 'Schedule on 2 networks?', line: 'Builtiz will schedule this post for Wed, Nov 25 at 9:05 AM (Los Angeles time) on 3 accounts.', button: 'Schedule on 2 networks' });
