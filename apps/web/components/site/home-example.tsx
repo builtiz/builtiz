@@ -195,7 +195,7 @@ export function HomeExample({
   const editorFirst = linkedNetwork ?? first;
   const editorSecond = editorFirst === first ? second : first;
   const app = assistants[assistant];
-  const chat = assistant === 'claude' || assistant === 'chatgpt' || assistant === 'gemini';
+  const chat = assistant === 'claude' || assistant === 'chatgpt' || assistant === 'gemini' || assistant === 'mistral-vibe';
   function switchMode(edit: boolean, focusEditor = false) {
     if (writing === edit) {
       if (edit) document.getElementById('demo-post')?.focus();

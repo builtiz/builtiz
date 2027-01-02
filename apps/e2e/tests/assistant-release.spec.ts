@@ -14,6 +14,7 @@ for (const width of [320, 375, 1280]) {
     await expect(gemini.getByText('New', { exact: true })).toBeVisible();
     await expect(directory.locator('a[href="/assistants/claude"]').getByText('New')).toHaveCount(0);
     await expect(directory.locator('a[href="/assistants/gemini"]').getByText('New')).toBeVisible();
+    await expect(directory.locator('a[href="/assistants/mistral-vibe"]').getByText('New')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     if (evidence) {
       await scene.screenshot({ animations: 'disabled', path: `${evidence}/featured-${width}.png` });
@@ -22,6 +23,7 @@ for (const width of [320, 375, 1280]) {
     await page.goto('/settings#ai-assistants');
     const picker = page.getByRole('group', { name: 'Which assistant do you use?' });
     await expect(picker.getByRole('button', { name: /Another assistant/ }).getByText('New')).toHaveCount(0);
+    await expect(picker.getByRole('button', { name: /Mistral Vibe/ }).getByText('New')).toBeVisible();
     const choice = picker.getByRole('button', { name: /Gemini/ });
     await expect(choice.getByText('New')).toBeVisible();
     await choice.focus();

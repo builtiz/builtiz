@@ -48,8 +48,34 @@ describe('which assistants are shown', () => {
     expect(shownAssistants(day('2026-12-31')).map(({ id }) => id)).not.toContain('gemini');
     expect(testDue(gemini, day('2027-03-16'))).toBe(false);
     expect(testDue(gemini, day('2027-03-17'))).toBe(true);
-    expect(pickerChoices(day('2027-03-31')).map(({ id }) => id)).toEqual(['gemini']);
-    expect(pickerChoices(day('2027-04-01'))).toEqual([]);
+    expect(pickerChoices(day('2027-03-31')).map(({ id }) => id)).toEqual(['gemini', 'mistral-vibe']);
+    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual(['mistral-vibe']);
+    expect(pickerChoices(day('2027-04-02'))).toEqual([]);
+  });
+
+  it('includes the verified Mistral Vibe web guide, correct address and recovery in Settings', () => {
+    const mistral = ASSISTANTS.find(({ id }) => id === 'mistral-vibe')!;
+    const current = day('2027-01-02');
+    expect(mistral.lastTested).toBe('2027-01-02');
+    expect(shownAssistants(day('2027-01-01'))).not.toContain(mistral);
+    expect(shownAssistants(current)).toContain(mistral);
+    expect(assistantRows('https://app.builtiz.test/mcp', current).map(({ id }) => id)).toContain(mistral.id);
+    const choice = pickerChoices(current).find(({ id }) => id === mistral.id)!;
+    expect(choice.sourceUrl).toBe('https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors');
+    const first = stepWith(choice.step, 'https://app.builtiz.test/mcp');
+    expect(first.copy).toBe('https://app.builtiz.test/mcp?auth=required');
+    expect(isMcpAddress(first.copy!)).toBe(true);
+    expect(first.words).toMatch(/sidebar.*New connector.*Add custom connector/);
+    expect(mistral.steps[0]?.words).toMatch(/Server.*No Authentication.*OAuth2.1.*stop/);
+    expect(choice.checkHint).toMatch(/My connectors.*Try now.*social accounts or an empty list.*Connect.*later ask Vibe to save a draft.*From mistral-mcp-client.*Approvals/);
+    expect(mistral.recovery).toContain('Don’t paste credentials');
+    expect(testDue(mistral, day('2027-03-17'))).toBe(false);
+    expect(testDue(mistral, day('2027-03-18'))).toBe(true);
+    expect(pickerChoices(day('2027-04-01')).map(({ id }) => id)).toEqual([mistral.id]);
+    expect(pickerChoices(day('2027-04-02'))).toEqual([]);
+    for (const client of ASSISTANTS.filter(({ id }) => id !== mistral.id)) {
+      expect(stepWith(client.step, 'https://app.builtiz.test/mcp').copy, client.id).not.toContain('?auth=required');
+    }
   });
 
   it('shows an assistant from one line, its test day, for 90 days counted by the calendar in UTC', () => {
@@ -174,7 +200,7 @@ describe('the footer\'s AI assistants group (Register 10 Dec, 6)', () => {
 
 describe('what every assistant needs before it can be shown', () => {
   it('keeps documented integrations private until the connection has been tested', () => {
-    for (const id of ['grok', 'mistral-vibe', 'notion', 'figma', 'replit', 'qwen-code', 'kimi-code']) {
+    for (const id of ['grok', 'notion', 'figma', 'replit', 'qwen-code', 'kimi-code']) {
       const assistant = ASSISTANTS.find((one) => one.id === id)!;
       expect(assistant.lastTested, id).toBeNull();
       expect(assistant.step.copy, id).toContain(ADDRESS);
@@ -269,7 +295,7 @@ describe('what every assistant needs before it can be shown', () => {
     expect(chatgpt.checkHint).toContain('@Builtiz');
     expect(claude.setupLink).toEqual({ href: 'https://claude.ai/customize/connectors', label: 'Open Claude Connectors', action: 'prefill-claude' });
     expect(claude.step.words).toContain('the three-dot menu under Other options');
-    expect(pickerChoices(day('2027-04-01'))).toEqual([]);
+    expect(pickerChoices(day('2027-04-02'))).toEqual([]);
   });
 
   it('rejects incomplete, non-web and credential-bearing setup addresses', () => {

@@ -34,18 +34,20 @@ describe('sitemap.xml', () => {
     expect(locs[0]).toBe('https://builtiz.com/');
   });
 
-  it('lists the assistants tested within 90 days: ChatGPT tested 10 Dec 2026, Codex 11 Dec, Claude Code and Claude 12 Dec, Gemini 1 Jan 2027, only the general MCP guide once every test lapsed', () => {
+  it('lists the assistants tested within 90 days: ChatGPT tested 10 Dec 2026, Codex 11 Dec, Claude Code and Claude 12 Dec, Gemini 1 Jan 2027, Mistral Vibe 2 Jan 2027, only the general MCP guide once every test lapsed', () => {
     const on = (iso: string) => [...sitemapXml(ORIGIN, sitemapPaths(new Date(`${iso}T12:00:00Z`))).matchAll(/<loc>(.*?)<\/loc>/g)].map((match) => match[1]);
     const assistants = ['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/chatgpt'].map((path) => `https://builtiz.com${path}`);
     expect(on('2026-12-12').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
     expect(on('2026-12-31').filter((loc) => loc!.includes('/assistants'))).toEqual(assistants);
     expect(on('2027-01-01').filter((loc) => loc!.includes('/assistants'))).toEqual([...assistants, `${ORIGIN}/assistants/gemini`]);
-    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual([...assistants, `${ORIGIN}/assistants/gemini`]);
-    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/gemini'].map((path) => `https://builtiz.com${path}`));
-    expect(on('2027-03-11').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/gemini'].map((path) => `https://builtiz.com${path}`));
-    expect(on('2027-03-12').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`, `${ORIGIN}/assistants/gemini`]);
-    expect(on('2027-03-31').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`, `${ORIGIN}/assistants/gemini`]);
-    expect(on('2027-04-01').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`]);
+    expect(on('2027-01-02').filter((loc) => loc!.includes('/assistants'))).toEqual([...assistants, `${ORIGIN}/assistants/gemini`, `${ORIGIN}/assistants/mistral-vibe`]);
+    expect(on('2027-03-09').filter((loc) => loc!.includes('/assistants'))).toEqual([...assistants, `${ORIGIN}/assistants/gemini`, `${ORIGIN}/assistants/mistral-vibe`]);
+    expect(on('2027-03-10').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/codex', '/assistants/gemini', '/assistants/mistral-vibe'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-11').filter((loc) => loc!.includes('/assistants'))).toEqual(['/assistants', '/assistants/claude', '/assistants/claude-code', '/assistants/gemini', '/assistants/mistral-vibe'].map((path) => `https://builtiz.com${path}`));
+    expect(on('2027-03-12').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`, `${ORIGIN}/assistants/gemini`, `${ORIGIN}/assistants/mistral-vibe`]);
+    expect(on('2027-03-31').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`, `${ORIGIN}/assistants/gemini`, `${ORIGIN}/assistants/mistral-vibe`]);
+    expect(on('2027-04-01').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`, `${ORIGIN}/assistants/mistral-vibe`]);
+    expect(on('2027-04-02').filter((loc) => loc!.includes('/assistants'))).toEqual([`${ORIGIN}/assistants`]);
   });
 
   it('never lists the inner address, an app route or the app host', () => {

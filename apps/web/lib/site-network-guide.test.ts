@@ -1,6 +1,7 @@
 import { renderedText } from './rendered-text.test-helper';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ASSISTANTS, TEST_GOOD_DAYS } from './site-assistants';
 import { networkPages } from './site-networks';
 import { PLANS } from './site-prices';
 import * as pricing from './site-pricing';
@@ -74,7 +75,8 @@ describe('network guides', () => {
   });
 
   it('keeps a generic example link when verification for named assistant guides has expired', async () => {
-    vi.setSystemTime(new Date('2027-04-01T12:00:00Z'));
+    const latest = Math.max(0, ...ASSISTANTS.flatMap(({ lastTested }) => lastTested ? [Date.parse(lastTested)] : []));
+    vi.setSystemTime(new Date(latest + TEST_GOOD_DAYS * 86_400_000));
     const { default: guide } = await import('../app/(site)/site/networks/[network]/page');
     const html = renderToStaticMarkup(await guide({ params: Promise.resolve({ network: 'bluesky' }) }));
     expect(html).not.toContain('#first-draft-title');

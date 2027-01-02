@@ -123,7 +123,7 @@ const QUOTED_LABELS = ['Apps and sessions', 'Revoke', 'Integrations'];
  */
 // Exact labels in Perplexity's custom MCP form. Only exempt them when quoted in assistant instructions.
 // Exact third-party controls in Vibe, Figma Make and Replit. Limit to quoted assistant setup copy.
-const PROVIDER_SETUP_LABELS = ['Connectors', 'Add Connector', 'Custom MCP Connector', 'Integrations', 'Manage integrations'];
+const PROVIDER_SETUP_LABELS = ['Connectors', 'Add Connector', 'Custom MCP Connector', 'New connector', 'Add custom connector', 'Add connector', 'My connectors', 'OAuth2.1', 'Integrations', 'Manage integrations'];
 const PERPLEXITY_LABELS = ['Add MCP connector', 'Streamable HTTP'];
 const ASSISTANT_QUOTED_LABELS = [...QUOTED_LABELS, ...PERPLEXITY_LABELS, ...PROVIDER_SETUP_LABELS, 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Insufficient scope', 'Submit'];
 /**
@@ -171,7 +171,7 @@ const ASSISTANT_PAGE_FILES = /^apps\/web\/(lib\/site-assistant(s|-pages)\.ts|app
 // with the key `settings.assistants.steps`: Settings' own rules, plus only the labels below, each quoted exactly as
 // the assistant shows it.
 const SETTINGS_STEP_FILES = /^apps\/web\/lib\/site-assistants\.ts$/;
-const SETTINGS_STEP_LABELS = [...PERPLEXITY_LABELS, ...PROVIDER_SETUP_LABELS, 'Add custom connector', 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
+const SETTINGS_STEP_LABELS = [...PERPLEXITY_LABELS, ...PROVIDER_SETUP_LABELS, 'Add a custom connector', 'OAuth', 'HTTP (HTTP or Server-Sent Events)', 'Successfully logged in.', 'Submit', 'grok.com/connectors', 'New Connector'];
 // Telegram's connect form and refusals say Telegram's own words ("channel", "bot token"), with the key `telegram.connect`
 // (decided 8 Dec 2026, "Allow, scoped"): only these two files, and in the API only the `TELEGRAM_REFUSALS` object.
 // Every other rule still applies to them, and any other file named telegram-* is read like every file.
