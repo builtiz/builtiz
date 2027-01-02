@@ -87,8 +87,8 @@ importers:
         specifier: 2.1.0
         version: 2.1.0
       nodemailer:
-        specifier: 10.6.10
-        version: 10.6.10
+        specifier: 11.2.1
+        version: 11.2.1
       reflect-metadata:
         specifier: ^0.2.2
         version: 0.2.2
@@ -4288,8 +4288,8 @@ packages:
     resolution: {integrity: sha512-qgSZT38oj+YV4qyFmdPQEGRFQRP1l8a0wccOECrcrdGl9KldZlCXrEz7uOviThiOWR1KyqiQYeLrf7M9xRi1bg==}
     engines: {node: '>=18'}
 
-  nodemailer@10.6.10:
-    resolution: {integrity: sha512-/KBL4vgOhNpd+PHMs/OgZlRE/wcuMi1yQGqL4vewNNqmDxmnHF4QIx7fTdNEOsTpF/HWQPFVvuekno2YQNfA2Q==}
+  nodemailer@11.2.1:
+    resolution: {integrity: sha512-bjW3l134tbQcvQ0Bdg82Mk7j3iFabm1RIG4TMlL4E/T8cdytAixG5g4z4CnnXaBmqQinqGIVOV5me/md0Hm8Jw==}
     engines: {node: '>=20.0.0'}
 
   non-error@0.1.0:
@@ -8872,7 +8872,7 @@ snapshots:
 
   node-releases@2.0.67: {}
 
-  nodemailer@10.6.10: {}
+  nodemailer@11.2.1: {}
 
   non-error@0.1.0: {}
 
