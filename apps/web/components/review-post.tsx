@@ -4,7 +4,7 @@ import { readMarks, RULES } from '@builtiz/connectors/rules';
 import { REVIEW_ACCESS_LABELS, reviewAccessPath } from '@builtiz/contracts';
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
-import { send } from '@/lib/assistants';
+import { send, xAssistantAccountLabel } from '@/lib/assistants';
 import { matchesFreshReview, matchesReview, type ReviewedPost, type ReviewRequest } from '@/lib/review-request';
 import { shownName } from '@/lib/shown-name';
 import { repeatedTimeOffset } from '@/lib/schedule-times';
@@ -73,6 +73,7 @@ function DestinationPreview({ destination: d, assistantId }: { destination: Revi
           {d.network === 'telegram' && !d.handle ? ' · Saved as private' : null}
         </span>
       </h3>
+      {d.network === 'x' ? <p className="mb-3 text-sm text-ink-secondary">{xAssistantAccountLabel(d.socialAccountId)}</p> : null}
       <p className="mb-3 text-sm text-ink-secondary [overflow-wrap:anywhere]">Audience · {['telegram', 'discord'].includes(d.network) ? "We don't know yet" : d.audience ?? "We don't know yet"}</p>
       {d.network === 'telegram' ? (
         <p className="mb-3 text-sm text-ink-secondary">Check current visibility in Telegram.</p>
@@ -242,6 +243,9 @@ export function ReviewPost({ input }: { input: ReviewRequest }) {
       <header className="flex flex-col gap-1">
         <h2 ref={heading} tabIndex={-1} className="text-lg font-semibold [overflow-wrap:anywhere]">{review.title || 'Untitled post'}</h2>
         <p className="text-sm text-ink-secondary">{count} {count === 1 ? 'account' : 'accounts'} · {when(review)}</p>
+        {review.destinations.some(destination => destination.network === 'x') ? (
+          <p className="mt-2 text-sm text-ink-secondary">Check the X account, post and delivery time here before confirming.</p>
+        ) : null}
         {!review.ready ? <p className="mt-2 font-semibold">Check the draft before posting</p> : null}
         {review.blockers.map((reason, i) => <p key={i} className="text-sm text-not-posted-foreground">{reason}</p>)}
       </header>

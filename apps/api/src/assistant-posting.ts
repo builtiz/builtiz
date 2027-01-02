@@ -6,6 +6,7 @@ import { accounts, assistantActions, assistants, assistantSocialAccounts, authUs
 import type { Queue } from '@builtiz/queue';
 import { and, desc, eq, gt, inArray, isNull, ne, notInArray, notLike, or, sql } from 'drizzle-orm';
 import { anyTikTok, localTime, zoneOf } from './assistant-time.js';
+import { xAccountLabel, X_PERSON_ONLY } from './assistant-account-label.js';
 import type { LiveAssistant } from './assistants.js';
 import { cityName, cityTime, knownZone } from './city-time.js';
 import { box, button, link, say, writeEmail } from './email-template.js';
@@ -20,6 +21,7 @@ import type { Email, Mailer } from './sign-in/mailer.js';
 
 /**
  * The tool instructions require explicit confirmation in chat. Builtiz cannot verify that conversation.
+ * X destinations require the signed-in person's confirmation in Builtiz before any new post can be scheduled.
  * These are the checks enforced by the server (docs/architecture.md, "AI assistants"):
  *
  * - Only a connected assistant that may post ("Allow scheduling"), and only to the social
@@ -70,7 +72,7 @@ export interface ToolAnswer {
 }
 
 type StoredScheduleAnswer = ToolAnswer & {
-  data?: { posts?: Array<{ id: string; state: string; publishAt: string }> };
+  data?: { posts?: Array<{ id: string; state: string; publishAt: string; network?: string }> };
   canonicalHash?: string;
   destinations?: Record<string, string | null>;
   holdProblems?: Record<string, string | null>;
@@ -139,7 +141,8 @@ export async function assistantPostsToday(db: Database | TxDatabase, accountId: 
  * A social account as an answer names it: "@name on Bluesky", "LinkedIn" where there is no @name, and a place the
  * person named by that name ("#releases on Discord"), so two Discord channels read apart.
  */
-function placeName(network: string, handle: string | null | undefined, given?: string | null, inEmail = false): string {
+function placeName(network: string, handle: string | null | undefined, given?: string | null, { inEmail = false, id }: { inEmail?: boolean; id?: string | undefined } = {}): string {
+  if (network === 'x' && !inEmail) return xAccountLabel(id);
   const name = network === 'test' || network === 'fake' ? 'the test network' : RULES[network as keyof typeof RULES].name;
   if (handle) return `@${handle} on ${name}`;
   const place = network === 'test' || network === 'fake' ? undefined : RULES[network as keyof typeof RULES].place;
@@ -189,8 +192,8 @@ async function draftsOnlyHelp(db: Database | TxDatabase, assistant: LiveAssistan
   if (!targets.length || !targets.every(id => UUID.test(id))) return schedule;
   const rows = await accessDestinations(db, assistant, targets);
   if (rows.length !== targets.length) return schedule;
-  const links = rows.filter(row => row.network !== 'tiktok').map(row =>
-    `${placeName(row.network, row.handle, row.name)}: ${accessLink(appUrl, assistant, row.id)}`);
+  const links = rows.filter(row => row.network !== 'tiktok' && row.network !== 'x').map(row =>
+    `${placeName(row.network, row.handle, row.name, { id: row.id })}: ${accessLink(appUrl, assistant, row.id)}`);
   if (!links.length) return schedule;
   return `${schedule}\nTo allow posting, review access for each account and reconnect Builtiz in this assistant if needed. Review the post again before confirming.\n${links.join('\n')}`;
 }
@@ -208,6 +211,13 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2
 export type VerifyReview = (tx: TxDatabase, assistant: LiveAssistant) => Promise<Refusal | undefined>;
 
 class ReviewTargetsChanged extends Error {}
+
+async function hasXDestination(db: Database | TxDatabase, accountId: string, ids: string[]): Promise<boolean> {
+  const [destination] = await db.select({ id: socialAccounts.id }).from(socialAccounts)
+    .where(and(eq(socialAccounts.accountId, accountId), inArray(socialAccounts.id, ids), eq(socialAccounts.network, 'x')))
+    .limit(1);
+  return destination !== undefined;
+}
 
 export async function scheduleForAssistant(
   deps: PostingDeps, assistant: LiveAssistant, args: PostingArgs, now: boolean, verifyReview?: VerifyReview,
@@ -242,6 +252,8 @@ export async function scheduleForAssistant(
     draftId: args.draftId.toLowerCase(),
     socialAccountIds: [...targets].sort(),
   };
+  const includesX = await hasXDestination(db, assistant.accountId, targets);
+  const reviewInBuiltiz = `The person can review the exact destinations, words, files and time, then confirm in Builtiz: ${draftLink}`;
   const literalHash = requestHash(tool, explicit);
   const publishAt = at === 'now' ? undefined : at.toISOString();
   const canonicalHash = publishAt === undefined ? undefined : TIMED_REQUEST_PREFIX + requestHash(tool, { ...explicit, publishAt });
@@ -253,7 +265,7 @@ export async function scheduleForAssistant(
   const hashes = canonicalHash === undefined ? [literalHash, implicit] : [canonicalHash, literalHash, implicit];
   // Only the rows this request wrote. Read their approval and destination together, without replacement account details.
   const currentPosts = (reader: Database | TxDatabase, ids: string[]) => reader
-    .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, publishAt: posts.publishAt, approvedAt: posts.approvedAt, version: postVersion })
+    .select({ id: posts.id, status: posts.status, problem: posts.problem, socialAccountId: posts.socialAccountId, network: posts.network, publishAt: posts.publishAt, approvedAt: posts.approvedAt, version: postVersion })
     .from(posts)
     .where(and(eq(posts.accountId, assistant.accountId), eq(posts.draftId, args.draftId.toLowerCase()), inArray(posts.id, ids)));
   type CurrentPost = Awaited<ReturnType<typeof currentPosts>>[number];
@@ -296,6 +308,8 @@ export async function scheduleForAssistant(
     if (ids.length === 0 && before.postId) ids.push(before.postId);
     if (ids.length === 0) return checkPost();
     const rows = await currentPosts(reader, ids);
+    // Earlier receipts may contain X-provided handles. A retry can check the existing post without returning old text.
+    if (!verifyReview && (includesX || rows.some(row => row.network === 'x') || confirmed.some(post => post.network === 'X'))) return checkPost();
     // A move keeps the post ID. Never repeat the old destination or name its replacement, even if the assistant
     // was allowed both. Before we stored the pairs, only a single explicit target proves which account it was.
     for (const row of rows) {
@@ -379,6 +393,8 @@ export async function scheduleForAssistant(
 
   const draft = await readDraft(db, assistant.accountId, args.draftId.toLowerCase());
   if (!draft) return refused(`Builtiz couldn't find this draft. It may have been deleted. ${nothing}`);
+  // No part of a multi-network request that includes X may be scheduled without the person's in-app review.
+  if (includesX && !verifyReview) return refused(`${X_PERSON_ONLY} ${nothing} ${reviewInBuiltiz}`);
   // TikTok's terms are agreed to on the post in Builtiz, by the person (posts.ts, `TIKTOK_ELSEWHERE`): said in the
   // assistant's own terms, with what it can send instead.
   if (await anyTikTok(db, assistant.accountId, targets)) {
@@ -437,6 +453,10 @@ export async function scheduleForAssistant(
         ).rows as Array<{ tooSoon: boolean; within: boolean }>;
         emails = within;
         if (tooSoon) return { reason: `That time is less than ${ASSISTANT_POST_NOW_MINUTES} minutes away.`, more: `Send a later \`publishAt\`, or use post_now. It waits ${ASSISTANT_POST_NOW_MINUTES} minutes, and the person can undo it until then.` };
+      }
+      // The destination rows are already locked by schedule. Confirm that the X requirement still holds.
+      if (!verifyReview && await hasXDestination(tx, assistant.accountId, targets)) {
+        return { reason: X_PERSON_ONLY, more: reviewInBuiltiz };
       }
       const again = await refuseAccounts(tx, assistant, targets, appUrl);
       if (again) return again;
@@ -591,7 +611,7 @@ export async function scheduleForAssistant(
       const waiting = mine.filter((post) => post.state === 'scheduled' || post.state === 'on_hold');
       if (waiting.length > 0) {
         const when = cityTime(new Date(waiting[0]!.publishAt), timeZone);
-        return answer(`This draft is already scheduled for ${when} on ${list(waiting.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`);
+        return answer(`This draft is already scheduled for ${when} on ${list(waiting.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, { id: post.socialAccount?.id })))}. ${now ? 'Nothing else was posted.' : 'Nothing else was scheduled.'} To change its time, the person opens it in Builtiz: ${draftLink}`);
       }
       if (mine.length > 0 && mine.every((post) => post.state === 'posted')) {
         return answer(`This draft was already posted on those social accounts. ${nothingNew}`);
@@ -645,7 +665,7 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
   const held = written.filter((post) => post.state === 'on_hold');
   const first = written[0]!;
   const at = new Date(first.publishAt);
-  const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)));
+  const where = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, { id: post.socialAccount?.id })));
   const parts: string[] = [];
   const draftLink = `${appUrl}/drafts/${first.draftId}`;
   if (going.length > 0 && planUnchecked) {
@@ -672,21 +692,21 @@ function postedAnswer(written: Post[], leftOut: ScheduleLeftOut[], now: boolean,
     // Held for the plan: why, what Builtiz does, and the steps for the assistant to tell the person. No way the plan
     // comes to cover it is named (docs/ui-copy.md).
     if (post.problem === 'needs_plan') {
-      parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because the person's plan does not cover it in its month. Builtiz posts it at its time if the plan covers it by then. Tell the person they can change its time or move it to drafts in Builtiz: ${draftLink}`);
+      parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, { id: post.socialAccount?.id })} is on hold, because the person's plan does not cover it in its month. Builtiz posts it at its time if the plan covers it by then. Tell the person they can change its time or move it to drafts in Builtiz: ${draftLink}`);
       continue;
     }
     const network = post.network === 'test' ? 'This network' : RULES[post.network].name;
     const reconnect = post.socialAccount && post.socialAccount.state !== 'disconnected'
       ? reviewAccessPath('social', assistantId, post.socialAccount.id)
       : '/social-accounts';
-    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name)} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}${reconnect}`);
+    parts.push(`The post for ${placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, { id: post.socialAccount?.id })} is on hold, because ${network} needs reconnecting. It posts at its time only if the person reconnects it first: ${appUrl}${reconnect}`);
   }
   for (const left of leftOut) parts.push(left.reason);
   return {
     sentence: parts.join(' '),
     data: {
       submissionId,
-      posts: written.map((post) => ({ id: post.id, ...(post.state === 'scheduled' ? { undoUntil: post.publishAt } : {}), state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.socialAccount?.handle ?? null, ...(post.network === 'telegram' && !post.socialAccount?.handle ? { accountName: post.socialAccount?.name ?? null } : {}) })),
+      posts: written.map((post) => ({ id: post.id, ...(post.state === 'scheduled' ? { undoUntil: post.publishAt } : {}), state: post.state, publishAt: post.publishAt, ...(timeZone ? { publishAtLocal: localTime(post.publishAt, timeZone) } : {}), network: post.network === 'test' ? 'test' : RULES[post.network].name, handle: post.network === 'x' ? null : post.socialAccount?.handle ?? null, ...(post.network === 'x' ? { accountName: xAccountLabel(post.socialAccount?.id) } : {}), ...(post.network === 'telegram' && !post.socialAccount?.handle ? { accountName: post.socialAccount?.name ?? null } : {}) })),
       leftOut: leftOut.map((left) => ({ socialAccountId: left.socialAccountId, reason: left.reason })),
       ...(planUnchecked && going.length > 0 ? { planCheck: 'pending' } : {}),
       link: `${appUrl}/drafts/${first.draftId}`,
@@ -704,7 +724,7 @@ async function refuseAccounts(db: Database | TxDatabase, assistant: LiveAssistan
   if (rows.length < ids.length) return { reason: ids.length > 1 ? 'One of those social accounts is not connected.' : 'That social account is not connected.', more: 'Read them with list_social_accounts.' };
   const barred = rows.filter(row => row.allowed === null);
   if (barred.length) {
-    const who = (row: typeof barred[number]) => placeName(row.network, row.handle, row.name);
+    const who = (row: typeof barred[number]) => placeName(row.network, row.handle, row.name, { id: row.id });
     return {
       reason: `${sentenceName(assistant.name)} may not post to ${list(barred.map(who))}.`,
       more: `Review assistant access in Builtiz. Confirm the post again after changing access.\n${barred.map(row => `${who(row)}: ${accessLink(appUrl, assistant, row.id)}`).join('\n')}`,
@@ -769,7 +789,7 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       .from(assistantSocialAccounts)
       .where(and(eq(assistantSocialAccounts.assistantId, assistant.id), eq(assistantSocialAccounts.socialAccountId, post.socialAccount.id)));
     if (!allowed) {
-      return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name)}. Nothing was changed. ${managePost(post, assistant, appUrl)}`);
+      return refused(`${sentenceName(assistant.name)} may not change posts on ${placeName(post.network, post.socialAccount.handle, post.socialAccount.name, { id: post.socialAccount.id })}. Nothing was changed. ${managePost(post, assistant, appUrl)}`);
     }
     const result = await cancel(tx as unknown as Database, assistant.accountId, id);
     switch (result.kind) {
@@ -796,8 +816,8 @@ async function unscheduleInOne({ db, appUrl }: PostingDeps, assistant: LiveAssis
       case 'done': {
         // One social account: the same post may still wait on others, and the answer says where.
         const others = (await readPostsOfDraft(tx, assistant.accountId, result.draftId)).filter((one) => one.state === 'scheduled' || one.state === 'on_hold');
-        const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle, one.socialAccount?.name)))}.` : '';
-        const where = placeName(post.network, post.socialAccount.handle, post.socialAccount.name);
+        const still = others.length > 0 ? ` It is still scheduled on ${list(others.map((one) => placeName(one.network, one.socialAccount?.handle, one.socialAccount?.name, { id: one.socialAccount?.id })))}.` : '';
+        const where = placeName(post.network, post.socialAccount.handle, post.socialAccount.name, { id: post.socialAccount.id });
         const moved = post.problem === 'not_on_network'
           ? `Moved the post on ${where} back to drafts. Ask the person to check ${RULES[post.network].name} before trying to post it again.`
           : `Unscheduled the post on ${where}.`;
@@ -833,7 +853,7 @@ export function undoEmail(input: { to: string; assistant: string; posts: Post[];
   // A network with its own words posts those: the email shows the first, and says when others differ.
   const ownWords = input.posts.some((post) => post.text !== first.text) ? [say('Some networks post their own words. Builtiz shows them in the post.')] : [];
   // On hold for two reasons, each in its own words: a reconnect does nothing for a post the plan does not cover.
-  const names = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, true)));
+  const names = (some: Post[]) => list(some.map((post) => placeName(post.network, post.socialAccount?.handle, post.socialAccount?.name, { inEmail: true })));
   const forPlan = input.posts.filter((post) => post.state === 'on_hold' && post.problem === 'needs_plan');
   const held = input.posts.filter((post) => post.state === 'on_hold' && post.problem !== 'needs_plan');
   const going = input.posts.filter((post) => post.state !== 'on_hold');

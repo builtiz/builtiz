@@ -7,7 +7,7 @@ import { NetworkIcon } from '@/components/network-mark';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
-import { CHOICES, type COMMAND_LINE_CHOICES } from '@/lib/assistants';
+import { CHOICES, type COMMAND_LINE_CHOICES, X_ASSISTANT_ACCESS, xAssistantAccountLabel } from '@/lib/assistants';
 import { shownName } from '@/lib/shown-name';
 
 export interface Choice {
@@ -74,6 +74,7 @@ export function AssistantChoices({
           </label>
         ))}
       </fieldset>
+      <p className="text-body text-muted-foreground">{X_ASSISTANT_ACCESS}</p>
       {value.canPost ? (
         <fieldset className="flex min-w-0 flex-col gap-1" disabled={disabled}>
           <legend className="mb-2 text-body font-semibold [overflow-wrap:anywhere]">Social accounts {name} may post to</legend>
@@ -118,7 +119,8 @@ export function AssistantChoices({
                 <NetworkIcon network={account.network} className="size-4 shrink-0" />
                 <span className="flex min-w-0 flex-col items-start gap-0.5 text-body [overflow-wrap:anywhere]">
                   <span>{shownName(account)}</span>
-                  <span className="text-sm text-muted-foreground">{RULES[account.network].name}</span>
+                  <span className="text-sm text-muted-foreground">{account.network === 'x' ? xAssistantAccountLabel(account.id) : RULES[account.network].name}</span>
+                  {account.network === 'x' ? <span className="text-sm text-muted-foreground">Review in Builtiz</span> : null}
                   {account.state === 'needs_reconnecting' ? (
                     <Badge variant="needs-you">Needs reconnecting</Badge>
                   ) : null}

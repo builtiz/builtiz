@@ -5,7 +5,7 @@
 
 import { ASSISTANT_POSTS_PER_DAY, isAccountSettings, isAssistant, isAssistantRedirect, isAssistantRequest, isAssistants, ON_THIS_COMPUTER, type Assistant, type AssistantRequest, type SocialAccount } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
-import { canChooseAssistantPostingAccount } from './assistant-account-access';
+import { canChooseAssistantPostingAccount, X_ASSISTANT_ACCESS } from './assistant-account-access';
 import { ACCOUNT_HEADER } from './drafts-api';
 import { whenWithCity } from './schedule-times';
 import { CLIENT_HEADER, CLIENT_HEADER_VALUE } from './proxy-rules';
@@ -140,6 +140,11 @@ export function emailsSavedLine(on: boolean): string {
 }
 export const denyRequest = (request: string) => send('POST', 'assistants/deny', isAssistantRedirect, { request }, true);
 
+/** X uses a Builtiz label in assistant output and requires signed-in posting review. */
+export { X_ASSISTANT_ACCESS };
+
+export { xAccountLabel as xAssistantAccountLabel } from '@builtiz/contracts';
+
 /** The two levels of access a person can choose for an assistant. */
 export const CHOICES = [
   { canPost: true, label: 'Allow scheduling', hint: 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
@@ -198,7 +203,7 @@ export function connectedLine(connectedAt: string, now: number, zone: string): s
 }
 
 /** Under the title of Settings > AI assistants, said once for every assistant: the difference between posting access and approval. */
-export const ASSISTANTS_PROMISE = 'Builtiz cannot check what you agreed to in chat. Choose “Drafts only” to review and schedule posts yourself.';
+export const ASSISTANTS_PROMISE = `Builtiz cannot check what you agreed to in chat. Choose “Drafts only” to review and schedule posts yourself. ${X_ASSISTANT_ACCESS}`;
 
 /** Before the pictures of the social accounts an assistant may post to, in its Settings row. */
 export const MAY_POST_TO = 'May post to';
