@@ -61,7 +61,7 @@ import { useTimeZone } from '@/lib/time-zone';
 import { theSession } from '@/lib/session-store';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
 import { downloadLabel, isMcpAddress, MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_REDISCOVER, MCP_RESULT, MCP_SAVED_ACCESS, remoteSettings, setupAction, stepWith, type PickerChoice } from '@/lib/assistant-step';
-import { assistantOrder, matchesAssistant } from '@/lib/assistant-search';
+import { assistantOrder, byAssistantName, matchesAssistant } from '@/lib/assistant-search';
 import { shownName } from '@/lib/shown-name';
 import { accountMayPost, assistantAccountTarget, canChooseAssistantPostingAccount, changeAccountPosting } from '@/lib/assistant-account-access';
 import { say } from '@/lib/toasts';
@@ -402,7 +402,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
   const choice = choices.find((one) => one.id === chosen);
   const activeChoice = chosen === another.id ? another : choice;
   const hasSelection = !!activeChoice;
-  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : choices;
+  const matchingChoices = searchable ? assistantOrder(choices.filter((one) => matchesAssistant(one, query))) : [...choices].sort(byAssistantName);
 
   useEffect(() => {
     setAddress(serverAddress(window.location.origin));
@@ -448,7 +448,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
   };
   const addressReady = isMcpAddress(address);
   const steps = choice && addressReady ? [choice.step, ...choice.more].map((one) => stepWith(one, address)) : [];
-  const prefilled = setupAction(choice?.setupLink, address)?.prefilled;
+  const prefilled = setupAction(choice, address)?.prefilled;
   const manual = (
     <div className="flex min-w-0 flex-col gap-2">
       {choice ? steps.map(({ words, copy: value, download }, index) => (
@@ -504,7 +504,7 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
             </>
           ) : (
             <div className="grid grid-cols-2 gap-2">
-              {[...choices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
+              {[...matchingChoices, another].map((one) => choiceButton(one, 'last:odd:col-span-2'))}
             </div>
           )}
         </div>
@@ -573,9 +573,12 @@ export function ConnectLine({ first, choices, checking = false, onCheck }: {
 
 /** One line of text to copy: an address, a command, or a few lines of settings. */
 function CopyLine({ text, what, onCopy }: { text: string; what: string; onCopy: () => void }) {
+  const pathStart = isMcpAddress(text) ? text.lastIndexOf('/mcp') : -1;
   return (
     <div className="flex min-w-0 items-start gap-2">
-      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">{commandWords(text)}</code>
+      <code className="min-w-0 flex-1 rounded-md bg-secondary px-2.5 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {pathStart > 0 ? <>{text.slice(0, pathStart)}<wbr />{text.slice(pathStart)}</> : commandWords(text)}
+      </code>
       <Button variant="secondary" className="min-h-11" onClick={onCopy}>
         <Copy className="size-4" aria-hidden="true" />
         Copy<span className="sr-only">{` ${what}`}</span>

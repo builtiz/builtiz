@@ -19,6 +19,11 @@ export function matchesAssistant({ id, name }: { id: string; name: string }, que
   return Object.hasOwn(aliases, id) && Boolean(aliases[id]?.some(alias => searchTerm(alias).includes(term)));
 }
 
+/** Show the same names in the same order in the public directory and the compact Settings grid. */
+export function byAssistantName(a: { name: string }, b: { name: string }): number {
+  return a.name.localeCompare(b.name, 'en');
+}
+
 // Editorial shortcuts, not a usage ranking. Only reorder products supplied by the server.
 const shortcuts = ['chatgpt', 'claude', 'gemini', 'perplexity', 'mistral-vibe', 'grok', 'codex'];
 

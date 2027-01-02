@@ -5,6 +5,9 @@ import { ADDRESS, type AssistantStep, type PickerChoice } from './assistant-step
 
 export { ADDRESS, stepWith, type AssistantStep, type PickerChoice } from './assistant-step';
 
+/** Use the same sign-in challenge for initial setup and recovery. */
+export const SIGN_IN_ADDRESS = `${ADDRESS}?auth=required`;
+
 /** Where an assistant's step comes from: its maker's own page, and the day it was read. */
 export interface StepSource {
   url: string;
@@ -85,12 +88,13 @@ export const ASSISTANTS: readonly Assistant[] = [
   {
     id: 'opencode',
     name: 'OpenCode',
-    lastTested: null,
+    lastTested: '2027-01-02',
     method: 'command',
-    step: { words: 'Run this command in your terminal using your OpenCode profile. Check the settings file OpenCode reports. A profile-level entry applies across projects.', copy: `opencode mcp add builtiz --url ${ADDRESS}` },
-    steps: [{ words: 'Run this command to sign in to Builtiz in your browser.', copy: 'opencode mcp auth builtiz' }],
-    checkHint: 'Open a new chat in OpenCode and ask this question.',
-    source: { url: 'https://opencode.ai/docs/mcp-servers/', readOn: '2026-12-31' },
+    step: { words: 'Choose an AI in OpenCode that can use tools. Run this command in your terminal using your OpenCode profile. Check the settings file OpenCode reports. A profile-level entry applies across projects.', copy: `opencode mcp add builtiz --url "${SIGN_IN_ADDRESS}"` },
+    steps: [{ words: 'Run this command even if OpenCode already says connected. Review the access in your browser and return to OpenCode.', copy: 'opencode mcp auth builtiz' }],
+    checkHint: 'Open a new chat in OpenCode and ask this question. When you later ask OpenCode to save a draft, look for "From OpenCode" in Approvals.',
+    recovery: 'Run `opencode mcp list`, then `opencode mcp auth list`. If Builtiz still needs sign-in, check the address in your active settings file and run `opencode mcp auth builtiz` again.',
+    source: { url: 'https://opencode.ai/docs/mcp-servers/', readOn: '2027-01-01' },
   },
   {
     id: 'perplexity',
@@ -180,6 +184,7 @@ export const ASSISTANTS: readonly Assistant[] = [
     id: 'gemini',
     name: 'Gemini',
     lastTested: '2027-01-01',
+    setupLink: { href: 'https://gemini.google.com/apps', label: 'Open Gemini', action: 'copy-and-open' },
     step: {
       words: 'You need a personal Google account with History on. You must be 18 or older and in the US. Open Gemini in English on a computer. In Settings, choose "Connected Apps". If you don’t see it, open "Personal Intelligence" first.',
       copy: ADDRESS,
@@ -253,9 +258,10 @@ export const ASSISTANTS: readonly Assistant[] = [
     id: 'mistral-vibe',
     name: 'Mistral Vibe',
     lastTested: '2027-01-02',
+    setupLink: { href: 'https://chat.mistral.ai/connections', label: 'Open Mistral Vibe', action: 'copy-and-open' },
     step: {
       words: 'You need permission to manage the organization. On Free, Pro and Max, the account owner has this by default. Open "Connectors" in the Vibe Work sidebar. Choose "New connector", then "Add custom connector".',
-      copy: `${ADDRESS}?auth=required`,
+      copy: SIGN_IN_ADDRESS,
     },
     steps: [
       { words: 'Paste the address in "Server" and check the title is Builtiz. Wait for Vibe to check the address. If you see "No Authentication" and can’t select "OAuth2.1", stop. Vibe may list tools without access to your Builtiz account.', copy: null },

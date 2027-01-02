@@ -58,6 +58,13 @@ export const MCP_REDISCOVER = 'If you’re missing tools you expect, start a new
 export const MCP_CHECK = 'Which social accounts do I have connected to Builtiz?';
 export const MCP_RESULT = 'You’re connected if your assistant lists your accounts or says you haven’t connected any yet.';
 
+/** The client-specific way to start a conversation with the saved Builtiz connection. */
+export function draftChatInstruction(assistant?: string): string | undefined {
+  if (assistant === 'chatgpt' || assistant === 'gemini') return 'select @Builtiz in a new chat';
+  if (assistant === 'mistral-vibe') return 'open Builtiz in “My connectors”, then choose “Try now”';
+  return undefined;
+}
+
 /** A usable public or local connection address, without embedded credentials. */
 export function isMcpAddress(address: string): boolean {
   if (!URL.canParse(address)) return false;
@@ -65,11 +72,16 @@ export function isMcpAddress(address: string): boolean {
   return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password;
 }
 
+export type SetupProvider = Pick<PickerChoice, 'id' | 'name' | 'step' | 'setupLink'>;
+type SetupAction = { href: string; label: string; prefilled: boolean } &
+  ({ copy: false; copyText?: never } | { copy: true; copyText: string });
+
 // Only send the known public endpoint to an external setup dialog. Keep private and
 // self-hosted addresses on screen so the person can choose where to paste them.
-export function setupAction(link: PickerChoice['setupLink'], address: string) {
-  if (!link || !isMcpAddress(address)) return null;
-  const fallback = { href: link.href, label: link.label, copy: false, prefilled: false };
+export function setupAction(provider: SetupProvider | undefined, address: string): SetupAction | null {
+  const link = provider?.setupLink;
+  if (!provider || !link || !isMcpAddress(address)) return null;
+  const fallback = { href: link.href, label: link.label, copy: false as const, prefilled: false };
   if (address !== 'https://app.builtiz.com/mcp') return fallback;
   switch (link.action) {
     case 'prefill-claude': {
@@ -79,8 +91,11 @@ export function setupAction(link: PickerChoice['setupLink'], address: string) {
       url.searchParams.set('connectorUrl', address);
       return { ...fallback, href: url.href, label: 'Add to Claude', prefilled: true };
     }
-    case 'copy-and-open':
-      return { ...fallback, label: 'Copy address and open ChatGPT', copy: true };
+    case 'copy-and-open': {
+      const copyText = stepWith(provider.step, address).copy;
+      if (!copyText || !isMcpAddress(copyText)) return fallback;
+      return { ...fallback, label: `Copy address and open ${provider.name}`, copy: true, copyText };
+    }
     case 'install-grok-build': {
       // The vendor still uses the Cursor protocol. Only the canonical public address reaches it.
       const config = encodeURIComponent(btoa(JSON.stringify({ url: address })));

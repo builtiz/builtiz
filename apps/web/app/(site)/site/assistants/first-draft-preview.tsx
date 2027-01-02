@@ -4,6 +4,7 @@ import { CopyText } from '@/components/site/copy-text';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { networkPage } from '@/lib/site-networks';
+import { draftChatInstruction } from '@/lib/assistant-step';
 import { photoWalkComparisonHref } from '@/lib/site-comparison';
 import { photoWalk, walkTime, setupTime } from '@/lib/site-demo-schedule';
 
@@ -39,6 +40,7 @@ export function FirstDraftPreview({
     ? assistant ? `${href}?assistant=${encodeURIComponent(assistant)}` : href
     : undefined;
 
+  const chat = draftChatInstruction(assistant);
   const comparison = linkToGuides ? photoWalkComparisonHref(assistant) : null;
   const prompt = `Save a draft in Builtiz for Saturday’s free photo walk. Invite people on Bluesky to meet at the library steps at ${walkTime} and bring a phone. Ask the Discord crew to arrive at ${setupTime} with spare badges.`;
 
@@ -48,7 +50,7 @@ export function FirstDraftPreview({
         <h2 id="first-draft-title" className="scroll-mt-2 text-step">{heading}</h2>
         {copyPrompt ? (
           <>
-            <p className="mt-2 text-body text-ink-secondary">After connecting, {assistant === 'chatgpt' || assistant === 'gemini' ? 'select @Builtiz in a new chat and send this message.' : 'send this message to your assistant.'} {!assistant && showChatGPT ? 'In ChatGPT, select @Builtiz first.' : null}</p>
+            <p className="mt-2 text-body text-ink-secondary">After connecting, {chat ? `${chat} and send this message.` : 'send this message to your assistant.'} {!assistant && showChatGPT ? 'In ChatGPT, select @Builtiz first.' : null}</p>
             <div className="mt-2">
               <CopyText inCard joined kind="message" what="the example draft request" text={`${prompt} Don’t schedule or post.`} />
             </div>

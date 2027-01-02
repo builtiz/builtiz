@@ -2,7 +2,7 @@ import { E2E } from '../ports.mjs';
 import { expect, test } from './traffic.ts';
 
 const networkNames = ['LinkedIn', 'Bluesky', 'Discord', 'Telegram', 'Mastodon', 'X'];
-const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe'];
+const assistantNames = ['ChatGPT', 'Claude', 'Claude Code', 'Codex', 'Gemini', 'Mistral Vibe', 'OpenCode'];
 const featuredNames = ['ChatGPT', 'Claude', 'Gemini', 'Mistral Vibe'];
 
 for (const width of [375, 820, 1280]) {
@@ -26,7 +26,7 @@ for (const width of [375, 820, 1280]) {
     for (const name of assistantNames) {
       await expect(dialog.getByRole('button', { name, exact: true })).toBeVisible();
     }
-    await expect(dialog.getByRole('button', { name: 'OpenCode', exact: true })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Qwen Code', exact: true })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Google Antigravity', exact: true })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Claude', exact: true }).click();
     await expect(dialog).toBeHidden();
@@ -131,10 +131,10 @@ test('the directories and individual guides show the eligible demo on the right 
   }
 
   // A visitor's URL may request an assistant that has not been verified yet.
-  await page.goto(E2E.siteUrl + '/networks/bluesky?assistant=opencode');
+  await page.goto(E2E.siteUrl + '/networks/bluesky?assistant=qwen-code');
   const pair = page.locator('[data-draft-pair]');
   await expect(pair).toHaveCount(1);
-  await expect(pair.locator('a[href*="opencode"]')).toHaveCount(0);
+  await expect(pair.locator('a[href*="qwen-code"]')).toHaveCount(0);
 });
 
 for (const width of [320, 375, 820, 1280]) {
