@@ -1,4 +1,7 @@
 import { expect, test } from './traffic.ts';
+import { waitForRequestWindow } from './shared-request-window.ts';
+
+test.beforeEach(async ({}, info) => waitForRequestWindow(info));
 
 const account = {
   id: '33333333-3333-4333-8333-333333333333',

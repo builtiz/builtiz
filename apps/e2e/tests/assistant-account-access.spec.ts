@@ -563,7 +563,7 @@ for (const width of [375, 1280]) {
     await first.focus();
     await page.keyboard.press('Space');
     await expect(first).toHaveAttribute('aria-pressed', 'true');
-    const notice = section.getByText('Assistants see a private label for each X account. Review and confirm X posts in Builtiz.', { exact: true });
+    const notice = section.getByText('Assistants see a private label for each X account. If you include X, review and confirm all destinations in Builtiz.', { exact: true });
     await expect(section.getByText('2. Approve access', { exact: true })).toBeVisible();
     await expect(notice).toHaveCount(0);
     const refresh = section.getByRole('button', { name: 'Check connections' });

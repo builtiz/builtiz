@@ -2,6 +2,9 @@ import { execFileSync } from 'node:child_process';
 import { crc32, deflateSync } from 'node:zlib';
 import { expect, test, type Page } from '@playwright/test';
 import { E2E } from '../ports.mjs';
+import { waitForRequestWindow } from './shared-request-window.ts';
+
+test.beforeEach(async ({}, info) => waitForRequestWindow(info));
 
 
 /**
