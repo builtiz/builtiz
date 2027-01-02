@@ -324,6 +324,20 @@ describe('Schedule sends only what fits', () => {
     const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
     const CHOSEN = { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['tt'] };
 
+    it('rechecks a TikTok read failure after saving and preserves the other confirmed destinations', async () => {
+      const { deps, calls } = setUp();
+      const message = 'Check your TikTok account again.';
+      const issue = new Map([['tt', message]]);
+      const ready = { media: [photo], networkDetails: { tiktok: CHOSEN } };
+      const opening = saver({ ...ready, saveState: 'unsaved' }, { saveState: 'saved', revision: 8 });
+      const issues = () => opening.snapshot().revision === 8 ? issue : new Map<string, string>();
+      const blocked = await scheduleWhatFits(deps, opening, LATER, { chosen: [TT], shown: [TT], connected: 1, consent: ['tiktok'], tiktokIssues: issues });
+      expect(blocked).toEqual({ ok: false, message: message + ' Nothing was scheduled.' });
+      expect(calls).toEqual([]);
+      await scheduleWhatFits(deps, saver(ready), LATER, { chosen: [SKY, TT], shown: [SKY], connected: 2, tiktokIssues: () => issue });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'] }]);
+    });
+
     it("leaves TikTok out until who can see it is chosen: the others go without TikTok's consent, and TikTok alone answers TikTok's reason", async () => {
       const { deps, calls } = setUp();
       await scheduleWhatFits(deps, saver({ saveState: 'unsaved', media: [photo], networkDetails: {} }, { saveState: 'saved', revision: 8 }), LATER, { chosen: [SKY, TT], connected: 2, shown: [SKY], consent: ['tiktok'] });

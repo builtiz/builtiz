@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **TikTok audience checks (local).** Select the audience explicitly, even when the only choice is private. Check again after changing account privacy without leaving the editor. A failed refresh stops the affected account from using a saved audience until the check succeeds. Changing to a different account requires a new choice. Tests use simulated accounts and cover Threads refusing a publish request without sending twice.
+
 - **Draft length (local).** A long draft stays unmarked until a destination is chosen. The editor and counter use the same networks and account limits. The test network keeps its own limit when it is the destination.
 
 - **Writing on a phone (local).** The empty editor leaves room for Templates and Posting setups on common phone sizes. Keyboard focus scrolls above the schedule bar, even on shorter screens. Browser checks cover a failed save on a long draft and reusing an image with its description after a failed lookup.

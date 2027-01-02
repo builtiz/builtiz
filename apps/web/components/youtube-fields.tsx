@@ -191,9 +191,9 @@ export function YoutubeFields({
  */
 export function focusField(field: HTMLElement | null | undefined): void {
   if (!field) return;
-  const target = field.matches('input, textarea, button') ? field : (field.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? field.querySelector<HTMLElement>('input:not(:disabled)') ?? field);
+  const target = field.matches('input, textarea, button, select') ? field : (field.querySelector<HTMLElement>('input:checked:not(:disabled)') ?? field.querySelector<HTMLElement>('input:not(:disabled)') ?? field);
   // A set with no choice that can take the keyboard: its box takes it, reached by the page only, never by Tab.
-  if (target === field && !field.hasAttribute('tabindex')) field.tabIndex = -1;
+  if (target === field && field.tabIndex < 0 && !field.hasAttribute('tabindex')) field.tabIndex = -1;
   // Shown as a keyboard's focus even after a click on Schedule, so the eye finds the field too (FocusOptions has no
   // `focusVisible` in TypeScript's types yet; browsers without it ignore it).
   target.focus({ focusVisible: true } as FocusOptions);

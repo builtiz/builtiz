@@ -57,7 +57,7 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('says, before a TikTok account is connected, that it must be private until TikTok approves Builtiz', () => {
-    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app.');
+    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, you can post only from a private TikTok account. Only you can see those posts.');
     for (const sentence of privateOnlyNote('tiktok').split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
   });
 

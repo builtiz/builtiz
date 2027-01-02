@@ -350,7 +350,7 @@ export interface LeftOut {
 /** What the rules read of a draft: its words, each network's own, and its images with each network's choice. */
 /** `formattedWords`: the words the person used Bold or Italic in, counted without their marks where the network takes them. */
 /** `networkDetails`: each network's own choices; a draft read without them (the Calendar's) is not judged on them. */
-export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string>; networkDetails?: NetworkDetails } & Pictured;
+export type FitDraft = { text: string; versions: Snapshot['versions']; formattedWords?: ReadonlyArray<string>; networkDetails?: NetworkDetails; tiktokIssues?: ReadonlyMap<string, string> } & Pictured;
 
 /**
  * The network's own choices still to make for this account, in the words the API refuses a press with
@@ -359,6 +359,8 @@ export type FitDraft = { text: string; versions: Snapshot['versions']; formatted
 function choicesMissing(account: TargetAccount, draft: FitDraft): string | null {
   if (!draft.networkDetails) return null;
   if (account.network === 'tiktok') {
+    const issue = draft.tiktokIssues?.get(account.id);
+    if (issue) return issue;
     const problem = tiktokDetailsProblem(draft.networkDetails.tiktok, [account.id]);
     return problem ? tiktokDetailsSentence(problem).reason : null;
   }
@@ -582,6 +584,7 @@ export async function scheduleWhatFits(
     shown?: readonly Pick<TargetAccount, 'id' | 'network'>[];
     /** How many files are still uploading or being checked, asked at the press and again once the draft is saved. */
     uploading?: () => number;
+    tiktokIssues?: () => ReadonlyMap<string, string>;
   },
 ): Promise<Result<ScheduledWhatFits>> {
   const now = at === 'now';
@@ -595,6 +598,8 @@ export async function scheduleWhatFits(
   if (uploadingNow) return { ok: false, message: uploadingNow };
   if (input.chosen.length === 0 && input.connected > 0) return { ok: false, message: now ? CHOOSE_NOTHING_POSTED : CHOOSE_NOTHING_SCHEDULED };
   const onTest = input.chosen.length === 0;
+  const fit = (draft: FitDraft, posts: readonly Post[]) =>
+    whatFits(input.chosen, input.tiktokIssues ? { ...draft, tiktokIssues: input.tiktokIssues() } : draft, posts);
   // Why nothing can be sent, in the API's words: the first chosen account's reason.
   const refusal = (draft: FitDraft, posts: readonly Post[]): string | null => {
     if (onTest) {
@@ -603,7 +608,7 @@ export async function scheduleWhatFits(
       const words = refuseText(draft.text, 'test', imagesOn('test', draft).length);
       return words ? `${words} ${nothing}` : null;
     }
-    const plan = whatFits(input.chosen, draft, posts);
+    const plan = fit(draft, posts);
     if (plan.targets.length > 0) return null;
     if (plan.left.length === 0) return ALREADY_ON_EVERY_ACCOUNT;
     const first = plan.left[0]?.account ?? input.chosen[0]!;
@@ -627,7 +632,7 @@ export async function scheduleWhatFits(
     ok: false, message: `A post paused after recovery needs your review. ${nothing} Reload the page and check the post on its network before approving again.`,
   });
   // Store the reviews before the save. A refresh while it saves must never approve a different pause.
-  const beforeTargets = input.shown ?? whatFits(input.chosen, before, before.posts).targets;
+  const beforeTargets = input.shown ?? fit(before, before.posts).targets;
   const reviewed = restoreReviewsFor(input.shownPosts ?? before.posts, beforeTargets);
   if (!reviewed) return reviewAgain();
   const sameReviews = (rows: readonly Post[], targets: readonly Pick<TargetAccount, 'id'>[]) => {
@@ -654,7 +659,7 @@ export async function scheduleWhatFits(
     const time = refuseTime(at, deps.now());
     if (time) return { ok: false, message: time };
   }
-  const fits = onTest ? { targets: [], left: [] } : whatFits(input.chosen, saved, saved.posts);
+  const fits = onTest ? { targets: [], left: [] } : fit(saved, saved.posts);
   const targets = input.shown ? asShown(fits.targets, input.shown) : fits.targets;
   if (!targets) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
   if (!sameReviews(saved.posts, targets)) return reviewAgain();

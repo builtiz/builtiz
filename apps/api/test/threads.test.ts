@@ -427,6 +427,24 @@ describe('posting to Threads', () => {
     expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');
   });
 
+  it('a refused publish with a confirmed unpublished container stays failed without a second send', async () => {
+    const person = await api.person();
+    const socialAccountId = await connectThreads(person);
+    const text = 'The Saturday sketch walk starts by the fountain.';
+    const id = await schedule(person, socialAccountId, text);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+    stand.next('refused');
+    expect(await publishPost(deps, id)).toBe('failed');
+    const [failed] = await handle.db.select().from(posts).where(eq(posts.id, id));
+    expect(failed).toMatchObject({ status: 'failed', problem: 'refused', url: null });
+    expect(stand.postsOf(MAYA, { text })).toBe(0);
+    // A redelivered job and a late check must not send the post again.
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(stand.creates).toBe(1);
+    expect(stand.postsOf(MAYA, { text })).toBe(0);
+  });
+
   it('a lost reply is settled by the check, and the container is never published twice even when Threads would allow it', async () => {
     stand.secondPublish = 'duplicate';
     try {

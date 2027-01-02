@@ -240,7 +240,22 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   const tiktokIds = useMemo(() => pressed.filter((account) => account.network === 'tiktok').map((account) => account.id), [pressed]);
   const connected = connectedOf(social.accounts).length;
   // `networkDetails`: TikTok's and YouTube's own choices leave their network out until made, as the API asks them.
-  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords, networkDetails }), [text, versions, media, mediaChoices, formattedWords, networkDetails]);
+  // Availability belongs to this editor session, never to a saved draft.
+  const [tiktokIssues, setTikTokIssues] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const tiktokIssuesRef = useRef(tiktokIssues);
+  tiktokIssuesRef.current = tiktokIssues;
+  const checkTikTokChoices = useCallback((ids: readonly string[], issue: string | null) => {
+    setTikTokIssues((current) => {
+      if (ids.every((id) => (current.get(id) ?? null) === issue)) return current;
+      const next = new Map(current);
+      for (const id of ids) {
+        if (issue) next.set(id, issue);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }, []);
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords, networkDetails, tiktokIssues }), [text, versions, media, mediaChoices, formattedWords, networkDetails, tiktokIssues]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -735,7 +750,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
       // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { shownPosts: check?.posts ?? posts, retry, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { tiktokIssues: () => tiktokIssuesRef.current, shownPosts: check?.posts ?? posts, retry, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -2218,6 +2233,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                   <TikTokFields
                     details={networkDetails.tiktok ?? {}}
                     accountIds={tiktokIds}
+                    onAvailability={checkTikTokChoices}
                     owner={owner}
                     privateOnly={social.privateOnly.includes('tiktok')}
                     waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}

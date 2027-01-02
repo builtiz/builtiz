@@ -54,7 +54,7 @@ export const CONNECT_NOTE = "A network's page may list more than Builtiz uses. B
  */
 export function privateOnlyNote(network: PostNetwork): string {
   const { name } = RULES[network];
-  return `Until ${name} approves Builtiz, your ${name} account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the ${name} app.`;
+  return `Until ${name} approves Builtiz, you can post only from a private ${name} account. Only you can see those posts.`;
 }
 
 /**
