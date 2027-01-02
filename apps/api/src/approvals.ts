@@ -136,7 +136,7 @@ export async function scheduleMany(
   let approved = 0;
   try {
     for (const item of items) {
-      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds }, check, undefined, readFirst);
+      const result = await schedule(db, queue, accountId, item.id, { revision: item.revision, publishAt: item.publishAt, socialAccountIds: item.socialAccountIds, requireFailedReview: true }, check, undefined, readFirst);
       if (result.kind === 'created') {
         approved += 1;
         const mine = result.posts.filter((post) => result.written.includes(post.id));
@@ -147,7 +147,7 @@ export async function scheduleMany(
       } else {
         // Said on the Approvals screen, where the next step is on the row itself.
         const reason =
-          result.kind === 'changed_elsewhere' && !result.restoreReviewRequired
+          result.kind === 'changed_elsewhere' && !result.restoreReviewRequired && !result.retryReviewRequired
             ? 'This draft changed after this page loaded. Nothing was scheduled. Press Edit to check it, then approve it again.'
             : scheduleRefusal(result, 'Nothing was scheduled.');
         results.push({ id: item.id, outcome: 'refused', reason });

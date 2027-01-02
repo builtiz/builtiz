@@ -10,23 +10,23 @@ type Prompt = { id: string; title: string; networks: StoryNetwork['network'][]; 
 
 const prompts: Prompt[] = [
   {
+    id: 'plan', title: 'Check the length', networks: ['mastodon', 'x'],
+    text: 'Our new calendar is live. Write a Mastodon update and a shorter X post. Check both character counts in Builtiz and show me the results here. Don’t save, schedule or post.',
+    label: 'Text check only',
+  },
+  {
     id: 'release', title: 'Launch a feature', networks: ['linkedin', 'bluesky'],
-    text: 'We’ve added offline writing. Draft a LinkedIn post for people who work on trains and a shorter Bluesky post asking what they’d write offline. Save both in Builtiz for review. Don’t schedule or post.',
+    text: 'We’ve added offline writing. Save one draft in Builtiz with a LinkedIn post for commuters and a shorter Bluesky version. Skip accounts and timing. Link to Approvals. Don’t schedule or post.',
     label: 'Drafts only',
   },
   {
     id: 'community', title: 'Invite a community', networks: ['discord', 'telegram'],
-    text: 'Draft a reminder for Friday’s 4 pm London time Q&A. Invite Discord members to leave questions in the channel and ask Telegram subscribers to bring a topic. Save both in Builtiz. Don’t schedule or post.',
+    text: 'Our Q&A is Friday at 4 pm London time. Save one draft in Builtiz with a Discord invitation and a Telegram reminder. Skip accounts and timing. Link to Approvals. Don’t schedule or post.',
     label: 'Drafts only',
-  },
-  {
-    id: 'plan', title: 'Plan a release', networks: ['linkedin', 'x'],
-    text: 'Prepare my release draft in Builtiz for LinkedIn and X next Tuesday at 9 am New York time. Show the date, time zone, wording, attachments and accounts. Wait for my approval before scheduling.',
-    label: 'Scheduling access · X plan',
   },
 ];
 
-export function StoryPromptLibrary({ assistant, networks, paidAvailable }: StoryContentProps) {
+export function StoryPromptLibrary({ assistant, networks }: Pick<StoryContentProps, 'assistant' | 'networks'>) {
   const available = prompts.filter((prompt) => prompt.networks.every((network) => networks.some((item) => item.network === network)));
   const chat = draftChatInstruction(assistant?.id);
   const how = chat
@@ -42,10 +42,10 @@ export function StoryPromptLibrary({ assistant, networks, paidAvailable }: Story
           <article key={id} id={id} className={styles.promptCard}>
             <div className={styles.mini}>{marks.map((network) => <NetworkIcon key={network} network={network} className="size-6" />)}</div>
             <h3>{title}</h3>
-            <p>{text}</p>
+            <p id={`prompt-${id}`}>{text}</p>
             <div className={styles.bottom}>
-              <small>{id === 'plan' && !paidAvailable ? 'Scheduling access · X paid plan unavailable' : label}</small>
-              <StoryCopy text={text} what={`prompt to ${title.toLowerCase()}`} />
+              <small>{label}</small>
+              <StoryCopy textId={`prompt-${id}`} text={text} what={`prompt to ${title.toLowerCase()}`} />
             </div>
           </article>
         ))}

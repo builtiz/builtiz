@@ -239,6 +239,88 @@ describe('Schedule sends only what fits', () => {
     });
   });
 
+  describe('reviews of failed deliveries in a general confirmation', () => {
+    const failed = post(SKY, { state: 'failed', problem: 'not_on_network' });
+    const other = post(LINKED, { state: 'failed', problem: 'refused' });
+    const review = (row: Post) => ({
+      postId: row.id, socialAccountId: row.socialAccount?.id ?? null, network: row.network,
+      state: row.state, problem: row.problem, publishAt: row.publishAt,
+    });
+
+    it.each([LATER, 'now'] as const)('sends the reviewed failures alongside fresh destinations on %s', async at => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [failed, other] }, { revision: 4, posts: [{ ...other }, { ...failed }] });
+      const result = await scheduleWhatFits(deps, open, at, {
+        chosen: [SKY, LINKED, SKY_2], connected: 3, shown: [SKY, LINKED, SKY_2], shownPosts: [failed, other],
+      });
+      expect(result.ok).toBe(true);
+      expect(calls).toEqual([{
+        draftId: 'd1', revision: 4, ...(at === 'now' ? { now: true } : { publishAt: new Date(at).toISOString() }),
+        socialAccountIds: ['sky', 'linked', 'sky2'], failedReviews: [review(failed), review(other)],
+      }]);
+    });
+
+    it('does not include a failed delivery excluded from the confirmation', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [failed] }, { posts: [{ ...failed, problem: 'refused' }] });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED], connected: 2, shown: [LINKED], shownPosts: [failed] })).toMatchObject({ ok: true });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['linked'] }]);
+    });
+
+    it('sends the review for the test destination with a null account', async () => {
+      const { deps, calls } = setUp();
+      const test = post(null, { state: 'failed', problem: 'refused' });
+      expect(await scheduleWhatFits(deps, saver({ posts: [test] }), LATER, { chosen: [], connected: 0 })).toMatchObject({ ok: true });
+      expect(calls).toEqual([{
+        draftId: 'd1', revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountId: null, failedReviews: [review(test)],
+      }]);
+    });
+
+    it('refuses a failure that arrived after confirmation before saving', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [failed] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2, shown: [SKY, LINKED], shownPosts: [] })).toEqual({
+        ok: false, message: 'This post changed. Nothing new was posted. Check the post before trying again.',
+      });
+      expect(open.flush).not.toHaveBeenCalled();
+      expect(calls).toEqual([]);
+    });
+
+    it.each([
+      ['replaced', [{ ...failed, id: 'new-attempt' }]],
+      ['removed', []],
+      ['changed problem', [{ ...failed, problem: 'refused' }]],
+      ['changed time', [{ ...failed, publishAt: new Date(LATER + 60_000).toISOString() }]],
+      ['changed network', [{ ...failed, network: 'linkedin' }]],
+      ['changed destination', [{ ...failed, socialAccount: SKY_2 }]],
+      ['on hold', [{ ...failed, state: 'on_hold' }]],
+      ['another failed destination', [failed, other]],
+      ['duplicate delivery', [failed, { ...failed, id: 'other-row' }]],
+    ] as const)('refuses a failed delivery %s during the save', async (_, posts) => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [failed] }, { posts: [...posts] });
+      expect(await scheduleWhatFits(deps, open, LATER, { chosen: [SKY, LINKED, SKY_2], connected: 3, shown: [SKY, LINKED, SKY_2], shownPosts: [failed] })).toEqual({
+        ok: false, message: 'This post changed. Nothing was scheduled. Check the post before trying again.',
+      });
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses a new failure during the save even when the confirmation showed fresh destinations', async () => {
+      const { deps, calls } = setUp();
+      const open = saver({ posts: [] }, { posts: [failed] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [SKY, LINKED], connected: 2, shown: [SKY, LINKED], shownPosts: [] })).toMatchObject({ ok: false });
+      expect(calls).toEqual([]);
+    });
+
+    it('refuses a new test destination failure during the save', async () => {
+      const { deps, calls } = setUp();
+      const test = post(null, { state: 'failed', problem: 'refused' });
+      const open = saver({ posts: [] }, { posts: [test] });
+      expect(await scheduleWhatFits(deps, open, 'now', { chosen: [], connected: 0 })).toMatchObject({ ok: false });
+      expect(calls).toEqual([]);
+    });
+  });
+
   describe('reviews of posts paused after recovery', () => {
     const paused = (account: PostSocialAccount, review: string | undefined) =>
       post(account, { state: 'on_hold', problem: 'posting_paused', restoreReview: review });
@@ -323,6 +405,20 @@ describe('Schedule sends only what fits', () => {
     const TT: TargetAccount = { id: 'tt', network: 'tiktok', handle: 'me', name: 'Me', state: 'connected' };
     const photo = { id: 'p1', kind: 'image' as const, url: '/api/media/p1/file', description: '', contentType: 'image/jpeg', width: 1080, height: 1920, bytes: 200_000 };
     const CHOSEN = { visibility: 'SELF_ONLY' as const, nicknameSeen: 'me', seenFor: ['tt'] };
+
+    it('rechecks a TikTok read failure after saving and preserves the other confirmed destinations', async () => {
+      const { deps, calls } = setUp();
+      const message = 'Check your TikTok account again.';
+      const issue = new Map([['tt', message]]);
+      const ready = { media: [photo], networkDetails: { tiktok: CHOSEN } };
+      const opening = saver({ ...ready, saveState: 'unsaved' }, { saveState: 'saved', revision: 8 });
+      const issues = () => opening.snapshot().revision === 8 ? issue : new Map<string, string>();
+      const blocked = await scheduleWhatFits(deps, opening, LATER, { chosen: [TT], shown: [TT], connected: 1, consent: ['tiktok'], tiktokIssues: issues });
+      expect(blocked).toEqual({ ok: false, message: message + ' Nothing was scheduled.' });
+      expect(calls).toEqual([]);
+      await scheduleWhatFits(deps, saver(ready), LATER, { chosen: [SKY, TT], shown: [SKY], connected: 2, tiktokIssues: () => issue });
+      expect(calls).toEqual([{ draftId: 'd1', revision: 3, publishAt: new Date(LATER).toISOString(), socialAccountIds: ['sky'] }]);
+    });
 
     it("leaves TikTok out until who can see it is chosen: the others go without TikTok's consent, and TikTok alone answers TikTok's reason", async () => {
       const { deps, calls } = setUp();

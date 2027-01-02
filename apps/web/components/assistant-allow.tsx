@@ -8,8 +8,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { choicesReader, consentFingerprint, keepChoices } from '@/lib/allow-choices';
-import { canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
-import { allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
+import { ASSISTANT_STATS_NOTICE, canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
+import { allowDraftsRequest, allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
@@ -58,14 +58,14 @@ export function AssistantAllowScreen() {
       return setScreen('expired');
     }
     if (described.kind === 'unreachable') return setScreen('unreachable');
-    const socialAccounts = await listSocialAccounts(me.accountId).then((answer) => answer.accounts).catch(() => null);
+    const socialAccounts = described.value.draftsOnlySignIn ? [] : await listSocialAccounts(me.accountId).then((answer) => answer.accounts).catch(() => null);
     forgetSignUpPlace(browserStorage());
     const usable = socialAccounts === null ? null : socialAccounts.filter(canChooseAssistantPostingAccount).map((account) => account.id);
     const review = consentReview(described.value, me.accountId);
     const [requestKey, reviewKey] = await Promise.all([consentFingerprint(search), review ? consentFingerprint(JSON.stringify(review)) : null]);
     const kept = readKept(tabStorage(), me.accountId, requestKey, usable, reviewKey);
     const refresh = reviewingAgain.current || kept === 'stale';
-    const restored = review && !refresh ? kept : null;
+    const restored = review && !refresh && !described.value.draftsOnlySignIn ? kept : null;
     setChoice(restored ? { canPost: restored.canPost, socialAccountIds: restored.socialAccountIds } : refresh
       ? reviewAgainChoice(described.value.connected, usable)
       : startingChoice(described.value.connected, usable));
@@ -132,9 +132,12 @@ export function AssistantAllowScreen() {
       : frame('Nothing was connected', <p className="text-body text-ink-secondary [overflow-wrap:anywhere]">You can close this tab.</p>);
   }
 
-  const { name, address } = screen.request;
+  const { name, address, draftsOnlySignIn, connected } = screen.request;
   const review = screen.account ? consentReview(screen.request, screen.account) : null;
-  const submittedChoice = consentChoice(choice, screen.socialAccounts);
+  // A narrow sign-in has no posting controls. Echo only the reviewed settings, never a restored choice.
+  const submittedChoice = draftsOnlySignIn
+    ? { canPost: connected?.canPost ?? false, socialAccountIds: connected?.socialAccountIds ?? [] }
+    : consentChoice(choice, screen.socialAccounts);
   const retryAccounts = async () => {
     if (loadingAccounts || !screen.account) return;
     setLoadingAccounts(true);
@@ -146,7 +149,9 @@ export function AssistantAllowScreen() {
     if (!request || waiting || (allow && (!review || !submittedChoice))) return;
     setWaiting(allow ? 'allow' : 'deny');
     setMessage(null);
-    const result = allow && review && submittedChoice ? await allowRequest(request, submittedChoice, emails, review) : await denyRequest(request);
+    const result = allow && review && submittedChoice
+      ? await (draftsOnlySignIn ? allowDraftsRequest(request, submittedChoice, review) : allowRequest(request, submittedChoice, emails, review))
+      : await denyRequest(request);
     if (result.kind === 'ok') {
       // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
       // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.
@@ -162,7 +167,7 @@ export function AssistantAllowScreen() {
     setWaiting(null);
     if (result.kind === 'signed_out') {
       // The sign-in ended while the screen was open: the choices wait in this tab for the same account to come back.
-      if (screen.account && review && allow && submittedChoice) {
+      if (!draftsOnlySignIn && screen.account && review && allow && submittedChoice) {
         const [requestKey, reviewKey] = await Promise.all([consentFingerprint(request), consentFingerprint(JSON.stringify(review))]);
         if (requestKey && reviewKey) keepChoices(tabStorage(), screen.account, requestKey, { ...submittedChoice, emails: emails.read === null ? null : emails.ticked }, reviewKey);
       }
@@ -179,7 +184,7 @@ export function AssistantAllowScreen() {
       setScreen('expired');
     } else setMessage(result.kind === 'refused' ? result.message : notAnsweredLine(allow));
   };
-  const noAccountChosen = submittedChoice?.canPost === true && submittedChoice.socialAccountIds.length === 0;
+  const noAccountChosen = !draftsOnlySignIn && submittedChoice?.canPost === true && submittedChoice.socialAccountIds.length === 0;
 
   return frame(
     `Allow ${name} to use Builtiz?`,
@@ -195,10 +200,16 @@ export function AssistantAllowScreen() {
       </p>
       {/* Not a form: Enter on a choice must never press Allow. */}
       <div className="flex min-w-0 flex-col gap-4">
-        <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
-        {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
-        <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
-        <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} savedContentOn={screen.request.connected?.canReadSavedContent === true} />
+        {draftsOnlySignIn ? (
+          <DraftSignIn name={name} keepsPosting={connected?.canPost === true} savedContentOn={connected?.canReadSavedContent === true} />
+        ) : (
+          <>
+            <AssistantChoices name={name} value={choice} onChange={setChoice} socialAccounts={screen.socialAccounts} place="allow" disabled={waiting !== null} />
+            {screen.socialAccounts === null && screen.account ? <ConsentAccountListRetry waiting={loadingAccounts} onRetry={() => void retryAccounts()} /> : null}
+            <EmailBeforePostsBox name={name} canPost={choice.canPost} emails={emails} onChange={setEmails} disabled={waiting !== null} />
+            <AllowLimits name={name} canPost={choice.canPost} noAccountChosen={noAccountChosen} savedContentOn={screen.request.connected?.canReadSavedContent === true} />
+          </>
+        )}
         {!review ? (
           <CardMessage tone="problem">
             {CONSENT_UNAVAILABLE}{' '}
@@ -213,6 +224,26 @@ export function AssistantAllowScreen() {
         </Button>
       </div>
     </>,
+  );
+}
+
+function SavedContentReset() {
+  return <p className="text-body text-ink-secondary">Allowing again turns off access to saved templates and account groups. You can turn this on again in Settings, under AI assistants.</p>;
+}
+
+function DraftSignIn({ name, keepsPosting, savedContentOn }: { name: string; keepsPosting: boolean; savedContentOn: boolean }) {
+  return (
+    <div className="flex flex-col gap-3 text-body text-ink-secondary [overflow-wrap:anywhere]">
+      <div className="rounded-lg border border-border bg-secondary p-3">
+        <h2 className="mb-1 font-semibold text-foreground">Drafts only</h2>
+        <p>{name} can see connected accounts, read posts and edit drafts. It can’t schedule or post with this sign-in.</p>
+      </div>
+      <p>Assistants see a private label for each X account.</p>
+      <p>{ASSISTANT_STATS_NOTICE}</p>
+      {keepsPosting ? <p>Other sign-ins keep their existing posting access.</p> : null}
+      {savedContentOn ? <SavedContentReset /> : null}
+      <p>You can review access or disconnect {name} in Settings, under AI assistants.</p>
+    </div>
   );
 }
 
@@ -240,7 +271,7 @@ export function EmailBeforePostsBox({ name, canPost, emails, onChange, disabled 
 export function AllowLimits({ name, canPost, noAccountChosen, savedContentOn }: { name: string; canPost: boolean; noAccountChosen: boolean; savedContentOn: boolean }) {
   return (
     <div className="flex flex-col gap-1.5">
-      {savedContentOn ? <p className="text-body text-ink-secondary">Allowing again turns off access to saved templates and account groups. You can turn this on again in Settings, under AI assistants.</p> : null}
+      {savedContentOn ? <SavedContentReset /> : null}
       <p className="text-body font-semibold">Limits that always apply</p>
       <ul className="flex flex-col gap-1">
         {(canPost ? POSTING_LIMITS : [DRAFTS_ONLY_LIMIT]).map((line) => (

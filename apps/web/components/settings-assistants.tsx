@@ -5,7 +5,7 @@ import { assistantPostEmailsOf, type Assistant, type SocialAccount } from '@buil
 import { RULES } from '@builtiz/connectors/rules';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { ChevronDown, CircleAlert, Copy, Ellipsis, Search } from 'lucide-react';
+import { ChevronDown, CircleAlert, Copy, Ellipsis, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { AccountPicture } from '@/components/account-picture';
 import { AssistantChoices, type Choice } from '@/components/assistant-choices';
@@ -29,11 +29,13 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AssistantConfig } from '@/components/assistant-config';
 import { AssistantLaunch } from '@/components/assistant-launch';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/skeleton';
 import {
   ASSISTANTS_PROMISE,
+  CHOICES,
+  SHARED_ASSISTANT_ACCESS,
   changeLine,
   choicesFor,
   connectedLine,
@@ -70,7 +72,7 @@ import { say } from '@/lib/toasts';
 import { CardMessage } from './sign-in/pieces';
 
 const ASSISTANT_DISCONNECTED = "Builtiz couldn't find this AI assistant. It may already be disconnected.";
-const UNREACHABLE = "Builtiz couldn't do this right now. Nothing was changed. Try again in 1 minute.";
+const CHANGE_UNCONFIRMED = "Builtiz couldn't confirm the permission change. Reload to check access and try again if needed.";
 
 /**
  * Settings > AI assistants (Register 9 Dec, 17): the promise once, then each connected assistant with its mark, name
@@ -85,6 +87,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
   const [emails, setEmails] = useState<boolean | null>(null);
   const [changing, setChanging] = useState<Assistant | null>(null);
   const [changeWarning, setChangeWarning] = useState<string | null>(null);
+  const { shown: zone } = useTimeZone();
   const [asking, setAsking] = useState<Assistant | null>(null);
   const [checking, setChecking] = useState(false);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -182,15 +185,29 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
 
   const disconnect = async (assistant: Assistant) => {
     const answer = await disconnectAssistant(assistant.id);
-    // Not found: already disconnected, from another tab or device. Either way it is gone.
+    if (answer.kind === 'signed_out') return;
+    if (answer.kind === 'refused' && answer.status !== 408 && answer.status !== 404) {
+      say(answer.message, { tone: 'failed' });
+      return;
+    }
+    let connections = assistants;
     if (answer.kind === 'ok' || (answer.kind === 'refused' && answer.status === 404)) {
       afterAssistantChange();
       setAssistants((list) => list?.filter((other) => other.id !== assistant.id) ?? list);
-      say(`${assistant.name} is disconnected. It can no longer use Builtiz.`, { tone: 'worked' });
-      heading.current?.focus();
-      return;
+    } else {
+      // A lost response can follow a successful disconnect. Never repeat the request.
+      connections = await load();
+      if (!connections || connections.some(item => item.id === assistant.id)) {
+        say(connections ? `${assistant.name} is still connected.` : "Builtiz couldn't confirm the disconnection. Check connections before trying again.", { tone: 'failed' });
+        return;
+      }
     }
-    if (answer.kind !== 'signed_out') say(answer.kind === 'refused' ? answer.message : UNREACHABLE, { tone: 'failed' });
+    // The same client can reconnect with a new ID while the first disconnect is in flight.
+    const another = connections?.some(item => item.id !== assistant.id && item.name === assistant.name);
+    say(another
+      ? `Connection removed. Another connection named ${assistant.name} is still listed.`
+      : `Removed this connection to ${assistant.name}.`, { tone: 'worked' });
+    heading.current?.focus();
   };
 
   const linkedAccount = target
@@ -336,6 +353,7 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
       ) : null}
       <AlertDialog open={asking !== null} onOpenChange={(isOpen) => (isOpen ? undefined : setAsking(null))}>
         <AlertDialogContent
+          className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto]"
           onCloseAutoFocus={(event) => {
             // After Keep connected or Escape, back to the row's "…"; after Disconnect the row is gone and the
             // keyboard goes to the section's heading (`disconnect`).
@@ -345,9 +363,11 @@ export function SettingsAssistants({ choices }: { choices: PickerChoice[] }) {
         >
           {asking ? (
             <>
-              <AlertDialogHeader>
-                <AlertDialogTitle className="[overflow-wrap:anywhere]">Disconnect {asking.name}?</AlertDialogTitle>
+              <AlertDialogHeader role="region" aria-label="Connection details" tabIndex={0} className="min-h-0 overflow-y-auto overscroll-contain [overflow-wrap:anywhere]">
+                <AlertDialogTitle>Disconnect {asking.name}?</AlertDialogTitle>
                 <AlertDialogDescription>
+                  <span className="block">{asking.address}</span>
+                  <span className="mb-3 block">{connectedLine(asking.connectedAt, Date.now(), zone)}</span>
                   {disconnectWords(asking.name, asking.address)}
                 </AlertDialogDescription>
               </AlertDialogHeader>
@@ -717,10 +737,18 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
   const savedContentChanged = !account && original.canReadSavedContent !== undefined && savedContent !== original.canReadSavedContent;
   const change = account ? changeAccountPosting(original, account.id, posting) : settingsAccessChange(original, choice, socialAccounts, savedContent);
   const [requiresReload, setRequiresReload] = useState(false);
+  const missingDestination = !account && choice.canPost && socialAccounts?.some(canChooseAssistantPostingAccount) &&
+    !socialAccounts.some(item => canChooseAssistantPostingAccount(item) && choice.socialAccountIds.includes(item.id));
   const saveDisabled = requiresReload || !change || !postingChanged || Boolean(cannotGrant && posting);
   const accountCheckbox = useRef<HTMLInputElement>(null);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  const formId = useId();
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const problemRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (problem) problemRef.current?.focus();
+  }, [problem]);
   const save = async () => {
     if (waiting || saveDisabled || !change) return;
     setWaiting(true);
@@ -728,8 +756,16 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
     const { canPost, socialAccountIds, address, name } = original;
     const expectedAccess = { canPost, socialAccountIds, address, name, canReadSavedContent: original.canReadSavedContent };
     const answer = await saveAssistantAccess(assistant.id, { ...change, expectedAccess });
-    if (answer.kind === 'refused' && answer.status === 409) {
-      const latest = (await reload())?.find(item => item.id === assistant.id);
+    // A timeout does not tell us which permissions are active. Read them back without retrying the change.
+    if (answer.kind === 'unreachable' || (answer.kind === 'refused' && (answer.status === 409 || answer.status === 408))) {
+      const connections = await reload();
+      if (!connections) {
+        setRequiresReload(true);
+        setProblem(CHANGE_UNCONFIRMED);
+        setWaiting(false);
+        return;
+      }
+      const latest = connections.find(item => item.id === assistant.id);
       if (!latest) {
         onIdentityChanged("Builtiz couldn't confirm this assistant is still connected. Reopen its settings to review access.");
         return;
@@ -742,7 +778,9 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
       setChoice(settingsChoice(latest));
       setSavedContent(latest.canReadSavedContent ?? false);
       setPosting(!!account && accountMayPost(latest, account.id));
-      setProblem('Assistant access changed. Review the current permissions before saving.');
+      setProblem(answer.kind === 'refused' && answer.status === 409
+        ? 'Assistant access changed. Review the current permissions before saving.'
+        : "Builtiz couldn't confirm the change. Review the current permissions before saving.");
       setWaiting(false);
       return;
     }
@@ -760,6 +798,7 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
       }
       setWaiting(false);
       if (account && accountMayPost(answer.value, account.id) !== posting) {
+        setRequiresReload(true);
         setProblem("Builtiz couldn't confirm that permission change. Reload this page to check the current permissions.");
         return;
       }
@@ -768,104 +807,118 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
       setWaiting(false);
       if (answer.kind === 'refused' && answer.status === 404 && answer.message !== ASSISTANT_DISCONNECTED) {
         setRequiresReload(true);
-        setProblem("Builtiz couldn't confirm the permission change. Reload to check access and try again if needed.");
+        setProblem(CHANGE_UNCONFIRMED);
       } else if (answer.kind !== 'signed_out') {
-        setProblem(answer.kind === 'refused' ? answer.message : UNREACHABLE);
+        setProblem(answer.message);
       }
     }
   };
   return (
     <Dialog open onOpenChange={(open) => (open || waiting ? undefined : onClose())}>
-      {/* Taller than the window with many social accounts: it scrolls inside, so its buttons stay reachable. */}
+      {/* Only the review scrolls. A long account list must not cover the actions or a focused input. */}
       <DialogContent
-        closeDisabled={waiting}
-        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] overflow-y-auto"
+        showCloseButton={false}
+        className="max-h-[90dvh] grid-cols-[minmax(0,1fr)] grid-rows-[minmax(0,1fr)_auto] gap-0 overflow-hidden p-0"
         onOpenAutoFocus={(event) => {
-          const checkbox = accountCheckbox.current;
-          if (!checkbox || checkbox.disabled) return;
           event.preventDefault();
-          checkbox.focus();
+          const checkbox = accountCheckbox.current;
+          if (checkbox && !checkbox.disabled) checkbox.focus();
+          else titleRef.current?.focus();
         }}
       >
-        <DialogHeader>
-          <DialogTitle className="[overflow-wrap:anywhere]">
-            {account ? `Manage posting access for ${original.name}` : `Change what ${original.name} may do`}
-          </DialogTitle>
-          <DialogDescription className="[overflow-wrap:anywhere]">
-            {account ? `${RULES[account.network].name} · ${shownName(account)}` : changeLine(original)}
-          </DialogDescription>
-          <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{original.address}</p>
-          {/* Moved here from the row, which says only when it was last used. */}
-          <p className="text-xs text-muted-foreground">{connectedLine(original.connectedAt, Date.now(), zone)}</p>
-        </DialogHeader>
-        <form
-          className="flex min-w-0 flex-col gap-4"
-          noValidate
-          onSubmit={(event) => {
-            event.preventDefault();
-            void save();
-          }}
-        >
-          {account ? (
-            <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border p-3 text-body font-semibold">
-              <input
-                ref={accountCheckbox}
-                type="checkbox"
-                className="size-4 shrink-0 accent-foreground"
-                checked={posting}
-                disabled={waiting || (cannotGrant && !posting)}
-                onChange={event => setPosting(event.target.checked)}
-              />
-              <span className="[overflow-wrap:anywhere]">Allow {original.name} to post to {shownName(account)}</span>
-            </label>
-          ) : (
-            <AssistantChoices name={original.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(original)} />
-          )}
-          {!account && original.canReadSavedContent !== undefined ? (
-            <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
-              <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground" checked={savedContent}
-                disabled={waiting} onChange={event => setSavedContent(event.target.checked)} />
-              <span className="min-w-0">
-                <span className="block text-body font-semibold">Allow access to saved templates and groups</span>
-                <span className="block text-body text-muted-foreground">This assistant can read saved template text, group names and their accounts. Turn off access here at any time.</span>
-              </span>
-            </label>
-          ) : null}
-          {!account && choice.canPost && !change && socialAccounts?.some(canChooseAssistantPostingAccount) ? (
-            <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
-          ) : null}
-          {cannotGrant ? <p className="text-body text-muted-foreground">Schedule TikTok posts in Builtiz.</p> : null}
-          {account?.network === 'x' ? (
+        <div className="relative min-h-0 overflow-y-auto overscroll-contain scroll-py-3 p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle ref={titleRef} tabIndex={-1} className="mr-11 leading-snug [overflow-wrap:anywhere]">
+              {account ? `Manage posting access for ${original.name}` : `Change what ${original.name} may do`}
+            </DialogTitle>
+            <DialogDescription className="[overflow-wrap:anywhere]">
+              {account ? `${RULES[account.network].name} · ${shownName(account)}` : changeLine(original)}
+            </DialogDescription>
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{original.address}</p>
+            {/* Moved here from the row, which says only when it was last used. */}
+            <p className="text-xs text-muted-foreground">{connectedLine(original.connectedAt, Date.now(), zone)}</p>
+            <DialogClose asChild>
+              <Button variant="ghost" size="icon-sm" className="absolute right-2 top-2 pointer-coarse:size-11" disabled={waiting}>
+                <X aria-hidden="true" /><span className="sr-only">Close</span>
+              </Button>
+            </DialogClose>
+          </DialogHeader>
+          <form
+            id={formId}
+            className="mt-4 flex min-w-0 flex-col gap-4"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              void save();
+            }}
+          >
+            {account ? (
+              <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-border p-3 text-body font-semibold">
+                <input
+                  ref={accountCheckbox}
+                  type="checkbox"
+                  className="size-4 shrink-0 accent-foreground"
+                  checked={posting}
+                  disabled={waiting || (cannotGrant && !posting)}
+                  onChange={event => setPosting(event.target.checked)}
+                />
+                <span className="[overflow-wrap:anywhere]">Allow {original.name} to post to {shownName(account)}</span>
+              </label>
+            ) : (
+              <AssistantChoices name={original.name} value={choice} onChange={setChoice} socialAccounts={socialAccounts} place="settings" disabled={waiting} choices={choicesFor(original)} />
+            )}
+            {!account && original.canReadSavedContent !== undefined ? (
+              <label className="flex cursor-pointer items-start gap-3 rounded-lg border border-border p-3">
+                <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-foreground" checked={savedContent}
+                  disabled={waiting} onChange={event => setSavedContent(event.target.checked)} />
+                <span className="min-w-0">
+                  <span className="block text-body font-semibold">Allow access to saved templates and groups</span>
+                  <span className="block text-body text-muted-foreground">This assistant can read saved template text, group names and their accounts. Turn off access here at any time.</span>
+                </span>
+              </label>
+            ) : null}
+            {missingDestination && !change ? (
+              <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
+            ) : null}
+            {cannotGrant ? <p className="text-body text-muted-foreground">Schedule TikTok posts in Builtiz.</p> : null}
+            {account?.network === 'x' ? (
+              <p className="text-body text-muted-foreground">
+                {xAssistantAccountLabel(account.id)}. {X_ASSISTANT_ACCESS}
+              </p>
+            ) : null}
+            {account && posting && !cannotGrant ? (
+              <p className="text-body text-muted-foreground">
+                {choicesFor(original) === CHOICES ? `${SHARED_ASSISTANT_ACCESS} ` : null}{choicesFor(original)[0].hint}
+              </p>
+            ) : null}
+            {account && posting && !cannotGrant && !original.canPost ? <p className="text-body text-muted-foreground">{changeLine(original)}</p> : null}
+            {account ? (
+              <Link href={account.state === 'needs_reconnecting' ? reconnectAddress(account.id) : socialAccountAccessHref(account.id)} className="text-body font-semibold text-link underline [overflow-wrap:anywhere]">
+                {account.state === 'needs_reconnecting' ? `Reconnect ${shownName(account)} on ${RULES[account.network].name}` : 'View account permissions'}
+              </Link>
+            ) : null}
             <p className="text-body text-muted-foreground">
-              {xAssistantAccountLabel(account.id)}. {X_ASSISTANT_ACCESS}
+              Removing posting access still lets the assistant read and edit drafts. Already scheduled posts stay on the calendar.
+              {' '}<Link className="font-semibold text-link underline" href="/calendar">View Calendar</Link>
             </p>
-          ) : null}
-          {account && posting && !cannotGrant ? <p className="text-body text-muted-foreground">{choicesFor(original)[0].hint}</p> : null}
-          {account && posting && !cannotGrant && !original.canPost ? <p className="text-body text-muted-foreground">{changeLine(original)}</p> : null}
-          {account ? (
-            <Link href={account.state === 'needs_reconnecting' ? reconnectAddress(account.id) : socialAccountAccessHref(account.id)} className="text-body font-semibold text-link underline [overflow-wrap:anywhere]">
-              {account.state === 'needs_reconnecting' ? `Reconnect ${shownName(account)} on ${RULES[account.network].name}` : 'View account permissions'}
-            </Link>
-          ) : null}
-          <p className="text-body text-muted-foreground">
-            Removing posting access still lets the assistant read and edit drafts. Already scheduled posts stay on the calendar.
-            {' '}<Link className="font-semibold text-link underline" href="/calendar">View Calendar</Link>
-          </p>
-          {problem ? (
-            <CardMessage tone="problem">
-              {problem}{' '}
-              {requiresReload ? <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button> : null}
-            </CardMessage>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="secondary" disabled={waiting} onClick={onClose}>
-              Keep as it is
-            </Button>
-            <Button type="submit" disabled={saveDisabled} aria-disabled={waiting || undefined}>
-              {waiting ? 'Saving…' : 'Save changes'}
-            </Button>
-          </DialogFooter>
-        </form>
+            {problem ? (
+              <div ref={problemRef} tabIndex={-1} className="rounded-lg">
+                <CardMessage tone="problem">
+                  {problem}{' '}
+                  {requiresReload ? <Button type="button" variant="outline" size="sm" onClick={() => window.location.reload()}>Reload page</Button> : null}
+                </CardMessage>
+              </div>
+            ) : null}
+          </form>
+        </div>
+        <DialogFooter className="m-0 grid grid-cols-2 bg-popover p-3 sm:flex sm:px-6">
+          <Button type="button" variant="secondary" className="h-auto min-h-11 whitespace-normal px-2" disabled={waiting} onClick={onClose}>
+            Keep as it is
+          </Button>
+          <Button type="submit" form={formId} className="h-auto min-h-11 whitespace-normal px-2" disabled={saveDisabled} aria-disabled={waiting || undefined}>
+            {waiting ? 'Saving…' : 'Save changes'}
+          </Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

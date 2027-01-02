@@ -46,3 +46,11 @@ it('asks for a sign-in check before retrying an uncertain private signup', () =>
   expect(html).not.toContain('href="/create-account"');
   expect(html.indexOf('href="/sign-in"')).toBeLessThan(html.indexOf('Reload this page'));
 });
+
+it.each(['made', 'taken', 'uncertain', 'closed'] as const)('gives a public email link a sign-in path after %s even if signup was open', (kind) => {
+  const html = renderToStaticMarkup(createElement(ChoosePasswordLinkRecovery, { kind, privateLink: false, canSignUp: true }));
+  expect(html).toContain('href="/sign-in"');
+  expect(html).not.toMatch(/href="\/create-account"|invitation|invited you|Set-up code/);
+  expect(html.includes('Reload this page')).toBe(kind === 'uncertain');
+  if (kind === 'closed') expect(html).toContain('No account was created');
+});

@@ -43,7 +43,7 @@ const flows = [
 type Flow = (typeof flows)[number];
 type Scenario = 'saved content' | 'new connection' | 'offline list' | 'stale' | 'older description' | 'missing reviewed route';
 
-async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
+async function consentFixture(page: Page, flow: Flow, scenario: Scenario, draftsOnlySignIn = false) {
   const connected = {
     id: assistantId, ...flow.client, canPost: true, socialAccountIds: [firstId],
     ...(scenario === 'saved content' ? { canReadSavedContent: true } : {}),
@@ -80,9 +80,17 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
       accountId,
       accessVersion: fresh ? 'absent:fixture' : 'active:fixture',
     };
-    return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed } });
+    return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed, ...(draftsOnlySignIn ? { draftsOnlySignIn } : {}) } });
   });
-  await page.route(`**${flow.endpoint}/reviewed`, route => {
+  if (draftsOnlySignIn) {
+    // A previous API can accept the older reviewed route but cannot preserve these destination choices.
+    await page.route(`**${flow.endpoint}/reviewed`, route => {
+      legacyWrites.push(route.request().postDataJSON());
+      return route.fulfill({ json: redirect });
+    });
+  }
+  const reviewedRoute = draftsOnlySignIn ? 'drafts-reviewed' : 'reviewed';
+  await page.route(`**${flow.endpoint}/${reviewedRoute}`, route => {
     reviewedWrites.push(route.request().postDataJSON());
     if (scenario === 'missing reviewed route') {
       return route.fulfill({ status: 404, json: { message: 'Review is unavailable.' } });
@@ -106,6 +114,66 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario) {
   return { reviewedWrites, legacyWrites, denials, expectedAccess, descriptions: () => descriptions };
 }
 
+for (const scenario of ['new connection', 'saved content', 'stale'] as const) {
+  test(`drafts-only browser request keeps posting settings separate · ${scenario}`, async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    let accountReads = 0;
+    page.on('request', request => { if (new URL(request.url()).pathname === '/api/social-accounts') accountReads++; });
+    const flow = flows[0];
+    const fixture = await consentFixture(page, flow, scenario, true);
+    const allow = page.getByRole('button', { name: 'Allow', exact: true });
+    const kept = page.getByText('Other sign-ins keep their existing posting access.');
+    await expect(page.getByRole('heading', { name: 'Drafts only' })).toBeVisible();
+    await expect(page.getByText(/schedule or post with this sign-in/)).toBeVisible();
+    await expect(page.getByText('Assistants see a private label for each X account.')).toBeVisible();
+    await expect(page.getByText('When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time.')).toBeVisible();
+    if (scenario === 'new connection') {
+      await expect(allow).toBeInViewport({ ratio: 1 });
+      await expect(page.getByRole('button', { name: 'Not now' })).toBeInViewport({ ratio: 1 });
+    }
+    await expect(page.getByRole('radio')).toHaveCount(0);
+    await expect(page.getByRole('checkbox')).toHaveCount(0);
+    await expect(kept).toHaveCount(scenario === 'new connection' ? 0 : 1);
+    await expect(page.getByText(/Allowing again turns off/)).toHaveCount(scenario === 'saved content' ? 1 : 0);
+    expect(accountReads).toBe(0);
+    expect(fixture.reviewedWrites).toHaveLength(0);
+    await allow.click();
+    await expect.poll(() => fixture.reviewedWrites.length).toBe(1);
+    const fresh = scenario === 'new connection';
+    expect(fixture.reviewedWrites[0]).toEqual({
+      ...flow.input, expectedAccountId: accountId, expectedClient: flow.client, expectedVersion: fresh ? 'absent:fixture' : 'active:fixture',
+      expectedAccess: fresh ? null : fixture.expectedAccess, canPost: !fresh, socialAccountIds: fresh ? [] : [firstId],
+    });
+    expect(fixture.legacyWrites).toEqual([]);
+    if (scenario === 'stale') {
+      await expect(page.getByText(/Assistant access changed/)).toBeVisible();
+      await expect(kept).toHaveCount(0);
+      await expect(page.getByRole('radio')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Not now' }).click();
+      await expect.poll(() => fixture.denials.length).toBe(1);
+      expect(fixture.reviewedWrites).toHaveLength(1);
+    }
+  });
+}
+
+test('drafts-only browser consent requires the dedicated route and never falls back', async ({ page, traffic }) => {
+  const flow = flows[0];
+  const fixture = await consentFixture(page, flow, 'missing reviewed route', true);
+  const allow = page.getByRole('button', { name: 'Allow', exact: true });
+  await allow.click();
+  await expect(allow).toBeDisabled();
+  await expect(page.getByText(/couldn't confirm this permission review/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  expect(fixture.reviewedWrites).toHaveLength(1);
+  expect(fixture.legacyWrites).toEqual([]);
+  expect(traffic.sent.filter(sent => sent.method === 'POST' && new URL(sent.url).pathname.startsWith(flow.endpoint)).map(sent => new URL(sent.url).pathname)).toEqual([
+    `${flow.endpoint}/drafts-reviewed`,
+  ]);
+  await page.getByRole('button', { name: 'Not now', exact: true }).click();
+  await expect(page).toHaveURL(completed);
+  expect(fixture.denials).toEqual([flow.input]);
+});
+
 for (const flow of flows) {
   test(`${flow.label} consent starts a new connection with Drafts only`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 840 });
@@ -117,9 +185,12 @@ for (const flow of flows) {
     const second = page.getByRole('checkbox', { name: /consent-1\.example\.test/ });
 
     await expect(drafts).toBeChecked();
+    const statsNotice = page.getByText(/save the public counts and time/);
+    await expect(statsNotice).toHaveCount(flow.label === 'browser' ? 1 : 0);
     await expect(first).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Select all', exact: true })).toHaveCount(0);
     await posting.check();
+    await expect(statsNotice).toHaveCount(flow.label === 'browser' ? 1 : 0);
     await expect(first).not.toBeChecked();
     await expect(second).not.toBeChecked();
     await first.check();

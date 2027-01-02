@@ -121,6 +121,34 @@ async function orangeInView(page: Page): Promise<number> {
   });
 }
 
+test.describe('guide actions on touch screens', () => {
+  test.use({ hasTouch: true, viewport: { width: 375, height: 820 } });
+
+  test('the header keeps the orange action and setup shortcuts have room to tap', async ({ page }) => {
+    for (const path of ['/', '/networks', '/networks/linkedin']) {
+      await page.goto(E2E.siteUrl + path);
+      const guide = page.locator('[data-draft-pair] a[href^="/assistants/"]').first();
+      await guide.scrollIntoViewIfNeeded();
+      await expect(guide).toBeInViewport();
+      await expect.soft(guide).toHaveCSS('background-color', 'rgb(27, 29, 34)', { timeout: 1500 });
+      expect.soft(await orangeInView(page)).toBe(1);
+      if (path === '/') {
+        for (const name of ['Try a sample with AI', 'Try the editor', 'Take the product tour', 'See setup and permissions', 'Compare plans and X limits']) {
+          const link = page.getByRole('main').getByRole('link', { name, exact: true }).first();
+          await expect(link).toBeVisible();
+          expect.soft(await link.evaluate(element => element.getBoundingClientRect().height), name).toBeGreaterThanOrEqual(44);
+        }
+      }
+    }
+    await page.goto(E2E.siteUrl + '/assistants/claude');
+    for (const label of ['Copy a draft request', 'Already connected?', 'Need help?', 'Access to templates and groups']) {
+      const item = page.locator('main a, main summary').filter({ hasText: label }).first();
+      await expect(item).toBeVisible();
+      expect.soft(await item.evaluate(element => element.getBoundingClientRect().height), label).toBeGreaterThanOrEqual(44);
+    }
+  });
+});
+
 test('the public pages show one orange button in view while a visitor moves between them in the browser', async ({ page }) => {
   // Moved by the pages' own links, so the bar stays and only the page under it changes, as for a visitor.
   await page.goto(`${E2E.siteUrl}/`);

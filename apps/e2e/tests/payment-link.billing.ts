@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PERSON } from './person.ts';
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -146,4 +147,40 @@ test('missing, malformed and repeated links keep checkout unavailable', async ({
     await expect(page.getByRole('button', { name: 'Continue to sandbox checkout' })).toHaveCount(0);
   }
   expect(loads).toBe(0);
+});
+
+test('payment link completion survives sign-in and waits through stale open and restart responses', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const emit = await silentPaymentForm(page);
+  let starts = 0;
+  let reported = 'open';
+  await page.route('**/api/plan/checkout', route => { starts++; return route.abort(); });
+  await page.route('**/api/plan', route => route.fulfill({ json: reported === 'active' ? {
+    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+  } : {
+    plan: 'free', checkoutAvailable: true,
+    checkout: { state: reported, plan: 'builder', billingInterval: 'month', transactionId },
+  } }));
+  await page.goto(`/pay?_ptxn=${transactionId}`);
+  await page.getByRole('button', { name: 'Continue to sandbox checkout' }).click();
+  await expect(page.locator('html')).toHaveAttribute('data-fixture-checkout', 'open');
+  await emit('checkout.completed', transactionId);
+  await expect(page.getByText('Check your plan in Builtiz for the payment status.')).toBeVisible();
+  await page.getByRole('link', { name: 'View plan in Builtiz' }).click();
+  await expect(page).toHaveURL(url => url.pathname === '/sign-in' && url.searchParams.get('next') === '/settings/plan');
+  await page.getByLabel('Email', { exact: true }).fill(PERSON.email);
+  await page.getByLabel('Password', { exact: true }).fill(PERSON.password);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  const waiting = page.getByText('Waiting for payment confirmation.', { exact: true });
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  reported = 'restart';
+  await page.reload();
+  await expect(waiting).toBeVisible();
+  await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
+  reported = 'active';
+  await expect(page.getByText('Next renewal', { exact: true })).toBeVisible({ timeout: 8500 });
+  await expect(waiting).toHaveCount(0);
+  expect(starts).toBe(0);
 });

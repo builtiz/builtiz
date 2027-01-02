@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useState, useSyncExternalStore } from 'react';
+import { usePublicCopy } from './use-public-copy';
 import Link from 'next/link';
 import { ArrowUpRight, Check, Copy, MessageCircle } from 'lucide-react';
 import type { AssistantStorySample } from '@/lib/site-assistant-stories';
@@ -31,31 +32,17 @@ const subscribe = () => () => {};
 const ready = () => true;
 const pending = () => false;
 
-export function StoryCopy({ text, what, label = 'Copy' }: { text: string; what: string; label?: string }) {
+export function StoryCopy({ textId, text, what, label = 'Copy' }: { textId: string; text: string; what: string; label?: string }) {
   const interactive = useSyncExternalStore(subscribe, ready, pending);
-  const [state, setState] = useState<'copied' | 'unavailable' | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => clearTimeout(timer.current ?? undefined), []);
-  async function copy() {
-    clearTimeout(timer.current ?? undefined);
-    try {
-      await navigator.clipboard.writeText(text);
-      setState('copied');
-      timer.current = setTimeout(() => setState(null), 2000);
-    } catch {
-      setState('unavailable');
-    }
-  }
+  const { copy, copied, manual, message } = usePublicCopy(textId, text);
   return (
     <span className={styles.copyControl}>
       <Button type="button" variant="outline" disabled={!interactive} onClick={() => void copy()} className={styles.copy}>
-        {state === 'copied' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-        {state === 'copied' ? 'Copied' : label}
+        {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+        {copied ? 'Copied' : label}
         <span className="sr-only"> {what}</span>
       </Button>
-      <span role="status" className={state === 'unavailable' ? styles.copyError : 'sr-only'}>
-        {state === 'copied' ? 'Copied.' : state === 'unavailable' ? 'Select the text and copy it yourself.' : ''}
-      </span>
+      <span role="status" className={manual ? styles.copyError : 'sr-only'}>{message}</span>
     </span>
   );
 }
@@ -116,7 +103,7 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
           <div className={styles.id}>
             {assistant ? <AssistantLogo id={assistant.id} size="directory" /> : <MessageCircle className="size-7" aria-hidden="true" />}
             <strong>Your prompt</strong>
-            <StoryCopy key={prompt} text={prompt} what="prompt" />
+            <StoryCopy textId="example-request" key={prompt} text={prompt} what="prompt" />
           </div>
           <p id="example-request" aria-live="polite">{prompt}</p>
           <label className={styles.saveRequest}>
@@ -136,10 +123,10 @@ export function StoryExamplePanel({ assistant: original, networks, paidAvailable
               <strong>{selected.name}</strong>
               <small>Draft</small>
             </div>
-            <p data-pair-draft={directory ? '' : undefined}>{draft}</p>
+            <p id="example-result" data-pair-draft={directory ? '' : undefined}>{draft}</p>
           </div>
           <div className={styles.bottom}>
-            <StoryCopy key={draft} text={draft} what={`for ${selected.name}`} label="Copy draft" />
+            <StoryCopy textId="example-result" key={draft} text={draft} what={`for ${selected.name}`} label="Copy draft" />
             <Link className={styles.netinfo} href={href}>{selected.name} guide <ArrowUpRight className="size-4" aria-hidden="true" /></Link>
           </div>
         </div>

@@ -274,10 +274,10 @@ export function PostList({ view, openDraftId }: { view: PostView; openDraftId: s
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
-                              {/* A failed post is opened to pick a time and schedule it again. */}
+                              {/* An uncertain delivery needs review before a retry. */}
                               {actions.includes('schedule_again') ? (
                                 <DropdownMenuItem asChild>
-                                  <Link href={`/drafts/${post.draftId}?view=${view}`}>Schedule again</Link>
+                                  <Link href={`/drafts/${post.draftId}?view=${view}`}>{rows.some(couldStillAppear) ? 'Check delivery' : 'Schedule again'}</Link>
                                 </DropdownMenuItem>
                               ) : null}
                               {actions.includes('change_time') ? <DropdownMenuItem

@@ -12,5 +12,5 @@ export function StoryExample({ assistant }: StoryProps) {
 }
 
 export function StoryPrompts({ assistant }: StoryProps) {
-  return <StoryPromptLibrary assistant={assistant && { id: assistant.id, name: assistant.name }} networks={liveNetworks()} paidAvailable={pricingStatus() === 'open'} />;
+  return <StoryPromptLibrary assistant={assistant && { id: assistant.id, name: assistant.name }} networks={liveNetworks()} />;
 }

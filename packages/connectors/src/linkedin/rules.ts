@@ -23,8 +23,6 @@ export const LINKEDIN_RULES: NetworkRules = {
   signIn: 'network-page',
   renewal: 'person',
   signInDays: 60,
-  // "in/me" opens the profile of whoever is signed in to LinkedIn, so Builtiz needs no profile address.
-  ownPosts: 'https://www.linkedin.com/in/me/recent-activity/all/',
   // Where LinkedIn folds a long post behind "…see more" in the feed: about 210 characters (it may fold sooner, at 3 lines).
   preview: { fold: 210 },
   // LinkedIn's own page of the apps a person allowed, where Builtiz can be removed on LinkedIn too.

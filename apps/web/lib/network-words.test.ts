@@ -135,7 +135,8 @@ describe('the tabs over the words, and where the editor marks', () => {
   it('marks the shared words from the smallest limit of the networks that post them', () => {
     expect(markFrom('shared', ['bluesky', 'linkedin'], words('Hi'))).toBe(300);
     expect(markFrom('shared', ['bluesky', 'linkedin'], words('Hi', { bluesky: 'Yo' }))).toBe(3000);
-    expect(markFrom('shared', [], words('Hi'))).toBe(280);
+    expect(markFrom('shared', [], words('x'.repeat(400)))).toBe(Number.MAX_SAFE_INTEGER);
+    expect(markFrom('shared', ['test'], words('x'.repeat(400)))).toBe(280);
     expect(markFrom('bluesky', ['bluesky'], words('Hi', { bluesky: 'Yo' }))).toBe(300);
   });
 });

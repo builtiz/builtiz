@@ -119,7 +119,7 @@ main:has(> .story) {
   margin: .75rem auto 0;
   color: var(--foreground);
 }
-.more summary, .protocol summary { padding-block: .75rem; font-weight: 700; }
+.more summary, .protocol summary { min-height: 2.75rem; padding-block: .75rem; font-weight: 700; }
 .more > :not(summary) { text-align: left; }
 .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.25rem; text-align: left; }
 .modes article { padding: 2rem; border-radius: 1.5rem; background: #e8efff; }
@@ -144,6 +144,7 @@ main:has(> .story) {
 .questions { grid-template-columns: .85fr 1.65fr; align-items: start; }
 .questions > div:first-child { position: sticky; top: 7rem; }
 .questions > div:first-child p { margin: 1rem 0 .25rem; }
+.questions > div:first-child > a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .questions details { border-bottom: 1px solid #dce0e8; }
 .questions details p + p { margin-top: .875rem; }
 .finish { background: linear-gradient(118deg, #e8f0ff, #c3d0ff); }
@@ -251,9 +252,20 @@ main:has(> .story) {
 .heroNetworkRow a:hover { border-color: var(--input-edge); }
 .heroNetworkRow svg { width: 1.375rem; height: 1.375rem; }
 .copy .returning { margin: 1rem 0 0; font-size: .9375rem; }
+.returning a, .free a { display: inline-flex; align-items: center; min-height: 2.75rem; }
 .returning a { font-weight: 650; text-decoration: underline; text-underline-offset: .2em; }
 .permissions .permissionScope { margin: -1.25rem auto 1.25rem; max-width: 40rem; color: var(--ink-secondary); }
 .permissions .note { margin-top: 0; }
+.accessNotes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem 1.25rem;
+  margin-top: 1.25rem;
+  text-align: left;
+  font-size: 1rem;
+}
+.accessNotes dt { font-weight: 700; }
+.accessNotes dd { color: var(--ink-secondary); margin-top: .25rem; }
 
 .disclosureSummary {
   list-style: none;

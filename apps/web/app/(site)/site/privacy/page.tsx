@@ -18,6 +18,8 @@ import { pageMetadata } from '@/lib/site-map';
 export const metadata: Metadata = pageMetadata('/privacy');
 
 const signInWith = HOSTED_SIGN_IN.join(' or ');
+// The saved stats use the same fixed hour boundary for all accounts, regardless of display zone.
+const statsTimeZone = 'UTC';
 
 export default function PrivacyPage() {
   const bluesky = HOSTED_NETWORKS.bluesky === 'live';
@@ -211,6 +213,13 @@ export default function PrivacyPage() {
                   </li>
                 ) : null}
                 <li>For each post: its link on the network, and whether it was posted.</li>
+                {bluesky || mastodon ? (
+                  <li>
+                    When you or a connected assistant check public stats on {bluesky && mastodon ? 'Bluesky or Mastodon' : bluesky ? 'Bluesky' : 'Mastodon'},
+                    Builtiz can save the counts and the time of the check so you can compare them later. It saves at most one set of counts per post
+                    in each hour of the day, measured in <abbr title="Coordinated Universal Time">{statsTimeZone}</abbr>.
+                  </li>
+                ) : null}
               </List>
               <P>
                 Builtiz stores each network sign-in encrypted. It reads nothing else from your networks. It never reads your feed, your messages, or who
@@ -448,6 +457,9 @@ export default function PrivacyPage() {
       body: (
         <List>
           <li>Your account and your work: until you delete your account.</li>
+          {bluesky || mastodon ? (
+            <li>Saved counts stay with the post record in Builtiz. Builtiz removes them when it deletes that record or your account.</li>
+          ) : null}
           <li>
             A saved post template stays until you remove it or delete your account. Removing a template erases its name and text.
             Builtiz keeps its ID and removal time until you delete your account. This keeps an interrupted save from bringing it back.
@@ -570,7 +582,7 @@ export default function PrivacyPage() {
     <LegalPage
       art="privacy"
       title="Privacy policy"
-      effective="2026-12-31"
+      effective="2027-01-02"
       summary={{
         title: 'In short',
         body: (

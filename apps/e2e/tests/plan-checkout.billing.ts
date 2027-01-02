@@ -408,10 +408,22 @@ test('an active subscriber keeps access to past invoices after returning to Free
   }
 });
 
-for (const width of [375, 1280]) {
+// Keep the synthetic usage response in the same state as the synthetic subscription.
+async function showPaidUsage(page: Page, plan: 'builder' | 'pro', onHold = () => false) {
+  await page.route('**/api/plan/usage', route => route.fulfill({ json: { usage: {
+    plan, startsAt: new Date(Date.now() - 86_400_000).toISOString(),
+    resetsAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    other: { used: 14, limit: null },
+    x: { used: 6, limit: onHold() ? 0 : plan === 'builder' ? 150 : 300 },
+    xLinks: { used: 1, limit: onHold() ? 0 : plan === 'builder' ? 25 : 60 },
+  } } }));
+}
+
+for (const width of [375, 820, 1280]) {
   test(`an active plan refreshes after returning from Paddle at ${width}px without a new checkout`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: width === 375 ? 812 : 900 });
     let checkoutCalls = 0;
+    await showPaidUsage(page, 'pro');
     let cancelAt: string | null = null;
     const endsAt = new Date(Date.now() + 31_536_000_000).toISOString();
     await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
@@ -434,7 +446,20 @@ for (const width of [375, 1280]) {
 
     cancelAt = endsAt;
     await page.goBack();
-    await expect(page.getByText('Access ends', { exact: true })).toBeVisible();
+    await expect(page.getByText('Subscription ends', { exact: true })).toBeVisible();
+    await expect(page.getByText('Renewal is canceled.', { exact: true })).toBeVisible();
+    await expect(page.getByText(/switches to Free/)).toBeVisible();
+    await expect(page.getByText(/X posts and posts beyond the monthly limit of 15/)).toBeVisible();
+    await expect(page.getByText(/or cancel renewal/)).toHaveCount(0);
+    const review = page.getByRole('link', { name: 'Review scheduled posts' });
+    await expect(review).toHaveAttribute('href', '/?view=scheduled');
+    const message = page.getByRole('status').filter({ hasText: 'Renewal is canceled.' });
+    const line = message.getByText('Renewal is canceled.', { exact: true });
+    expect(await line.evaluate(node => node.clientWidth)).toBeGreaterThan(200);
+    await expect(page.getByText('6 of 300')).toBeVisible();
+    expect(await message.evaluate(node => node.getBoundingClientRect().top))
+      .toBeLessThan(await page.getByRole('heading', { name: 'Your monthly usage' }).evaluate(node => node.getBoundingClientRect().top));
+    await expect(portal).toHaveAttribute('href', PORTAL_URL);
     await expect(page.locator('dd time')).toHaveAttribute('datetime', endsAt);
     await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
     expect(checkoutCalls).toBe(0);
@@ -451,6 +476,9 @@ for (const width of [375, 1280]) {
       path: evidencePath,
       contentType: 'image/png',
     });
+    await review.press('Enter');
+    await expect(page).toHaveURL(url => url.searchParams.get('view') === 'scheduled');
+    expect(checkoutCalls).toBe(0);
   });
 }
 test('a failed renewal explains the X cutoff and rechecks after returning from Paddle without a new checkout', async ({ page }) => {
@@ -458,6 +486,8 @@ test('a failed renewal explains the X cutoff and rechecks after returning from P
   let checkoutCalls = 0;
   let expired = false;
   let recovered = false;
+  await showPaidUsage(page, 'builder', () => expired && !recovered);
+  const usage = page.getByRole('region', { name: 'Your monthly usage' });
   const endsAt = new Date(Date.now() + 86_400_000).toISOString();
   await page.route('**/api/plan/checkout', route => { checkoutCalls++; return route.abort(); });
   await page.route('**/api/plan', route => route.fulfill({ json: {
@@ -476,10 +506,13 @@ test('a failed renewal explains the X cutoff and rechecks after returning from P
   await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
 
+  await expect(usage.getByText('6 of 150')).toBeVisible();
   // Even if the local clock is behind, the server decides when the hold starts.
   expired = true;
   await page.getByRole('button', { name: 'Check plan status' }).press('Enter');
-  await expect(page.getByText(/Posting on X is on hold/)).toBeVisible();
+  await expect(page.getByText('Posting on X is on hold.', { exact: false }).first()).toBeVisible();
+  await expect(usage.getByText(/Posting on X is on hold/)).toBeVisible();
+  await expect(usage.getByText('6 of 150')).toHaveCount(0);
   await expect(page.getByText(/Reschedule any missed posts/)).toBeVisible();
   await expect(page.getByRole('link', { name: 'Get help with billing' })).toHaveAttribute('href', '/settings/support?topic=billing');
   const portal = page.getByRole('link', { name: PORTAL_LABEL });
@@ -490,6 +523,7 @@ test('a failed renewal explains the X cutoff and rechecks after returning from P
   await page.goBack();
   await expect(page.getByText('Your sandbox plan is active.')).toBeVisible();
   await expect(page.getByText(/Payment is past due/)).toHaveCount(0);
+  await expect(usage.getByText('6 of 150')).toBeVisible();
   expect(checkoutCalls).toBe(0);
 });
 
@@ -571,7 +605,7 @@ test('a delayed checkout recovers automatically after a failed status read witho
   await page.goto('/settings/plan');
   await expect(page.getByText(/checking your checkout status/)).toBeVisible();
   await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
-  await expect(page.getByText('Access ends', { exact: true })).toBeVisible({ timeout: 12_000 });
+  await expect(page.getByText('Subscription ends', { exact: true })).toBeVisible({ timeout: 12_000 });
   await expect(page.getByText('Next renewal', { exact: true })).toHaveCount(0);
   await expect(page.getByRole('button', { name: /sandbox checkout/i })).toHaveCount(0);
   expect(checks).toBe(3);
@@ -855,4 +889,68 @@ test('a Free account with upgrades unavailable can continue writing or get billi
   await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeDisabled();
   await page.getByLabel('Your message').fill('When will upgrades be available?');
   await expect(page.getByRole('button', { name: 'Send to Builtiz' })).toBeEnabled();
+});
+
+test('returning to a Free tab rechecks an open checkout before resuming a payment completed elsewhere', async ({ page }) => {
+  let settled = false;
+  let starts = 0;
+  await page.route('**/api/plan/checkout', route => { starts++; return route.abort(); });
+  await page.route('**/api/plan', route => route.fulfill({ json: settled ? {
+    plan: 'builder', checkoutAvailable: false, activeInterval: 'month',
+    subscription: { status: 'active', billingInterval: 'month', periodEndsAt: '2028-06-01T12:00:00.000Z', cancelAt: null },
+  } : {
+    plan: 'free', checkoutAvailable: true,
+    checkout: { state: 'open', plan: 'builder', billingInterval: 'month', transactionId: 'txn_00000000000000000000000008' },
+  } }));
+  await page.goto('/settings/plan');
+  const resume = page.getByRole('button', { name: 'Resume sandbox checkout' });
+  await expect(resume).toBeVisible();
+  settled = true;
+  await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true })));
+  await expect(page.getByText('Next renewal', { exact: true })).toBeVisible();
+  await expect(resume).toHaveCount(0);
+  expect(starts).toBe(0);
+});
+
+test('a past-due plan keeps its cancellation date and rechecks before showing Free', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const start = new Date('2028-02-18T14:00:00.000Z');
+  await page.clock.install({ time: start });
+  await page.clock.pauseAt(new Date(start.getTime() + 1_000));
+  const cancelAt = new Date(start.getTime() + 61_000).toISOString();
+  let ended = false;
+  let reads = 0;
+  let attempts = 0;
+  await page.route('**/api/plan/checkout', route => { attempts++; return route.abort(); });
+  await page.route('**/api/plan', route => {
+    reads++;
+    return route.fulfill({ json: ended ? { plan: 'free', checkoutAvailable: false } : {
+      plan: 'builder', checkoutAvailable: false,
+      subscription: {
+        status: 'past_due', billingInterval: 'month', periodEndsAt: null, cancelAt,
+        xGrace: { endsAt: '2028-02-19T14:00:00.000Z', expired: false },
+      },
+    } });
+  });
+  await page.goto('/settings/plan');
+  await expect(page.getByText(/Payment is past due/)).toBeVisible();
+  await expect(page.getByText('Subscription ends', { exact: true })).toBeVisible();
+  await expect(page.locator('dd time')).toHaveAttribute('datetime', cancelAt);
+  await expect(page.getByText(/Posting on X will pause on/)).toHaveCount(0);
+  await expect(page.getByText(/or cancel renewal/)).toHaveCount(0);
+  await expect(page.getByRole('link', { name: PORTAL_LABEL })).toHaveAttribute('href', PORTAL_URL);
+  const before = reads;
+  await page.clock.fastForward(60_000);
+  await expect.poll(() => reads).toBe(before + 1);
+  // The provider still reports the plan. Do not infer Free or retry in a loop from the clock alone.
+  await page.clock.fastForward(5_000);
+  await expect(page.getByText('Current plan · Builder')).toBeVisible();
+  expect(reads).toBe(before + 1);
+  ended = true;
+  await page.getByRole('button', { name: 'Check plan status' }).click();
+  await expect(page.getByText('Current plan · Free')).toBeVisible();
+  await expect(page.getByText('Renewal is canceled.')).toHaveCount(0);
+  await expect(page.getByRole('link', { name: 'Refund policy' })).toHaveAttribute('href', E2E.siteUrl + '/refunds');
+  await expect(page.getByRole('link', { name: PORTAL_LABEL })).toHaveAttribute('href', PORTAL_URL);
+  expect(attempts).toBe(0);
 });

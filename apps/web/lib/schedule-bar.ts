@@ -23,7 +23,7 @@ import { shownName } from './shown-name';
 import { msUntilSoon, nextTimerWait, type TargetAccount } from './schedule-actions';
 import { targetsChanged } from './calendar-moves';
 import { nextFreeTime } from './next-free-time';
-import { assignedLaterSlot, waitsForAnotherPost, waitsForNetwork } from './social-accounts';
+import { assignedLaterSlot, couldStillAppear, waitsForAnotherPost, waitsForNetwork } from './social-accounts';
 import { saysOnlyItsState, type AccountRow } from './post-rows';
 
 const number = (value: number) => value.toLocaleString('en-US');
@@ -179,6 +179,8 @@ export interface LeftOutRow {
 }
 
 export interface CheckPlan {
+  /** Only earlier attempts on destinations included in this confirmation. */
+  repeatWarning?: string;
   goes: GoesTo[];
   left: LeftOutRow[];
   /** How many accounts post. */
@@ -186,7 +188,11 @@ export interface CheckPlan {
 }
 
 /** What the check lists: the accounts the press sends, by network, and the chosen networks left out. */
-export function checkPlan(targets: readonly TargetAccount[], rail: readonly Pick<RailNetwork, 'network' | 'on' | 'problem' | 'tag' | 'own' | 'accounts'>[]): CheckPlan {
+export function checkPlan(
+  targets: readonly TargetAccount[],
+  rail: readonly Pick<RailNetwork, 'network' | 'on' | 'problem' | 'tag' | 'own' | 'accounts'>[],
+  posts: readonly Pick<Post, 'network' | 'state' | 'problem' | 'socialAccount'>[] = [],
+): CheckPlan {
   const goes = networksOf(targets).map((network) => ({
     network,
     accounts: targets.filter((account) => account.network === network),
@@ -199,16 +205,24 @@ export function checkPlan(targets: readonly TargetAccount[], rail: readonly Pick
       const named = ids.length < one.on ? one.accounts.filter((chip) => ids.includes(chip.account.id)).map((chip) => shownName(chip.account)) : [];
       return { network: one.network, tag: named.length > 0 ? (problemTag(one.problem!)) : (one.tag ?? ''), who: named.length > 0 ? named.join(', ') : null, count: ids.length };
     });
-  return { goes, left, accounts: targets.length };
+  const repeats = targets.filter((target) => posts.some((post) =>
+    couldStillAppear(post) && post.network === target.network && post.socialAccount?.id === target.id,
+  ));
+  const first = repeats[0];
+  const repeatWarning = repeats.length > 1
+    ? `Earlier posts may still appear on ${number(repeats.length)} accounts. Check those accounts before sending again.`
+    : first ? `An earlier post may still appear. Check ${shownName(first)} on ${RULES[first.network].name} before sending again.` : null;
+  return { goes, left, accounts: targets.length, ...(repeatWarning ? { repeatWarning } : {}) };
 }
 
 /**
  * Where the check puts the keyboard, and whether Command or Control with Enter confirms it (decided 25 Nov): with
- * nothing left out, on the orange button, and the shortcut confirms (two presses schedule). With a network left out,
+ * nothing left out and no risk of a duplicate, on the orange button, and the shortcut confirms (two presses schedule). With a network left out,
  * on "See the fixes", and the shortcut only moves to the orange button: a habitual second press never ships a post
- * without a network the person chose. A click, or Enter on the orange button, still confirms.
+ * without a network the person chose. A possible duplicate starts on its warning with the same shortcut guard. A click, or Enter on the orange button, still confirms.
  */
-export function checkKeys(plan: Pick<CheckPlan, 'left'>): { startOn: 'go' | 'fixes'; shortcutConfirms: boolean } {
+export function checkKeys(plan: Pick<CheckPlan, 'left' | 'repeatWarning'>): { startOn: 'go' | 'fixes' | 'warning'; shortcutConfirms: boolean } {
+  if (plan.repeatWarning) return { startOn: 'warning', shortcutConfirms: false };
   return plan.left.length > 0 ? { startOn: 'fixes', shortcutConfirms: false } : { startOn: 'go', shortcutConfirms: true };
 }
 

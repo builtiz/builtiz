@@ -107,7 +107,10 @@ const Toaster = (props: ToasterProps) => {
         style={
           {
             "--width": "min(40rem, calc(100vw - 24px))",
-            ...(place.left !== undefined ? { left: `${place.left}px` } : {}),
+            // The sidebar shifts the header’s center on tablets. Keep the whole card, including Close, in view.
+            ...(place.left !== undefined ? {
+              left: `clamp(calc(var(--width) / 2 + 12px), ${place.left}px, calc(100% - var(--width) / 2 - 12px))`,
+            } : {}),
           } as CSSProperties
         }
         toastOptions={{ unstyled: true, className: "w-full" }}

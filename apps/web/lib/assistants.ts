@@ -65,6 +65,10 @@ export const describeRequest = (request: string, account?: string) => send<Assis
 export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox, review: ConsentReview) =>
   send('POST', 'assistants/allow/reviewed', isAssistantRedirect, { request, ...choice, ...review, ...emailSettingToSend(choice.canPost, emails) }, true);
 
+/** Other sign-ins keep their access. An older API must refuse this route without making a change. */
+export const allowDraftsRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, review: ConsentReview) =>
+  send('POST', 'assistants/allow/drafts-reviewed', isAssistantRedirect, { request, ...choice, ...review }, true);
+
 export interface ConsentReview {
   expectedAccountId: string;
   expectedVersion: string;
@@ -145,16 +149,18 @@ export { X_ASSISTANT_ACCESS };
 
 export { xAccountLabel as xAssistantAccountLabel } from '@builtiz/contracts';
 
+export const SHARED_ASSISTANT_ACCESS = 'Your assistant can see connected accounts, read posts and edit drafts.';
+
 /** The two levels of access a person can choose for an assistant. */
 export const CHOICES = [
-  { canPost: true, label: 'Allow scheduling', hint: 'It can see connected accounts, read posts and edit drafts. It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
-  { canPost: false, label: 'Drafts only', hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
+  { canPost: true, label: 'Allow scheduling', hint: 'It can schedule, post and unschedule only on accounts you choose. Builtiz tells it to ask you first but cannot check what you agreed to in chat.' },
+  { canPost: false, label: 'Drafts only', hint: 'You schedule or post them yourself.' },
 ] as const;
 
 /** The same two choices for Builtiz's command line, which has no chat: the person's own command is the yes, and it can't post now. */
 export const COMMAND_LINE_CHOICES = [
   { canPost: true, label: 'Schedule when you say so', hint: 'It may write drafts. It may schedule a draft only when you run builtiz schedule and say yes.' },
-  CHOICES[1],
+  { ...CHOICES[1], hint: 'It can see connected accounts, read posts and edit drafts. You schedule or post them yourself.' },
 ] as const;
 
 /**
@@ -264,8 +270,11 @@ export function rowWords(
  * connect again to schedule (one connected with posting, lowered and raised again, does not; some apps ask by themselves).
  */
 export function changeLine(assistant: Pick<Assistant, 'name' | 'canPost'> & { address?: string }): string {
-  const next = `Your changes apply the next time ${assistant.name} uses Builtiz.`;
-  return assistant.canPost ? next : `${next} If you allow it to schedule and ${assistant.name} then says it can't schedule, ${connectAgain(assistant)}.`;
+  const terminal = assistant.address === COMMAND_LINE_ADDRESS;
+  const next = terminal ? 'Changes apply on the next command.' : 'Changes apply on the next request.';
+  if (assistant.canPost) return next;
+  const reconnect = terminal ? connectAgain(assistant) : `reconnect Builtiz from ${assistant.name}`;
+  return `${next} If you allow scheduling, you may need to ${reconnect}.`;
 }
 
 /** How to connect an assistant again: from the assistant, or, for the command line, `builtiz login` in a terminal. */
@@ -280,7 +289,7 @@ export function savedLine(before: Pick<Assistant, 'canPost'>, saved: Pick<Assist
 
 /** What Disconnect ends, and what it leaves: its drafts, and the posts it scheduled, which still post at their time. */
 export const disconnectWords = (name: string, address?: string) =>
-  `${name} will no longer be able to use Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, ${connectAgain({ name, ...(address ? { address } : {}) })}.`;
+  `This connection will lose access to Builtiz. You can't undo this. The drafts it wrote stay. The posts it scheduled still post at their times. You can unschedule them in Builtiz. To use it again, ${connectAgain({ name, ...(address ? { address } : {}) })}.`;
 
 /** Under Allow or Not now when Builtiz did not answer: the first press may have worked, and pressing again is safe. */
 export const notAnsweredLine = (allow: boolean) => (allow ? 'Builtiz did not answer, so this may not have worked. Press Allow again.' : 'Builtiz did not answer. Press Not now again.');

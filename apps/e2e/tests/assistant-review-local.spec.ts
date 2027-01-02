@@ -112,3 +112,84 @@ async ({ page, traffic }) => {
       commit;`);
   }
 });
+
+test('Drafts only opens both versions and saved attachments even when a thumbnail is unavailable', async ({ page, traffic }, info) => {
+  const [owner, user] = sql(`select memberships.account_id, auth_users.id from memberships
+    join auth_users on auth_users.id = memberships.user_id where auth_users.email = '${PERSON.email}'`).split('|');
+  expect(owner).toMatch(/^[a-f0-9-]{36}$/);
+  expect(user).toMatch(/^[a-f0-9-]{36}$/);
+  const [assistant, client, draft, book, map] = Array.from({ length: 5 }, () => randomUUID());
+  const description = 'An open book on an orange background';
+  const linkedin = 'Our reading room opens at 10 this Sunday. Bring your library card.';
+  const bluesky = 'Sunday plans? The reading room opens at 10!';
+  const illustration = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#f76425"/><path d="M14 20 Q36 13 60 24 Q84 13 106 20 V72 Q82 66 60 77 Q38 66 14 72Z" fill="#fff"/><path d="M60 24V77" stroke="#ccbaa0" stroke-width="3"/></svg>';
+  try {
+    sql(`begin;
+      insert into auth_oauth_clients (client_id, redirect_addresses) values ('${client}', array['https://example.test/return']);
+      insert into assistants (id, account_id, user_id, client_id, name, client_address, can_post, connected_at)
+        values ('${assistant}', '${owner}', '${user}', '${client}', 'Claude', 'example.test', false, now());
+      insert into drafts (id, account_id, title, assistant_id) values ('${draft}', '${owner}', 'Sunday hours', '${assistant}');
+      insert into draft_texts (draft_id, text) values ('${draft}', 'The reading room opens at 10 this Sunday.');
+      insert into draft_versions (draft_id, network, text) values
+        ('${draft}', 'linkedin', '${linkedin}'), ('${draft}', 'bluesky', '${bluesky}');
+      insert into media (id, account_id, kind, content_type, bytes, width, height, storage_key, etag, received_at, uploaded_at) values
+        ('${book}', '${owner}', 'image', 'image/png', 2048, 1200, 900, 'e2e/${book}', 'e2e', now(), now()),
+        ('${map}', '${owner}', 'image', 'image/png', 2048, 1200, 900, 'e2e/${map}', 'e2e', now(), now());
+      insert into draft_media (draft_id, media_id, position, description) values
+        ('${draft}', '${map}', 1, ''), ('${draft}', '${book}', 0, '${description}');
+      commit;`);
+    await page.route(`**/api/media/${book}/small`, route => route.fulfill({ contentType: 'image/svg+xml', body: illustration }));
+    await page.route(`**/api/media/${map}/small`, route => route.fulfill({ status: 404 }));
+    const link = '/approvals?draft=' + draft;
+    const row = page.locator('#approval-' + draft);
+    for (const width of [1366, 820, 375]) {
+      await page.setViewportSize({ width, height: 850 });
+      await page.goto(link);
+      await expect(row).toBeFocused();
+      await expect(row.getByText(linkedin, { exact: true })).toBeVisible();
+      await expect(row.getByText(bluesky, { exact: true })).toBeVisible();
+      await row.getByRole('button', { name: 'Show all: Sunday hours' }).press('Enter');
+      const files = row.getByRole('list', { name: '2 images' });
+      await expect(files.getByText(description, { exact: true })).toBeVisible();
+      await expect(files.getByText(description, { exact: true })).not.toHaveClass(/sr-only/);
+      await expect(files.getByText('Preview unavailable')).toBeVisible();
+      await expect(files.getByText('No image description')).toBeVisible();
+      await expect(files.getByRole('link', { name: 'Open image 1', exact: true })).toHaveAttribute('href', `/api/media/${book}/file`);
+      await expect(files.getByRole('link', { name: 'Open image 2', exact: true })).toHaveAttribute('href', `/api/media/${map}/file`);
+      await expect.poll(() => files.locator('img').first().evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+      await expect(row.getByRole('link', { name: /^Choose account/ })).toHaveAttribute('href', `/drafts/${draft}?from=approvals&step=accounts`);
+      await expect(row.getByRole('button', { name: /Approve & schedule/ })).toHaveCount(0);
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+      await page.screenshot({ path: info.outputPath(`review-files-${width}.png`), fullPage: true, animations: 'disabled' });
+      await row.getByRole('button', { name: 'Show less: Sunday hours' }).click();
+      await expect(files.getByRole('link')).toHaveCount(0);
+    }
+    expect(traffic.sent.filter(r => r.url.endsWith('/file'))).toHaveLength(0);
+    await page.context().route(`**/api/media/${map}/file`, route => route.fulfill({ contentType: 'image/svg+xml', body: illustration }));
+    await row.getByRole('button', { name: 'Show all: Sunday hours' }).click();
+    const [original] = await Promise.all([
+      page.waitForEvent('popup'),
+      row.getByRole('link', { name: 'Open image 2', exact: true }).click(),
+    ]);
+    await expect(original).toHaveURL(E2E.appUrl + `/api/media/${map}/file`);
+    await original.close();
+    await row.getByRole('link', { name: /^Choose account/ }).click();
+    await expect(page).toHaveURL(E2E.appUrl + `/drafts/${draft}?from=approvals&step=accounts`);
+    const sheet = page.getByRole('dialog');
+    await expect(sheet).toBeVisible();
+    await sheet.getByRole('button', { name: 'Back to Approvals' }).click();
+    await expect(row).toBeFocused();
+    await expect(row.getByText(linkedin, { exact: true })).toBeVisible();
+    expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('0');
+    expect(sql(`select count(*) from draft_social_accounts where draft_id = '${draft}'`)).toBe('0');
+    sql(`update drafts set deleted_at = now() where id = '${draft}'`);
+    await page.reload();
+    await expect(row).toHaveCount(0);
+    await expect(page.getByText('That draft is no longer in this list.', { exact: false })).toBeVisible();
+  } finally {
+    sql(`delete from drafts where id = '${draft}';
+      delete from media where id in ('${map}', '${book}');
+      delete from assistants where id = '${assistant}';
+      delete from auth_oauth_clients where client_id = '${client}';`);
+  }
+});

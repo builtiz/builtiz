@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import { StoryPuffin } from './story-puffin';
 import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, ChevronDown, Paperclip, Send, X } from 'lucide-react';
 import { useCallback, useRef, useState, type CSSProperties } from 'react';
@@ -98,7 +98,7 @@ export function ExampleAssistant() {
   return (
     <div className={css.exampleChooser}>
       <div className={css.pair}>
-        <button type="button" aria-label="Choose assistant" aria-description={client.name} aria-haspopup="dialog"
+        <button type="button" aria-label={`${client.name}, choose assistant`} aria-haspopup="dialog"
           disabled={!interactive} onClick={() => setOpen(true)}>
           <Source client={client} /><ChevronDown aria-hidden="true" size={15} />
         </button>
@@ -127,13 +127,18 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
   const networkHref = '/networks/' + network.id + '?assistant=' + encodeURIComponent(client.id);
   const price = network.id === 'x' ? ' X requires a paid plan.' + (paidAvailable ? '' : ' Paid plans aren’t available yet.') : '';
   const source = (
-    <button type="button" aria-label="Choose assistant" aria-haspopup="dialog" disabled={!interactive} onClick={() => open('assistant')}>
+    <button type="button" aria-label={`${client.name}, choose assistant`} aria-haspopup="dialog" disabled={!interactive} onClick={() => open('assistant')}>
       <Source client={client} /><ChevronDown aria-hidden="true" size={15} />
     </button>
   );
   const sheet = (
     <div className={css.scene} data-kind={category} data-network={network.id}>
-      <Image className={css.puffin} alt="" src="/brand/story/puffin.webp" width={960} height={960} unoptimized loading={hero ? 'eager' : 'lazy'} />
+      {/* The network directory also shows the puffin in its header. Start both together to share its request. */}
+      <StoryPuffin
+        className={css.puffin}
+        compact={mode !== 'home'}
+        eager={hero || (mode === 'network' && !currentNetwork)}
+      />
       <div className={css.note}>
         <div className={css.from}>
           {coding ? <span className={css.terminal} aria-hidden="true">›_</span> : category === 'Work apps' ? <Paperclip size={16} aria-hidden="true" /> : null}
@@ -169,14 +174,14 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
       {!hero && <div className={css.copy}>
         <div className={css.pair}>
           {source}<ArrowRight aria-hidden="true" size={17} />
-          <button type="button" aria-label="Choose network" aria-haspopup="dialog" disabled={!interactive} onClick={() => open('network')}>
+          <button type="button" aria-label={`${network.name}, choose network`} aria-haspopup="dialog" disabled={!interactive} onClick={() => open('network')}>
             <Destination network={network} /><ChevronDown aria-hidden="true" size={15} />
           </button>
         </div>
         <h2>{client.sample.title}</h2>
         <p>{client.sample.lead}</p>
         <div className={css.actions}>
-          <Link className={buttonVariants({ className: css.guideAction })} data-slot="button" prefetch={false} href={guideHref}>{client.name} guide <ArrowUpRight aria-hidden="true" size={18} /></Link>
+          <Link className={buttonVariants({ className: css.guideAction })} data-slot="button" data-main="" prefetch={false} href={guideHref}>{client.name} guide <ArrowUpRight aria-hidden="true" size={18} /></Link>
           {network.id !== currentNetwork ? <Link className={css.detail} prefetch={false} href={networkHref}>{network.name} guide</Link>
             : <a className={css.detail} href="#example">{network.name} example</a>}
         </div>

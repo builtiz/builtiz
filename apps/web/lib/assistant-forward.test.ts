@@ -214,7 +214,12 @@ describe('the words for a tool call with no answer', () => {
     expect((await toolText(unansweredToolCall(toolCall('a'), null))).result).toHaveProperty('resultType', 'complete');
   });
 
-  it('tell a tool that only reads that nothing changed, and every other tool to check first', async () => {
+  it('explains a possible saved count snapshot without suggesting a post was edited', async () => {
+    const reply = await toolText(unansweredToolCall(toolCall(1, 'get_post_performance'), null));
+    expect(reply.result.content[0]!.text).toContain('may have saved a snapshot. The post is unchanged.');
+  });
+
+  it('distinguishes reads from unconfirmed draft and publishing changes', async () => {
     expect((await toolText(unansweredToolCall(toolCall(1, 'list_posts'), null))).result.content[0]!.text).toBe(READ_NOT_ANSWERED);
     expect((await toolText(unansweredToolCall(toolCall(1, 'get_draft'), null))).result.content[0]!.text).toBe(READ_NOT_ANSWERED);
     for (const name of ['create_draft', 'update_draft', 'schedule_post', 'post_now', 'unschedule_post', 'a_tool_added_later']) {

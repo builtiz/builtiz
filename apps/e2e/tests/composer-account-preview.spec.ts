@@ -65,6 +65,7 @@ for (const width of [320, 1280]) {
     const networkWords = page.getByRole('textbox', { name: 'Bluesky text', exact: true });
     await expect(networkWords).toHaveText(tailored);
     await expect(networkWords).toBeFocused();
+    await expect(networkWords.locator('.decoration-dotted')).toHaveText(tailored.slice(10));
     if (width < 832) await open();
     if (await list.isHidden()) await expander.click();
     await linkedin.getByRole('button', { name: /Edit shared words for Sam/ }).press('Enter');

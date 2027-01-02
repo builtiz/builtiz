@@ -382,7 +382,7 @@ export function HomeExample({
           </section>
           <div className={css.setup}>
             <p>
-              Use {app} {chat ? 'in your browser' : 'in your terminal'}. Choose “Drafts only” to review and post each version
+              Use {app} {chat ? 'in your browser' : 'in your terminal'}. Start with “Drafts only” to review and post each version
               yourself. With scheduling enabled, {app} can post to the accounts you select.
               Builtiz can’t check what you agreed to in chat.
             </p>

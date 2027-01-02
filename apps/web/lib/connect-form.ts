@@ -18,6 +18,15 @@ export const SOCIAL_ACCOUNTS = '/social-accounts';
 export const connectAddress = () => `${SOCIAL_ACCOUNTS}?connect=1`;
 export const reconnectAddress = (id: string) => `${SOCIAL_ACCOUNTS}?reconnect=${encodeURIComponent(id)}`;
 
+/** An expired sign-in can still be repaired after testing ends. A disconnected profile needs a new offer. */
+export function connectionClosed(account: Pick<SocialAccount, 'state' | 'network'>, offered: readonly SocialNetwork[]): boolean {
+  return account.state === 'disconnected' && !offered.includes(account.network);
+}
+
+export function connectionClosedWords(network: SocialNetwork): string {
+  return `New ${RULES[network].name} connections are unavailable for this workspace.`;
+}
+
 /**
  * The composer's link to connect: "Connect Bluesky" straight to its form when it is the one network offered and
  * has a form here; else "Connect a social account", to the Social accounts screen, which lists every network.

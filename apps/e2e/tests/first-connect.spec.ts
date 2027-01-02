@@ -119,6 +119,42 @@ test.describe('returning from a refused reconnect', () => {
     expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
   });
 
+  for (const width of [390, 640, 768, 820, 1366]) test(`an unavailable network offers a way back without starting over at ${width}px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto('/calendar?network=threads&problem=not_offered&newConnect=1');
+    await expect(page.getByText('Threads connections are unavailable for this workspace. Nothing was connected.', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(/\/calendar$/);
+    const action = page.getByRole('button', { name: 'View social accounts', exact: true });
+    const notice = page.locator('[data-sonner-toast]').filter({ has: action });
+    await expect(notice).toBeVisible();
+    await expect.poll(() => notice.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return box.left >= 11 && box.right <= window.innerWidth - 11 && node.scrollWidth <= node.clientWidth + 1;
+    })).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await action.focus();
+    await page.keyboard.press('Enter');
+    await expect(page).toHaveURL(/\/social-accounts$/);
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
+  });
+
+  test('a disconnect during sign-in leaves the saved draft open without starting another connection', async ({ page, traffic }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/drafts/new');
+    const text = page.getByRole('textbox', { name: 'Text' });
+    await text.fill('Sunday opening hours.');
+    await expect(page).toHaveURL(/\/drafts\/[0-9a-f-]{36}$/);
+    const draft = new URL(page.url()).pathname;
+    await page.goto(`${draft}?network=linkedin&problem=connection_changed&repairAccount=${original}`);
+    await expect(page.getByText('This LinkedIn sign-in is no longer current. Nothing was connected.', { exact: true }).first()).toBeVisible();
+    await expect(page.getByRole('button', { name: 'View social accounts', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'View permissions', exact: true })).toHaveCount(0);
+    await expect(page).toHaveURL(url => url.pathname === draft && !url.search);
+    await expect(text).toHaveText('Sunday opening hours.');
+    expect(traffic.sent.filter(item => item.method !== 'GET' && /\/api\/(social-accounts|assistants)/.test(item.url))).toEqual([]);
+  });
+
   test('an ambiguous callback cannot offer a fresh sign-in, but a confirmed new connection can', async ({ page, traffic }) => {
     const landing = '/calendar?network=linkedin&problem=network_unreachable';
     const retry = page.getByRole('button', { name: 'Try again', exact: true });

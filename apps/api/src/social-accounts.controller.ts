@@ -153,6 +153,10 @@ export class SocialAccountsController {
     const plan = this.networks.billing ? await this.networks.billing.planOf(this.db, accountId) : null;
     const everyNetwork = plan?.limits.postsPerMonth != null;
     const offered = offeredTo(this.networks, accountId);
+    // Closing new connections leaves existing profiles usable. Their limits and visibility still apply.
+    const relevant = new Set(offered);
+    for (const { row } of accounts) if (row.status !== 'disconnected') relevant.add(row.network);
+    const privateOnly = this.networks.privateOnly?.filter((network) => relevant.has(network));
     return {
       accounts: accounts.map(({ row, displayName, onHold, channelUrl, recentPostUrl }) => ({
         ...toSocialAccount(row, onHold, displayName),
@@ -161,9 +165,9 @@ export class SocialAccountsController {
       })),
       turnedOn: this.networks.keys !== undefined,
       offered,
-      ...(this.networks.privateOnly?.length ? { privateOnly: this.networks.privateOnly } : {}),
+      ...(privateOnly?.length ? { privateOnly } : {}),
       onTestNetwork,
-      counted: offered.filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
+      counted: [...relevant].filter((network) => everyNetwork || this.networks.connectors[network].beforeSchedule !== undefined),
       // Said only where images can be kept: a copy without the storage values runs text only.
       ...(this.storage ? { images: true } : {}),
       // Videos too, where they are also turned on (VIDEO_OFFERED).
@@ -256,6 +260,7 @@ export class SocialAccountsController {
     await this.countTry(accountId);
 
     const result = await connect(this.db, this.queue, this.networks, accountId, network as SocialNetwork, { handle, password: appPassword });
+    if (result.kind === 'unavailable') throw new HttpException({ message: `${RULES[network as SocialNetwork].name} connections are unavailable for this workspace. ${NOTHING}` }, 503);
     if (result.kind === 'turned_off') {
       throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
     }
@@ -305,7 +310,12 @@ export class SocialAccountsController {
       throw new BadRequestException({ message: refusal(result.problem, network as SocialNetwork), problem: result.problem });
     }
     if (result.kind === 'turned_off') throw new HttpException({ message: `Social accounts are not turned on for this copy of Builtiz. ${NOTHING}` }, 503);
-    if (result.kind === 'not_offered') throw new HttpException({ message: `${name} is not set up on this copy of Builtiz. ${NOTHING}` }, 503);
+    if (result.kind === 'not_offered') {
+      const reason = this.networks.reconnectable?.includes(network as SocialNetwork)
+        ? `${name} connections are unavailable for this workspace.`
+        : `${name} is not set up on this copy of Builtiz.`;
+      throw new HttpException({ message: `${reason} ${NOTHING}` }, 503);
+    }
     throw new NotFoundException(`Builtiz couldn't find this social account. ${NOTHING}`);
   }
 
@@ -357,6 +367,7 @@ export class SocialAccountsController {
     if (result.kind === 'connected') {
       return back(returnPath, { network, connected: result.row.id, again: String(result.scheduledAgain), held: String(result.stillOnHold) });
     }
+    if (result.kind === 'unavailable') return back(returnPath, { network, problem: result.problem });
     // Only a return that finished a start counts: a reload of the same address finds no start and is not a new try.
     if (result.kind === 'refused' && finished.startId) reportConnectFailed(this.db, accountId, network as SocialNetwork, result.problem, finished.startId);
     return back(returnPath, {

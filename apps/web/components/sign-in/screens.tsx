@@ -240,10 +240,14 @@ export function CreateAccountScreen() {
     );
   }
   if (options === null || options.signUps === 'closed') {
-    const closed = legalLinks() && emailListOpen() ? 'New accounts aren’t open yet.' : 'Registration is closed.';
+    const launch = legalLinks() && emailListOpen();
+    const closed = launch ? 'New accounts aren’t open yet.' : 'Registration is closed.';
     return (
-      <SignInCard title="Create your account">
-        <CardMessage tone={options === null ? 'problem' : 'note'}>{options === null ? UNREACHABLE : closed}</CardMessage>
+      <SignInCard title={options === null ? 'Create your account' : 'Joining Builtiz'}>
+        <CardMessage tone={options === null ? 'problem' : 'note'}>
+          {options === null ? UNREACHABLE : closed}
+          {launch && options?.email ? ' If you have an invitation, open the link in your email.' : null}
+        </CardMessage>
         {options?.signUps === 'closed' ? <LaunchListLink primary /> : null}
         {options === null ? (
           <Button type="button" variant="outline" className="min-h-11" onClick={() => window.location.reload()}>
@@ -491,19 +495,25 @@ export function ChoosePasswordLinkRecovery({ kind, privateLink, canSignUp }: {
     );
   }
   const anotherAccount = kind === 'dead' && canSignUp && !privateLink;
+  const title = kind === 'closed'
+    ? privateLink ? 'This invitation is unavailable' : 'Registration is closed'
+    : 'This link no longer works';
   const words = privateLink
     ? kind === 'closed'
       ? 'This invitation cannot be completed right now. Ask the person who invited you for help.'
       : 'This invitation may have expired or been canceled. It may already have been used. If you chose a password, sign in. Otherwise, ask the person who invited you for help.'
-    : anotherAccount
-      ? SIGN_UP_LINK_DEAD
-      : 'If you already chose your password, sign in. If you need a new link, contact the person who runs Builtiz.';
+    : kind === 'closed'
+      ? 'No account was created. If you already have an account, sign in.'
+      : anotherAccount
+        ? SIGN_UP_LINK_DEAD
+        : 'If you already chose your password, sign in. If you need a new link, contact the person who runs Builtiz.';
   return (
-    <SignInCard title={kind === 'closed' ? 'This invitation is unavailable' : 'This link no longer works'}>
+    <SignInCard title={title}>
       <CardMessage tone="problem">{words}</CardMessage>
       <Button asChild size="lg" className="min-h-11 w-full font-semibold">
         {anotherAccount ? <Link href="/create-account" data-first-field>Create account</Link> : <Link href="/sign-in" data-first-field>Sign in</Link>}
       </Button>
+      {kind === 'closed' && !privateLink ? <LaunchListLink /> : null}
       {anotherAccount ? (
         <Link href="/sign-in" className={`${quietLink} text-center`} data-slot="quiet-link">
           Back to sign in
@@ -576,15 +586,12 @@ function ChoosePasswordLink({ token }: { token: string | null }) {
       if (learned === 'signed_in') return router.replace(placeAfterSignIn(browserStorage(), link.email, '/', { fromLink: true }, Date.now()));
       setWaiting(false);
       setMade(false);
-      if (privateLink) return setLink({ kind: 'made' });
-      return setProblem(learned === 'nobody' ? MADE_NOT_KEPT : UNREACHABLE);
+      return setLink({ kind: 'made' });
     }
     setWaiting(false);
-    if (privateLink && (outcome.kind === 'taken' || outcome.kind === 'closed')) return setLink({ kind: outcome.kind });
-    if (privateLink && outcome.kind === 'unreachable') return setLink({ kind: 'uncertain' });
-    if (outcome.kind === 'dead') return setLink({ kind: 'dead' });
-    if (outcome.kind === 'taken') return setProblem('You already have an account with this email. Sign in, or choose "Forgot password?" there.');
-    if (outcome.kind === 'closed') return setProblem('This copy of Builtiz is not taking new accounts. Nothing was created.');
+    // A lost reply can follow a successful signup. Check the account before offering the one-use link again.
+    if (outcome.kind === 'unreachable') return setLink({ kind: 'uncertain' });
+    if (outcome.kind === 'dead' || outcome.kind === 'taken' || outcome.kind === 'closed') return setLink({ kind: outcome.kind });
     if (outcome.kind === 'needs_code') {
       if (privateLink) return setLink({ kind: 'closed' });
       if (!askCode) return setAskCode(true);
@@ -607,15 +614,15 @@ function ChoosePasswordLink({ token }: { token: string | null }) {
     );
   }
   // A person signed in already is on their way out (above): no link to read or dead link to show them.
-  if (status === 'signed_in' || link.kind === 'reading' || (privateLink ? status === 'checking' : options === undefined)) {
+  if (status === 'signed_in' || link.kind === 'reading' || status === 'checking' || (!privateLink && options === undefined)) {
     return (
       <SignInCard title="Choose your password">
         <CardLoading />
       </SignInCard>
     );
   }
-  if (privateLink && link.kind === 'ok' && status === 'unreachable') {
-    return <ChoosePasswordLinkRecovery kind="unreachable" privateLink canSignUp={false} />;
+  if (link.kind === 'ok' && status === 'unreachable') {
+    return <ChoosePasswordLinkRecovery kind="unreachable" privateLink={privateLink} canSignUp={false} />;
   }
   if (link.kind !== 'ok') {
     return <ChoosePasswordLinkRecovery kind={link.kind} privateLink={privateLink} canSignUp={options?.signUps === 'open' || options?.signUps === 'set_up'} />;

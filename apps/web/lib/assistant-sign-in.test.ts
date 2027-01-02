@@ -73,6 +73,18 @@ describe('a signed-out visitor following an assistant link', () => {
     expect(render(CreateAccountScreen, '/create-account', 'closed')).not.toContain('Email me at launch');
   });
 
+  it('points invited visitors to their email only where the launch page and email are available', () => {
+    vi.stubEnv('BUILTIZ_SITE_URL', 'https://builtiz.test');
+    const current = render(CreateAccountScreen, '/create-account', 'closed');
+    expect(current).toContain('If you have an invitation, open the link in your email.');
+    expect(current).not.toContain('Create your account');
+    expect(current).toContain('href="https://builtiz.test/pricing#early-access"');
+    expect(render(CreateAccountScreen, '/create-account', 'closed', false)).not.toContain('invitation');
+    expect(render(CreateAccountScreen, '/create-account', null)).not.toContain('invitation');
+    vi.stubEnv('BUILTIZ_SITE_URL', '');
+    expect(render(CreateAccountScreen, '/create-account', 'closed')).not.toContain('invitation');
+  });
+
   it('keeps the existing-account path available while signup is closed', () => {
     vi.stubEnv('BUILTIZ_SITE_URL', '');
     const back = '/sign-in?next=' + encodeURIComponent(allow);

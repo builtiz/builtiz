@@ -152,11 +152,6 @@ export interface NetworkRules {
    */
   profileDays?: number;
   /**
-   * Where the signed-in person sees their own recent posts, for a post Builtiz cannot settle itself (LinkedIn always,
-   * X past what it reads). `{handle}` is the account's @name.
-   */
-  ownPosts?: string;
-  /**
    * The network keeps one live sign-in per person for an app (X): a new one ends the earlier. A reconnect refused as
    * someone else then saves the new sign-in onto that someone else, if connected here.
    */

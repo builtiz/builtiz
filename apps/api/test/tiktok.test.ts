@@ -91,7 +91,7 @@ describe('connecting TikTok', () => {
     try {
       const other = await off.person();
       expect((await other.agent.get('/api/social-accounts')).body.offered).not.toContain('tiktok');
-      expect(expectStatus(await other.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toContain('not set up');
+      expect(expectStatus(await other.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toBe('TikTok connections are unavailable for this workspace. Nothing was connected.');
     } finally {
       await off.close();
     }
@@ -341,7 +341,7 @@ describe('a gate per account (TIKTOK_OFFERED=accounts; unset is off)', () => {
     });
     await onCopy(built, other, async (person) => {
       expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('tiktok');
-      expect(expectStatus(await person.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toContain('not set up');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/tiktok/start').send({}), 503).body.message).toContain('unavailable for this workspace');
     });
   });
 

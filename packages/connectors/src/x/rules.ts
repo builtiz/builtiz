@@ -40,8 +40,6 @@ export const X_RULES: NetworkRules = {
   renewal: 'builtiz',
   onePerPost: true,
   checksBeforeSchedule: true,
-  // A post past what Builtiz reads back: the person looks at their own posts.
-  ownPosts: 'https://x.com/{handle}',
   // X's limits run in 15-minute windows.
   signInWaitMinutes: 15,
   // X keeps one live sign-in per person for an app (to confirm live).

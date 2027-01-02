@@ -61,8 +61,8 @@ test('a lost manual answer stays scoped to the exact account among two on the sa
     await expect(outcomes.getByText('1 needs attention', { exact: true })).toBeVisible();
     const failedRow = page.locator(`[data-post-id="${uncertainPost}"]`);
     const unchangedRow = page.locator(`[data-post-id="${siblingPost}"]`);
-    await expect(failedRow.getByRole('button', { name: /^Try again now on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
-    await expect(unchangedRow.getByRole('button', { name: /Try again now on Mastodon/ })).toHaveCount(0);
+    await expect(failedRow.getByRole('button', { name: /^Review retry on Mastodon\s*, @needs-answer@unreachable\.invalid$/ })).toBeVisible();
+    await expect(unchangedRow.getByRole('button', { name: /Review retry on Mastodon/ })).toHaveCount(0);
     await expect(unchangedRow.getByText('@sibling@unreachable.invalid', { exact: true })).toBeVisible();
     await expect(unchangedRow.getByText('Scheduled', { exact: true })).toBeVisible();
     expect(writes).toBe(1);
@@ -108,7 +108,7 @@ for (const posted of [true, false]) {
       await expect(page.getByText("Builtiz couldn't save your answer. Nothing was changed.", { exact: false })).toHaveCount(0);
       if (!posted) {
         await expect(page.getByText('It may still appear. Check Mastodon before trying again.', { exact: false })).toBeVisible();
-        await page.getByRole('button', { name: /Try again now on Mastodon/ }).click();
+        await page.getByRole('button', { name: /Review retry on Mastodon/ }).click();
         await expect(page.getByRole('dialog').getByRole('button', { name: /Post now on Mastodon/ })).toBeVisible();
         await page.keyboard.press('Escape');
         expect(sql(`select count(*) from posts where draft_id = '${draft}'`)).toBe('1');

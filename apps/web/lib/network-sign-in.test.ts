@@ -57,7 +57,7 @@ describe('connecting on the network\'s own page', () => {
   });
 
   it('says, before a TikTok account is connected, that it must be private until TikTok approves Builtiz', () => {
-    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, your TikTok account must be private, and your posts from Builtiz are visible only to you. You can make a post visible to others in the TikTok app.');
+    expect(privateOnlyNote('tiktok')).toBe('Until TikTok approves Builtiz, you can post only from a private TikTok account. Only you can see those posts.');
     for (const sentence of privateOnlyNote('tiktok').split(/(?<=\.) /)) expect(sentence.split(' ').length).toBeLessThanOrEqual(20);
   });
 
@@ -105,6 +105,23 @@ describe('connecting on the network\'s own page', () => {
     expect(readReturn('?post=1')).toBeNull();
     expect(readReturn(`?connected=${ID}`)).toBeNull();
     expect(readReturn(`?network=linkedin&connected=${ID}&again=-4&held=x`)).toMatchObject({ scheduledAgain: 0, stillOnHold: 0 });
+  });
+
+  it('explains when a connection or its availability changed during sign-in and leads to Social accounts', () => {
+    for (const problem of ['not_offered', 'connection_changed'] as const) {
+      const original = `?network=instagram&problem=${problem}`;
+      for (const search of [original, `${original}&newConnect=1`, `${original}&repairAccount=${ID}`, `${original}&newConnect=1&repairAccount=${ID}`]) {
+        const refused = readReturn(search);
+        expect(refused).toEqual({ kind: 'refused', network: 'instagram', problem });
+        if (refused?.kind !== 'refused') throw new Error('Expected an unavailable connection refusal');
+        expect(refusedReturnAction(refused)).toBe('accounts');
+        expect(refusedReturnAction({ ...refused, repairAccount: ID })).toBe('accounts');
+        expect(refusedReturnAction({ ...refused, newConnect: true })).toBe('accounts');
+      }
+      expect(returnPathOf({ pathname: '/social-accounts', search: `${original}&reconnect=${ID}&newConnect=1` })).toBe('/social-accounts');
+    }
+    expect(refusedBackWords('instagram', 'not_offered')).toEqual({ words: 'Instagram connections are unavailable for this workspace. Nothing was connected.', tryAgain: false });
+    expect(refusedBackWords('instagram', 'connection_changed')).toEqual({ words: 'This Instagram sign-in is no longer current. Nothing was connected.', tryAgain: false });
   });
 
   it('keeps retrying a new connection separate from recovering a verified reconnect', () => {

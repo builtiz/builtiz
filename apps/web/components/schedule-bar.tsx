@@ -590,12 +590,16 @@ export function CheckDialog({
   const words = checkWords(plan, at, zone, now);
   const heading = leftOutHeading(plan.left.reduce((sum, one) => sum + one.count, 0));
   const keys = checkKeys(plan);
+  const descriptions = [
+    plan.repeatWarning && 'check-repeat',
+    tiktok && plan.goes.some((one) => one.network === 'tiktok') && 'check-consent',
+  ].filter(Boolean).join(' ');
   return (
     <Dialog open={open} onOpenChange={(next) => (next || busy ? undefined : onClose())}>
       <DialogContent
         showCloseButton={false}
         className="max-h-[calc(100dvh-2rem)] gap-0 overflow-hidden p-0 sm:max-w-[520px]! max-sm:top-auto max-sm:bottom-0 max-sm:max-w-full max-sm:translate-y-0 max-sm:rounded-b-none"
-        // Command or Control with Enter, from anywhere in the check, presses its orange button; with a network left out
+        // Command or Control with Enter, from anywhere in the check, presses its orange button; with a possible duplicate or a network left out
         // it only moves the keyboard there (lib/schedule-bar.ts `checkKeys`).
         onKeyDown={(event) => {
           if (!pressesMainButton(event)) return;
@@ -604,10 +608,10 @@ export function CheckDialog({
           if (keys.shortcutConfirms) onConfirm();
           else document.querySelector<HTMLElement>('[data-check-go]')?.focus();
         }}
-        // The keyboard starts on the orange button, or on "See the fixes" when a network is left out.
+        // A possible duplicate takes priority over the other initial focus targets.
         onOpenAutoFocus={(event) => {
           event.preventDefault();
-          const place = () => document.querySelector<HTMLElement>(keys.startOn === 'fixes' ? '[data-check-fixes] button' : '[data-check-go]')?.focus();
+          const place = () => document.querySelector<HTMLElement>(keys.startOn === 'warning' ? '#check-repeat' : keys.startOn === 'fixes' ? '[data-check-fixes] button' : '[data-check-go]')?.focus();
           place();
           // Opened with Command or Control with Enter from the words, the editor takes the keyboard back as its key
           // ends: place it again once that has passed.
@@ -623,6 +627,11 @@ export function CheckDialog({
           <DialogDescription className="mt-1 text-body text-ink-secondary">{words.line}</DialogDescription>
         </div>
         <div className="min-h-0 overflow-y-auto px-5 text-body">
+          {plan.repeatWarning ? (
+            <p id="check-repeat" tabIndex={-1} className="my-2 rounded-lg border border-needs-you-mark/40 p-3 text-body [overflow-wrap:anywhere]">
+              {plan.repeatWarning}
+            </p>
+          ) : null}
           {plan.goes.length > 0 ? (
             <>
               <p className="pt-2 pb-1 text-xs font-semibold text-ink-secondary">{goesToWords(plan.goes.length)}</p>
@@ -684,7 +693,7 @@ export function CheckDialog({
             aria-disabled={busy || undefined}
             aria-busy={busy || undefined}
             aria-keyshortcuts={keys.shortcutConfirms ? 'Control+Enter Meta+Enter' : undefined}
-            aria-describedby={tiktok && plan.goes.some((one) => one.network === 'tiktok') ? 'check-consent' : undefined}
+            aria-describedby={descriptions || undefined}
             onClick={() => (busy ? undefined : onConfirm())}
           >
             {busy ? (at === 'now' ? 'Posting…' : 'Scheduling…') : words.button}

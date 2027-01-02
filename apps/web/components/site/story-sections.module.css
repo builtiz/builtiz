@@ -151,6 +151,8 @@
   border: 2px solid transparent;
   scroll-margin-top: 6rem;
 }
+/* Measure each name before centering it. The remaining space to the right is only half a tile. */
+.diagram .destination { width: max-content; }
 .diagram .destination, .centerMarks {
   position: absolute;
   transform: translate(-50%, -50%);
@@ -401,4 +403,11 @@
   .state { margin-left: 0; }
   .gallery article { grid-template-columns: 3.5rem minmax(0, 1fr); gap: .75rem; }
   .gallery article img { width: 3.5rem; }
+}
+
+@media (max-width: 19rem) {
+  /* At a large browser font there is too little room for the lower buttons around the circle. */
+  .diagram { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; aspect-ratio: auto; }
+  .diagram .destination { position: static; transform: none; width: auto; min-width: 0; }
+  .diagram .tracks, .diagram .centerMarks { display: none; }
 }

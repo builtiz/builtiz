@@ -152,6 +152,64 @@ for (const scoped of [false, true]) {
   });
 }
 
+test('the access editor keeps decisions visible while reviewing a long account list', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const current = {
+    ...assistant, name: 'Reading room newsletter and community events planning assistant',
+    address: 'reading-room-helper-with-a-long-provider-address.example.test',
+    canPost: false, socialAccountIds: [], canReadSavedContent: false,
+  };
+  const accounts = Array.from({ length: 12 }, (_, index) => ({
+    id: `2f098d95-de57-489b-b9a6-bc5ee6bf01c${index.toString(16)}`, network: 'bluesky', networkAccountId: `fixture-${index}`,
+    handle: `studio${index}.example.test`, name: 'Studio', state: 'connected', problem: null, signInEndsAt: null,
+    textMax: null, senderName: null, avatarUrl: null, connectedAt: assistant.connectedAt, onHold: 0,
+  }));
+  await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+    accounts, turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: [],
+  } }));
+  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+  let writes = 0;
+  await page.route(`**/api/assistants/${assistantId}/access`, route => {
+    writes++;
+    return route.fulfill({ status: 409, json: { message: 'Assistant access changed.' } });
+  });
+  await page.goto('/settings#ai-assistants');
+  const open = page.getByRole('button', { name: `Change what ${current.name} may do` });
+  await open.click();
+  const dialog = page.getByRole('dialog');
+  const save = dialog.getByRole('button', { name: 'Save changes' });
+  const cancel = dialog.getByRole('button', { name: 'Keep as it is' });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeDisabled();
+  const posting = dialog.getByRole('radio', { name: /Allow scheduling/ });
+  await posting.check();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole('button', { name: 'Select all' }).click();
+  await expect(save).toBeEnabled();
+  for (let i = 0; i < accounts.length; i++) await page.keyboard.press('Tab');
+  const last = dialog.getByRole('checkbox', { name: /studio9\.example\.test/ });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await expect(save).toBeInViewport({ ratio: 1 });
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await page.keyboard.press('Tab'); // Saved templates and groups
+  await page.keyboard.press('Tab'); // Calendar
+  await page.keyboard.press('Tab');
+  await expect(cancel).toBeFocused();
+  await page.keyboard.press('Tab');
+  await expect(save).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('alert')).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('alert').locator('..')).toBeFocused();
+  await expect(save).toBeDisabled();
+  await expect(dialog.getByRole('radio', { name: /Drafts only/ })).toBeChecked();
+  await cancel.click();
+  await expect(open).toBeFocused();
+  expect(writes).toBe(1);
+});
+
 test('an account load failure blocks granting posting and still allows revoking it', async ({ page }) => {
   let current = { ...assistant, canPost: false };
   const writes: unknown[] = [];
@@ -376,6 +434,110 @@ for (const width of [375, 1280]) {
   });
 }
 
+for (const outcome of ['applied', 'unchanged', 'unknown'] as const) {
+  test(`a lost permission reply checks access without a second change (${outcome})`, async ({ page }) => {
+    let writes = 0;
+    await page.route('**/api/social-accounts', route => route.fulfill({ status: 503, json: {} }));
+    await page.route('**/api/assistants', route => {
+      if (writes && outcome === 'unknown') return route.fulfill({ status: 503, json: {} });
+      const applied = writes && outcome === 'applied';
+      return route.fulfill({ json: [applied ? { ...assistant, canPost: false, socialAccountIds: [] } : assistant] });
+    });
+    await page.route(`**/api/assistants/${assistantId}/access`, route => {
+      writes++;
+      return outcome === 'applied' ? route.abort() : route.fulfill({ status: 504, json: {} });
+    });
+    await page.goto('/settings#ai-assistants');
+    await page.getByRole('button', { name: 'Change what Draft helper may do' }).click();
+    const dialog = page.getByRole('dialog');
+    await dialog.getByRole('radio', { name: /Drafts only/ }).check();
+    const save = dialog.getByRole('button', { name: 'Save changes' });
+    await save.click();
+    if (outcome === 'unknown') {
+      await expect(dialog.getByRole('button', { name: 'Reload page' })).toBeVisible();
+    } else {
+      await expect(dialog.getByText(/Review the current permissions/)).toBeVisible();
+      await expect(dialog.getByRole('radio', { name: outcome === 'applied' ? /Drafts only/ : /Allow scheduling/ })).toBeChecked();
+    }
+    await expect(save).toBeDisabled();
+    await dialog.getByRole('button', { name: 'Keep as it is' }).click();
+    expect(writes).toBe(1);
+  });
+}
+
+test('a lost disconnect reply checks whether the assistant is still connected', async ({ page }) => {
+  let deletes = 0;
+  await page.route('**/api/assistants', route => route.fulfill({ json: deletes ? [] : [assistant] }));
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    expect(route.request().method()).toBe('DELETE');
+    deletes++;
+    return route.abort();
+  });
+  await page.goto('/settings#ai-assistants');
+  const more = page.getByRole('button', { name: 'More for Draft helper' });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Disconnect', exact: true }).click();
+  await expect(more).toHaveCount(0);
+  await expect(page.locator('#ai-assistants')).toBeFocused();
+  expect(deletes).toBe(1);
+});
+
+for (const result of ['reply lost', 'removed', 'already gone'] as const) {
+  test(`disconnect reports another connection with the same name (${result})`, async ({ page }) => {
+    let deletes = 0;
+    const replacement = { ...assistant, id: 'd1f726aa-b392-4444-971f-9b04b99a5317', canPost: false, socialAccountIds: [] };
+    await page.route('**/api/assistants', route => route.fulfill({ json:
+      deletes ? [replacement] : result === 'reply lost' ? [assistant] : [assistant, replacement],
+    }));
+    await page.route('**/api/assistants/*', route => {
+      expect(route.request().url()).toContain(`/api/assistants/${assistantId}`);
+      expect(route.request().method()).toBe('DELETE');
+      deletes++;
+      return result === 'reply lost' ? route.abort() : route.fulfill({ status: result === 'removed' ? 204 : 404 });
+    });
+    await page.goto('/settings#ai-assistants');
+    const more = page.getByRole('button', { name: 'More for Draft helper' });
+    await more.first().click();
+    await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+    const dialog = page.getByRole('alertdialog');
+    await dialog.getByRole('button', { name: 'Disconnect', exact: true }).click();
+    await expect(page.locator('[data-sonner-toast]').last()).toContainText('Another connection named Draft helper is still listed.');
+    await expect(more).toHaveCount(1);
+    await expect(page.locator('#ai-assistants')).toBeFocused();
+    expect(deletes).toBe(1);
+  });
+}
+
+test('the disconnect review identifies the connection and keeps both decisions reachable', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const current = {
+    ...assistant, name: 'Reading room newsletter and community events planning assistant',
+    address: 'reading-room-helper-with-a-long-provider-address.example.test',
+  };
+  let deletes = 0;
+  await page.route('**/api/assistants', route => route.fulfill({ json: [current] }));
+  await page.route(`**/api/assistants/${assistantId}`, route => {
+    deletes++;
+    return route.abort();
+  });
+  await page.goto('/settings#ai-assistants');
+  const more = page.getByRole('button', { name: `More for ${current.name}` });
+  await more.click();
+  await page.getByRole('menuitem', { name: 'Disconnect' }).click();
+  const dialog = page.getByRole('alertdialog');
+  await expect(dialog.getByText(current.address, { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/^Connected /)).toBeVisible();
+  const cancel = dialog.getByRole('button', { name: 'Keep connected' });
+  await expect(cancel).toBeFocused();
+  await expect(cancel).toBeInViewport({ ratio: 1 });
+  await expect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.evaluate(element => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+  await cancel.press('Enter');
+  await expect(more).toBeFocused();
+  expect(deletes).toBe(0);
+});
+
 for (const width of [375, 1280]) {
   test('assistant setup explains X review only for available X accounts at ' + width, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
@@ -401,7 +563,7 @@ for (const width of [375, 1280]) {
     await first.focus();
     await page.keyboard.press('Space');
     await expect(first).toHaveAttribute('aria-pressed', 'true');
-    const notice = section.getByText('Assistants see a private label for each X account. Review and confirm X posts in Builtiz.', { exact: true });
+    const notice = section.getByText('Assistants see a private label for each X account. If you include X, review and confirm all destinations in Builtiz.', { exact: true });
     await expect(section.getByText('2. Approve access', { exact: true })).toBeVisible();
     await expect(notice).toHaveCount(0);
     const refresh = section.getByRole('button', { name: 'Check connections' });

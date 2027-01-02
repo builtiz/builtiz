@@ -1,9 +1,10 @@
 'use client';
 
 import type { AccountChoices, NetworkDetails } from '@builtiz/contracts';
-import { TIKTOK_PHOTO_TITLE_MAX, TIKTOK_VISIBILITIES, tiktokDetailsProblem, tiktokDetailsSentence } from '@builtiz/connectors/rules';
+import { TIKTOK_PHOTO_TITLE_MAX, tiktokDetailsProblem, tiktokDetailsSentence } from '@builtiz/connectors/rules';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Input } from '@/components/ui/input';
+import { NativeSelect } from '@/components/ui/native-select';
 import { Skeleton } from '@/components/ui/skeleton';
 import { fieldOf, shownAsWrong, type DetailsField } from '../lib/details-fields';
 import { focusField } from './youtube-fields';
@@ -37,6 +38,7 @@ export function TikTokFields({
   onNothingToFix,
   stillAsked,
   onChange,
+  onAvailability,
 }: {
   /** Changes when the keyboard is to go to the field that stops Schedule. */
   ask?: number;
@@ -55,6 +57,7 @@ export function TikTokFields({
   /** Before TikTok approves Builtiz: the account must be private, and posts are visible only to the person. */
   privateOnly: boolean;
   onChange: (next: Details) => void;
+  onAvailability: (ids: readonly string[], issue: string | null) => void;
 }) {
   const ids = useId();
   const [read, setRead] = useState<{ key: string; accounts: AccountChoices[] } | { key: string; failed: string } | null>(null);
@@ -62,6 +65,13 @@ export function TikTokFields({
   // While Try again reads once more: the failure stays drawn (and its button keeps the keyboard), and the status line
   // says it is reading, so the same failure a second time is heard again.
   const [retrying, setRetrying] = useState(false);
+  const retryFrom = useRef<Element | null>(null);
+  const refresh = () => {
+    if (retrying) return;
+    retryFrom.current = document.activeElement;
+    setRetrying(true);
+    setTries((n) => n + 1);
+  };
   const key = accountIds.join(' ');
   // Disclose this post is saved with the draft, so a switch on with nothing ticked stops Schedule everywhere.
   const disclosing = details.disclose === true || details.discloseYourBrand === true || details.discloseBranded === true;
@@ -83,6 +93,22 @@ export function TikTokFields({
   const current = read && read.key === key ? read : null;
   const joined = useMemo(() => (current && 'accounts' in current ? joinChoices(current.accounts) : null), [current]);
 
+  // A failed or interrupted check must not make a saved audience look ready.
+  // Keep the choice in the draft so a successful retry can restore it.
+  useEffect(() => {
+    if (!accountIds.length || waiting) return;
+    const issue = !current || retrying
+      ? 'Finish checking your account in the TikTok tab.'
+      : 'failed' in current
+        ? 'Check your account again in the TikTok tab.'
+        : joined?.mustBePrivate
+          ? 'Check your private account in the TikTok tab.'
+          : !joined?.visibilities.length
+            ? 'Check audience choices in the TikTok tab.'
+            : null;
+    onAvailability(accountIds, issue);
+  }, [accountIds, current, joined, retrying, waiting, onAvailability]);
+
   // The choices kept true to the accounts as TikTok describes them now, and the nickname shown here kept with them.
   useEffect(() => {
     if (!joined || waiting) return;
@@ -99,6 +125,15 @@ export function TikTokFields({
 
   const [asked, setAsked] = useState(false);
   const fields = useRef<Partial<Record<DetailsField, HTMLElement | null>>>({});
+  // When the retry control disappears, move its keyboard focus to the new picker.
+  // Someone who has already moved to another field keeps their place.
+  useEffect(() => {
+    const trigger = retryFrom.current;
+    if (!trigger || !current || retrying) return;
+    retryFrom.current = null;
+    if (!trigger.isConnected && document.activeElement === document.body && joined) focusField(fields.current.visibility);
+  }, [current, joined, retrying]);
+
   const handled = useRef(0);
   useEffect(() => {
     // Waits for the account's choices: the fields are drawn only then.
@@ -155,21 +190,14 @@ export function TikTokFields({
         <span aria-hidden="true" className="text-not-posted-foreground">
           {current.failed}
         </span>
-        <QuietLink
-          onClick={() => {
-            setRetrying(true);
-            setTries((n) => n + 1);
-          }}
-        >
-          Try again
-        </QuietLink>
+        <QuietLink onClick={refresh}>{retrying ? 'Checking…' : 'Try again'}</QuietLink>
       </div>
       </>
     );
   }
   if (!joined) return null;
 
-  const offered = TIKTOK_VISIBILITIES.filter((one) => joined.visibilities.includes(one));
+  const offered = joined.mustBePrivate ? [] : joined.visibilities;
   const branded = brandedLines(details, offered);
   const row = 'flex w-fit cursor-pointer items-center gap-2 text-body pointer-coarse:min-h-11 rounded-md has-[:disabled]:cursor-not-allowed has-[:disabled]:text-muted-foreground';
   const at = problem ? fieldOf({ network: 'tiktok', problem }) : null;
@@ -230,53 +258,51 @@ export function TikTokFields({
         <span id={`${ids}-who-label`} className="text-body font-semibold">
           Who can see it
         </span>
-        {joined.mustBePrivate ? (
-          <p
-            id={`${ids}-private`}
-            tabIndex={-1}
-            ref={(node) => {
-              fields.current.visibility = node;
-            }}
-            className="text-xs text-muted-foreground"
-          >
-            {'Until TikTok approves Builtiz, Builtiz can post only to a private TikTok account. Turn on "Private account" in the TikTok app, then choose here.'}
-          </p>
+        {offered.length === 0 ? (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <p
+              tabIndex={-1}
+              ref={(node) => { fields.current.visibility = node; }}
+              className="text-muted-foreground"
+            >
+              {joined.mustBePrivate
+                ? 'For now, TikTok requires a private account. If you turn on “Private account” in TikTok, check again here.'
+                : accountIds.length > 1
+                  ? 'These TikTok accounts have no audience in common. Choose one account or check again later.'
+                  : 'TikTok has no audience choices for this account right now. Check again later.'}
+            </p>
+            <QuietLink onClick={refresh}>{retrying ? 'Checking…' : 'Check again'}</QuietLink>
+          </div>
         ) : (
-          <div
-            role="radiogroup"
-            ref={(node) => {
-              fields.current.visibility = node;
-            }}
-            aria-labelledby={`${ids}-who-label`}
-            aria-required="true"
-            aria-invalid={invalid('visibility')}
-            aria-describedby={describedBy('visibility')}
-            className="flex flex-col gap-y-1"
-          >
-            {offered.map((one) => (
-              <label key={one} className={row}>
-                <input
-                  type="radio"
-                  name={`${ids}-who`}
-                  value={one}
-                  className="size-4 accent-foreground"
-                  checked={details.visibility === one}
-                  // "Branded content visibility cannot be set to private."
-                  disabled={one === 'SELF_ONLY' && details.discloseBranded === true}
-                  aria-describedby={one === 'SELF_ONLY' && branded.onlyYouNote ? `${ids}-only-you` : undefined}
-                  onChange={() => set({ visibility: one })}
-                />
-                {tiktokWhoLabel(one)}
-              </label>
-            ))}
+          <>
+            <NativeSelect
+              ref={(node) => { fields.current.visibility = node; }}
+              aria-labelledby={`${ids}-who-label`}
+              aria-required="true"
+              aria-invalid={invalid('visibility')}
+              aria-describedby={describedBy('visibility', branded.onlyYouNote && `${ids}-only-you`)}
+              value={details.visibility && offered.includes(details.visibility) ? details.visibility : ''}
+              onChange={(event) => {
+                const visibility = offered.find((choice) => choice === event.target.value);
+                if (visibility) set({ visibility });
+              }}
+            >
+              <option value="" disabled>Choose an audience</option>
+              {offered.map((one) => (
+                <option key={one} value={one} disabled={one === 'SELF_ONLY' && details.discloseBranded === true}
+                  title={one === 'SELF_ONLY' ? branded.onlyYouNote ?? undefined : undefined}>
+                  {tiktokWhoLabel(one)}
+                </option>
+              ))}
+            </NativeSelect>
             {branded.onlyYouNote ? (
               <p id={`${ids}-only-you`} className="text-xs text-muted-foreground">
                 {branded.onlyYouNote}
               </p>
             ) : null}
-          </div>
+            {line('visibility')}
+          </>
         )}
-        {line('visibility')}
       </div>
 
       <div className="flex flex-col gap-1.5">
@@ -321,9 +347,7 @@ export function TikTokFields({
           >
             <label className={row}>
               <input type="checkbox" className="size-4 accent-foreground" aria-invalid={invalid('disclose')} aria-describedby={describedBy('disclose')} checked={details.discloseYourBrand === true} onChange={(event) => set({ discloseYourBrand: event.target.checked })} />
-              <span>
-                Your brand <span className="text-xs text-muted-foreground">· TikTok labels it Promotional content</span>
-              </span>
+              Your brand
             </label>
             <label className={row}>
               <input
@@ -336,10 +360,12 @@ export function TikTokFields({
                 disabled={branded.brandedOff && details.discloseBranded !== true}
                 onChange={(event) => set({ discloseBranded: event.target.checked })}
               />
-              <span>
-                Branded content <span className="text-xs text-muted-foreground">· TikTok labels it Paid partnership</span>
-              </span>
+              Branded content
             </label>
+            <p role="status" className="text-xs text-muted-foreground">
+              {details.discloseBranded ? 'TikTok will label this photo “Paid partnership”.'
+                : details.discloseYourBrand ? 'TikTok will label this photo “Promotional content”.' : null}
+            </p>
             {branded.brandedNote ? <p className="text-xs text-muted-foreground">{branded.brandedNote}</p> : null}
           </div>
         ) : null}

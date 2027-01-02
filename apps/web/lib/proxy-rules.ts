@@ -109,7 +109,7 @@ const CONNECT_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].sig
  */
 const SIGN_IN_PAGE_NETWORKS = new Set(NETWORKS.filter((network) => RULES[network].signIn === 'network-page' || RULES[network].signIn === 'network-page-by-address'));
 /** What a draft can be asked to do, and the one method each takes. All have a body. */
-const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'retry-reviewed': 'POST', 'recover-missed': 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'update-reviewed': 'POST', 'update-and-move': 'POST', 'social-accounts': 'PUT' };
+const DRAFT_ACTIONS: Record<string, Method | undefined> = { restore: 'POST', schedule: 'POST', 'retry-reviewed': 'POST', 'schedule-reviewed': 'POST', 'recover-missed': 'POST', 'schedule-check': 'POST', cancel: 'POST', update: 'POST', 'update-reviewed': 'POST', 'update-and-move': 'POST', 'social-accounts': 'PUT' };
 /** What a post can be asked to do, each by POST. */
 const POST_ACTIONS = new Set(['update', 'cancel', 'restore', 'settle', 'post-as-planned']);
 // The same sentence as the API's: the sign-in screens recognise exactly this refusal as "opened at another address".
@@ -289,6 +289,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
     }
     // Reviewed consent must reach an API that checks the workspace, client and access shown on the screen.
+    if (id === 'allow' && more.length === 1 && more[0] === 'drafts-reviewed' && method === 'POST') {
+      return { kind: 'forward', path: '/api/assistants/allow/drafts-reviewed', hasBody: true, search: 'none' };
+    }
     if ((id === 'allow' || id === 'code') && more.length === 1 && more[0] === 'reviewed' && method === 'POST') {
       return { kind: 'forward', path: `/api/assistants/${id}/reviewed`, hasBody: true, search: 'none' };
     }

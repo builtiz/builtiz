@@ -238,3 +238,32 @@ test('dashboard gives the next draft and accounts show upcoming posts affected b
   expect(traffic.sent.some(({ method, url }) =>
     method !== 'GET' && new URL(url).pathname.startsWith('/api/posts'))).toBe(false);
 });
+
+for (const width of [390, 820, 1366]) {
+  test(`closed network testing keeps expired sign-ins repairable and explains disconnected profiles at ${width}px`, async ({ page, traffic }) => {
+    await page.setViewportSize({ width, height: 844 });
+    const gone = '10000000-0000-4000-8000-000000000021';
+    const expired = '10000000-0000-4000-8000-000000000022';
+    const shared = { network: 'threads', signInEndsAt: null, connectedAt: new Date().toISOString(), avatarUrl: null, textMax: null, onHold: 1 };
+    await page.route('**/api/social-accounts', route => route.fulfill({ json: {
+      accounts: [
+        { ...shared, id: gone, networkAccountId: 'library', name: 'Library', handle: 'library', state: 'disconnected', problem: null },
+        { ...shared, id: expired, networkAccountId: 'reading', name: 'Reading', handle: 'reading', state: 'needs_reconnecting', problem: 'needs_reconnecting' },
+      ],
+      turnedOn: true, offered: ['bluesky'], onTestNetwork: 0, counted: ['threads'],
+    } }));
+    await page.goto('/dashboard');
+    const accounts = page.getByRole('list', { name: 'Your social accounts' });
+    await expect(accounts.getByRole('link', { name: /@library/ })).toHaveAttribute('href', '/social-accounts');
+    await expect(accounts.getByRole('link', { name: /@reading/ })).toHaveAttribute('href', '/social-accounts?reconnect=' + expired);
+    await expect(page.getByRole('button', { name: /Connect Threads/ })).toHaveCount(0);
+    await page.goto('/social-accounts?reconnect=' + gone);
+    await expect(page.locator(`[data-account="${gone}"]`)).toBeFocused();
+    await expect(page.getByText('New Threads connections are unavailable for this workspace.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Connect again @library' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: 'Reconnect @reading', exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/\/social-accounts$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    expect(traffic.sent.some(({ url }) => new URL(url).pathname.endsWith('/threads/start'))).toBe(false);
+  });
+}

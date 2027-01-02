@@ -56,7 +56,7 @@ import {
   watchPost,
   watchVisibleDraftPosts,
 } from '../lib/post-actions';
-import { couldStillAppear, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
+import { reviewOneAccount, keepScheduledReview, postRows, REVIEW_ACCOUNTS, REVIEW_TIMES, reviewScheduled, stillReviewed, wholeLeavingOffer, wholePane } from '../lib/post-rows';
 import { chipStates, lockedChipWords, type ChipState } from '../lib/post-targets';
 import { chosenNetworks, counters, FIT_AGAIN, limitsOf, limitLine, shortestNamed, limitWords, markFrom, overNotice, previewForWords, sharedAgainWords, withoutVersion, withVersion, wordsFor, wordsTabs, writeVersion, writeVersionLabel, type WordsTab } from '../lib/network-words';
 import {
@@ -97,7 +97,7 @@ import { loadSocialAccounts, socialAccountsRead, useSocialAccounts } from '../li
 import { clearTimedMessages, failureToast, say } from '../lib/toasts';
 import { headerState, savedAgain } from '../lib/save-state';
 import { useOnline } from '../lib/use-online';
-import { SaveStateMark } from './save-state';
+import { SaveFeedback, SaveProblemLink, SaveStateMark } from './save-state';
 import { usePostTargets } from '../lib/use-post-targets';
 import { theSession } from '../lib/session-store';
 import { PostTemplates } from './post-templates';
@@ -240,7 +240,22 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   const tiktokIds = useMemo(() => pressed.filter((account) => account.network === 'tiktok').map((account) => account.id), [pressed]);
   const connected = connectedOf(social.accounts).length;
   // `networkDetails`: TikTok's and YouTube's own choices leave their network out until made, as the API asks them.
-  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords, networkDetails }), [text, versions, media, mediaChoices, formattedWords, networkDetails]);
+  // Availability belongs to this editor session, never to a saved draft.
+  const [tiktokIssues, setTikTokIssues] = useState<ReadonlyMap<string, string>>(() => new Map());
+  const tiktokIssuesRef = useRef(tiktokIssues);
+  tiktokIssuesRef.current = tiktokIssues;
+  const checkTikTokChoices = useCallback((ids: readonly string[], issue: string | null) => {
+    setTikTokIssues((current) => {
+      if (ids.every((id) => (current.get(id) ?? null) === issue)) return current;
+      const next = new Map(current);
+      for (const id of ids) {
+        if (issue) next.set(id, issue);
+        else next.delete(id);
+      }
+      return next;
+    });
+  }, []);
+  const words = useMemo(() => ({ text, versions, media, mediaChoices, formattedWords, networkDetails, tiktokIssues }), [text, versions, media, mediaChoices, formattedWords, networkDetails, tiktokIssues]);
   const networks = chosenNetworks(pressed);
   /**
    * No account can be chosen and none is, where social accounts cannot be connected at all (a local or test build
@@ -251,7 +266,9 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
   /** First use: social accounts can be connected and none is. The words are saved; nothing is counted yet. */
   const firstUse = ready && social.turnedOn && connected === 0;
   // No account chosen while some are connected: no counter until one is (the button says to choose).
-  const counted = counters(onTest ? ['test'] : networks, words, limitsOf(pressed, { media, mediaChoices }));
+  const countedNetworks: readonly PostNetwork[] = onTest ? ['test'] : networks;
+  const networkLimits = limitsOf(pressed, { media, mediaChoices });
+  const counted = counters(countedNetworks, words, networkLimits);
   const pane = wholePane({ text, versions, posts, media, mediaChoices });
   const currentReview = useMemo(() => reviewScheduled(draft.id, posts), [draft.id, posts]);
   const [previousReview, setPreviousReview] = useState<typeof currentReview | null>(null);
@@ -654,15 +671,18 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     changed: pane.changed,
   });
   const saveNotice = useRef<HTMLDivElement>(null);
-  const failedSince = useRef(false);
-  const [savedNote, setSavedNote] = useState(false);
+  const [recovery, setRecovery] = useState<'waiting' | 'saved' | null>(null);
+  const offlineEdit = !online && (saveState === 'unsaved' || saveState === 'saving' || saveState === 'failed');
   useEffect(() => {
-    if (saveState === 'failed') failedSince.current = true;
-    if (savedAgain(failedSince.current, saveState)) {
-      failedSince.current = false;
-      setSavedNote(true);
-    } else if (saveState !== 'saved') setSavedNote(false);
-  }, [saveState]);
+    setRecovery(previous => {
+      if (offlineEdit || saveState === 'failed') return 'waiting';
+      if (savedAgain(previous === 'waiting', saveState)) return 'saved';
+      return previous === 'waiting' && (saveState === 'saving' || saveState === 'unsaved') ? previous : null;
+    });
+  }, [saveState, offlineEdit]);
+  const feedback = offlineEdit ? 'offline' : saveState === 'failed' ? 'failed'
+    : recovery === 'waiting' && (saveState === 'saving' || saveState === 'unsaved') ? 'retrying'
+    : recovery === 'saved' && saveState === 'saved' ? 'saved' : null;
   // Read the saver when the browser comes back online. Watching every edit here would bypass the save delay.
   useEffect(() => {
     if (!online) return;
@@ -670,10 +690,10 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
     if (saveState === 'failed' || saveState === 'unsaved') void saver.flush();
   }, [online, saver]);
   useEffect(() => {
-    if (!savedNote) return;
-    const timer = setTimeout(() => setSavedNote(false), 5_000);
+    if (recovery !== 'saved') return;
+    const timer = setTimeout(() => setRecovery(null), 5_000);
     return () => clearTimeout(timer);
-  }, [savedNote]);
+  }, [recovery]);
   // Once the bar has changed, the keyboard goes where the press asked: "Write another", or the button that came back.
   // The check's focus trap would pull the keyboard back while it is open: wait until it has closed.
   const checkOpen = check !== null;
@@ -733,7 +753,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       // check showed TikTok going. The press sends what the check showed, or nothing (`shown` in scheduleWhatFits);
       // without a check, TikTok gets no consent and the API leaves it out in its own words.
       const agreed = checked?.some((account) => account.network === 'tiktok') === true;
-      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { shownPosts: check?.posts ?? posts, retry, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
+      const result = await scheduleWhatFits(actionsFor(owner), saver, at, { tiktokIssues: () => tiktokIssuesRef.current, shownPosts: check?.posts ?? posts, retry, chosen: only ? current : keepCheckAnswers(current, shown, at, checkedAt), connected: readConnected, zone: zone.shown, uploading: () => uploadingRef.current, ...(checked ? { shown: checked } : {}), ...(agreed ? { consent: ['tiktok'] as SocialNetwork[] } : {}) });
       if (!result.ok) return result.message;
       // What a message still offers (an Undo of the Unschedule before, of a rail change) is stale now. Before this
       // press's own message, which is kept.
@@ -799,10 +819,10 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
 
   /** "Add to this post" or "Try again now on LinkedIn": that one account alone. */
   const onOne = useCallback(
-    async (account: TargetAccount, at: number | 'now', checkAgain = false, retry?: Post) => {
+    async (account: TargetAccount, at: number | 'now', retry?: Post) => {
       if (addingTo) return;
       // Check the destination again before a possible duplicate, or when TikTok requires its declaration.
-      if (checkAgain || account.network === 'tiktok') {
+      if (reviewOneAccount(account.network, retry)) {
         setActionProblem(null);
         // Its choices not made yet: said here, with nothing to agree to.
         const fit = whatFits([account], words, posts);
@@ -1366,8 +1386,8 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       aria-labelledby={textId}
       aria-describedby={countId}
       placeholder="Write what you want to say."
-      rows={6}
-      className="block min-h-48 w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
+      rows={3}
+      className="block draft-writing-area w-full resize-none bg-transparent p-0 text-base leading-6 @min-compose-split/compose:text-title @min-compose-split/compose:leading-7 focus:outline-hidden placeholder:text-muted-foreground [overflow-wrap:anywhere]"
     />
   );
 
@@ -1575,7 +1595,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
             key={`${activeTab} ${draft.textReplacements}`}
             initialText={shownWords}
             onChange={changeWords}
-            limit={markFrom(activeTab, onTest || pressed.length === 0 ? [] : networks, words, limitsOf(pressed, { media, mediaChoices }))}
+            limit={markFrom(activeTab, countedNetworks, words, networkLimits)}
             placeholder="Write what you want to say."
             labelledBy={textId}
             describedBy={countId}
@@ -2001,12 +2021,15 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
           event.preventDefault();
           event.stopPropagation();
           const main = mainButtonRef.current;
+          // Save recovery must never invoke the scheduling shortcut or decide a conflict.
+          if (saveNotice.current?.contains(event.target as Node) || (event.target as HTMLElement).closest('[data-save-help]')) return;
           // After a refusal the shortcut tries again, as a click does ("Try again" must work from the keyboard).
           if (main && main.getAttribute('aria-disabled') !== 'true') main.click();
         }}
       >
         <div
           id={wordsPaneId}
+          data-save-scroll
           className={`@container/words relative flex min-w-0 flex-1 flex-col px-4 pt-4 sm:px-8 sm:pt-6 md:min-h-0 md:overflow-y-auto @min-compose-split/compose:pt-7 @min-[1100px]/compose:px-12 ${dropping !== null ? 'outline-2 -outline-offset-4 outline-foreground outline-dashed' : ''}`}
           // Files dropped on the words, or an image pasted into them, go to the strip: never into the text.
           onDragEnter={(event) => {
@@ -2052,7 +2075,8 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
             {rowsRepeatBar(settledKind, postRows(posts, { zone: zone.shown, now: Date.now() }), addable.length) ? null : <PostRowsPane
               wide="max-w-none! px-4! sm:px-8! @min-[1100px]/compose:px-12!"
               posts={posts}
-              accounts={social.accounts}
+              accounts={social.status === 'ready' && social.turnedOn && social.owner === owner ? social.accounts : []}
+              offered={social.status === 'ready' && social.owner === owner ? social.offered : undefined}
               zone={zone.shown}
               owner={owner}
               addable={addable}
@@ -2061,7 +2085,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                 const account = social.accounts.find((one) => one.id === post.socialAccount?.id && one.state !== 'disconnected');
                 // Every press answers: an account no longer here says so instead of doing nothing.
                 const current = saver.snapshot().posts.find((one) => one.id === post.id);
-                if (account && sameDelivery(post, current)) void onOne(account, 'now', couldStillAppear(post), post);
+                if (account && sameDelivery(post, current)) void onOne(account, 'now', post);
                 else setActionProblem(PLACE_CHANGED_NOW);
               }}
               onAdd={(account) => void onOne(account, addToPostWhen(posts, Date.now()))}
@@ -2091,74 +2115,70 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               </Notice>
             ) : null}
             {deleteFailed ? <Notice tone="not-posted">Builtiz couldn't delete this draft. Nothing was deleted. Try again.</Notice> : null}
-            <div ref={saveNotice} tabIndex={-1} className="flex flex-col gap-4 empty:hidden">
-              {saveState === 'failed' || (!online && (saveState === 'unsaved' || saveState === 'saving')) ? (
-                <Notice
-                  tone="not-posted"
-                  offline={!online}
-                  actions={online ? (
-                    <Button variant="outline" size="sm" onClick={() => void saver.flush()}>
-                      Try again
+          </div>
+          {/* Keep the one save alert in reach as the text scrolls. Longer conflict choices stay in the page. */}
+          <div
+            ref={saveNotice}
+            tabIndex={-1}
+            data-save-help={feedback ?? undefined}
+            className={`flex flex-col gap-4 empty:hidden [div:not(:empty)+&]:mt-4 ${feedback ? 'sticky top-0 z-10 bg-card py-1' : ''}`}
+          >
+            {feedback ? (
+              <SaveFeedback state={feedback} retry={() => {
+                if (saver.snapshot().saveState !== 'failed' || !online) return;
+                if (saveNotice.current?.contains(document.activeElement)) returnToEditor();
+                void saver.flush();
+              }} />
+            ) : null}
+            {saveState === 'changed_elsewhere' ? (
+              <Notice
+                actions={
+                  <>
+                    <Button variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => void saver.settle('mine')}>
+                      Save my text
                     </Button>
-                  ) : null}
-                >
-                  {online
-                    ? "Builtiz couldn't save this draft. Keep this tab open until your text is saved."
-                    : 'You are offline, so this draft is not saved yet. Keep this tab open. Builtiz tries to save again when you are back online.'}
-                </Notice>
-              ) : null}
-              {savedNote ? (
-                <Notice tone="posted" role="status">
-                  Saved. Builtiz has your newest text.
-                </Notice>
-              ) : null}
-              {saveState === 'changed_elsewhere' ? (
-                <Notice
-                  actions={
-                    <>
-                      <Button variant="outline" size="sm" onClick={() => void saver.settle('mine')}>
-                        Save my text
-                      </Button>
-                      <Button variant="outline" size="sm" onClick={() => void saver.settle('theirs')}>
-                        Use the other text
-                      </Button>
-                    </>
-                  }
-                >
-                  This draft was changed somewhere else. Your text here was not saved.
-                  {draft.settleFailed ? <span className="mt-1 block font-semibold">Builtiz couldn't read the other text. Try again.</span> : null}
-                  {other ? (
-                    <span className="mt-2 block rounded-md bg-card/70 px-3 py-2 text-foreground">
-                      <span className="block text-xs font-semibold text-ink-secondary">The other text</span>
-                      {other.title ? <span className="block font-semibold">{other.title}</span> : null}
-                      <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">{other.text || 'No text'}</span>
-                      {Object.entries(other.versions).map(([network, own]) => (
-                        <span key={network} className="mt-1 block max-h-24 overflow-y-auto whitespace-pre-wrap">
-                          <span className="text-xs font-semibold text-ink-secondary">{`${RULES[network as SocialNetwork].name}: `}</span>
-                          {own}
-                        </span>
-                      ))}
-                    </span>
-                  ) : null}
-                </Notice>
-              ) : null}
-              {saveState === 'gone' ? (
-                <Notice
-                  actions={
-                    <Button variant="outline" size="sm" onClick={() => void saver.saveAsNew()}>
-                      Save as a new draft
+                    <Button variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => void saver.settle('theirs')}>
+                      Use the other text
                     </Button>
-                  }
-                >
-                  Builtiz couldn't find this draft. It may have been deleted. Your text is still here.
-                </Notice>
-              ) : null}
-              {saveState === 'too_long' ? (
-                <Notice>{`Builtiz saves at most ${TEXT_MAX.toLocaleString('en-US')} characters in a draft. Shorten the text, and Builtiz saves it again.`}</Notice>
-              ) : null}
-            </div>
+                  </>
+                }
+              >
+                This draft was changed somewhere else. Your text here was not saved.
+                {draft.settleFailed ? <span className="mt-1 block font-semibold">Builtiz couldn't read the other text. Try again.</span> : null}
+                {other ? (
+                  <span className="mt-2 block rounded-md bg-card/70 px-3 py-2 text-foreground">
+                    <span className="block text-xs font-semibold text-ink-secondary">The other text</span>
+                    {other.title ? <span className="block font-semibold">{other.title}</span> : null}
+                    <span className="block max-h-40 overflow-y-auto whitespace-pre-wrap">{other.text || 'No text'}</span>
+                    {Object.entries(other.versions).map(([network, own]) => (
+                      <span key={network} className="mt-1 block max-h-24 overflow-y-auto whitespace-pre-wrap">
+                        <span className="text-xs font-semibold text-ink-secondary">{`${RULES[network as SocialNetwork].name}: `}</span>
+                        {own}
+                      </span>
+                    ))}
+                  </span>
+                ) : null}
+              </Notice>
+            ) : null}
+            {saveState === 'gone' ? (
+              <Notice
+                actions={
+                  <Button variant="outline" size="sm" className="pointer-coarse:min-h-11" onClick={() => void saver.saveAsNew()}>
+                    Save as a new draft
+                  </Button>
+                }
+              >
+                Builtiz couldn't find this draft. It may have been deleted. Your text is still here.
+              </Notice>
+            ) : null}
+            {saveState === 'too_long' ? (
+              <Notice>{`Builtiz saves at most ${TEXT_MAX.toLocaleString('en-US')} characters in a draft. Shorten the text, and Builtiz saves it again.`}</Notice>
+            ) : null}
           </div>
 
+          {saveState === 'changed_elsewhere' || saveState === 'gone' || saveState === 'too_long' ? (
+            <SaveProblemLink state={saveState} notice={saveNotice} />
+          ) : null}
           <div className={FIELD}>
             <input
               ref={titleField}
@@ -2215,6 +2235,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
                   <TikTokFields
                     details={networkDetails.tiktok ?? {}}
                     accountIds={tiktokIds}
+                    onAvailability={checkTikTokChoices}
                     owner={owner}
                     privateOnly={social.privateOnly.includes('tiktok')}
                     waiting={posts.some((post) => post.network === 'tiktok' && isLive(post))}
@@ -2234,7 +2255,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
               {strip}
             </div>
           )}
-          <div className="flex flex-wrap items-center gap-x-2">
+          <div className="flex flex-wrap items-center gap-x-1 sm:gap-x-2">
             {toolsLine}
             {writingDraft && activeTab === 'shared' && owner && theSession().stillSignedInAs(owner) ? (
               <PostTemplates
@@ -2449,7 +2470,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       ) : null}
       <CheckDialog
         open={check !== null}
-        plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail)}
+        plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail, check?.posts ?? posts)}
         tiktok={checkDeclaration(checkGoes, networkDetails.tiktok ?? {})}
         at={check?.at ?? 'now'}
         zone={zone.shown}

@@ -11,7 +11,7 @@ import { networkFailureLine } from './private-log.js';
 import { reportError } from '../error-reports.js';
 import { KEY_NOT_IN_USE_JOB, recordRun, SWEEP_SECONDS } from '../job-runs.js';
 import { KeyNotInUse } from './secrets.js';
-import { mayStore, offeredTo, planRefusesConnect, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
+import { mayStore, offeredTo, planRefusesConnect, reconnectProblem, saveConnection, type ConnectResult, type Networks } from './social-accounts.js';
 
 /**
  * The sign-in round trip, for a network that signs people in on its own page
@@ -102,6 +102,9 @@ export async function startConnect(
   const offered = offeredTo(networks, accountId).includes(network);
   const mayStart = offered || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
   if (!connector.signInAddress || !mayStart) return { kind: 'not_offered' };
+  // A disconnect during plan checks or server discovery must win over this older attempt.
+  // Use the database clock for both events without holding a transaction across network calls.
+  const { rows: [start] } = await db.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
   // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
   // who will sign in, so a start without `socialAccountId` is a new account: at the plan's limit it is refused, even
@@ -165,6 +168,7 @@ export async function startConnect(
     accountId,
     network,
     stateHash,
+    createdAt: sql`${start!.at}::timestamptz`,
     socialAccountId: input.socialAccountId ?? null,
     returnPath: safeReturnPath(input.returnPath),
     serverUrl,
@@ -217,6 +221,7 @@ export async function finishConnect(
       stateHash: connectStarts.stateHash,
       serverUrl: connectStarts.serverUrl,
       codeVerifier: connectStarts.codeVerifier,
+      startedAt: connectStarts.createdAt,
       fresh: sql<boolean>`${connectStarts.createdAt} > now() - make_interval(mins => ${CONNECT_START_MINUTES})`,
     });
   if (!start) return refused('took_too_long');
@@ -225,10 +230,19 @@ export async function finishConnect(
   if (!start.fresh) return refused('took_too_long', back);
   // A fresh, single-use start was scoped to this owner and network when the account was selected.
   repairAccount = start.socialAccountId;
+  if (query.error && CANCELED.has(query.error)) {
+    console.log(networkFailureLine({ kind: 'sign_in_not_finished', network, problem: 'canceled' }));
+    return refused('canceled', back);
+  }
+  // Offers can change while the person is away. Only an existing profile may still be repaired.
+  const offered = offeredTo(networks, accountId).includes(network);
+  const attempt = start.socialAccountId ? { id: start.socialAccountId, startedAt: start.startedAt, repairOnly: !offered } : undefined;
+  if (!offered && (!attempt || !networks.reconnectable?.includes(network))) {
+    return finished({ kind: 'unavailable', problem: 'not_offered' }, back);
+  }
   if (query.error) {
-    const problem = CANCELED.has(query.error) ? 'canceled' : 'posting_not_allowed';
-    console.log(networkFailureLine({ kind: 'sign_in_not_finished', network, problem }));
-    return refused(problem, back);
+    console.log(networkFailureLine({ kind: 'sign_in_not_finished', network, problem: 'posting_not_allowed' }));
+    return refused('posting_not_allowed', back);
   }
   if (typeof query.code !== 'string' || query.code === '' || query.code.length > 2000) return refused('took_too_long', back);
   const connector = networks.connectors[network];
@@ -252,10 +266,13 @@ export async function finishConnect(
     // An account on this network already here (a reconnect, or Connect pressed again): the network's grant may be its own.
     // Their network ids and the one a reconnect was started for let a network that hands back several accounts pick one.
     const here = await db
-      .select({ id: socialAccounts.id, networkAccountId: socialAccounts.networkAccountId, status: socialAccounts.status })
+      .select({ id: socialAccounts.id, networkAccountId: socialAccounts.networkAccountId, status: socialAccounts.status, disconnectedAt: socialAccounts.disconnectedAt })
       .from(socialAccounts)
       .where(and(eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
-    const reconnecting = start.socialAccountId ? here.find((one) => one.id === start.socialAccountId)?.networkAccountId : undefined;
+    const target = start.socialAccountId ? here.find((one) => one.id === start.socialAccountId) : undefined;
+    const problem = attempt && reconnectProblem(attempt, target);
+    if (problem) return finished({ kind: 'unavailable', problem }, back);
+    const reconnecting = target?.networkAccountId;
     connection = await connector.finishConnect(
       { code: query.code, returnTo, codeVerifier, app, alreadyHere: here.length > 0, accountsHere: here.filter((one) => one.status === 'connected').map((one) => one.networkAccountId), reconnecting },
       networks.base,
@@ -274,7 +291,9 @@ export async function finishConnect(
     if (start.socialAccountId) {
       [reconnecting] = await db.select().from(socialAccounts).where(and(eq(socialAccounts.id, start.socialAccountId), eq(socialAccounts.accountId, accountId), eq(socialAccounts.network, network)));
     }
-    return finished(await saveConnection(db, queue, networks, accountId, network, connection, reconnecting), back);
+    // Connect can return the same profile as a later Disconnect even when no profile was chosen at the start.
+    const origin = attempt ?? { id: null, startedAt: start.startedAt };
+    return finished(await saveConnection(db, queue, networks, accountId, network, connection, reconnecting, origin), back);
   } catch (error) {
     // Not saved: a sign-in made for this connect alone (a Discord webhook) is ended, so none is left that nobody can use.
     if (connector.rules.newSignInEachConnect) {

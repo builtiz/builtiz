@@ -4,8 +4,9 @@
  * Update post, Change time), each naming any account that had already started and so stayed as it was.
  */
 
-import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, UpdatedPosts } from '@builtiz/contracts';
+import type { DraftVersions, MovedToDrafts, Post, ReviewedDestination, SocialNetwork, UpdatedPosts } from '@builtiz/contracts';
 import { RULES, type PostNetwork } from '@builtiz/connectors/rules';
+import { connectionClosed, connectionClosedWords } from './connect-form';
 import type { DraftSaver } from './draft-saver';
 import { addToPostWhen, mutationFailure, reviewTime, tryAgainLabel, UNCONFIRMED_MOVE_TO_DRAFTS, UNCONFIRMED_UNDO_MOVE, type ActionApi, type ActionDeps, type Result, type TimeReview } from './schedule-actions';
 import { canChangeTime, CHOOSE_TIME, refuseTime, TIME_CHANGE_UNCONFIRMED } from './schedule-times';
@@ -15,6 +16,11 @@ import { wordsFor } from './network-words';
 import { couldStillAppear, fixFirst, heldPastItsTime, postLine, unclear, type PostLineWords } from './social-accounts';
 
 export { couldStillAppear } from './social-accounts';
+
+/** The one-account button and the action behind it must agree on whether a review opens first. */
+export function reviewOneAccount(network: PostNetwork, retry?: Post): boolean {
+  return network === 'tiktok' || (!!retry && couldStillAppear(retry));
+}
 
 /** The next step a row offers, beside the state words and any Reconnect or link of its line. */
 export type RowNext = { kind: 'try_again'; label: string } | { kind: 'settle'; yes: string; no: string } | { kind: 'as_planned'; label: string } | null;
@@ -89,14 +95,18 @@ const offersTryAgain = (post: Pick<Post, 'state' | 'socialAccount' | 'problem' |
   post.socialAccount !== null && post.problem !== 'posting_paused' && ((post.state === 'failed' && post.problem !== 'duplicate') || (heldPastItsTime(post, now) && !fixFirst(post)));
 
 /** One row per live post of the draft, oldest first, as the API answers them. */
-export function postRows(posts: readonly Post[], when?: { zone: string; now: number }): AccountRow[] {
+export function postRows(posts: readonly Post[], when?: { zone: string; now: number }, offered?: readonly SocialNetwork[]): AccountRow[] {
   const firstTime = posts.find((post) => post.state === 'scheduled')?.publishAt ?? null;
   return posts.map((post) => {
-    const line = postLine(post, when);
+    const closed = post.socialAccount && offered && connectionClosed(post.socialAccount, offered)
+      ? connectionClosedWords(post.socialAccount.network) : undefined;
+    const line = postLine(post, when, closed);
     let next: RowNext = null;
     if (line.asPlanned) next = { kind: 'as_planned', label: line.asPlanned };
-    else if (offersTryAgain(post, when?.now)) next = { kind: 'try_again', label: tryAgainLabel(post.network) };
-    else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
+    else if (!closed && offersTryAgain(post, when?.now)) {
+      const label = reviewOneAccount(post.network, post) ? `Review retry on ${RULES[post.network].name}` : tryAgainLabel(post.network);
+      next = { kind: 'try_again', label };
+    } else if (unclear(post) && line.settle) next = { kind: 'settle', ...line.settle };
     const started = next?.kind === 'try_again' ? posts.filter((other) => other.id !== post.id && hasStarted(other)) : [];
     const note = started.length === 0 ? null : accountCount(started) === 1 ? `The ${accountNames(started, posts)} post will not be posted again.` : `The ${accountNames(started, posts)} posts will not be posted again.`;
     const waiting = post.state === 'scheduled';

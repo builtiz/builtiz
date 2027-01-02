@@ -249,7 +249,113 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     });
     await onCopy(built, other, async (person) => {
       expect(expectStatus(await person.agent.get('/api/social-accounts'), 200).body.offered).not.toContain('threads');
-      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('not set up');
+      expect(expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503).body.message).toContain('unavailable for this workspace');
+    });
+  });
+
+  it('returns to the original page without starting a new connection when testing ends during sign-in', async () => {
+    const person = await api.person();
+    const { back } = await startAndAllow(person, { returnPath: '/calendar?view=week' });
+    const offList = gated(randomUUID());
+    const finish = vi.spyOn(offList.connectors.threads, 'finishConnect');
+    await onCopy(offList, person, async (signedIn) => {
+      const landed = await comeBack(signedIn, back);
+      expect(landed.pathname).toBe('/calendar');
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ view: 'week', network: 'threads', problem: 'not_offered' });
+      expect(finish).not.toHaveBeenCalled();
+      expect((await signedIn.agent.get('/api/social-accounts')).body.accounts).toEqual([]);
+      expect((await comeBack(signedIn, back)).searchParams.get('problem')).toBe('took_too_long');
+    });
+  });
+
+  it('respects a disconnect while away on a repair-only sign-in page', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const offList = gated(randomUUID());
+    const finish = vi.spyOn(offList.connectors.threads, 'finishConnect');
+    await onCopy(offList, person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'not_offered' });
+      expect(finish).not.toHaveBeenCalled();
+    });
+  });
+
+  it('does not reopen a profile disconnected while Threads completes a repair-only sign-in', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const offList = gated(randomUUID());
+    await onCopy(offList, person, async (signedIn) => {
+      const { back } = await startAndAllow(signedIn, { socialAccountId: id });
+      const connector = offList.connectors.threads;
+      const finish = connector.finishConnect!.bind(connector);
+      const signOut = vi.spyOn(connector, 'signOut');
+      connector.finishConnect = async (...args) => {
+        const answer = await finish(...args);
+        await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+        signOut.mockClear();
+        return answer;
+      };
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'not_offered' });
+      const [row] = await handle.db.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(row?.status).toBe('disconnected');
+      expect(await handle.db.select({ id: socialAccountSecrets.socialAccountId }).from(socialAccountSecrets)).toEqual([]);
+      expect(signOut).toHaveBeenCalled();
+    });
+  });
+
+  it('keeps a deliberate disconnect made after an ordinary reconnect began, then allows a fresh start', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const { back } = await startAndAllow(person, { socialAccountId: id });
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    expect(Object.fromEntries((await comeBack(person, back)).searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+    const again = await startAndAllow(person, { socialAccountId: id });
+    expect((await comeBack(person, again.back)).searchParams.get('connected')).toBe(id);
+  });
+
+  it('keeps a later disconnect when a generic Connect returns for the same profile', async () => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const postId = await schedule(person, id, 'Keep this scheduled post on hold');
+    const { back } = await startAndAllow(person);
+
+    await person.agent.delete(`/api/social-accounts/${id}`).expect(200);
+    const post = async () => (await handle.db.select().from(posts).where(eq(posts.id, postId)))[0];
+    const profile = async () => (await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id)))[0];
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+
+    const landed = await comeBack(person, back);
+    expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+    expect(await profile()).toMatchObject({ status: 'disconnected' });
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id))).toHaveLength(0);
+    expect(await post()).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+
+    const again = await startAndAllow(person);
+    expect((await comeBack(person, again.back)).searchParams.get('connected')).toBe(id);
+    expect(await profile()).toMatchObject({ status: 'connected' });
+    expect(await post()).toMatchObject({ status: 'scheduled', problem: null });
+  });
+
+  it.each([true, false])('preserves a disconnect during the network exchange (explicit reconnect: %s)', async (explicit) => {
+    const person = await api.person();
+    const id = await connectThreads(person);
+    const { back } = await startAndAllow(person, explicit ? { socialAccountId: id } : {});
+    const listed = gated(person.accountId);
+    await onCopy(listed, person, async (signedIn) => {
+      const connector = listed.connectors.threads;
+      const finish = connector.finishConnect!.bind(connector);
+      connector.finishConnect = async (...args) => {
+        const answer = await finish(...args);
+        await signedIn.agent.delete(`/api/social-accounts/${id}`).expect(200);
+        return answer;
+      };
+      const landed = await comeBack(signedIn, back);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'threads', problem: 'connection_changed' });
+      const [row] = await handle.db.select({ status: socialAccounts.status }).from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(row?.status).toBe('disconnected');
     });
   });
 
@@ -266,7 +372,7 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
       const { back } = await startAndAllow(signedIn, { socialAccountId: id });
       expect((await comeBack(signedIn, back)).searchParams.get('connected')).toBe(id);
       expectStatus(await signedIn.agent.delete(`/api/social-accounts/${id}`), 200);
-      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('not set up');
+      expect(expectStatus(await signedIn.agent.post('/api/social-accounts/threads/start').send({ socialAccountId: id }), 503).body.message).toContain('unavailable for this workspace');
     });
   });
 
@@ -280,7 +386,35 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     });
   });
 
-  it('"on" offers every account, unset keeps Threads offered where its app values are set, and "off" offers none', () => {
+  it('leaves hosted Threads out of new connections when only the app values are configured, but keeps reconnect', async () => {
+    const owner = await api.person();
+    const id = await connectThreads(owner);
+    const built = createNetworks({
+      TOKEN_KEYS: TEST_TOKEN_KEYS, APP_URL: 'https://app.builtiz.com',
+      THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret,
+    });
+    await onCopy(built, owner, async (person) => {
+      const list = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+      expect(list.offered).not.toContain('threads');
+      expect(list.accounts).toContainEqual(expect.objectContaining({ id, network: 'threads' }));
+      expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503);
+      const { back } = await startAndAllow(person, { socialAccountId: id });
+      expect((await comeBack(person, back)).searchParams.get('connected')).toBe(id);
+    });
+  });
+
+  it('requires an explicit hosted choice, including for a blank switch, and keeps the self-hosted default', () => {
+    const hosted = { APP_URL: 'https://APP.BUILTIZ.COM.:443', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' };
+    const account = randomUUID();
+    expect(createNetworks({ ...hosted, THREADS_OFFERED: '  ', THREADS_ACCOUNTS: account }).offered).not.toContain('threads');
+    const listed = createNetworks({ ...hosted, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: account });
+    expect(listed.offered).not.toContain('threads');
+    expect(listed.offeredOnlyTo?.threads).toEqual([account]);
+    expect(createNetworks({ ...hosted, THREADS_OFFERED: ' on ' }).offered).toContain('threads');
+    expect(createNetworks({ ...hosted, APP_URL: 'https://app.builtiz.com.example' }).offered).toContain('threads');
+  });
+
+  it('keeps the old self-hosted behavior and still requires app values', () => {
     const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret };
     expect(createNetworks({ ...values, THREADS_OFFERED: 'on' }).offered).toContain('threads');
     expect(createNetworks(values).offered).toContain('threads');
@@ -314,6 +448,24 @@ describe('posting to Threads', () => {
     expect(post!.url).toMatch(/^https:\/\/www\.threads\.com\/@maya\.builds\/post\//);
     expect(stand.postsOf(MAYA, { containerId: post!.postKey!.split(':')[0]! })).toBe(1);
     expect(stand.posts.at(-1)!.text).toBe('Shipped the Threads connector today 🧵 https://builtiz.com');
+  });
+
+  it('a refused publish with a confirmed unpublished container stays failed without a second send', async () => {
+    const person = await api.person();
+    const socialAccountId = await connectThreads(person);
+    const text = 'The Saturday sketch walk starts by the fountain.';
+    const id = await schedule(person, socialAccountId, text);
+    await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, id));
+    stand.next('refused');
+    expect(await publishPost(deps, id)).toBe('failed');
+    const [failed] = await handle.db.select().from(posts).where(eq(posts.id, id));
+    expect(failed).toMatchObject({ status: 'failed', problem: 'refused', url: null });
+    expect(stand.postsOf(MAYA, { text })).toBe(0);
+    // A redelivered job and a late check must not send the post again.
+    expect(await publishPost(deps, id)).toBe('skipped');
+    expect(await checkPost(deps, id)).toBe('skipped');
+    expect(stand.creates).toBe(1);
+    expect(stand.postsOf(MAYA, { text })).toBe(0);
   });
 
   it('a lost reply is settled by the check, and the container is never published twice even when Threads would allow it', async () => {

@@ -421,6 +421,8 @@ export async function allowAssistant(
     socialAccountIds: string[];
     assistantPostEmails?: boolean;
     review: ConsentReview;
+    /** A drafts-only browser sign-in cannot edit posting settings shared by other sign-ins. */
+    keepPostingAccess?: boolean;
     /** Both browser consent and device approval write on this transaction. */
     claim: (tx: Database) => Promise<boolean>;
   },
@@ -438,6 +440,13 @@ export async function allowAssistant(
     const version = await consentVersion(database, input.accountId, input.client.clientId);
     const [current] = live?.connected ? await listAssistants(database, input.accountId, live.id) : [];
     if (version !== input.review.version || !sameConsentAccess(current, input.review.access)) return 'access_changed';
+    if (input.keepPostingAccess) {
+      const saved = current?.socialAccountIds ?? [];
+      if (input.canPost !== (current?.canPost ?? false) || selected.length !== saved.length ||
+          saved.some((id) => !selected.includes(id))) return 'access_changed';
+    }
+    // Only a connected grant can be kept. An uncollected Allow must start over, with no posting access.
+    const keepDestinations = !!input.keepPostingAccess && !!current;
     if (!(await ownedDestinations(database, input.accountId, selected))) return 'unknown_social_account';
     if (!(await input.claim(database))) return 'request_ended';
     // Recheck after claim as well. A failure must roll back any OAuth consent, code or approval written.
@@ -460,7 +469,8 @@ export async function allowAssistant(
         .update(assistants)
         .set({ canPost: input.canPost, canReadSavedContent: false, name: input.client.name, clientAddress: input.client.address, userId: input.userId, createdAt: allowedAt })
         .where(eq(assistants.id, id));
-      await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
+      // Keep disconnected destinations too. They are absent from the review and cannot be used.
+      if (!keepDestinations) await tx.delete(assistantSocialAccounts).where(eq(assistantSocialAccounts.assistantId, id));
     } else {
       const [made] = await tx
         .insert(assistants)
@@ -481,7 +491,7 @@ export async function allowAssistant(
           ),
         );
     }
-    if (wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
+    if (!keepDestinations && wanted.length > 0) await tx.insert(assistantSocialAccounts).values(wanted.map((socialAccountId) => ({ assistantId: id, socialAccountId })));
     // The screen's email box is the account's setting, kept with the yes or not at all.
     if (input.assistantPostEmails !== undefined) await tx.update(accounts).set({ assistantPostEmails: input.assistantPostEmails }).where(eq(accounts.id, input.accountId));
     return { id, widened, wasConnected: Boolean(live?.connected) };

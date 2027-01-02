@@ -123,6 +123,8 @@ async function approvals(page: Page, name: string, phone = false): Promise<Shot>
   // The Ready card alone: a card with its own corners, so the page's rounding cuts nothing (the 16 Dec audit).
   const section = page.locator('section[data-group="ready"]');
   await expect(section.getByText(`From ${name}`, { exact: true })).toBeVisible();
+  // The clock above controls the browser, not PostgreSQL. The visible creation time must belong to the sample week.
+  await expect(section.locator('time[datetime]').first()).toHaveAttribute('datetime', '2026-12-10T17:00:00.000Z');
   // Shown as it is on the screen: its own card, at the width the screen gives it.
   await section.evaluate((element) => element.setAttribute('data-capture-as-is', ''));
   return section;
@@ -221,7 +223,6 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
       const draft = ask(runDatabase(), "select id from drafts where title = 'Which network next'");
       await page.goto(`/drafts/${draft}`);
       await expect(page.getByRole('textbox', { name: 'Text', exact: true }).and(page.locator('[contenteditable=true]'))).toContainText('Which network should Builtiz');
-      await expect(page.getByRole('button', { name: 'Schedule on Bluesky', exact: true })).toBeVisible();
       break;
     }
     case 'editor-delivery': {
@@ -232,6 +233,8 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
     }
     case 'calendar-week': {
       await page.goto('/calendar?view=week&date=2026-12-06');
+      // The navigation loads the draft count separately from the calendar.
+      await expect(page.locator('[data-slot="menu-link"]').filter({ hasText: 'Write' }).locator('[data-slot="menu-count"]')).toHaveText('2');
       await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
       await expect(page.getByText('1 post needs a delivery review', { exact: false })).toBeVisible();
       if (viewport.width >= 1280) await expect(page.getByText('Roadmap for January')).toBeVisible();
@@ -242,6 +245,13 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
       break;
     }
     default: throw new Error(`No full-screen route for ${id}`);
+  }
+  if (screen === 'editor-draft' || screen === 'editor-delivery') {
+    // The suggested time loads after the saved text and delivery result. Avoid capturing the disabled first frame.
+    await expect(page.getByLabel('Time', { exact: true })).toHaveValue(/^\d{2}:\d{2}$/);
+    const schedule = page.getByRole('button', { name: 'Schedule on Bluesky', exact: true });
+    await expect(schedule).toBeVisible();
+    await expect(schedule).toBeEnabled();
   }
   await page.evaluate(() => document.fonts.ready);
   const actual = await page.evaluate(() => ({ width: innerWidth, height: innerHeight, scale: devicePixelRatio }));

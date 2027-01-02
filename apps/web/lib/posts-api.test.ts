@@ -79,6 +79,20 @@ it('uses only the reviewed retry route for a reviewed delivery, even if the serv
   });
 });
 
+it('uses the reviewed schedule route for failed destinations without falling back to general scheduling', async () => {
+  const reviewed = {
+    revision: 3, now: true as const, socialAccountIds: ['social', 'fresh'],
+    failedReviews: [{ postId: 'old', socialAccountId: 'social', network: 'bluesky' as const,
+      state: 'failed' as const, problem: 'not_on_network' as const, publishAt: input.heldPublishAt }],
+  };
+  const request = reply(404, { message: 'Not found.' });
+  await expect(schedulePost('draft', reviewed, 'owner')).rejects.toMatchObject({ status: 404 });
+  expect(request).toHaveBeenCalledExactlyOnceWith('/api/drafts/draft/schedule-reviewed', {
+    method: 'POST', cache: 'no-store', body: JSON.stringify(reviewed),
+    headers: { 'content-type': 'application/json', 'x-builtiz-client': 'web', 'x-builtiz-account': 'owner' },
+  });
+});
+
 it('sends the original hold and the proposed time only to guarded recovery for this account', async () => {
   const answer = { posts: [replacement] };
   const request = reply(201, answer);

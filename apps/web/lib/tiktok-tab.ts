@@ -50,10 +50,13 @@ export function joinChoices(accounts: readonly AccountChoices[]): JoinedChoices 
 export function withChoices(details: TikTokDraft, joined: JoinedChoices, accountIds: readonly string[]): TikTokDraft {
   // `seenFor`: the accounts these were read for. Schedule refuses any other TikTok account (`other_account`).
   const next: TikTokDraft = { ...details, nicknameSeen: joined.nicknames.join(', '), seenFor: [...accountIds] };
-  if (next.visibility && !joined.visibilities.includes(next.visibility)) delete next.visibility;
-  if (joined.commentsOff && next.allowComments) next.allowComments = false;
-  if (joined.duetOff && next.allowDuet) next.allowDuet = false;
-  if (joined.stitchOff && next.allowStitch) next.allowStitch = false;
+  // A different destination must not inherit consent from the earlier creator, even when
+  // both accounts offer the same audience. Reordering or removing a recipient is safe.
+  const added = accountIds.some(id => !details.seenFor?.includes(id));
+  if (added || joined.mustBePrivate || (next.visibility && !joined.visibilities.includes(next.visibility))) delete next.visibility;
+  if ((added || joined.commentsOff) && next.allowComments) next.allowComments = false;
+  if ((added || joined.duetOff) && next.allowDuet) next.allowDuet = false;
+  if ((added || joined.stitchOff) && next.allowStitch) next.allowStitch = false;
   return next;
 }
 
@@ -116,7 +119,7 @@ export function withoutTikTok(details: NetworkDetails): NetworkDetails {
 export function brandedLines(details: TikTokDraft, offered: readonly TikTokVisibility[]): { brandedOff: boolean; brandedNote: string | null; onlyYouNote: string | null } {
   const onlyYouOffered = offered.length > 0 && offered.every((one) => one === 'SELF_ONLY');
   const onlyYouNote = details.discloseBranded === true && offered.includes('SELF_ONLY') ? 'Untick Branded content to choose Only you.' : null;
-  if (onlyYouOffered) return { brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.", onlyYouNote };
+  if (onlyYouOffered) return { brandedOff: true, brandedNote: "Branded content needs a wider audience than Only you.", onlyYouNote };
   if (details.visibility === 'SELF_ONLY') return { brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see.", onlyYouNote };
   return { brandedOff: false, brandedNote: null, onlyYouNote };
 }

@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Notice } from '@/components/notice';
 import { Button } from '@/components/ui/button';
 import type { PaddleCheckoutConfig } from '@/lib/billing-config';
+import { rememberCompletion } from '@/lib/checkout-completion';
 import { listenToPaddleCheckout, loadPaddleCheckout } from '@/lib/paddle-checkout';
 
 type PaymentLinkState = 'ready' | 'opening' | 'open' | 'delayed' | 'closed' | 'error' | 'returned';
@@ -40,6 +41,7 @@ export function PaymentLink({ checkout, transactionId }: { checkout: PaddleCheck
         if (!active.current) return;
         if (name === 'checkout.completed') {
           completed.current = true;
+          rememberCompletion(checkout.mode, null, transactionId);
           setState('returned');
         } else if (name === 'checkout.loaded') {
           setState('open');

@@ -18,8 +18,9 @@ select '33333333-3333-4333-8333-333333333333', :'acc', u.id, 'sample-assistant.e
 from auth_users u order by u.created_at limit 1;
 
 with d as (
-  insert into drafts (account_id, title, assistant_id, proposed_publish_at, updated_at)
-  values (:'acc', 'Community publishing update', '33333333-3333-4333-8333-333333333333', timestamptz '2026-12-11 09:05-08', timestamptz '2026-12-10 09:10-08')
+  insert into drafts (account_id, title, assistant_id, proposed_publish_at, created_at, updated_at)
+  values (:'acc', 'Community publishing update', '33333333-3333-4333-8333-333333333333', timestamptz '2026-12-11 09:05-08',
+          timestamptz '2026-12-10 09:00-08', timestamptz '2026-12-10 09:10-08')
   returning id
 )
 insert into draft_texts (draft_id, text)

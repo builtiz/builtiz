@@ -771,15 +771,20 @@ describe('the webhook and its job', () => {
     expect(await read(onX)).toMatchObject({ status: 'scheduled', problem: null });
   });
 
-  it("a smaller plan holds only the month's X posts past its count, the latest first; posts that went count first", async () => {
+  // No billing period came from the provider. The month starts at the sign-up time, including the minute.
+  // The four waiting posts fall at 12:01 to 12:04 on the 2nd. The 148 sent posts fall on the 3rd.
+  it.each([
+    { minute: 1, held: 2 },
+    { minute: 2, held: 1 },
+    { minute: 3, held: 0 },
+  ])("a smaller plan holds the latest excess X posts when the month starts at minute $minute of the batch", async ({ minute, held }) => {
     const maya = await api.person();
     listed(maya);
     await handle.db.insert(subscriptions).values({ accountId: maya.accountId, provider: 'paddle', providerEnv: 'sandbox', providerSubscriptionId: paddleId('sub'), providerCustomerId: paddleId('ctm'), plan: 'builder', billingInterval: 'month', status: 'active', providerUpdatedAt: new Date() });
     const [x] = await handle.db.insert(socialAccounts).values({ accountId: maya.accountId, network: 'x', networkAccountId: 'x-maya', handle: 'maya' }).returning();
     const now = new Date();
-    // With no subscription period, the plan renews at the account's sign-up time.
-    // Anchor it to the first so the posts on the 2nd and 3rd share one plan month.
-    await handle.db.update(accounts).set({ createdAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 1)) }).where(eq(accounts.id, maya.accountId));
+    const createdAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 2, 2, 12, minute));
+    await handle.db.update(accounts).set({ createdAt }).where(eq(accounts.id, maya.accountId));
     // Next month, so every post is ahead: 148 went (as if), then 4 waiting.
     const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 2, 12));
     const write = async (minutes: number, status: 'scheduled' | 'posted') => {
@@ -789,9 +794,9 @@ describe('the webhook and its job', () => {
     };
     for (let i = 0; i < 148; i += 1) await write(1000 + i, 'posted');
     const waiting = [await write(1, 'scheduled'), await write(2, 'scheduled'), await write(3, 'scheduled'), await write(4, 'scheduled')];
-    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 2 });
+    expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held });
     const states = await handle.db.select({ id: posts.id, status: posts.status }).from(posts).where(and(eq(posts.accountId, maya.accountId), eq(posts.status, 'on_hold')));
-    expect(states.map((one) => one.id).sort()).toEqual([waiting[2], waiting[3]].sort());
+    expect(states.map((one) => one.id).sort()).toEqual(waiting.slice(waiting.length - held).sort());
     // Again: nothing more changes.
     expect(await settlePlanPosts(deps, maya.accountId)).toEqual({ released: 0, held: 0 });
   });

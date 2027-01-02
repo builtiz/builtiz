@@ -4,8 +4,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AssistantChoices } from '../components/assistant-choices';
 import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine, xAssistantAccountLabel } from './assistants';
-import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
-import { assistantPostEmailsOf, isAccountSettings, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
+import { allowCode, allowDraftsRequest, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
+import { assistantPostEmailsOf, isAccountSettings, isAssistantRequest, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 import { saveAssistantAccess, settingsAccessChange } from './settings-assistant-access';
 
@@ -18,6 +18,14 @@ function answer(status: number, body?: unknown) {
   vi.stubGlobal('fetch', fetch);
   return fetch;
 }
+
+it('distinguishes an explicit drafts-only request from the regular choice without guessing at malformed values', () => {
+  const request = { name: 'Library', address: 'demo.example.test', connected: null };
+  expect(isAssistantRequest(request)).toBe(true);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: true })).toBe(true);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: 'true' })).toBe(false);
+  expect(isAssistantRequest({ ...request, draftsOnlySignIn: null })).toBe(false);
+});
 
 describe('the shared daily assistant request count', () => {
   it('only shows the count while an assistant may post', () => {
@@ -110,7 +118,8 @@ describe('words', () => {
     }));
     expect(html).toContain('Allow scheduling');
     expect(html).toContain('schedule, post and unschedule');
-    expect(html.match(/see connected accounts, read posts and edit drafts/g)).toHaveLength(2);
+    expect(html.match(/see connected accounts, read posts and edit drafts/g)).toHaveLength(1);
+    expect(html).toContain('You schedule or post them yourself.');
     expect(html).toContain('ask you first');
     expect(html).toContain('cannot check what you agreed to in chat');
     expect(html).toContain('Drafts only');
@@ -119,6 +128,18 @@ describe('words', () => {
     expect(POSTING_LIMITS.join(' ')).toContain('until posting starts');
     expect(DRAFTS_ONLY_LIMIT).toBe("It can't schedule or post.");
     expect([html, ASSISTANTS_PROMISE, ...POSTING_LIMITS].join(' ')).not.toMatch(/never posts without|only after you confirm/i);
+  });
+
+  it.each(['allow', 'settings'] as const)('explains the saved public counts once for either assistant permission on %s', place => {
+    const render = (address: string, canPost: boolean) => renderToStaticMarkup(createElement(AssistantChoices, {
+      name: 'Studio', value: { canPost, socialAccountIds: [] }, onChange: () => {},
+      socialAccounts: [], place, choices: choicesFor({ address }),
+    }));
+    for (const canPost of [true, false]) {
+      const html = render('claude.ai', canPost);
+      expect(html.match(/When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time\./g)).toHaveLength(1);
+      expect(render('builtiz login, in a terminal', canPost)).not.toContain('save the public counts');
+    }
   });
 
   it.each(['allow', 'settings'] as const)('explains the X posting review and private label for both access levels on %s', place => {
@@ -133,14 +154,14 @@ describe('words', () => {
         onChange: () => {}, socialAccounts: [account], place,
       }));
       expect(html).toContain('Assistants see a private label for each X account.');
-      expect(html).toContain('Review and confirm X posts in Builtiz.');
+      expect(html).toContain('If you include X, review and confirm all destinations in Builtiz.');
       if (canPost) {
         expect(html).toContain('@studio');
         expect(html).toContain('X account · b7eea127');
         expect(html).toContain('Review in Builtiz');
       }
     }
-    expect(ASSISTANTS_PROMISE).toContain('Review and confirm X posts in Builtiz.');
+    expect(ASSISTANTS_PROMISE).toContain('If you include X, review and confirm all destinations in Builtiz.');
     expect(xAssistantAccountLabel(account.id.toUpperCase())).toBe('X account · b7eea127');
   });
 
@@ -181,8 +202,8 @@ describe('words', () => {
     expect(onThisComputer('an-app-on-this-computer.example')).toBe(false);
   });
   it('says that a "Drafts only" assistant let to post may need to connect again, and only then', () => {
-    expect(changeLine({ name: 'Claude', canPost: true })).toBe('Your changes apply the next time Claude uses Builtiz.');
-    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Your changes apply the next time Claude uses Builtiz. If you allow it to schedule and Claude then says it can't schedule, connect Builtiz again from Claude.");
+    expect(changeLine({ name: 'Claude', canPost: true })).toBe('Changes apply on the next request.');
+    expect(changeLine({ name: 'Claude', canPost: false })).toBe("Changes apply on the next request. If you allow scheduling, you may need to reconnect Builtiz from Claude.");
     expect(savedLine({ canPost: false }, { name: 'Claude', canPost: true })).toBe("Saved. If Claude says it can't schedule yet, connect Builtiz again from Claude.");
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: false })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
     expect(savedLine({ canPost: true }, { name: 'Claude', canPost: true })).toBe('Saved. Claude follows this the next time it uses Builtiz.');
@@ -362,6 +383,14 @@ describe('calls', () => {
     expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true }, REVIEW)).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
   });
 
+  it('requires the dedicated drafts-only review route and does not retry an older API', async () => {
+    const fetch = answer(404, { message: 'Review is unavailable.' });
+    const choice = { canPost: true, socialAccountIds: ['s1'] };
+    expect(await allowDraftsRequest('a=1', choice, REVIEW)).toEqual({ kind: 'refused', status: 404, message: 'Review is unavailable.' });
+    expect(fetch.mock.calls.map(call => call[0])).toEqual(['/api/assistants/allow/drafts-reviewed']);
+    expect(JSON.parse(String((fetch.mock.calls[0]![1] as RequestInit).body))).toEqual({ request: 'a=1', ...choice, ...REVIEW });
+  });
+
   it('sends the email box with Allow only when posting is chosen and the person changed it', async () => {
     const fetch = answer(200, { url: 'https://claude.ai/back' });
     await allowRequest('a=1', { canPost: true, socialAccountIds: ['s1'] }, { read: true, ticked: false }, REVIEW);
@@ -399,7 +428,15 @@ describe('calls', () => {
     expect(settingsAccessChange(assistant, { canPost: true, socialAccountIds: ['s2'] }, null, true)).toBeNull();
     expect(settingsAccessChange(assistant, { canPost: false, socialAccountIds: [] }, null, true))
       .toEqual({ canPost: false, canReadSavedContent: true });
-    expect(settingsAccessChange(ASSISTANT, { canPost: false, socialAccountIds: [] }, null, true)).toEqual({ canPost: false });
+  });
+
+  it('avoids resaving the same access after reopening, undoing an edit or reordering accounts', () => {
+    expect(settingsAccessChange(ASSISTANT, { canPost: false, socialAccountIds: [] }, null, true)).toBeNull();
+    const posting = { ...ASSISTANT, canPost: true, socialAccountIds: ['s1', 's2'], canReadSavedContent: true };
+    const accounts = ['s1', 's2'].map(id => ({ id, network: 'bluesky', state: 'connected' } as const));
+    expect(settingsAccessChange(posting, { canPost: true, socialAccountIds: ['s2', 's1'] }, accounts, true)).toBeNull();
+    expect(settingsAccessChange(posting, { canPost: true, socialAccountIds: ['s2'] }, accounts, true))
+      .toEqual({ canPost: true, socialAccountIds: ['s2'] });
   });
 
   it('sends saved-content permission alone with its reviewed access snapshot', async () => {
@@ -504,14 +541,16 @@ describe('choicesFor', () => {
   it("gives the command line its own words, with no chat, and every other assistant the chat's", () => {
     expect(choicesFor({ address: 'builtiz login, in a terminal' })[0].label).toBe('Schedule when you say so');
     expect(choicesFor({ address: 'claude.ai' })[0].label).toBe('Allow scheduling');
-    expect(choicesFor({ address: 'builtiz login, in a terminal' })[1]).toBe(CHOICES[1]);
+    const drafts = choicesFor({ address: 'builtiz login, in a terminal' })[1];
+    expect(drafts.label).toBe(CHOICES[1].label);
+    expect(drafts.hint).toContain('see connected accounts, read posts and edit drafts');
   });
 });
 
 describe('the command line in Settings', () => {
   const terminal = { name: 'Command line', address: 'builtiz login, in a terminal' };
   it('says to run builtiz login again, never to connect Builtiz again from Command line', () => {
-    expect(changeLine({ ...terminal, canPost: false })).toBe("Your changes apply the next time Command line uses Builtiz. If you allow it to schedule and Command line then says it can't schedule, run builtiz login again in your terminal.");
+    expect(changeLine({ ...terminal, canPost: false })).toBe("Changes apply on the next command. If you allow scheduling, you may need to run builtiz login again in your terminal.");
     expect(savedLine({ canPost: false }, { ...terminal, canPost: true })).toBe("Saved. If Command line says it can't schedule yet, run builtiz login again in your terminal.");
     expect(disconnectWords(terminal.name, terminal.address)).toMatch(/To use it again, run builtiz login again in your terminal\.$/);
   });

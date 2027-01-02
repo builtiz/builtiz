@@ -4,6 +4,64 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Privacy policy.** The policy explains when checking public stats on Bluesky or Mastodon can save counts, how the hourly limit works and when Builtiz removes those records. This describes existing behavior. Confirm the effective date matches the release day.
+
+- **Review before replacing a failed delivery (local).** Post now and Schedule check the failed deliveries shown in the editor. A different failure in another tab stops the confirmation. A writer can review a retry alongside new destinations. Approve all leaves failed deliveries for individual review. The calendar screenshot now waits for the draft count to load.
+
+- **Drafts only during updates (local).** A new Drafts only sign-in goes to a dedicated reviewed endpoint. If it reaches an older server, the person can reload or decline. The browser never retries on a route that could change posting choices for other sign-ins.
+
+- **Pending connections (local).** A sign-in that started before Disconnect can no longer restore the same profile or its held posts when it returns. A fresh connection still works. Isolated tests cover Threads and YouTube.
+
+- **Disconnecting an assistant (local).** Settings identifies the connection by address and time, keeps both choices in view, and calls out another connection with the same name after removal. Browser tests cover a lost response, an already removed connection and cancellation on a narrow screen. All six draft and delivery captures now wait for the suggested time and an enabled schedule action.
+
+- **Assistant access in Settings (local).** The actions stay visible while people review long account lists. The assistant’s shared access appears once. Save stays off until a valid choice changes. After a lost reply to Save or Disconnect, Settings checks the connection without sending a second change. Isolated browser checks cover keyboard use, conflicts and lost replies.
+
+- **Assistant stats notice (local).** The homepage access summary, assistant guides, consent screen and Settings explain that a check on Bluesky or Mastodon can save public counts and the time. This applies with Drafts only as well as scheduling. Neither permission changed. The command line keeps its own instructions.
+
+- **Public page artwork (local).** Phones can load a smaller puffin while high-density displays keep the detail. The homepage, both directories and draft examples share responsive artwork. A browser check verifies a single request per page at phone width and compares the actual pixels with the space used.
+
+- **Public assistant and network guides (local).** The sticky header keeps the main action as readers scroll through the examples. Setup and recovery links have larger touch targets. Browser checks cover all three pages with an assistant picker and the Claude setup shortcuts. Network names stay whole on both sides of the diagram. On narrow phones with larger text the buttons switch to a grid.
+
+- **Accessible draft examples (local).** The picker buttons now include the selected assistant and network in their accessible names. The homepage link to assistant setup has a larger target. Browser checks cover changes of both selections and returning keyboard focus to the picker.
+
+- **X plan months (local tests).** The downgrade test now fixes the start of the plan month. It checks which posts wait when a renewal falls at the first, second or third post in a batch. The billing rules are unchanged.
+
+- **Editor screenshots (local).** The public first draft, saved draft and delivery images now track the component that opens a verified profile. Phone and tablet versions inherit the same source check.
+
+- **Recovering a long edit (local).** The save warning and retry stay visible as the writer scrolls. Reconnecting saves the latest edit. Conflicts, missing drafts and the length limit link back to their original choices. Notice actions wrap below the message when the comparison would be too narrow to read. Browser tests check the server revision after a lost reply and an edit during retry, plus keyboard and touch access to the recovery actions.
+
+- **Drafts-only sign-in (local).** An assistant asking only for drafts gets a shorter permission screen. Allow keeps the existing posting settings for other sign-ins, including disconnected destinations and email preferences. New connections start without posting access. The same warning and reset apply to saved templates and account groups. The home page explains where to schedule a draft when the assistant does not offer scheduling. Stale reviews must be checked again.
+
+- **Assistant access before the first connection (local).** Asking for social accounts now reports Drafts only access even in an empty workspace. The answer distinguishes that limit from a sign-in that needs reconnecting. Permissions and per-account posting checks are unchanged.
+
+- **Checking a delivery (local).** An uncertain post opens review from the Failed menu. The editor can open the connected profile or channel in a separate tab when it can verify the destination. The draft stays open and the answer remains up to the person. If a previous attempt may still appear, the final confirmation focuses that warning. The keyboard shortcut moves focus without sending. Old X usernames and the current LinkedIn browser login no longer serve as account links.
+
+- **TikTok audience checks (local).** Select the audience explicitly, even when the only choice is private. Check again after changing account privacy without leaving the editor. A failed refresh stops the affected account from using a saved audience until the check succeeds. Changing to a different account requires a new choice. Tests use simulated accounts and cover Threads refusing a publish request without sending twice.
+
+- **Draft length (local).** A long draft stays unmarked until a destination is chosen. The editor and counter use the same networks and account limits. The test network keeps its own limit when it is the destination.
+
+- **Writing on a phone (local).** The empty editor leaves room for Templates and Posting setups on common phone sizes. Keyboard focus scrolls above the schedule bar, even on shorter screens. Browser checks cover a failed save on a long draft and reusing an image with its description after a failed lookup.
+
+- **After a payment (local).** Plan and billing shows a scheduled cancellation even when payment is past due. Customers can review scheduled posts and see what changes on Free. The page checks the server at the subscription end and refreshes X usage when a payment hold starts or ends. Invoices and the refund policy remain available through the configured billing page after a return to Free. Paid sales are still closed.
+
+- **Email signup recovery (local).** When public signup is closed, invited visitors can see where to start. An email link waits for the account check. If signup succeeds without a session, the reply is lost, the account exists or registration closes, the page offers sign-in instead of another password submission. Private invitations still work only once.
+
+- **Returning from a network (local).** When testing closes during sign-in, the person returns to the same page with a way to review Social accounts. A reconnect that began before a deliberate disconnect can no longer bring that profile back. Starting again remains available when the workspace is eligible. Messages stay inside the screen even when the tablet sidebar shifts the page header.
+
+- **Social accounts after testing (local).** Existing profiles keep advance posting checks when a network closes to new connections. An expired sign-in can still be repaired. If a profile was disconnected, the dashboard, account list and composer explain unavailable connections without inviting a retry. Uncertain deliveries still ask the person to check the network.
+
+- **Assistant prompts (local).** Start with a text check and try one unscheduled draft without choosing accounts. When copying fails, the page selects the prompt, address or command for manual copying. Permission notices explain that a request including X needs confirmation for all destinations in Builtiz.
+
+- **Reviewing attachments (local).** In Approvals, Show all now shows each saved image description and a link to the original file. A failed image or video preview keeps the link available. A browser check covers opening a draft with two versions and no assigned account, returning from the account picker and following an outdated link.
+
+- **App domain verification (local).** The hosted web app can serve an optional OpenAI domain challenge at the app origin. The route is off without a configured proof. Assistant sign-in and account permissions are unchanged.
+
+- **Payment confirmation (local).** A customer who completes a payment link and signs in on the same tab waits for confirmation when the same order still appears open. Returning to a Free plan page refreshes the order before offering another payment. Only the server can confirm a subscription. Live checkout remains closed.
+
+- **Threads connection visibility (local).** On `app.builtiz.com`, a missing or blank `THREADS_OFFERED` keeps new connections closed. Explicit tester lists and self-hosted defaults still work. Existing connections keep their publishing and reconnect paths.
+
+- **Assistant performance checks (local).** The tool tells assistants that it can save a snapshot of public counts. If a reply gets lost, the message explains what could have been saved and confirms the post is unchanged.
+
 - **X in assistants.** Assistants see Builtiz labels for X accounts. A request that includes X waits for the person to review every destination and confirm in Builtiz. The Claude plugin source includes the same guidance.
 
 - **Recent assistants (local preview).** The homepage, guide menus, directory and Settings show “New” for the first 14 UTC days after an assistant launches. The label expires on an open page. Retesting a connection does not restart it.

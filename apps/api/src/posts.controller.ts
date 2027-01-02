@@ -334,6 +334,18 @@ export class PostsController {
     throw new ConflictException({ code: 'missed_post_changed', message: 'This post changed. Refresh the page and check your posts before choosing a new time.' });
   }
 
+  /** A general confirmation must name all failed deliveries it reviewed. Older servers refuse this route. */
+  @Post('drafts/:id/schedule-reviewed')
+  async scheduleReviewed(
+    @Headers('x-builtiz-fetch-mode') browser: string | undefined,
+    @Req() request: object,
+    @Param('id') id: string,
+    @Body() body: unknown,
+    @Res({ passthrough: true }) response: { status(code: number): unknown },
+  ): Promise<Scheduled> {
+    return this.schedule(browser, request, id, body, response, true);
+  }
+
   /** A row retry must name the delivery reviewed. Older servers cannot accept this route. */
   @Post('drafts/:id/retry-reviewed')
   async retryReviewed(
@@ -360,6 +372,7 @@ export class PostsController {
     @Param('id') id: string,
     @Body() body: unknown,
     @Res({ passthrough: true }) response: { status(code: number): unknown },
+    generalReviewed = false,
   ): Promise<Scheduled> {
     const input = fields(body, 'The request had no time in it. Nothing was scheduled. Send `revision` and `publishAt` as a JSON object.');
     // Post now is answered in its own words: the person pressed "Post now", not "Schedule".
@@ -380,12 +393,23 @@ export class PostsController {
     }
     const consent = readConsent(input.consent, nothing);
     const retryReview = input.retryReview === undefined ? undefined : readRetryReview(input.retryReview, nothing);
+    let failedReviews: RetryReview[] | undefined;
+    if (generalReviewed) {
+      const invalid = `Builtiz couldn't read which failed posts you checked. ${nothing} Refresh the page and check the post before trying again.`;
+      if (retryReview || !Array.isArray(input.failedReviews) || input.failedReviews.length > 50) throw new BadRequestException(invalid);
+      failedReviews = input.failedReviews.map(value => readRetryReview(value, nothing));
+      if (failedReviews.some(review => review.state !== 'failed' || (review.socialAccountId === null) !== (review.network === 'test')) ||
+          new Set(failedReviews.map(review => review.postId)).size !== failedReviews.length ||
+          new Set(failedReviews.map(review => review.socialAccountId)).size !== failedReviews.length) throw new BadRequestException(invalid);
+    } else if (input.failedReviews !== undefined) {
+      throw new BadRequestException('Refresh the page and check the post before trying again.');
+    }
     const reviews = input.restoreReviews;
     if (reviews !== undefined && (!Array.isArray(reviews) || reviews.length > 50 || !reviews.every(validReview) || new Set(reviews).size !== reviews.length)) {
       throw new BadRequestException(REVIEW_CHANGED);
     }
     if (!UUID.test(id)) throw new NotFoundException(scheduleRefusal({ kind: 'not_found' }, nothing));
-    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, ...(retryReview ? { retryReview } : {}), ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
+    const result = await schedule(this.db, this.queue, currentAccount(request), id.toLowerCase(), { revision, publishAt, requireFailedReview: browser !== undefined || generalReviewed, ...(failedReviews !== undefined ? { failedReviews } : {}), ...(retryReview ? { retryReview } : {}), ...(reviews !== undefined ? { restoreReviews: reviews } : {}), ...(socialAccountIds !== undefined ? { socialAccountIds } : {}), ...(consent ? { consent } : {}) }, this.check, undefined, this.readFirst);
     switch (result.kind) {
       case 'created': {
         const answer = await this.scheduled(request, result);

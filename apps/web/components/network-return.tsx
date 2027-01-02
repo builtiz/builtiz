@@ -7,7 +7,7 @@ import { useEffect, useRef } from 'react';
 import { askName } from '../lib/account-name';
 import { refreshCalendar } from '../lib/calendar-store';
 import { newTimesButton } from '../lib/missed-posts';
-import { connectedBackWords, readReturn, refusedBackWords, refusedReturnAction, returnPathOf, returnRepairAccount } from '../lib/network-sign-in';
+import { connectedBackWords, connectionChangedDuringSignIn, readReturn, refusedBackWords, refusedReturnAction, returnPathOf, returnRepairAccount } from '../lib/network-sign-in';
 import { goToNetworkSignIn } from '../lib/network-sign-in-go';
 import { refreshPostLists } from '../lib/posts-store';
 import { theSession } from '../lib/session-store';
@@ -47,7 +47,7 @@ export function NetworkReturn() {
     if (returned.kind === 'refused') {
       const action = refusedReturnAction(returned);
       const detail = refusedBackWords(returned.network, returned.problem, action === 'account').words;
-      const words = action === 'accounts' && returned.problem !== 'took_too_long'
+      const words = action === 'accounts' && returned.problem !== 'took_too_long' && !connectionChangedDuringSignIn(returned.problem)
         ? `Builtiz couldn't finish signing in to ${RULES[returned.network].name}. Nothing was connected. Check Social accounts before trying again.`
         : detail;
       const current = () => said.current === search && session.state().status === 'signed_in' && session.stillSignedInAs(owner);

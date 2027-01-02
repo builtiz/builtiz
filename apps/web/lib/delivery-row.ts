@@ -1,17 +1,26 @@
 import type { Post, SocialAccount } from '@builtiz/contracts';
 import { couldStillAppear, unclear, type PostLineWords } from './social-accounts';
-import { socialProfileHref } from './social-profile';
+import { canCheckProfile, socialProfileHref } from './social-profile';
 
-type DeliveryAccount = Pick<SocialAccount, 'id' | 'network' | 'state' | 'channelUrl' | 'networkAccountId'>;
+type DeliveryAccount = Pick<SocialAccount, 'id' | 'network' | 'state' | 'handle' | 'channelUrl' | 'networkAccountId'>;
 
-/** Link to the exact connected Discord destination when the person needs to check it. */
-export function deliveryRowLine(post: Post, line: PostLineWords, accounts: readonly DeliveryAccount[]): PostLineWords {
-  if (post.network !== 'discord' || (!unclear(post) && !couldStillAppear(post))) return line;
-
-  const account = accounts.find((one) => one.id === post.socialAccount?.id && one.network === 'discord');
-  const href = account ? socialProfileHref(account) : null;
-  // Keep the current recovery words, including distinct warnings when an earlier attempt may still appear.
-  return href ? { ...line, link: { label: 'Open Discord channel', href } } : line;
+/** A profile is somewhere to look, never evidence of delivery. Use the exact current account object for a fresh check. */
+export function deliveryRowLine<T extends DeliveryAccount>(post: Post, line: PostLineWords, accounts: readonly T[]): PostLineWords & { checkProfile?: T } {
+  const paused = post.state === 'on_hold' && post.problem === 'posting_paused';
+  if (line.link || (!unclear(post) && !couldStillAppear(post) && !paused)) return line;
+  const target = post.socialAccount;
+  if (!target || target.network !== post.network || target.state !== 'connected') return line;
+  const account = accounts.find((one) => one.id === target.id && one.network === post.network && one.state === 'connected');
+  if (!account) return line;
+  const href = socialProfileHref(account);
+  if (href) {
+    const label = account.network === 'discord' ? 'Open Discord channel' : account.network === 'youtube' ? 'Open YouTube channel' : 'Open Bluesky profile';
+    const words = account.network === 'youtube' && line.words
+      ? `${line.words} For private or unlisted videos, check YouTube Studio too.`
+      : line.words;
+    return { ...line, words, link: { label, href } };
+  }
+  return account.handle === target.handle && canCheckProfile(account) ? { ...line, checkProfile: account } : line;
 }
 
 /** Require the result shown on the row to match the latest local post before a retry. */

@@ -1,6 +1,6 @@
 'use client';
 
-import type { Post, SocialAccount } from '@builtiz/contracts';
+import type { Post, SocialAccount, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
@@ -12,12 +12,13 @@ import { openConnectForm } from '../lib/connect-form';
 import { leavingWords, signsInOnItsPage } from '../lib/network-sign-in';
 import { useLeaving } from '../lib/network-sign-in-go';
 import { postAsPlannedShown, settleShown } from '../lib/post-actions';
-import { addRow, allAlike, postRows, writeSummary, type AccountRow } from '../lib/post-rows';
+import { addRow, allAlike, postRows, reviewOneAccount, writeSummary, type AccountRow } from '../lib/post-rows';
 import { whenWithCity } from '../lib/schedule-times';
 import { couldStillAppear, needsYou } from '../lib/social-accounts';
 import { shownName } from '../lib/shown-name';
 import { NetworkIcon, NetworkMarks } from './network-mark';
 import { StateBadge } from './post-state';
+import { DeliveryProfile } from './delivery-profile';
 import { FollowUp } from './follow-up';
 import { scheduledByAlike, scheduledByLine } from '@/lib/assistants';
 
@@ -31,6 +32,7 @@ import { scheduledByAlike, scheduledByLine } from '@/lib/assistants';
 export function PostRowsPane({
   posts,
   accounts = [],
+  offered,
   zone,
   owner,
   addable,
@@ -41,6 +43,7 @@ export function PostRowsPane({
 }: {
   posts: Post[];
   accounts?: readonly SocialAccount[];
+  offered?: readonly SocialNetwork[] | undefined;
   zone: string;
   owner: string | null;
   /** Chosen accounts with no post of this draft yet. */
@@ -55,7 +58,7 @@ export function PostRowsPane({
   onUpdate?: () => void;
 }) {
   const now = Date.now();
-  const rows = postRows(posts, { zone, now });
+  const rows = postRows(posts, { zone, now }, offered);
   const whole = writeSummary(posts);
   // Count destinations from the same rows that drive the delivery badges and actions.
   const posted = posts.filter(post => post.state === 'posted').length;
@@ -238,8 +241,14 @@ function Row({ row, post, accounts, byHere, zone, now, owner, busy, onTryAgain }
         {line.link ? (
           <a href={line.link.href} target="_blank" rel="noopener noreferrer" data-slot="quiet-link" className="rounded-sm text-link underline-offset-2 underline pointer-coarse:inline-flex pointer-coarse:min-h-11 pointer-coarse:items-center">
             {line.link.label}
-            <span className="sr-only"> (opens in a new tab)</span>
+            {whose}<span className="sr-only"> (opens in a new tab)</span>
           </a>
+        ) : line.checkProfile && owner && !busy && !settling && !going ? (
+          <DeliveryProfile
+            key={JSON.stringify([owner, post.id, post.draftId, post.state, post.problem, post.publishAt, line.checkProfile.id, line.checkProfile.handle])}
+            account={line.checkProfile}
+            owner={owner}
+          />
         ) : null}
       </div>
       {/* The reason sits in the row, never only on hover. */}
@@ -290,7 +299,9 @@ function Row({ row, post, accounts, byHere, zone, now, owner, busy, onTryAgain }
         </div>
       ) : null}
       {next?.kind === 'try_again' && (
-        <p className="text-xs">This sends to this account now. To send later, choose a time below.</p>
+        <p className="text-xs">
+          {reviewOneAccount(post.network, post) ? 'Nothing posts until you confirm.' : 'This sends to this account now.'} To send later, choose a time below.
+        </p>
       )}
       {row.note ? <p className="text-xs">{row.note}</p> : null}
     </li>

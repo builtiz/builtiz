@@ -62,6 +62,16 @@ function readRequest(value: unknown): string {
   return value.startsWith('?') ? value.slice(1) : value;
 }
 
+function requestedScopes(query: string): string[] | undefined {
+  return new URLSearchParams(query).get('scope')?.split(' ').filter(Boolean);
+}
+
+/** Only an explicit draft request limits the screen. Omitted scopes keep the usual choice. */
+function draftsOnlySignIn(query: string): boolean {
+  const scopes = requestedScopes(query);
+  return !!scopes?.includes('drafts') && !scopes.includes('posts');
+}
+
 /** A terminal's code that is mistyped, used, or past its 10 minutes. */
 const CODE_ENDED = "This code can't be used: it may be mistyped, already used, or more than 10 minutes old. Nothing was connected. Run builtiz login again for a new code.";
 
@@ -123,8 +133,12 @@ export class AssistantsController {
   @Get('allow')
   async describe(@Req() request: object, @Query('request') query: unknown): Promise<ReviewedAssistantRequest> {
     const accountId = currentAccount(request);
-    const client = await this.clientOf(readRequest(query));
-    return { name: client.name, address: client.address, ...await describeAssistantAccess(this.db, accountId, client.clientId) };
+    const signed = readRequest(query);
+    const client = await this.clientOf(signed);
+    return {
+      name: client.name, address: client.address, ...await describeAssistantAccess(this.db, accountId, client.clientId),
+      ...(draftsOnlySignIn(signed) ? { draftsOnlySignIn: true } : {}),
+    };
   }
 
   /** Older screens must reload to prove which account and access the person reviewed. */
@@ -137,6 +151,17 @@ export class AssistantsController {
   @Post('allow/reviewed')
   @HttpCode(200)
   async allow(@Req() request: object, @Body() body: unknown): Promise<AssistantRedirect> {
+    return this.allowReviewed(request, body, false);
+  }
+
+  /** A drafts-only screen must reach an API that preserves the other sign-ins' posting access. */
+  @Post('allow/drafts-reviewed')
+  @HttpCode(200)
+  async allowDrafts(@Req() request: object, @Body() body: unknown): Promise<AssistantRedirect> {
+    return this.allowReviewed(request, body, true);
+  }
+
+  private async allowReviewed(request: object, body: unknown, draftsOnlyRoute: boolean): Promise<AssistantRedirect> {
     const who = signedIn(request);
     const input = fields(body);
     const query = readRequest(input.request);
@@ -146,9 +171,11 @@ export class AssistantsController {
     const assistantPostEmails = readAssistantPostEmails(input.assistantPostEmails);
     const client = await this.clientOf(query);
     const review = readConsentReview(input, who.accountId, client);
+    const keepPostingAccess = draftsOnlySignIn(query);
+    if ((draftsOnlyRoute && !keepPostingAccess) || (keepPostingAccess && assistantPostEmails !== undefined)) throw new ConflictException(CONSENT_CHANGED);
     let url = '';
     const allowed = await allowAssistant(this.db, {
-      accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, review,
+      accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, review, keepPostingAccess,
       ...(canPost ? { assistantPostEmails } : {}),
       claim: async (tx) => {
         const verified = await this.clientOf(query, tx);
@@ -324,7 +351,7 @@ export class AssistantsController {
    * The scopes granted are the ones asked for that the person's choice allows. Answers where the browser goes next.
    */
   private async consent(request: object, query: string, accept: boolean, canPost: boolean, signIn = this.signIn): Promise<string> {
-    const asked = new URLSearchParams(query).get('scope')?.split(' ').filter(Boolean);
+    const asked = requestedScopes(query);
     const allowed = scopesFor(canPost);
     const scope = (asked ?? allowed).filter((name) => allowed.includes(name)).join(' ');
     const headers = fromNodeHeaders((request as HttpRequest).headers);

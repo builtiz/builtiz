@@ -283,7 +283,7 @@ export function PublishingSetups({ owner, zone, createNew }: {
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button className="mt-3 text-body text-ink-secondary pointer-coarse:h-11" variant="ghost" size="sm"><Bookmark aria-hidden="true" />Posting setups</Button>
+        <Button className="mt-3 text-body text-ink-secondary max-sm:px-2 pointer-coarse:h-11" variant="ghost" size="sm"><Bookmark aria-hidden="true" className="@max-[22rem]/words:pointer-fine:hidden" />Posting setups</Button>
       </DialogTrigger>
       <DialogContent closeDisabled={busy} className="gap-4 max-h-[calc(100dvh-2rem)] overflow-y-auto p-4 sm:max-w-xl sm:p-6">
         <div className="pr-7">

@@ -38,12 +38,16 @@ describe("a YouTube channel's name and picture", () => {
     await handle.pool.end();
   });
 
-  async function connect(accountId: string, reconnecting?: SocialAccountRow): Promise<SocialAccountRow> {
+  async function finishSignIn() {
     const connector = networks.connectors.youtube;
     const verifier = 'youtube-verifier-0123456789-0123456789-0123456789';
     const page = await fetch(connector.signInAddress!({ state: 'youtube-state-0123456789', returnTo, codeChallenge: createHash('sha256').update(verifier).digest('base64url') }), { redirect: 'manual' });
     const code = new URL(page.headers.get('location')!).searchParams.get('code')!;
-    const connection = await connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, networks.base);
+    return connector.finishConnect!({ code, returnTo, codeVerifier: verifier }, networks.base);
+  }
+
+  async function connect(accountId: string, reconnecting?: SocialAccountRow): Promise<SocialAccountRow> {
+    const connection = await finishSignIn();
     const saved = await saveConnection(handle.db, queue, networks, accountId, 'youtube', connection, reconnecting);
     if (saved.kind !== 'connected') throw new Error(`connect answered ${saved.kind}`);
     return saved.row;
@@ -122,6 +126,19 @@ describe("a YouTube channel's name and picture", () => {
     const again = await connect(social.accountId);
     expect(again.id).toBe(social.id);
     expect(await row()).toMatchObject({ status: 'connected', name: 'Builder ships', handle: 'builderships', networkAccountId: channel.id });
+  });
+
+  it('keeps the forgotten channel private when an earlier generic Connect finishes after Disconnect', async () => {
+    const connection = await finishSignIn();
+    await disconnect(handle.db, networks, social.accountId, social.id);
+    const gone = await row();
+    const startedAt = new Date(gone.disconnectedAt!.getTime() - 1);
+    const result = await saveConnection(handle.db, queue, networks, social.accountId, 'youtube', connection, undefined, { id: null, startedAt });
+    expect(result).toEqual({ kind: 'unavailable', problem: 'connection_changed' });
+    expect(await row()).toEqual(gone);
+    expect(gone.networkAccountId).toBe(forgottenId(networks.keys!, social.accountId, channel.id));
+    expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, social.id))).toEqual([]);
+    expect((await connect(social.accountId)).id).toBe(social.id);
   });
 
   it('are ended at Google even when its revoke fails twice: Disconnect asks again before giving up', async () => {

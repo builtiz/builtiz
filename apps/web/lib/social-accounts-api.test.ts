@@ -276,6 +276,13 @@ describe('Checking the selected profile', () => {
     });
   });
 
+  it('lets the editor cancel an outstanding check without changing the account request', async () => {
+    const fetched = answerWith(json(200, { profile: null }));
+    const { signal } = new AbortController();
+    await checkAccountProfile(ID, 'acc-1', signal);
+    expect(fetched.mock.calls[0]?.[1].signal).toBe(signal);
+  });
+
   it('rejects a malformed reply and preserves an inconclusive result', async () => {
     answerWith(json(200, { profile: null }));
     await expect(checkAccountProfile(ID, 'acc-1')).resolves.toEqual({ profile: null });

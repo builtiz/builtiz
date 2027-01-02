@@ -564,7 +564,7 @@ describe('a post LinkedIn cannot be asked about', () => {
     const post = { state: 'checking' as const, network: 'linkedin' as const, socialAccount: { id: 'x', network: 'linkedin' as const, handle: '', name: 'Maya Chen', state: 'connected' as const }, problem: 'unclear' as const, url: null };
     expect(postLine(post)).toMatchObject({
       words: "We don't know if this was posted on LinkedIn. Look at your recent posts there, then say which.",
-      link: { label: 'Your posts on LinkedIn', href: 'https://www.linkedin.com/in/me/recent-activity/all/' },
+      link: null,
       settle: { yes: "It's on LinkedIn", no: "It's not there" },
     });
     expect(needsYou(post)).toBe(true);
@@ -573,12 +573,12 @@ describe('a post LinkedIn cannot be asked about', () => {
     expect(postLine({ ...post, problem: null }).settle).toBeUndefined();
   });
 
-  it('an X post past what Builtiz reads asks the same, with a link to the account on X', async () => {
+  it('an X post past what Builtiz reads asks the same without guessing by handle', async () => {
     const { postLine } = await import('./social-accounts');
     const post = { state: 'checking' as const, network: 'x' as const, socialAccount: { id: 'x1', network: 'x' as const, handle: 'maya_builds', name: 'Maya Chen', state: 'connected' as const }, problem: 'unclear' as const, publishAt: '2026-11-28T17:00:00.000Z' };
     expect(postLine(post as never)).toMatchObject({
       words: "We don't know if this was posted on X. Look at your recent posts there, then say which.",
-      link: { label: 'Your posts on X', href: 'https://x.com/maya_builds' },
+      link: null,
     });
   });
 });
@@ -637,10 +637,10 @@ describe('a post Builtiz paused after it went back to a copy of its data', () =>
     const line = postLine(passed, when);
     expect(line.words).toBe("Builtiz paused posting after it went back to a copy of its data, and this post's time passed. Look for it on Bluesky. If it is not there, pick a time and schedule it again.");
     expect(line.asPlanned).toBeUndefined();
-    // Where the network has a page of the person's own posts, the line links to it.
+    // A stored handle may have been reassigned since the post was scheduled.
     const onX = post({ ...passed, network: 'x', socialAccount: { id: 'x1', network: 'x', handle: 'maya', name: '', state: 'connected' } });
-    expect(postLine(onX, when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
-    expect(postLine(post({ ...onX, publishAt: ahead.publishAt }), when).link).toEqual({ label: 'Your posts on X', href: 'https://x.com/maya' });
+    expect(postLine(onX, when).link).toBeNull();
+    expect(postLine(post({ ...onX, publishAt: ahead.publishAt }), when).link).toBeNull();
     expect(rowNote(passed)).toBe('Builtiz paused posting');
   });
 

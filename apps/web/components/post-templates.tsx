@@ -251,8 +251,8 @@ export function PostTemplates({ owner, words, canInsert, insert, readWords, crea
   return (
     <Dialog open={open && belongs()} onOpenChange={changeOpen}>
       <DialogTrigger asChild>
-        <Button className="mt-3 text-body text-ink-secondary pointer-coarse:h-11" variant="ghost" size="sm">
-          <FileText aria-hidden="true" />Templates
+        <Button className="mt-3 text-body text-ink-secondary max-sm:px-2 pointer-coarse:h-11" variant="ghost" size="sm">
+          <FileText aria-hidden="true" className="@max-[22rem]/words:pointer-fine:hidden" />Templates
         </Button>
       </DialogTrigger>
       <DialogContent closeDisabled={busy} className="max-h-[calc(100dvh-2rem)] overflow-y-auto gap-4 p-4 sm:max-w-xl sm:p-6">

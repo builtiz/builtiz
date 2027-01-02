@@ -16,7 +16,7 @@ describe("TikTok's tab", () => {
     // Review of #219: choices made for account A, the draft now on B. The tab rewrites `seenFor` for B as it draws, so
     // "other account" vanishes; focusing its line dropped the keyboard on the page.
     const joined = joinChoices([account({ visibilities: ['SELF_ONLY', 'PUBLIC_TO_EVERYONE'] })])!;
-    expect(fieldToFix({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] }, joined, ['b'], false)).toBeNull();
+    expect(fieldToFix({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] }, joined, ['b'], false)).toBe('visibility');
     expect(fieldToFix({ nicknameSeen: 'Maya', seenFor: ['a'] }, joined, ['b'], false)).toBe('visibility');
     // A visibility the new account does not offer is taken away, so it is the field to choose again.
     expect(fieldToFix({ visibility: 'FOLLOWER_OF_CREATOR', seenFor: ['a'] }, joined, ['b'], false)).toBe('visibility');
@@ -36,6 +36,22 @@ describe("TikTok's tab", () => {
     const joined = joinChoices([account({ commentsOff: true })])!;
     expect(withChoices({ visibility: 'PUBLIC_TO_EVERYONE', allowComments: true, madeWithAi: true }, joined, ['a'])).toEqual({ allowComments: false, madeWithAi: true, nicknameSeen: 'Maya', seenFor: ['a'] });
     expect(withChoices({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] }, joinChoices([account()])!, ['a'])).toEqual({ visibility: 'SELF_ONLY', nicknameSeen: 'Maya', seenFor: ['a'] });
+  });
+
+  it('requires a fresh audience and interactions for a new destination without losing the work', () => {
+    const joined = joinChoices([account({ visibilities: ['PUBLIC_TO_EVERYONE', 'SELF_ONLY'] })])!;
+    const original = { visibility: 'PUBLIC_TO_EVERYONE' as const, allowComments: true, allowDuet: true, allowStitch: true,
+      photoTitle: 'Night market', madeWithAi: true, disclose: true, discloseYourBrand: true };
+    for (const seenFor of [undefined, ['old'], ['old','other']]) {
+      const next = withChoices({ ...original, seenFor }, joined, ['old', 'new']);
+      expect(next.visibility).toBeUndefined();
+      expect(next).toMatchObject({ allowComments: false, allowDuet: false, allowStitch: false,
+        photoTitle: 'Night market', madeWithAi: true, disclose: true, discloseYourBrand: true, seenFor: ['old', 'new'] });
+      expect(withChoices(next, joined, ['old', 'new'])).toEqual(next);
+    }
+    expect(withChoices({ ...original, seenFor: ['a','b'] }, joined, ['b','a'])).toMatchObject(original);
+    expect(withChoices({ ...original, seenFor: ['a','b'] }, joined, ['b'])).toMatchObject(original);
+    expect(withChoices({ ...original, seenFor: ['a'] }, { ...joined, mustBePrivate: true }, ['a']).visibility).toBeUndefined();
   });
 
   it('tells the same choices from changed ones, so the tab writes only a real change', () => {
@@ -71,7 +87,7 @@ describe("TikTok's tab", () => {
 
   it('never leaves Branded content and Only you blocking each other without a sentence (review, 15 Dec)', () => {
     // Before the audit only Only you is offered: Branded content can never be posted, so it is greyed with the reason.
-    expect(brandedLines({}, ['SELF_ONLY'])).toEqual({ brandedOff: true, brandedNote: "TikTok doesn't allow branded content that only you can see. Until TikTok approves Builtiz, only you can see its posts.", onlyYouNote: null });
+    expect(brandedLines({}, ['SELF_ONLY'])).toEqual({ brandedOff: true, brandedNote: "Branded content needs a wider audience than Only you.", onlyYouNote: null });
     expect(brandedLines({ visibility: 'SELF_ONLY' }, ['SELF_ONLY']).brandedOff).toBe(true);
     // A Branded content ticked earlier still says how to choose Only you.
     expect(brandedLines({ discloseBranded: true }, ['SELF_ONLY']).onlyYouNote).toBe('Untick Branded content to choose Only you.');

@@ -4,7 +4,7 @@ import type { PostPage, SocialNetwork } from '@builtiz/contracts';
 import { RULES } from '@builtiz/connectors/rules';
 import { ArrowRight, CircleAlert, CircleCheck, Plus } from 'lucide-react';
 import Link from 'next/link';
-import { openConnectForm } from '@/lib/connect-form';
+import { connectionClosed, openConnectForm } from '@/lib/connect-form';
 import { currentAccount } from '@/lib/current-account';
 import { legalLinks } from '@/lib/legal-links';
 import { CONNECT_NOTE, endsSoon, INSTAGRAM_NOTE, leavingWords, privateOnlyNote } from '@/lib/network-sign-in';
@@ -109,7 +109,7 @@ export function DashboardAccounts({ owner, social, upcoming, now }: { owner: str
                 const warning = item.state !== 'connected' || endsSoon(item, now);
                 const health = endsSoon(item, now) ? 'Reconnect soon' : rowWords(item).state;
                 const next = upcomingForAccount(item, upcoming, now);
-                const href = warning && social.turnedOn ? `/social-accounts?reconnect=${encodeURIComponent(item.id)}` : '/social-accounts';
+                const href = warning && social.turnedOn && !connectionClosed(item, social.offered) ? `/social-accounts?reconnect=${encodeURIComponent(item.id)}` : '/social-accounts';
                 return <li key={item.id} className="min-w-0">
                   <Link href={href} className="group flex min-w-0 items-center gap-2.5 rounded-xl border border-border p-3 hover:bg-muted">
                     <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted"><NetworkIcon network={item.network} className="size-6" /></span>

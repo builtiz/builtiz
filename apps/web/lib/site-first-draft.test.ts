@@ -212,6 +212,14 @@ describe('the first private draft', () => {
     expect(assistantsStructuredData('https://builtiz.test', shownAssistants(walked))['@graph']).toContainEqual(expect.objectContaining({ '@type': 'CollectionPage', description }));
   });
 
+  it('explains what a stats check saves alongside the X limits for both access levels', async () => {
+    const html = await directory('open', walked);
+    const permissions = html.split('id="permissions"')[1]!.split('</section>')[0]!;
+    expect(permissions).toContain('<dt>Public stats</dt>');
+    expect(permissions).toContain('When your assistant checks stats on Bluesky or Mastodon, Builtiz can save the public counts and time.');
+    expect(permissions).toContain('If you include X, review and confirm all destinations in Builtiz.');
+  });
+
   it('lets people verify access without saving a draft', async () => {
     const html = await directory('open');
     expect(MCP_CHECK).toBe('Which social accounts do I have connected to Builtiz?');

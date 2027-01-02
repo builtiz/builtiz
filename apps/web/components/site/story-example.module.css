@@ -236,6 +236,7 @@
 
 @media (max-width: 900px) {
   .library { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .promptCard:last-child:nth-child(odd) { grid-column: 1 / -1; }
   .desk { padding: 2rem 3%; }
   .sheet { padding: 1.25rem; }
 }
