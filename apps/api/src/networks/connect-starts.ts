@@ -102,6 +102,9 @@ export async function startConnect(
   const offered = offeredTo(networks, accountId).includes(network);
   const mayStart = offered || (Boolean(input.socialAccountId) && (networks.reconnectable ?? []).includes(network));
   if (!connector.signInAddress || !mayStart) return { kind: 'not_offered' };
+  // A disconnect during plan checks or server discovery must win over this older attempt.
+  // Use the database clock for both events without holding a transaction across network calls.
+  const { rows: [start] } = await db.execute<{ at: string }>(sql`select clock_timestamp()::text as at`);
   // A new connect the plan refuses is said before the person leaves for the network's page (X on Free); the return
   // asks again (`saveConnection`), so this is never the only check. Before the network's page Builtiz cannot know
   // who will sign in, so a start without `socialAccountId` is a new account: at the plan's limit it is refused, even
@@ -165,6 +168,7 @@ export async function startConnect(
     accountId,
     network,
     stateHash,
+    createdAt: sql`${start!.at}::timestamptz`,
     socialAccountId: input.socialAccountId ?? null,
     returnPath: safeReturnPath(input.returnPath),
     serverUrl,

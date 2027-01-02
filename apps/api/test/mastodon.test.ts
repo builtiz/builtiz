@@ -212,6 +212,41 @@ describe('connecting Mastodon through the API', () => {
     expect(same.searchParams.get('connected')).toBe(id);
   });
 
+  it('keeps a later disconnect during address discovery for a generic Connect', async () => {
+    const person = await api.person();
+    const id = (await connectByAddress(person, '@maya@social.example')).searchParams.get('connected')!;
+    const post = await seedPost(handle, {
+      text: 'Keep this scheduled post on hold',
+      publishAt: new Date(Date.now() + 60_000),
+      accountId: person.accountId,
+      socialAccountId: id,
+      network: 'mastodon',
+    });
+    const connector = networks.connectors.mastodon;
+    const findServer = connector.findServer!.bind(connector);
+    const discovery = vi.spyOn(connector, 'findServer').mockImplementationOnce(async (...args) => {
+      const server = await findServer(...args);
+      // Finish Disconnect before address discovery returns and the earlier Connect stores its start.
+      expect(await handle.db.select().from(connectStarts)).toHaveLength(0);
+      expectStatus(await person.agent.delete(`/api/social-accounts/${id}`), 200);
+      return server;
+    });
+    try {
+      const landed = await connectByAddress(person, '@maya@social.example');
+      expect(discovery).toHaveBeenCalledTimes(1);
+      expect(Object.fromEntries(landed.searchParams)).toEqual({ network: 'mastodon', problem: 'connection_changed' });
+      const [profile] = await handle.db.select().from(socialAccounts).where(eq(socialAccounts.id, id));
+      expect(profile?.status).toBe('disconnected');
+      expect(await handle.db.select().from(socialAccountSecrets).where(eq(socialAccountSecrets.socialAccountId, id))).toHaveLength(0);
+      const [held] = await handle.db.select().from(posts).where(eq(posts.id, post.id));
+      expect(held).toMatchObject({ status: 'on_hold', problem: 'disconnected' });
+    } finally {
+      discovery.mockRestore();
+    }
+    const fresh = await connectByAddress(person, '@maya@social.example');
+    expect(fresh.searchParams.get('connected')).toBe(id);
+  });
+
   it('Disconnect ends the sign-in on the server too', async () => {
     const person = await api.person();
     const id = (await connectByAddress(person, '@maya@social.example')).searchParams.get('connected')!;
