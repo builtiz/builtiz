@@ -54,11 +54,12 @@ export function Notice({
     );
   return (
     <Alert variant={tone} role={role ?? undefined} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-      <span className="flex min-w-0 flex-1 gap-2">
+      {/* Wrap actions below the message before they squeeze it into a column of single words. */}
+      <span className="flex min-w-0 flex-[1_1_15rem] gap-2">
         {icon}
-        <span className="min-w-0 flex-1">{words}</span>
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{words}</span>
       </span>
-      {actions ? <span className="flex flex-wrap gap-2">{actions}</span> : null}
+      {actions ? <span className="flex min-w-0 flex-wrap gap-2">{actions}</span> : null}
     </Alert>
   );
 }

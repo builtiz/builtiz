@@ -234,6 +234,12 @@ body:has(> [data-site]) {
   html:has(#main [data-compose-bar]) {
     scroll-padding-bottom: calc(var(--compose-bar, 9rem) + 1rem);
   }
+  /* Keep keyboard navigation clear of the short recovery notice while a draft is unsaved. */
+  html:has(#main [data-save-help]),
+  [data-slot='sheet-content']:has([data-save-help]),
+  [data-save-scroll]:has([data-save-help]) {
+    scroll-padding-top: 5rem;
+  }
   /* Approvals' bar stays at the foot of the window at every width: the keyboard's focus is scrolled into view above it. */
   html:has(#main [data-approve-bar]) {
     scroll-padding-bottom: 6rem;

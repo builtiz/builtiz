@@ -240,7 +240,9 @@ Added 24 Nov 2026. One post can go to several social accounts. To the person it 
 | A post on hold, or posting, with words newer than its own | This post is on hold with its earlier text. Your changes are not in it. · Builtiz is posting the earlier text. Your changes were not added. |
 | Save state of a waiting post with edits not in it | Edited · post not updated ("Edits saved · post not updated" until 25 Nov) |
 | Header of an open draft, offline | Offline · Offline · not saved yet |
-| Notice, a save failed while offline | You are offline, so this draft is not saved yet. Your text is kept in this browser. Builtiz saves it when you are back online. |
+| Notice, a save failed while offline | Offline. Keep this tab open. Builtiz will try again when you’re back online. |
+| A draft did not save, then retries | Builtiz couldn't save this draft. Keep this tab open. [Try again] · Saving… Keep this tab open. |
+| A draft needs a decision above the visible text | Draft changed elsewhere [Compare edits] · Draft not found [View options] · Draft too long [See limit]. The button returns to the original explanation. It never chooses an edit or creates a draft. |
 | Notice, a failed save went through | Saved. Builtiz has your newest text. |
 | Copy to a new draft did not work | Builtiz couldn't copy your changes to a new draft. Nothing was changed. Try again. |
 | API, a list of accounts with one not connected | One of those social accounts is not connected. Nothing was saved. · …Nothing was scheduled. |
