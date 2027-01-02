@@ -70,7 +70,7 @@ describe('what the proxy passes on', () => {
     expect(forwarded('POST', `drafts/${ID}/schedule/more`)).toBe('refused 404');
   });
 
-  it.each(['recover-missed', 'retry-reviewed'])('only forwards %s for a same-site JSON post to a draft', action => {
+  it.each(['recover-missed', 'retry-reviewed', 'schedule-reviewed'])('only forwards %s for a same-site JSON post to a draft', action => {
     const path = `drafts/${ID}/${action}`;
     expect(planCall(call('POST', path))).toEqual({ kind: 'forward', path: `/api/${path}`, hasBody: true, search: 'none' });
     expect(forwarded('GET', path)).toBe('refused 404');

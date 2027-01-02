@@ -233,6 +233,8 @@ async function workspace(page: Page, id: string, viewport: Viewport): Promise<Sh
     }
     case 'calendar-week': {
       await page.goto('/calendar?view=week&date=2026-12-06');
+      // The navigation loads the draft count separately from the calendar.
+      await expect(page.locator('[data-slot="menu-link"]').filter({ hasText: 'Write' }).locator('[data-slot="menu-count"]')).toHaveText('2');
       await expect(page.getByText('Telegram and Discord', { exact: false }).first()).toBeVisible();
       await expect(page.getByText('1 post needs a delivery review', { exact: false })).toBeVisible();
       if (viewport.width >= 1280) await expect(page.getByText('Roadmap for January')).toBeVisible();

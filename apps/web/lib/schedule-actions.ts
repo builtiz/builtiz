@@ -36,6 +36,8 @@ export type ScheduleInput = ({ revision: number; publishAt: string } | { revisio
   restoreReviews?: string[];
   /** The delivery the person reviewed before trying again. */
   retryReview?: RetryReview;
+  /** Failed deliveries shown in the general confirmation, for the accounts being sent. */
+  failedReviews?: RetryReview[];
 };
 
 /** The answer to Schedule: every live post of the draft after the press. `existed`: every account sent already had one. */
@@ -560,6 +562,34 @@ function restoreReviewsFor(posts: readonly Post[], targets: readonly Pick<Target
   return reviews;
 }
 
+/** Freeze the failed deliveries shown for this press, including the local test destination. */
+function failedReviewsFor(
+  posts: readonly Post[],
+  targets: readonly Pick<TargetAccount, 'id' | 'network'>[],
+  onTest: boolean,
+): Map<string | null, RetryReview> | null {
+  const reviews = new Map<string | null, RetryReview>();
+  for (const post of posts) {
+    if (post.state !== 'failed') continue;
+    const id = post.socialAccount?.id ?? null;
+    const network = onTest && id === null ? 'test' : targets.find(target => target.id === id)?.network;
+    if (!network) continue;
+    if (post.network !== network || (post.socialAccount && post.socialAccount.network !== network) || reviews.has(id)) return null;
+    reviews.set(id, { postId: post.id, socialAccountId: id, network: post.network,
+      state: post.state, problem: post.problem, publishAt: post.publishAt });
+  }
+  return reviews;
+}
+
+function sameFailedReviews(shown: ReadonlyMap<string | null, RetryReview>, current: ReadonlyMap<string | null, RetryReview> | null): boolean {
+  return !!current && current.size === shown.size && [...shown].every(([id, review]) => {
+    const latest = current.get(id);
+    return latest && latest.postId === review.postId && latest.socialAccountId === review.socialAccountId &&
+      latest.network === review.network && latest.state === review.state &&
+      latest.problem === review.problem && latest.publishAt === review.publishAt;
+  });
+}
+
 /**
  * Schedule (at `at`) or Post now (`'now'`) on the chosen accounts whose network's words fit. Asked before the save
  * and again from the words then saved; only those accounts are sent, so the API never refuses the press for one
@@ -633,6 +663,8 @@ export async function scheduleWhatFits(
   });
   // Store the reviews before the save. A refresh while it saves must never approve a different pause.
   const beforeTargets = input.shown ?? fit(before, before.posts).targets;
+  const failed = retry ? new Map<string | null, RetryReview>() : failedReviewsFor(input.shownPosts ?? before.posts, beforeTargets, onTest);
+  if (!failed || (!retry && !sameFailedReviews(failed, failedReviewsFor(before.posts, beforeTargets, onTest)))) return retryRefused();
   const reviewed = restoreReviewsFor(input.shownPosts ?? before.posts, beforeTargets);
   if (!reviewed) return reviewAgain();
   const sameReviews = (rows: readonly Post[], targets: readonly Pick<TargetAccount, 'id'>[]) => {
@@ -662,6 +694,7 @@ export async function scheduleWhatFits(
   const fits = onTest ? { targets: [], left: [] } : fit(saved, saved.posts);
   const targets = input.shown ? asShown(fits.targets, input.shown) : fits.targets;
   if (!targets) return { ok: false, message: now ? WHERE_CHANGED_NOW : WHERE_CHANGED };
+  if (!retry && !sameFailedReviews(failed, failedReviewsFor(saved.posts, targets, onTest))) return retryRefused();
   if (!sameReviews(saved.posts, targets)) return reviewAgain();
   const plan = { ...fits, targets };
   // A declaration is agreed to only for a network the press sends to.
@@ -673,6 +706,7 @@ export async function scheduleWhatFits(
       revision: saved.revision, ...when, ...where,
       ...(consent && consent.length > 0 ? { consent } : {}),
       ...(reviewed.size > 0 ? { restoreReviews: [...reviewed.values()] } : {}),
+      ...(failed.size ? { failedReviews: [...failed.values()] } : {}),
       ...(retry ? { retryReview: { postId: retry.id, socialAccountId: retry.socialAccount?.id ?? null,
         network: retry.network, state: retry.state, problem: retry.problem, publishAt: retry.publishAt } } : {}),
     });

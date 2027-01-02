@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Review before replacing a failed delivery (local).** Post now and Schedule check the failed deliveries shown in the editor. A different failure in another tab stops the confirmation. A writer can review a retry alongside new destinations. Approve all leaves failed deliveries for individual review. The calendar screenshot now waits for the draft count to load.
+
 - **Drafts only during updates (local).** A new Drafts only sign-in goes to a dedicated reviewed endpoint. If it reaches an older server, the person can reload or decline. The browser never retries on a route that could change posting choices for other sign-ins.
 
 - **Pending connections (local).** A sign-in that started before Disconnect can no longer restore the same profile or its held posts when it returns. A fresh connection still works. Isolated tests cover Threads and YouTube.

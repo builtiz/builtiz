@@ -50,14 +50,14 @@ test.describe('check a delivery without leaving the draft', () => {
   const row = (page: Page) => page.locator(`li[data-post-id="${post}"]`);
   const button = (page: Page) => row(page).getByRole('button', { name: /Open Threads profile/ });
   const read = () => sql(`select row_to_json(p)::text from posts p where id = '${post}'`);
-  const setup = async (page: Page) => {
+  const setup = async (page: Page, failed = false) => {
     await page.route((url) => url.pathname === '/api/social-accounts', (route) => route.fulfill({ json: {
       accounts: [{ ...profile, name: 'Paper Walks', state: 'connected', problem: null, signInEndsAt: null,
         textMax: null, senderName: null, avatarUrl: null, connectedAt: '2026-12-12T15:00:00Z', onHold: 0 }],
       turnedOn: true, offered: [], onTestNetwork: 0, counted: [],
     } }));
     await page.goto(`/drafts/${draft}`);
-    await expect(button(page)).toBeVisible();
+    if (!failed) await expect(button(page)).toBeVisible();
   };
 
   test('only a confirmed account opens in a separate tab without a referrer or an answer', async ({ page, context, traffic }) => {
@@ -178,6 +178,53 @@ test.describe('check a delivery without leaving the draft', () => {
     await expect(other).toHaveURL(chosen);
     expect(traffic.sent.some(r => r.url === address)).toBe(false);
     await other.close();
+  });
+
+  for (const changed of [false, true]) {
+    test(`the API checks the reviewed failure before scheduling for later (changed: ${changed})`, async ({ page }) => {
+      sql(`update posts set status = 'failed', problem = 'refused' where id = '${post}'`);
+      try {
+        await setup(page, true);
+        await page.getByRole('button', { name: /^Schedule on Threads/ }).click();
+        const confirm = page.getByRole('dialog').getByRole('button', { name: /^Schedule on Threads/ });
+        await expect(confirm).toBeVisible();
+        if (changed) sql(`update posts set problem = 'not_on_network' where id = '${post}'`);
+        const response = page.waitForResponse(res => new URL(res.url()).pathname === `/api/drafts/${draft}/schedule-reviewed`);
+        await confirm.click();
+        expect((await response).status()).toBe(changed ? 409 : 201);
+        expect(sql(`select status from posts where id = '${post}'`)).toBe(changed ? 'failed' : 'canceled');
+        expect(sql(`select count(*) from posts where draft_id = '${draft}' and status = 'scheduled'`)).toBe(changed ? '0' : '1');
+        if (!changed) await expect(page.locator('[data-settled="scheduled"]')).toBeVisible();
+      } finally {
+        sql(`delete from pgboss.job where name = 'publish-post' and data->>'postId' in (select id::text from posts where draft_id = '${draft}');
+             delete from posts where draft_id = '${draft}' and id <> '${post}';`);
+      }
+    });
+  }
+
+  test('Schedule for later sends the failed delivery shown in the check and never falls back on a missing route', async ({ page }) => {
+    sql(`update posts set status = 'failed', problem = 'not_on_network' where id = '${post}'`);
+    const initial = read();
+    const paths: string[] = [];
+    await page.route(url => url.pathname.startsWith(`/api/drafts/${draft}/`) &&
+      /\/(schedule|schedule-reviewed|retry-reviewed)$/.test(url.pathname), route => {
+      paths.push(new URL(route.request().url()).pathname);
+      return route.fulfill({ status: 404, json: { message: 'Check this post again before scheduling.' } });
+    });
+    await setup(page, true);
+    await page.getByRole('button', { name: /^Schedule on Threads/ }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog.getByText(/An earlier post may still appear/)).toBeVisible();
+    const request = page.waitForRequest(req => new URL(req.url()).pathname.endsWith('/schedule-reviewed'));
+    await dialog.getByRole('button', { name: /^Schedule on Threads/ }).click();
+    expect((await request).postDataJSON()).toMatchObject({
+      socialAccountIds: [id], publishAt: expect.any(String),
+      failedReviews: [{ postId: post, socialAccountId: id, network: 'threads', state: 'failed',
+        problem: 'not_on_network', publishAt: expect.any(String) }],
+    });
+    await expect(page.getByText('Check this post again before scheduling.', { exact: false }).first()).toBeVisible();
+    expect(paths).toEqual([`/api/drafts/${draft}/schedule-reviewed`]);
+    expect(read()).toBe(initial);
   });
 
   test('a missing delivery opens review from the failed menu without recommending a retry', async ({ page }) => {

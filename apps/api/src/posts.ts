@@ -454,6 +454,10 @@ export async function schedule(
     restoreReviews?: readonly string[];
     /** The delivery shown before the person pressed Try again. */
     retryReview?: RetryReview;
+    /** A general browser or batch approval cannot replace a failed delivery it did not review. */
+    requireFailedReview?: boolean;
+    /** Every failed delivery shown for the selected destinations in the general approval. */
+    failedReviews?: readonly RetryReview[];
     /** Give a missed post a new time only if this exact connection hold still stands. */
     missed?: { id: string; publishAt: Date; problem: MissedHold };
     /**
@@ -469,7 +473,7 @@ export async function schedule(
   /** The read before a post failed as not found is replaced (read-before-new-post.ts). Left out: no read. */
   readFirst?: ReadFirst,
 ): Promise<ScheduleResult> {
-  const { missed, retryReview } = input;
+  const { missed, retryReview, failedReviews } = input;
   const retryChanged = { kind: 'changed_elsewhere', retryReviewRequired: true } as const;
   // This guard is for a single, explicit destination. A row retry cannot choose another place.
   if (retryReview && (missed ||
@@ -478,17 +482,25 @@ export async function schedule(
       ? input.socialAccountIds !== null || retryReview.network !== 'test'
       : input.socialAccountIds?.length !== 1 || input.socialAccountIds[0] !== retryReview.socialAccountId || retryReview.network === 'test')
   )) return retryChanged;
-  const sameRetry = retryReview && and(
-    ownPost(accountId, retryReview.postId),
+  const matchesReview = (review: RetryReview) => and(
+    ownPost(accountId, review.postId),
     eq(posts.draftId, draftId),
-    retryReview.socialAccountId === null ? isNull(posts.socialAccountId) : eq(posts.socialAccountId, retryReview.socialAccountId),
-    eq(posts.network, retryReview.network === 'test' ? 'fake' : retryReview.network),
-    eq(posts.status, retryReview.state as 'failed' | 'on_hold'),
-    retryReview.problem === null ? isNull(posts.problem) : eq(posts.problem, retryReview.problem),
-    sql`date_trunc('milliseconds', ${posts.publishAt}) = ${retryReview.publishAt}::timestamptz`,
+    review.socialAccountId === null ? isNull(posts.socialAccountId) : eq(posts.socialAccountId, review.socialAccountId),
+    eq(posts.network, review.network === 'test' ? 'fake' : review.network),
+    eq(posts.status, review.state as 'failed' | 'on_hold'),
+    review.problem === null ? isNull(posts.problem) : eq(posts.problem, review.problem),
+    sql`date_trunc('milliseconds', ${posts.publishAt}) = ${review.publishAt}::timestamptz`,
   );
+  const sameRetry = retryReview && matchesReview(retryReview);
+  const failedByDestination = new Map(failedReviews?.map((review) => [review.socialAccountId, { review, predicate: matchesReview(review) }]));
+  if (failedReviews && (missed || retryReview || by || failedReviews.length !== failedByDestination.size ||
+      new Set(failedReviews.map(review => review.postId)).size !== failedReviews.length ||
+      failedReviews.some(review => review.state !== 'failed' || (review.socialAccountId === null) !== (review.network === 'test')))) return retryChanged;
   // Refuse stale reviews before asking a provider to check an earlier delivery.
   if (sameRetry && !(await db.select({ id: posts.id }).from(posts).where(sameRetry))[0]) return retryChanged;
+  for (const { predicate } of failedByDestination.values()) {
+    if (!(await db.select({ id: posts.id }).from(posts).where(predicate))[0]) return retryChanged;
+  }
   // A failed-post lookup can change the row. Recovery must never touch a newer failed attempt.
   if (missed && (input.socialAccountIds?.length !== 1 || input.publishAt === 'now' || !isMissedHold(missed.problem))) return { kind: 'changed_elsewhere' };
   // The API permits an omitted destination and then chooses the default account. Resolve that same account before
@@ -593,6 +605,18 @@ export async function schedule(
         const post = postOf(place);
         return !post || post.state === 'failed' || (post.state === 'on_hold' && place?.status === 'connected');
       });
+      if ((failedReviews !== undefined || input.requireFailedReview) && !retryReview) {
+        const failed = due.flatMap((place) => {
+          const post = postOf(place);
+          return post?.state === 'failed' ? [post] : [];
+        });
+        if (failed.length !== failedByDestination.size) return retryChanged;
+        for (const post of failed) {
+          const reviewed = failedByDestination.get(post.socialAccount?.id ?? null);
+          if (!reviewed || reviewed.review.postId !== post.id ||
+              !(await tx.select({ id: posts.id }).from(posts).where(reviewed.predicate))[0]) return retryChanged;
+        }
+      }
       if (due.length === 0) return retryReview ? retryChanged : { kind: 'existing', posts: live };
       if (draft.revision !== input.revision) return { kind: 'changed_elsewhere' };
       // After the shared deletion check and the draft lock, an assistant locks the account for its daily limit.
@@ -692,14 +716,26 @@ export async function schedule(
           const stillReviewed = reviewed
             ? sql`${restoreReview} = ${by ? '' : earlier.restoreReview ?? ''}`
             : sql`${posts.problem} is distinct from 'posting_paused' and ${verifiedIfRestored}`;
+          const failedReview = failedByDestination.get(place?.id ?? null)?.predicate;
+          const reviewedState = (failedReviews !== undefined || input.requireFailedReview) && !retryReview
+            ? failedReview ?? eq(posts.status, 'on_hold')
+            : inArray(posts.status, ['failed', 'on_hold']);
           const setAside = await tx
             .update(posts)
             .set({ status: 'canceled', canceledAt: sql`now()` })
-            .where(and(ownPost(accountId, earlier.id), sameHold, sameRetry, stillReviewed, inArray(posts.status, ['failed', 'on_hold']), nothingCanStillPost, readOrNotNeeded(read?.absent)))
+            .where(and(ownPost(accountId, earlier.id), sameHold, sameRetry, stillReviewed,
+              reviewedState, nothingCanStillPost, readOrNotNeeded(read?.absent)))
             .returning({ id: posts.id });
           // Nothing of this press is kept: the posts set aside before this one come back as they were.
           if (setAside.length === 0 && reviewed) throw new Undone<ScheduleResult>({ kind: 'changed_elsewhere', restoreReviewRequired: true });
           if (setAside.length === 0 && sameRetry && !(await tx.select({ id: posts.id }).from(posts).where(sameRetry))[0]) {
+            throw new Undone<ScheduleResult>(retryChanged);
+          }
+          if (setAside.length === 0 && failedReview && !(await tx.select({ id: posts.id }).from(posts).where(failedReview))[0]) {
+            throw new Undone<ScheduleResult>(retryChanged);
+          }
+          if (setAside.length === 0 && !failedReview && (failedReviews !== undefined || input.requireFailedReview) && !retryReview &&
+              (await tx.select({ id: posts.id }).from(posts).where(and(ownPost(accountId, earlier.id), eq(posts.status, 'failed'))))[0]) {
             throw new Undone<ScheduleResult>(retryChanged);
           }
           if (setAside.length === 0) throw new Undone<ScheduleResult>({ kind: missed ? 'changed_elsewhere' : 'not_yet' });

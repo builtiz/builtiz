@@ -688,3 +688,117 @@ describe('limits and clocks', () => {
     expect(mailer.sent).toHaveLength(1);
   });
 });
+
+it.each(['now', 'later', 'bulk'] as const)('stale general approval cannot replace an unseen LinkedIn delivery after the wait (%s)', async (when) => {
+  const person = await api.person();
+  const destination = await connectLinkedIn(person);
+  const draft = (await person.agent.post('/api/drafts').send({ title: '', text: 'Fictional paper studio opens Saturday.' }).expect(201)).body;
+  const route = `/api/drafts/${draft.id}/schedule`;
+  // Tab A opens the general approval when there is no prior delivery on this destination.
+  const selection = { revision: draft.revision, socialAccountIds: [destination] };
+  const stale = { ...selection, ...(when === 'now' ? { now: true } : { publishAt: new Date(Date.now() + 3_600_000).toISOString() }) };
+  const confirm = async () => {
+    if (when !== 'bulk') {
+      const reply = await person.agent.post(route).set('x-builtiz-fetch-mode', 'cors').send(stale);
+      expect(reply.status).toBe(409);
+      expect(reply.body.message).toContain('Check the post before trying again.');
+      return;
+    }
+    const reply = await person.agent.post('/api/drafts/schedule-many').send({ items: [{ id: draft.id, ...stale }] }).expect(200);
+    expect(reply.body.results).toEqual([{ id: draft.id, outcome: 'refused', reason: 'This post changed. Nothing was scheduled. Check the post before trying again.' }]);
+  };
+
+  // Tab B schedules first. Only the local LinkedIn stand-in receives a send and drops its reply.
+  const first = (await person.agent.post(route).set('x-builtiz-fetch-mode', 'cors').send({ ...selection, now: true }).expect(201)).body.posts[0];
+  await handle.db.update(posts).set({ publishAt: new Date(Date.now() - 1_000) }).where(eq(posts.id, first.id));
+  stand.next('lost_reply');
+  expect(await publishPost(deps, first.id)).toBe('unconfirmed');
+  expect(stand.posts).toHaveLength(1);
+  const settled = await person.agent.post(`/api/posts/${first.id}/settle`).send({ posted: false }).expect(200);
+  expect(settled.body).toMatchObject({ state: 'failed', problem: 'not_on_network' });
+  expect((await person.agent.get(`/api/drafts/${draft.id}`).expect(200)).body.revision).toBe(selection.revision);
+  // Inside the wait it must be blocked. Advance only this attempt's clock, never the whole database.
+  await confirm();
+  const aged = await handle.db.execute(sql`update publish_attempts set armed_at = now() - interval '16 minutes',
+    claimed_at = now() - interval '16 minutes' where post_id = ${first.id} returning post_id`);
+  expect(aged.rows).toHaveLength(1);
+
+  await confirm();
+  const rows = await handle.db.select({ id: posts.id, status: posts.status }).from(posts).where(eq(posts.draftId, draft.id));
+  const jobs = await handle.db.execute(sql`select 1 from pgboss.job j join posts p on j.data->>'postId' = p.id::text
+    where j.name = 'publish-post' and p.draft_id = ${draft.id} and p.id <> ${first.id}`);
+  // Avoid running any replacement job. Observe the API decision, original row and queued work together.
+  expect({
+    original: rows.find(row => row.id === first.id)?.status,
+    replacements: rows.filter(row => row.id !== first.id).length, newJobs: jobs.rows.length, standPosts: stand.posts.length,
+  }).toEqual({ original: 'failed', replacements: 0, newJobs: 0, standPosts: 1 });
+
+  // Opening the failed delivery and explicitly reviewing it permits a deliberate retry after the wait.
+  const { body: current } = await person.agent.get(`/api/posts/${first.id}`).expect(200);
+  const retryReview = { postId: current.id, socialAccountId: destination, network: 'linkedin',
+    state: current.state, problem: current.problem, publishAt: current.publishAt };
+  const retry = await person.agent.post(`/api/drafts/${draft.id}/retry-reviewed`).set('x-builtiz-fetch-mode', 'cors')
+    .send({ ...stale, retryReview }).expect(201);
+  expect(retry.body.posts[0]).toMatchObject({ state: 'scheduled', socialAccount: { id: destination } });
+  expect(retry.body.posts[0].id).not.toBe(first.id);
+  expect(stand.posts).toHaveLength(1);
+});
+
+it('reviewed general approval checks every selected failed delivery, then schedules a retry alongside a fresh destination', async () => {
+  const person = await api.person();
+  const firstPlace = await connectLinkedIn(person);
+  const draft = (await person.agent.post('/api/drafts').send({ text: 'Fictional pottery collection.' }).expect(201)).body;
+  const route = `/api/drafts/${draft.id}/schedule-reviewed`;
+  const send = (body: Record<string, unknown>) => person.agent.post(route).set('x-builtiz-fetch-mode', 'cors').send(body);
+  const at = new Date(Date.now() + 3_600_000).toISOString();
+  const firstSelection = { revision: draft.revision, socialAccountIds: [firstPlace], publishAt: at };
+  await send(firstSelection).expect(400);
+  const first = (await send({ ...firstSelection, failedReviews: [] }).expect(201)).body.posts[0];
+  await send({ ...firstSelection, failedReviews: [] }).expect(200);
+  await handle.db.update(posts).set({ status: 'failed', problem: 'refused' }).where(eq(posts.id, first.id));
+  stand.signInAs('sam02');
+  const freshPlace = await connectLinkedIn(person);
+  const current = (await person.agent.get(`/api/posts/${first.id}`).expect(200)).body;
+  const review = { postId: current.id, socialAccountId: firstPlace, network: current.network,
+    state: current.state, problem: current.problem, publishAt: current.publishAt };
+  const both = { ...firstSelection, socialAccountIds: [firstPlace, freshPlace] };
+  const checkUnchanged = async () => {
+    const rows = await handle.db.select({ id: posts.id, status: posts.status }).from(posts).where(eq(posts.draftId, draft.id));
+    expect(rows).toEqual([{ id: first.id, status: 'failed' }]);
+  };
+  await send({ ...both, failedReviews: [] }).expect(409);
+  await send({ ...both, failedReviews: [review, review] }).expect(400);
+  await send({ ...both, failedReviews: [review], retryReview: review }).expect(400);
+  await send({ ...both, failedReviews: [{ ...review, state: 'on_hold' }] }).expect(400);
+  await send({ ...both, failedReviews: [{ ...review, publishAt: new Date(Date.parse(current.publishAt) + 1000).toISOString() }] }).expect(409);
+  await send({ ...both, socialAccountIds: [freshPlace], failedReviews: [review] }).expect(409);
+  await checkUnchanged();
+  const accepted = await send({ ...both, failedReviews: [review] }).expect(201);
+  expect(accepted.body.posts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ state: 'scheduled', socialAccount: expect.objectContaining({ id: firstPlace }) }),
+    expect.objectContaining({ state: 'scheduled', socialAccount: expect.objectContaining({ id: freshPlace }) }),
+  ]));
+  expect(accepted.body.posts).toHaveLength(2);
+  expect(accepted.body.posts.map((post: { id: string }) => post.id)).not.toContain(first.id);
+  await send({ ...both, failedReviews: [review] }).expect(409);
+  expect(stand.posts).toHaveLength(0);
+});
+
+it('reviewed general approval supports the explicit test destination and refuses a stale change there', async () => {
+  const person = await api.person();
+  const draft = (await person.agent.post('/api/drafts').send({ text: 'Fictional test collection.' }).expect(201)).body;
+  const route = `/api/drafts/${draft.id}/schedule-reviewed`;
+  const send = (body: Record<string, unknown>) => person.agent.post(route).set('x-builtiz-fetch-mode', 'cors').send(body);
+  const selection = { revision: draft.revision, socialAccountId: null, now: true };
+  const first = (await send({ ...selection, failedReviews: [] }).expect(201)).body.posts[0];
+  await handle.db.update(posts).set({ status: 'failed', problem: 'refused' }).where(eq(posts.id, first.id));
+  const current = (await person.agent.get(`/api/posts/${first.id}`).expect(200)).body;
+  const review = { postId: current.id, socialAccountId: null, network: 'test', state: 'failed', problem: current.problem, publishAt: current.publishAt };
+  await send({ ...selection, failedReviews: [] }).expect(409);
+  await send({ ...selection, failedReviews: [{ ...review, network: 'linkedin' }] }).expect(400);
+  await send({ ...selection, failedReviews: [{ ...review, problem: 'not_on_network' }] }).expect(409);
+  const replacement = (await send({ ...selection, failedReviews: [review] }).expect(201)).body.posts[0];
+  expect(replacement).toMatchObject({ state: 'scheduled', socialAccount: null, network: 'test' });
+  expect(replacement.id).not.toBe(first.id);
+  await send({ ...selection, failedReviews: [review] }).expect(409);
+});

@@ -2470,7 +2470,7 @@ export function Composer({ draftId, startAt, panel, starterRef }: { starterRef?:
       ) : null}
       <CheckDialog
         open={check !== null}
-        plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail, posts)}
+        plan={checkPlan(checkGoes, check?.only ? rail.filter((one) => one.network === check.only!.network) : rail, check?.posts ?? posts)}
         tiktok={checkDeclaration(checkGoes, networkDetails.tiktok ?? {})}
         at={check?.at ?? 'now'}
         zone={zone.shown}

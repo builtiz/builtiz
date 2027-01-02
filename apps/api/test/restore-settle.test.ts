@@ -1006,7 +1006,7 @@ describe('recovering a missed post from the Scheduled list', () => {
 
   for (const change of ['restore pause', 'failed replacement'] as const) {
     it.each(['before', 'after'])('keeps a ' + change + ' that happened %s reading the draft, but allows a deliberate retry', async (when) => {
-      const { id, body, readDraft, recover, schedule } = await missed();
+      const { id, body, person, draft, readDraft, recover, schedule } = await missed();
       const before = await readDraft();
       let current = id;
       if (change === 'restore pause') {
@@ -1032,7 +1032,14 @@ describe('recovering a missed post from the Scheduled list', () => {
       expectChanged(await recover({ revision: seen.revision }));
       expect(await snapshot()).toEqual(unchanged);
       // Only the deliberate retry uses the version from the reopened draft.
-      const [retry] = (await schedule((await readDraft()).posts[0].restoreReview)).body.posts;
+      const [latest] = (await readDraft()).posts;
+      const [retry] = (change === 'restore pause'
+        ? await schedule(latest.restoreReview)
+        : await person.agent.post(`${draft}/retry-reviewed`).set('x-builtiz-fetch-mode', 'cors').send({
+            revision: body.revision, publishAt: body.publishAt, socialAccountIds: [body.socialAccountId],
+            retryReview: { postId: latest.id, socialAccountId: body.socialAccountId, network: latest.network,
+              state: latest.state, problem: latest.problem, publishAt: latest.publishAt },
+          }).expect(201)).body.posts;
       expect(retry).toMatchObject({ state: 'scheduled', socialAccount: { id: body.socialAccountId } });
       expect(retry.id).not.toBe(current);
       expect((await read(current)).status).toBe('canceled');
