@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Editor screenshots (local).** The public first draft, saved draft and delivery images now track the component that opens a verified profile. Phone and tablet versions inherit the same source check.
+
 - **Recovering a long edit (local).** The save warning and retry stay visible as the writer scrolls. Reconnecting saves the latest edit. Conflicts, missing drafts and the length limit link back to their original choices. Notice actions wrap below the message when the comparison would be too narrow to read. Browser tests check the server revision after a lost reply and an edit during retry, plus keyboard and touch access to the recovery actions.
 
 - **Drafts-only sign-in (local).** An assistant asking only for drafts gets a shorter permission screen. Allow keeps the existing posting settings for other sign-ins, including disconnected destinations and email preferences. New connections start without posting access. The same warning and reset apply to saved templates and account groups. The home page explains where to schedule a draft when the assistant does not offer scheduling. Stale reviews must be checked again.
