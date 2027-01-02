@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Drafts only during updates (local).** A new Drafts only sign-in goes to a dedicated reviewed endpoint. If it reaches an older server, the person can reload or decline. The browser never retries on a route that could change posting choices for other sign-ins.
+
 - **Pending connections (local).** A sign-in that started before Disconnect can no longer restore the same profile or its held posts when it returns. A fresh connection still works. Isolated tests cover Threads and YouTube.
 
 - **Disconnecting an assistant (local).** Settings identifies the connection by address and time, keeps both choices in view, and calls out another connection with the same name after removal. Browser tests cover a lost response, an already removed connection and cancellation on a narrow screen. All six draft and delivery captures now wait for the suggested time and an enabled schedule action.

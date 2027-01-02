@@ -294,7 +294,9 @@ describe('connecting an assistant', () => {
     expect(shown.body.draftsOnlySignIn).toBe(true);
     await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] }, 409);
     expect(await handle.db.select().from(assistants)).toEqual([]);
-    await reviewedConsent(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    const review = await consentReviewBody(ada, 'allow', { request: signed, canPost: false, socialAccountIds: [] });
+    await ada.agent.post('/api/assistants/allow/drafts-reviewed').send({ ...review, canPost: true }).expect(409);
+    await ada.agent.post('/api/assistants/allow/drafts-reviewed').send(review).expect(200);
     expect(await handle.db.select({ canPost: assistants.canPost }).from(assistants)).toEqual([{ canPost: false }]);
   });
 
@@ -309,7 +311,9 @@ describe('connecting an assistant', () => {
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
     const shown = await ada.agent.get('/api/assistants/allow').query({ request: signed }).expect(200);
     expect(shown.body).not.toHaveProperty('draftsOnlySignIn');
-    await reviewedConsent(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
+    const review = await consentReviewBody(ada, 'allow', { request: signed, canPost: true, socialAccountIds: [] });
+    await ada.agent.post('/api/assistants/allow/drafts-reviewed').send(review).expect(409);
+    await ada.agent.post('/api/assistants/allow/reviewed').send(review).expect(200);
   });
 
   it('a drafts-only sign-in starts fresh after an unfinished posting connection', async () => {
@@ -349,7 +353,7 @@ describe('connecting an assistant', () => {
     const signed = new URL(opened.headers.location as string, api.config.appUrl).search.slice(1);
     const ids = canPost ? [visible] : [];
     const review = await consentReviewBody(ada, 'allow', { request: signed, canPost, socialAccountIds: ids });
-    const route = '/api/assistants/allow/reviewed';
+    const route = '/api/assistants/allow/drafts-reviewed';
     await ada.agent.post(route).send({ ...review, canPost: !canPost }).expect(409);
     await ada.agent.post(route).send({ ...review, socialAccountIds: canPost ? [] : [visible] }).expect(409);
     await ada.agent.post(route).send({ ...review, assistantPostEmails: false }).expect(409);
@@ -357,7 +361,8 @@ describe('connecting an assistant', () => {
     const [before] = (await ada.agent.get('/api/assistants').expect(200)).body;
     await ada.agent.patch(`/api/assistants/${before.id}/access`).send({ expectedAccess: before, canReadSavedContent: true }).expect(200);
     await ada.agent.post(route).send(review).expect(409);
-    const allowed = await reviewedConsent(ada, 'allow', { request: signed, canPost, socialAccountIds: ids });
+    const freshReview = await consentReviewBody(ada, 'allow', { request: signed, canPost, socialAccountIds: ids });
+    const allowed = await ada.agent.post(route).send(freshReview).expect(200);
     const code = new URL(allowed.body.url as string).searchParams.get('code');
     const tokens = await server().post('/api/auth/oauth2/token').type('form').send({
       grant_type: 'authorization_code', code, redirect_uri: REDIRECT, code_verifier: verifier, client_id: first.clientId, resource: TEST_MCP_URL,

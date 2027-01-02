@@ -289,6 +289,9 @@ function route(method: string, path: string[], emailList: boolean): Plan {
       return { kind: 'forward', path: `/api/assistants/${id}`, hasBody: true, search: 'none' };
     }
     // Reviewed consent must reach an API that checks the workspace, client and access shown on the screen.
+    if (id === 'allow' && more.length === 1 && more[0] === 'drafts-reviewed' && method === 'POST') {
+      return { kind: 'forward', path: '/api/assistants/allow/drafts-reviewed', hasBody: true, search: 'none' };
+    }
     if ((id === 'allow' || id === 'code') && more.length === 1 && more[0] === 'reviewed' && method === 'POST') {
       return { kind: 'forward', path: `/api/assistants/${id}/reviewed`, hasBody: true, search: 'none' };
     }

@@ -151,6 +151,17 @@ export class AssistantsController {
   @Post('allow/reviewed')
   @HttpCode(200)
   async allow(@Req() request: object, @Body() body: unknown): Promise<AssistantRedirect> {
+    return this.allowReviewed(request, body, false);
+  }
+
+  /** A drafts-only screen must reach an API that preserves the other sign-ins' posting access. */
+  @Post('allow/drafts-reviewed')
+  @HttpCode(200)
+  async allowDrafts(@Req() request: object, @Body() body: unknown): Promise<AssistantRedirect> {
+    return this.allowReviewed(request, body, true);
+  }
+
+  private async allowReviewed(request: object, body: unknown, draftsOnlyRoute: boolean): Promise<AssistantRedirect> {
     const who = signedIn(request);
     const input = fields(body);
     const query = readRequest(input.request);
@@ -161,7 +172,7 @@ export class AssistantsController {
     const client = await this.clientOf(query);
     const review = readConsentReview(input, who.accountId, client);
     const keepPostingAccess = draftsOnlySignIn(query);
-    if (keepPostingAccess && assistantPostEmails !== undefined) throw new ConflictException(CONSENT_CHANGED);
+    if ((draftsOnlyRoute && !keepPostingAccess) || (keepPostingAccess && assistantPostEmails !== undefined)) throw new ConflictException(CONSENT_CHANGED);
     let url = '';
     const allowed = await allowAssistant(this.db, {
       accountId: who.accountId, userId: who.userId, client, canPost, socialAccountIds, review, keepPostingAccess,

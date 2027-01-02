@@ -65,6 +65,10 @@ export const describeRequest = (request: string, account?: string) => send<Assis
 export const allowRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, emails: EmailBox, review: ConsentReview) =>
   send('POST', 'assistants/allow/reviewed', isAssistantRedirect, { request, ...choice, ...review, ...emailSettingToSend(choice.canPost, emails) }, true);
 
+/** Other sign-ins keep their access. An older API must refuse this route without making a change. */
+export const allowDraftsRequest = (request: string, choice: { canPost: boolean; socialAccountIds: string[] }, review: ConsentReview) =>
+  send('POST', 'assistants/allow/drafts-reviewed', isAssistantRedirect, { request, ...choice, ...review }, true);
+
 export interface ConsentReview {
   expectedAccountId: string;
   expectedVersion: string;

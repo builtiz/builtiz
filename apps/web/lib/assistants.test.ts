@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AssistantChoices } from '../components/assistant-choices';
 import { POSTING_LIMITS, DRAFTS_ONLY_LIMIT, CHOICES, choicesFor, postsTodayLine, scheduledByAlike, scheduledByLine, xAssistantAccountLabel } from './assistants';
-import { allowCode, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
+import { allowCode, allowDraftsRequest, allowRequest, consentChoice, consentReview, reviewAgainChoice, type ConsentReview, ASSISTANTS_PROMISE, denyCode, describeCode, readCode, shownCode, changeLine, connectedLine, describeRequest, disconnectAssistant, disconnectWords, emailsSavedLine, lastUsedLine, mayPostToName, notAnsweredLine, savedLine, saveEmailsBeforePosts, serverAddress, startingChoice, onThisComputer, rowWords } from './assistants';
 import { assistantPostEmailsOf, isAccountSettings, isAssistantRequest, isMe, ON_THIS_COMPUTER, type SocialAccount } from '@builtiz/contracts';
 
 import { saveAssistantAccess, settingsAccessChange } from './settings-assistant-access';
@@ -381,6 +381,14 @@ describe('calls', () => {
   it('keeps the API\'s own sentence for a refusal', async () => {
     answer(400, { message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
     expect(await allowRequest('a=1', { canPost: true, socialAccountIds: [] }, { read: true, ticked: true }, REVIEW)).toEqual({ kind: 'refused', status: 400, message: 'This request to connect has expired, so nothing was changed. Start again from your AI assistant.' });
+  });
+
+  it('requires the dedicated drafts-only review route and does not retry an older API', async () => {
+    const fetch = answer(404, { message: 'Review is unavailable.' });
+    const choice = { canPost: true, socialAccountIds: ['s1'] };
+    expect(await allowDraftsRequest('a=1', choice, REVIEW)).toEqual({ kind: 'refused', status: 404, message: 'Review is unavailable.' });
+    expect(fetch.mock.calls.map(call => call[0])).toEqual(['/api/assistants/allow/drafts-reviewed']);
+    expect(JSON.parse(String((fetch.mock.calls[0]![1] as RequestInit).body))).toEqual({ request: 'a=1', ...choice, ...REVIEW });
   });
 
   it('sends the email box with Allow only when posting is chosen and the person changed it', async () => {

@@ -9,7 +9,7 @@ import { AssistantChoices, type Choice } from '@/components/assistant-choices';
 import { Button } from '@/components/ui/button';
 import { choicesReader, consentFingerprint, keepChoices } from '@/lib/allow-choices';
 import { ASSISTANT_STATS_NOTICE, canChooseAssistantPostingAccount } from '@/lib/assistant-account-access';
-import { allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
+import { allowDraftsRequest, allowRequest, CONSENT_CHANGED, CONSENT_UNAVAILABLE, consentChoice, consentReview, denyRequest, describeRequest, DRAFTS_ONLY_LIMIT, EMAIL_SWITCH_LABEL, emailBoxHint, type EmailBox, notAnsweredLine, POSTING_LIMITS, reviewAgainChoice, startingChoice } from '@/lib/assistants';
 import { authorizeAgain } from '@/lib/proxy-rules';
 import { fetchMe } from '@/lib/sign-in-api';
 import { listSocialAccounts } from '@/lib/social-accounts-api';
@@ -149,7 +149,9 @@ export function AssistantAllowScreen() {
     if (!request || waiting || (allow && (!review || !submittedChoice))) return;
     setWaiting(allow ? 'allow' : 'deny');
     setMessage(null);
-    const result = allow && review && submittedChoice ? await allowRequest(request, submittedChoice, emails, review) : await denyRequest(request);
+    const result = allow && review && submittedChoice
+      ? await (draftsOnlySignIn ? allowDraftsRequest(request, submittedChoice, review) : allowRequest(request, submittedChoice, emails, review))
+      : await denyRequest(request);
     if (result.kind === 'ok') {
       // Back to the assistant. An app on the person's computer opens from its own link (`cursor://…`) and this tab
       // stays: it then says what happened, never "Allowing…" for ever. A web address leaves this page, so it says nothing.

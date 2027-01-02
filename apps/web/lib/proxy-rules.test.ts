@@ -694,6 +694,10 @@ describe('an AI assistant\'s server calls', () => {
     }
     expect(forwarded('POST', 'assistants/allow')).toBe('refused 409');
     expect(forwarded('POST', 'assistants/allow/reviewed')).toBe('/api/assistants/allow/reviewed');
+    expect(forwarded('POST', 'assistants/allow/drafts-reviewed')).toBe('/api/assistants/allow/drafts-reviewed');
+    expect(forwarded('GET', 'assistants/allow/drafts-reviewed')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/allow/drafts-reviewed/extra')).toBe('refused 404');
+    expect(forwarded('POST', 'assistants/allow/drafts-reviewed', { clientHeader: null })).toBe('refused 403');
     expect(forwarded('GET', 'assistants/allow/reviewed')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/allow/reviewed/extra')).toBe('refused 404');
     expect(forwarded('POST', 'assistants/deny')).toBe('/api/assistants/deny');

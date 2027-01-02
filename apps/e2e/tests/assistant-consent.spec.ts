@@ -82,7 +82,15 @@ async function consentFixture(page: Page, flow: Flow, scenario: Scenario, drafts
     };
     return route.fulfill({ json: { ...identity, connected: fresh ? null : connected, ...reviewed, ...(draftsOnlySignIn ? { draftsOnlySignIn } : {}) } });
   });
-  await page.route(`**${flow.endpoint}/reviewed`, route => {
+  if (draftsOnlySignIn) {
+    // A previous API can accept the older reviewed route but cannot preserve these destination choices.
+    await page.route(`**${flow.endpoint}/reviewed`, route => {
+      legacyWrites.push(route.request().postDataJSON());
+      return route.fulfill({ json: redirect });
+    });
+  }
+  const reviewedRoute = draftsOnlySignIn ? 'drafts-reviewed' : 'reviewed';
+  await page.route(`**${flow.endpoint}/${reviewedRoute}`, route => {
     reviewedWrites.push(route.request().postDataJSON());
     if (scenario === 'missing reviewed route') {
       return route.fulfill({ status: 404, json: { message: 'Review is unavailable.' } });
@@ -136,6 +144,7 @@ for (const scenario of ['new connection', 'saved content', 'stale'] as const) {
       ...flow.input, expectedAccountId: accountId, expectedClient: flow.client, expectedVersion: fresh ? 'absent:fixture' : 'active:fixture',
       expectedAccess: fresh ? null : fixture.expectedAccess, canPost: !fresh, socialAccountIds: fresh ? [] : [firstId],
     });
+    expect(fixture.legacyWrites).toEqual([]);
     if (scenario === 'stale') {
       await expect(page.getByText(/Assistant access changed/)).toBeVisible();
       await expect(kept).toHaveCount(0);
@@ -146,6 +155,24 @@ for (const scenario of ['new connection', 'saved content', 'stale'] as const) {
     }
   });
 }
+
+test('drafts-only browser consent requires the dedicated route and never falls back', async ({ page, traffic }) => {
+  const flow = flows[0];
+  const fixture = await consentFixture(page, flow, 'missing reviewed route', true);
+  const allow = page.getByRole('button', { name: 'Allow', exact: true });
+  await allow.click();
+  await expect(allow).toBeDisabled();
+  await expect(page.getByText(/couldn't confirm this permission review/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reload page' })).toBeVisible();
+  expect(fixture.reviewedWrites).toHaveLength(1);
+  expect(fixture.legacyWrites).toEqual([]);
+  expect(traffic.sent.filter(sent => sent.method === 'POST' && new URL(sent.url).pathname.startsWith(flow.endpoint)).map(sent => new URL(sent.url).pathname)).toEqual([
+    `${flow.endpoint}/drafts-reviewed`,
+  ]);
+  await page.getByRole('button', { name: 'Not now', exact: true }).click();
+  await expect(page).toHaveURL(completed);
+  expect(fixture.denials).toEqual([flow.input]);
+});
 
 for (const flow of flows) {
   test(`${flow.label} consent starts a new connection with Drafts only`, async ({ page }) => {
