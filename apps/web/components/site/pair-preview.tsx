@@ -1,6 +1,6 @@
 'use client';
 
-import Image from 'next/image';
+import { StoryPuffin } from './story-puffin';
 import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, ChevronDown, Paperclip, Send, X } from 'lucide-react';
 import { useCallback, useRef, useState, type CSSProperties } from 'react';
@@ -133,7 +133,12 @@ export function PairPreview({ mode, currentNetwork, paidAvailable }: {
   );
   const sheet = (
     <div className={css.scene} data-kind={category} data-network={network.id}>
-      <Image className={css.puffin} alt="" src="/brand/story/puffin.webp" width={960} height={960} unoptimized loading={hero ? 'eager' : 'lazy'} />
+      {/* The network directory also shows the puffin in its header. Start both together to share its request. */}
+      <StoryPuffin
+        className={css.puffin}
+        compact={mode !== 'home'}
+        eager={hero || (mode === 'network' && !currentNetwork)}
+      />
       <div className={css.note}>
         <div className={css.from}>
           {coding ? <span className={css.terminal} aria-hidden="true">›_</span> : category === 'Work apps' ? <Paperclip size={16} aria-hidden="true" /> : null}

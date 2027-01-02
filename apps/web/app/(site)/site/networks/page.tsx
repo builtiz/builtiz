@@ -12,6 +12,7 @@ import { networkPages } from '@/lib/site-networks';
 import { pageMetadata } from '@/lib/site-map';
 import { jsonLd, networksStructuredData } from '@/lib/site-structured-data';
 import { GuideCard } from '@/components/site/guide-card';
+import { StoryPuffin } from '@/components/site/story-puffin';
 import { DraftPair } from '@/components/site/draft-pair';
 import { DirectoryExample } from './directory-example';
 import { DirectoryCatalog, NetworkCards } from './directory-catalog';
@@ -56,7 +57,7 @@ export default function NetworksPage() {
             <div className={directory.guidePanel}>
               <div className={directory.guidePanelHeading}>
                 <h2>Explore networks</h2>
-                <Image src="/brand/story/puffin.webp" alt="" width={960} height={960} unoptimized loading="eager" />
+                <StoryPuffin compact eager />
               </div>
               <nav aria-label="Network setup guides" className={directory.quickGuides}>
                 {supported.map(({ slug, name, href }) => (

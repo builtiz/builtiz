@@ -215,3 +215,32 @@ test('larger text keeps every network button separate on a small phone', async (
     await expect(button).toHaveAttribute('aria-pressed', 'true');
   }
 });
+
+test('a phone loads one smaller puffin for the hero and the examples on each page', async ({ page, traffic }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  for (const path of ['/', '/assistants', '/networks']) {
+    const start = traffic.sent.length;
+    await page.goto(E2E.siteUrl + path);
+    const art = page.locator('main img[src*="puffin.webp"]');
+    await expect(art.first()).toBeVisible();
+    await expect(art.first()).toHaveAttribute('loading', 'eager');
+    const choices = new Set<string>();
+    for (const image of await art.all()) {
+      await image.scrollIntoViewIfNeeded();
+      await expect.poll(() => image.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+      const result = await image.evaluate(async (el: HTMLImageElement) => {
+        await el.decode();
+        const bitmap = await createImageBitmap(el);
+        const pixels = bitmap.width;
+        bitmap.close();
+        return { src: el.currentSrc, pixels, slot: el.clientWidth };
+      });
+      expect(result.pixels).toBeGreaterThanOrEqual(result.slot);
+      expect(result.pixels).toBeLessThan(960);
+      expect(new URL(result.src).origin).toBe(E2E.siteUrl);
+      choices.add(result.src);
+    }
+    expect(choices.size).toBe(1);
+    expect(traffic.sent.slice(start).filter(request => request.url.includes('puffin.webp'))).toHaveLength(1);
+  }
+});

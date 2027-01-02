@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Public page artwork (local).** Phones can load a smaller puffin while high-density displays keep the detail. The homepage, both directories and draft examples share responsive artwork. A browser check verifies a single request per page at phone width and compares the actual pixels with the space used.
+
 - **Public assistant and network guides (local).** The sticky header keeps the main action as readers scroll through the examples. Setup and recovery links have larger touch targets. Browser checks cover all three pages with an assistant picker and the Claude setup shortcuts. Network names stay whole on both sides of the diagram. On narrow phones with larger text the buttons switch to a grid.
 
 - **Accessible draft examples (local).** The picker buttons now include the selected assistant and network in their accessible names. The homepage link to assistant setup has a larger target. Browser checks cover changes of both selections and returning keyboard focus to the picker.

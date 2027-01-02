@@ -1,6 +1,6 @@
 import { NewAssistant } from '@/components/new-assistant';
 import Link from 'next/link';
-import Image from 'next/image';
+import { StoryPuffin } from './story-puffin';
 import { AssistantLogo } from '@/components/assistant-logo';
 import { assistantOrder } from '@/lib/assistant-search';
 import { ASSISTANTS, isShown } from '@/lib/site-assistants';
@@ -19,8 +19,7 @@ export function AssistantMascot({ guides, eager = false }: { guides: Guide[]; ea
   if (!guides.length) return null;
   return (
     <nav className={styles.scene} aria-label="AI assistant setup guides" data-assistant-mascot="">
-      <Image className={styles.puffin} src="/brand/story/puffin.webp" alt="" width={960} height={960}
-        loading={eager ? 'eager' : 'lazy'} unoptimized />
+      <StoryPuffin className={styles.puffin} eager={eager} />
       {guides.map(guide => (
         <Link key={guide.id} href={guide.href} prefetch={false} className={styles.guide}>
           <span className={styles.tile}><AssistantLogo id={guide.id} size="directory" /></span>
