@@ -165,6 +165,19 @@ describe('discovery', () => {
     expect(metadata.body.token_endpoint_auth_methods_supported).toContain('none');
   });
 
+  it('keeps email out of both sign-in descriptions and does not offer an account profile', async () => {
+    for (const type of ['oauth-authorization-server', 'openid-configuration']) {
+      const { body } = await server().get(`/.well-known/${type}/api/auth`).expect(200);
+      expect(body.scopes_supported).toContain('openid');
+      expect(body.scopes_supported).not.toContain('email');
+      // The library can name this endpoint even when the server has closed it.
+      if (body.userinfo_endpoint) {
+        expect(body.userinfo_endpoint).toBe(`${api.config.appUrl}/api/auth/oauth2/userinfo`);
+        await server().get(new URL(body.userinfo_endpoint).pathname).expect(404);
+      }
+    }
+  });
+
   it('answers an account tool called with no token with the challenge that starts the sign-in, asking for drafts and posts', async () => {
     // Connecting needs no sign-in (the free tools); a tool that needs an account asks for it when it is used.
     await callMcp().expect(200);
