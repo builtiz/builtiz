@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { type Page, expect, test } from '@playwright/test';
+import { waitForRequestWindow } from './shared-request-window.ts';
+
+test.beforeEach(async ({}, info) => waitForRequestWindow(info));
 
 async function openTemplates(page: Page, width: number, templates: { id: string; name: string; text: string }[] = [], loseResponses = false) {
   const at = new Date().toISOString();
