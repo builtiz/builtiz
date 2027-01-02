@@ -67,7 +67,7 @@ describe('which assistants are shown', () => {
     expect(isMcpAddress(first.copy!)).toBe(true);
     expect(first.words).toMatch(/sidebar.*New connector.*Add custom connector/);
     expect(mistral.steps[0]?.words).toMatch(/Server.*No Authentication.*OAuth2.1.*stop/);
-    expect(choice.checkHint).toMatch(/My connectors.*Try now.*Connected.*From mistral-mcp-client.*Approvals.*Allow once.*Scheduled.*move the post to drafts/);
+    expect(choice.checkHint).toMatch(/My connectors.*Try now.*social accounts or an empty list.*Connect.*later ask Vibe to save a draft.*From mistral-mcp-client.*Approvals/);
     expect(mistral.recovery).toContain('Don’t paste credentials');
     expect(testDue(mistral, day('2027-03-17'))).toBe(false);
     expect(testDue(mistral, day('2027-03-18'))).toBe(true);

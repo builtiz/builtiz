@@ -261,7 +261,7 @@ export const ASSISTANTS: readonly Assistant[] = [
       { words: 'Paste the address in "Server" and check the title is Builtiz. Wait for Vibe to check the address. If you see "No Authentication" and can’t select "OAuth2.1", stop. Vibe may list tools without access to your Builtiz account.', copy: null },
       { words: 'With "OAuth2.1" selected, choose "Add connector". Builtiz may call this connection mistral-mcp-client. Check that the return address belongs to Mistral before allowing access.', copy: null },
     ],
-    checkHint: 'Select Builtiz in "My connectors" and choose "Try now". Ask this question. A "Connected" label alone doesn’t confirm access. Look for drafts marked "From mistral-mcp-client" in Approvals. Check each request before choosing "Allow once". If canceling is unclear, check Scheduled in Builtiz and move the post to drafts if needed.',
+    checkHint: 'Select Builtiz in "My connectors" and choose "Try now". Ask this question and look for your social accounts or an empty list. If the connection expires, choose "Connect" again. When you later ask Vibe to save a draft, look for "From mistral-mcp-client" in Approvals.',
     recovery: 'If the request expires, open Builtiz in "My connectors" and choose "Connect" again. Don’t paste credentials into the chat or a custom header.',
     source: { url: 'https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors', readOn: '2027-01-01' },
   },

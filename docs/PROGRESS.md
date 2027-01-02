@@ -18,7 +18,7 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 - **Gemini web verification, January 1.** The assistant directory and Settings include Gemini. The web app connected, read accounts, saved two drafts and returned a scheduled post to drafts. The guide explains the Google label in Approvals and the separate confirmation for cancellation.
 
-- **Local assistant artwork and setup.** The puffin artwork links to at most four verified guides on the homepage and assistant directory. The full directory and Settings list all five verified assistants. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. Thirteen proposed clients still need verification before public release.
+- **Local assistant artwork and setup.** The puffin artwork links to at most four verified guides on the homepage and assistant directory. The full directory and Settings list all six verified assistants. Visitors can choose an assistant and a network in the directory example. Seven proposed guides clarify app versions, settings, sign-in or trust prompts. Thirteen proposed clients still need verification before public release.
 
 - **Local publishing examples.** Visitors can preview a sample from an assistant, change networks and continue to either guide with the other choice selected. Larger catalogs group the choices by Chat, Work apps and Coding. Network examples show the relevant profile, channel or publishing limit. Examples never save or send a post. Test-only destinations stay out of the picker.
 
