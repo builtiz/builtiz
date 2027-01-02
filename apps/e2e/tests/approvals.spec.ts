@@ -667,7 +667,17 @@ test.describe('Approvals', () => {
       ('${id}', 'linkedin', '${linkedin}'), ('${id}', 'bluesky', '${bluesky}')`);
     const ideaInProgress = page.getByLabel('Your idea (optional)');
     await ideaInProgress.fill('An unrelated announcement');
+    await page.getByText('Brand voice (optional)', { exact: true }).click();
+    const sample = page.getByLabel('Writing sample');
+    await sample.fill('Come join us on Sunday.');
+    // When the session ends, the user may sign back into the same account in another tab.
+    await page.route('**/api/assistants', route => route.fulfill({ status: 401, json: {} }), { times: 1 });
     await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    const dialog = page.getByRole('dialog', { name: 'Sign in again' });
+    await expect(dialog).toBeVisible();
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await expect(dialog).toHaveCount(0);
+    await expect(sample).toHaveValue('Come join us on Sunday.');
     const reviewDrafts = page.getByRole('button', { name: 'Review drafts', exact: true });
     await expect(reviewDrafts).toBeVisible();
     await expect(ideaInProgress).toHaveValue('An unrelated announcement');

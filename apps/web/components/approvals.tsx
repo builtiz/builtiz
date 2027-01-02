@@ -222,7 +222,6 @@ export function Approvals() {
   // or one scheduled in another tab): the screen says so and offers the newest list. It never swaps rows under
   // review by itself: Approve all sends only rows, and revisions, the person has had in front of them.
   const behind = drafts != null && listBehind(menuCount, total);
-  useEffect(() => theSession().onSignedInAgain(() => void load({})), [load]);
   // The clock moves on: a time that passes while the screen is open is caught before the press.
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
@@ -425,6 +424,11 @@ export function Approvals() {
   const [editingRequest, setEditingRequest] = useState(false);
   useEffect(() => setEditingRequest(false), [account, empty]);
   const holdRequest = editingRequest && Boolean(assistants?.length);
+  // SessionGate remounts this page for a different account. On same-account return,
+  // refresh the connection below, but let the writer choose when to show new rows.
+  useEffect(() => theSession().onSignedInAgain(() => {
+    if (!holdRequest) void load({});
+  }), [holdRequest, load]);
   // With no rows under review it is safe to refresh automatically. A nonempty list still waits for an explicit press.
   useEffect(() => {
     if (empty && behind && !holdRequest) void load();
@@ -442,7 +446,7 @@ export function Approvals() {
       if (!live || mine !== asked) return;
       setConnectionRead(before => {
         if (answer.kind === 'ok') return { account, names: answer.value.map(one => one.name), stale: false };
-        const names = answer.kind !== 'signed_out' && before?.account === account && before.names?.length ? before.names : null;
+        const names = before?.account === account && before.names?.length ? before.names : null;
         return { account, names, stale: names !== null };
       });
     };
