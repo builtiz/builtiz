@@ -269,7 +269,10 @@ export function buildMcpServer(deps: ToolDeps): McpServer {
       const reconnect = accounts.some(row => row.postingBlocker === 'reconnect_assistant')
         ? ' Reconnect Builtiz in this assistant to use its saved posting access.'
         : '';
-      return answer(`${listed} ${zoneSentence(timeZone, now)}${tiktok}${x}${reconnect}`, {
+      // With no connected accounts there is no per-account blocker to explain the grant.
+      const access = assistant.canPost ? '' : ' This assistant has Drafts only access. It cannot schedule posts or post now.';
+      return answer(`${listed}${access} ${zoneSentence(timeZone, now)}${tiktok}${x}${reconnect}`, {
+        ...(!assistant.canPost ? { draftsOnly: true } : {}),
         socialAccounts: accounts, timeZone, utcOffsetNow: timeZone ? offsetAt(timeZone, now) : null,
         ...(postingSignInNeedsReconnect ? { postingSignInNeedsReconnect } : {}),
       });

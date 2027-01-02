@@ -858,6 +858,20 @@ describe('reviewing a draft', () => {
     expect(await handle.db.select().from(posts)).toEqual([]);
   });
 
+  it('states Drafts only even before the first social account, without suggesting a new grant', async () => {
+    const person = await api.person();
+    const token = await connect(person, { canPost: false, scope: 'offline_access drafts' });
+    const listed = await tool(token, 'list_social_accounts');
+    expect(listed.isError).toBe(false);
+    expect(listed.data).toMatchObject({ socialAccounts: [], draftsOnly: true });
+    expect(listed.text).toContain('No social account is connected');
+    expect(listed.text).toContain('This assistant has Drafts only access. It cannot schedule posts or post now.');
+    expect(listed.text).not.toMatch(/reconnect|update (its|your) access/i);
+    expect(listed.data).not.toHaveProperty('postingSignInNeedsReconnect');
+    expect(await handle.db.select().from(drafts)).toEqual([]);
+    expect(await handle.db.select().from(posts)).toEqual([]);
+  });
+
   it('distinguishes drafts-only access from a granted account with a read-only sign-in', async () => {
     const person = await api.person();
     const sky = await socialAccount(person);
@@ -875,7 +889,9 @@ describe('reviewing a draft', () => {
       }],
     });
     const draftsOnly = await tool(token, 'list_social_accounts');
+    expect(draftsOnly.text).toContain('This assistant has Drafts only access.');
     expect(draftsOnly.data).toMatchObject({
+      draftsOnly: true,
       postingSignInNeedsReconnect: true,
       socialAccounts: [{
         mayPost: false,
@@ -890,6 +906,8 @@ describe('reviewing a draft', () => {
       expectedAccess: { name, address, canPost, socialAccountIds }, canPost: true, socialAccountIds: [sky],
     }).expect(200);
     const granted = await tool(token, 'list_social_accounts');
+    expect(granted.text).not.toContain('Drafts only');
+    expect(granted.data).not.toHaveProperty('draftsOnly');
     expect(granted.data).toMatchObject({
       postingSignInNeedsReconnect: true,
       socialAccounts: [{ mayPost: true, postingBlocker: 'reconnect_assistant' }],
