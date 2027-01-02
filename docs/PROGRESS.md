@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **Threads connection visibility (local).** On `app.builtiz.com`, a missing or blank `THREADS_OFFERED` keeps new connections closed. Explicit tester lists and self-hosted defaults still work. Existing connections keep their publishing and reconnect paths.
+
 - **Assistant performance checks (local).** The tool tells assistants that it can save a snapshot of public counts. If a reply gets lost, the message explains what could have been saved and confirms the post is unchanged.
 
 - **X in assistants.** Assistants see Builtiz labels for X accounts. A request that includes X waits for the person to review every destination and confirm in Builtiz. The Claude plugin source includes the same guidance.

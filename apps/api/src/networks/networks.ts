@@ -1,6 +1,7 @@
 import type { addressNetworkConnector } from '@builtiz/connectors/testing';
 import { connectors, NETWORKS, RULES, type Http, type Network } from '@builtiz/connectors';
 import { guardedHttp, resolveTxt } from './guarded-http.js';
+import { isHosted } from '../hosted.js';
 import { readBilling } from '../billing/plans.js';
 import { readTokenKeys } from './secrets.js';
 import type { Networks } from './social-accounts.js';
@@ -20,7 +21,7 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * X_POST_CAPS: "on" on the hosted copy, where Builtiz pays X: the link allowance and the daily cap apply. Unset on a
  * self-hosted copy, whose owner pays their own X app: no caps (decided 28 Nov 2026).
  * BILLING, BILLING_ACCOUNTS: plans and their limits (`billing/plans.ts`). Off by default: no plan counts anything.
- * THREADS_APP_ID, THREADS_APP_SECRET: Builtiz's Meta app for Threads. Both set, and Threads built: offered.
+ * THREADS_APP_ID, THREADS_APP_SECRET: Both required before THREADS_OFFERED can offer a connection.
  * DISCORD_POSTING_CLIENT_ID, DISCORD_POSTING_CLIENT_SECRET: Builtiz's Discord application, whose page makes a webhook
  * in the channel a person picks. Both set, and DISCORD_OFFERED "on": Discord is offered. With the two values but
  * DISCORD_OFFERED off (the default in code; the hosted copy has it on since its live check passed, 8 Dec 2026), Connect is not offered, while a
@@ -40,7 +41,7 @@ export const BLUESKY_SEARCH_URL = 'https://public.api.bsky.app/xrpc/app.bsky.act
  * THREADS_OFFERED, THREADS_ACCOUNTS (and YOUTUBE_*, TIKTOK_*, INSTAGRAM_*): a gate per account for a network whose own review is still running (decided 14 Dec
  * 2026). `on`: offered to every account.
  * `accounts`: offered only to the accounts listed in THREADS_ACCOUNTS (comma-separated account ids). `off`: not
- * offered. Any other value stops the start with a sentence. Unset is `on` for Threads only, as it was before the gate; for YouTube and every network added later unset is off.
+ * offered. Any other value stops the start with a sentence. An unset switch is off except for Threads on self-hosted copies.
  * Only connecting is gated: an account already connected keeps posting and can be reconnected, listed or not.
  * VIDEO_OFFERED: "on" lets people add videos, on every network that takes them (the video base, 14 Dec 2026). Off by
  * default in code: uploads take images only, and a video already kept stays where it is.
@@ -63,8 +64,6 @@ export function onThisMachine(url: string): boolean {
 /** Networks that can be offered to listed accounts only while their own review runs (`<NETWORK>_OFFERED=accounts`). */
 export const GATED_NETWORKS = ['threads', 'youtube', 'tiktok', 'instagram'] as const satisfies readonly Network[];
 type GatedNetwork = (typeof GATED_NETWORKS)[number];
-/** What `<NETWORK>_OFFERED` means when unset: Threads was offered to all before the gate, so it stays so; a network added later is off. */
-const UNSET_MEANS: Record<GatedNetwork, 'on' | 'off'> = { threads: 'on', youtube: 'off', tiktok: 'off', instagram: 'off' };
 
 const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -74,7 +73,13 @@ const ACCOUNT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 export function readGate(env: Record<string, string | undefined>, network: GatedNetwork): 'on' | 'off' | string[] {
   const name = network.toUpperCase();
-  const switched = env[`${name}_OFFERED`]?.trim().toLowerCase() || UNSET_MEANS[network];
+  const switched = env[`${name}_OFFERED`]?.trim().toLowerCase();
+  if (!switched) {
+    // The hosted site offers a Threads preview. Keep the original default for other operators.
+    if (network !== 'threads') return 'off';
+    const appUrl = env.APP_URL?.trim();
+    return appUrl && (!URL.canParse(appUrl) || isHosted(appUrl)) ? 'off' : 'on';
+  }
   if (switched === 'on' || switched === 'off') return switched;
   // A mistyped switch would quietly take the network away from everyone: it stops the start instead.
   if (switched !== 'accounts') throw new Error(`${name}_OFFERED is on, off or accounts. "${switched}" is none of them.`);

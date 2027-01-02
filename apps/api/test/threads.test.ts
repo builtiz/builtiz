@@ -280,7 +280,35 @@ describe('a gate per account (THREADS_OFFERED=accounts)', () => {
     });
   });
 
-  it('"on" offers every account, unset keeps Threads offered where its app values are set, and "off" offers none', () => {
+  it('leaves hosted Threads out of new connections when only the app values are configured, but keeps reconnect', async () => {
+    const owner = await api.person();
+    const id = await connectThreads(owner);
+    const built = createNetworks({
+      TOKEN_KEYS: TEST_TOKEN_KEYS, APP_URL: 'https://app.builtiz.com',
+      THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret,
+    });
+    await onCopy(built, owner, async (person) => {
+      const list = expectStatus(await person.agent.get('/api/social-accounts'), 200).body;
+      expect(list.offered).not.toContain('threads');
+      expect(list.accounts).toContainEqual(expect.objectContaining({ id, network: 'threads' }));
+      expectStatus(await person.agent.post('/api/social-accounts/threads/start').send({}), 503);
+      const { back } = await startAndAllow(person, { socialAccountId: id });
+      expect((await comeBack(person, back)).searchParams.get('connected')).toBe(id);
+    });
+  });
+
+  it('requires an explicit hosted choice, including for a blank switch, and keeps the self-hosted default', () => {
+    const hosted = { APP_URL: 'https://APP.BUILTIZ.COM.:443', THREADS_APP_ID: 'id', THREADS_APP_SECRET: 'secret' };
+    const account = randomUUID();
+    expect(createNetworks({ ...hosted, THREADS_OFFERED: '  ', THREADS_ACCOUNTS: account }).offered).not.toContain('threads');
+    const listed = createNetworks({ ...hosted, THREADS_OFFERED: 'accounts', THREADS_ACCOUNTS: account });
+    expect(listed.offered).not.toContain('threads');
+    expect(listed.offeredOnlyTo?.threads).toEqual([account]);
+    expect(createNetworks({ ...hosted, THREADS_OFFERED: ' on ' }).offered).toContain('threads');
+    expect(createNetworks({ ...hosted, APP_URL: 'https://app.builtiz.com.example' }).offered).toContain('threads');
+  });
+
+  it('keeps the old self-hosted behavior and still requires app values', () => {
     const values = { TOKEN_KEYS: TEST_TOKEN_KEYS, THREADS_DEV_URL: stand.url, THREADS_APP_ID: stand.appId, THREADS_APP_SECRET: stand.appSecret };
     expect(createNetworks({ ...values, THREADS_OFFERED: 'on' }).offered).toContain('threads');
     expect(createNetworks(values).offered).toContain('threads');

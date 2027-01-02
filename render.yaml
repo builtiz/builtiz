@@ -98,11 +98,11 @@ services:
         sync: false
       - key: X_POST_CAPS # The hosted copy pays X: the link allowance and the daily cap apply (decided 28 Nov 2026)
         value: "on"
-      - key: THREADS_APP_ID # Builtiz's Meta app for Threads. With both, and Threads built, Threads can be connected
+      - key: THREADS_APP_ID # Builtiz's Meta app for Threads. Set both app values and choose THREADS_OFFERED below
         sync: false
       - key: THREADS_APP_SECRET
         sync: false
-      - key: THREADS_OFFERED # "accounts": Connect Threads only for THREADS_ACCOUNTS while Meta's review runs. Unset: offered to all
+      - key: THREADS_OFFERED # "accounts": Connect Threads only for THREADS_ACCOUNTS during review. Defaults off on app.builtiz.com, on for other hosts
         sync: false
       - key: THREADS_ACCOUNTS # Comma-separated account ids, read with THREADS_OFFERED=accounts
         sync: false
