@@ -8,7 +8,7 @@ import { TEXT_LINK } from '@/components/site/text-link';
 import { CHOICES } from '@/lib/assistants';
 import { MCP_ALLOW, MCP_CHECK, MCP_REQUIREMENTS, MCP_RESULT, MCP_SAVED_ACCESS, remoteSettings, setupAction, stepWith } from '@/lib/assistant-step';
 import { accountLine } from '@/lib/site-assistant-pages';
-import { phaseFrom } from '@/lib/site-claims';
+import { phaseFrom, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
 import type { Assistant } from '@/lib/site-assistants';
 import styles from './setup.module.css';
 
@@ -74,7 +74,7 @@ export function Setup({ assistant, address }: { assistant?: Assistant; address: 
               </div>
             </div>
             <p><strong>{CHOICES[0].label}</strong> lets your assistant schedule, post and unschedule only on the accounts you select. Builtiz can’t see what you agreed to in chat.</p>
-            <p>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts.</p>
+            <p>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts. {X_ASSISTANT_ACCESS}</p>
             <details className={styles.details}>
               <summary>Access to saved work</summary>
               <div><p>{MCP_SAVED_ACCESS}</p></div>

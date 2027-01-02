@@ -5,6 +5,7 @@ import { createQueue, type Queue } from '@builtiz/queue';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { eq } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { xAccountLabel } from '../src/assistant-account-label.js';
 import { buildMcpServer, type ToolDeps } from '../src/assistant-tools.js';
 import { createNetworks } from '../src/networks/networks.js';
 import { freshDb, seedPost, testApp, TEST_TOKEN_KEYS, type TestApp, type TestPerson } from './helpers.js';
@@ -201,5 +202,44 @@ it('shows other deliveries in the same minute on a selected account without rese
     socialAccountIds: [destination], times: [new Date(Date.now() + 120_000).toISOString()],
   });
   expect(tooSoon.isError).toBe(true);
+  expect(upstream).not.toHaveBeenCalled();
+});
+
+it('uses Builtiz account labels for X summaries and schedule checks', async () => {
+  const [first, second] = await handle.db.insert(socialAccounts).values([
+    { accountId: owner.accountId, network: 'x', networkAccountId: '671011', handle: 'private_one', name: 'Private One' },
+    { accountId: owner.accountId, network: 'x', networkAccountId: '671012', handle: 'private_two', name: 'Private Two' },
+  ]).returning();
+  const delivery = await seedPost(handle, {
+    accountId: owner.accountId, socialAccountId: first!.id, network: 'x',
+    text: 'An original member-authored post', status: 'posted', publishAt: AT, postedAt: AT,
+    externalId: '671013', url: 'https://x.com/private_one/status/671013',
+  });
+  const period = { from: '2026-12-10T11:00:00Z', to: '2026-12-10T13:00:00Z' };
+  const summary = await tool(owner, 'get_publishing_summary', period);
+  expect(summary.structuredContent).toMatchObject({
+    deliveries: 1, recentDeliveries: [{
+      id: delivery.id, socialAccountId: first!.id, handle: null, accountName: xAccountLabel(first!.id),
+      link: `${api.config.appUrl}/drafts/${delivery.draftId}?view=posted`,
+    }],
+  });
+
+  const time = new Date(Math.ceil(Date.now() / 60_000) * 60_000 + 3_600_000);
+  await seedPost(handle, {
+    accountId: owner.accountId, socialAccountId: second!.id, network: 'x',
+    text: 'Another original post', status: 'scheduled', publishAt: time,
+  });
+  const check = await tool(owner, 'check_schedule_availability', {
+    socialAccountIds: [first!.id, second!.id], times: [time.toISOString()],
+  });
+  expect(check.structuredContent.candidates[0].accounts).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: first!.id, handle: null, accountName: xAccountLabel(first!.id), conflicts: [] }),
+    expect.objectContaining({ id: second!.id, handle: null, accountName: xAccountLabel(second!.id), conflicts: [{ state: 'scheduled', count: 1 }] }),
+  ]));
+  expect(xAccountLabel(first!.id)).not.toEqual(xAccountLabel(second!.id));
+
+  for (const reply of [summary, check]) {
+    expect(JSON.stringify(reply)).not.toMatch(/private_one|private_two|Private One|Private Two|671011|671012|671013|https:\/\/x\.com/);
+  }
   expect(upstream).not.toHaveBeenCalled();
 });

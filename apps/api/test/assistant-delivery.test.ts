@@ -3,6 +3,7 @@ import { assistantActions, assistants, assistantSocialAccounts, authOauthClients
 import { createQueue, type Queue } from '@builtiz/queue';
 import { eq, inArray, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { xAccountLabel } from '../src/assistant-account-label.js';
 import { deliveryLink, getDelivery, undoDelivery } from '../src/assistant-delivery.js';
 import { scheduleForAssistant } from '../src/assistant-posting.js';
 import type { LiveAssistant } from '../src/assistants.js';
@@ -173,8 +174,6 @@ it('exposes only links bound to the connected account and stored provider post',
     ['threads', 'https://www.threads.com/@example', 'profile', account({ handle: 'example', externalId: 'threads-1' })],
     ['tiktok', 'https://www.tiktok.com/@example/video/1234', 'post', account({ handle: 'example', externalId: '1234' })],
     ['tiktok', 'https://www.tiktok.com/@example', 'profile', account({ handle: 'example', externalId: 'publish-1' })],
-    ['x', 'https://x.com/example/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
-    ['x', 'https://x.com/i/web/status/1234', 'post', account({ handle: 'example', externalId: '1234' })],
     ['youtube', 'https://www.youtube.com/watch?v=ABC123', 'post', account({ networkAccountId: 'channel-1', externalId: 'ABC123' })],
     ['mastodon', 'https://social.example/@example/1234', 'post',
       account({ handle: 'example@social.example', serverUrl: 'https://social.example', externalId: '1234' })],
@@ -211,6 +210,8 @@ it('exposes only links bound to the connected account and stored provider post',
     ['threads', 'https://www.threads.com/@example/post/DIFFERENT'],
     ['tiktok', 'https://www.tiktok.com/@other/video/1234'],
     ['tiktok', 'https://www.tiktok.com/@example/video/5678'],
+    ['x', 'https://x.com/example/status/1234'],
+    ['x', 'https://x.com/i/web/status/1234'],
     ['x', 'https://x.com/other/status/1234'],
     ['x', 'https://x.com/example/status/5678'],
     ['youtube', 'https://www.youtube.com/watch?v=OTHER'],
@@ -238,4 +239,64 @@ it('keeps an invalid stored provider link out of a delivery receipt', async () =
   expect(await getDelivery(handle.db, appUrl, assistant, { submissionId })).toMatchObject({
     data: { posts: [{}, { state: 'posted', url: null, linkKind: 'unavailable' }, {}] },
   });
+});
+
+it('keeps X metadata out of live, canceled and missing historical receipt rows', async () => {
+  const { assistant } = await submission();
+  const [waiting, delivered] = await handle.db.insert(socialAccounts).values([
+    { accountId: assistant.accountId, network: 'x', networkAccountId: '671001', handle: 'private_waiting', name: 'Private Waiting' },
+    { accountId: assistant.accountId, network: 'x', networkAccountId: '671002', handle: 'private_delivered', name: 'Private Delivered' },
+  ]).returning();
+  await handle.db.insert(assistantSocialAccounts).values(
+    [waiting!, delivered!].map(({ id }) => ({ assistantId: assistant.id, socialAccountId: id })),
+  );
+  const approvedAt = new Date();
+  const publishAt = new Date(approvedAt.getTime() + 3_600_000);
+  const first = await seedPost(handle, {
+    accountId: assistant.accountId, assistantId: assistant.id, socialAccountId: waiting!.id, network: 'x',
+    text: 'First', approvedAt, publishAt,
+  });
+  const [second] = await handle.db.insert(posts).values({
+    accountId: assistant.accountId, assistantId: assistant.id, draftId: first.draftId, socialAccountId: delivered!.id,
+    network: 'x', text: 'Second', approvedAt, publishAt, status: 'posted', postedAt: approvedAt,
+    externalId: '671003', url: 'https://x.com/private_delivered/status/671003',
+  }).returning();
+  const versions = await handle.db.select({ id: posts.id, version: sql<string>`${posts}.xmin::text` })
+    .from(posts).where(inArray(posts.id, [first.id, second!.id]));
+  const [action] = await handle.db.insert(assistantActions).values({
+    assistantId: assistant.id, accountId: assistant.accountId, draftId: first.draftId, tool: 'schedule_post',
+    outcome: 'scheduled', requestHash: 'legacy-x', createdAt: approvedAt,
+    answer: {
+      data: {
+        posts: [
+          { id: first.id, publishAt: publishAt.toISOString(), network: 'X', handle: waiting!.handle, accountName: waiting!.name },
+          { id: second!.id, publishAt: publishAt.toISOString(), network: 'X', handle: delivered!.handle, accountName: delivered!.name },
+        ],
+        leftOut: [],
+      },
+      destinations: { [first.id]: waiting!.id, [second!.id]: delivered!.id },
+      undoVersions: Object.fromEntries(versions.map(({ id, version }) => [id, version])),
+    },
+  }).returning();
+  const args = { submissionId: action!.id };
+  const expected = (id: string, socialAccountId: string) => ({
+    id, socialAccountId, network: 'X', accountName: xAccountLabel(socialAccountId),
+    handle: null, url: null, linkKind: 'unavailable',
+  });
+  const firstExpected = expected(first.id, waiting!.id);
+  const secondExpected = expected(second!.id, delivered!.id);
+  const initial = await getDelivery(handle.db, appUrl, assistant, args);
+  expect(initial.data).toMatchObject({ posts: [
+    { ...firstExpected, state: 'scheduled', canUndo: true }, { ...secondExpected, state: 'posted', canUndo: false },
+  ] });
+  const undone = await undoDelivery({ db: handle.db, appUrl }, assistant, args);
+  expect(undone.data).toMatchObject({ undone: [first.id], posts: [
+    { ...firstExpected, state: 'unscheduled' }, { ...secondExpected, state: 'posted' },
+  ] });
+  await handle.db.delete(posts).where(eq(posts.id, second!.id));
+  const missing = await getDelivery(handle.db, appUrl, assistant, args);
+  expect(missing.data).toMatchObject({ posts: [firstExpected, { ...secondExpected, state: 'unavailable' }] });
+  for (const reply of [initial, undone, missing]) {
+    expect(JSON.stringify(reply)).not.toMatch(/private_waiting|private_delivered|Private Waiting|Private Delivered|671001|671002|671003|https:\/\/x\.com/);
+  }
 });

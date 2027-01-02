@@ -11,6 +11,9 @@
 import { RULES, type Network } from '@builtiz/connectors/rules';
 import { PAID_CHECKOUT_READY } from '@builtiz/contracts';
 
+import { X_ASSISTANT_ACCESS } from './assistant-account-access';
+
+export { X_ASSISTANT_ACCESS };
 export { phaseFrom, phaseMismatch, type Phase } from './site-phase';
 
 /**
@@ -177,7 +180,7 @@ export const PRODUCT_LINES = {
    * The home page's answer to "Will Builtiz post without asking?", beside its AI assistants (Register 13 Dec, 6): it
    * names the assistant you allowed, as /assistants does, so the promise above it stays true once one is connected.
    */
-  asks: 'Choose “Drafts only” to review every post yourself. If you allow scheduling, your assistant can post to the accounts you choose. Builtiz cannot check what you agreed to in chat. You can unschedule a post until posting starts.',
+  asks: `Choose “Drafts only” to review every post yourself. If you allow scheduling, your assistant can post to the accounts you choose. Builtiz cannot check what you agreed to in chat. ${X_ASSISTANT_ACCESS} You can unschedule a post until posting starts.`,
 } as const;
 
 export const X_IMAGE_UNCONFIRMED = 'Builtiz hasn’t confirmed image posts on X yet.';
@@ -221,7 +224,7 @@ export const HOME_WORDS = {
   paidClosed: 'Paid plans aren’t available yet.',
   restricted: (names: string) => `Only Builtiz test accounts can connect to ${names}.`,
   access: 'You can write and edit every version without AI. A connected assistant can read your drafts, posts and connected accounts.',
-  chat: 'With scheduling enabled, your assistant can post to the accounts you select. Builtiz can’t check what you agreed to in chat.',
+  chat: `With scheduling enabled, your assistant can post to the accounts you select. Builtiz can’t check what you agreed to in chat. ${X_ASSISTANT_ACCESS}`,
   scheduling: 'New connections start with “Drafts only”. Turn on scheduling and select the accounts if you want your assistant to schedule or post.',
   disconnect: 'Disconnecting an assistant leaves scheduled posts in Calendar. You can unschedule them until posting starts.',
   weekTitle: 'See your whole week.',

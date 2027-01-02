@@ -4,6 +4,7 @@ import { posts, socialAccounts, type Database } from '@builtiz/db';
 import type { CallToolResult, McpServer } from '@modelcontextprotocol/server';
 import { and, eq, gte, inArray, lt, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { xAccountLabel } from './assistant-account-label.js';
 import type { ToolDeps } from './assistant-tools.js';
 import type { LiveAssistant } from './assistants.js';
 import { localTime, zoneOf } from './assistant-time.js';
@@ -114,8 +115,9 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
       posts: new Set(rows.map((post) => post.draftId)).size, deliveries: rows.length, byNetwork,
       recentDeliveries: rows.slice(0, 50).map((post) => ({
         id: post.id, draftId: post.draftId, title: post.title, network: post.network,
-        socialAccountId: post.socialAccount?.id ?? null, handle: post.socialAccount?.handle ?? null,
-        accountName: post.socialAccount?.name || null, accountState: post.socialAccount?.state ?? null,
+        socialAccountId: post.socialAccount?.id ?? null, handle: post.network === 'x' ? null : post.socialAccount?.handle ?? null,
+        accountName: post.network === 'x' ? xAccountLabel(post.socialAccount?.id) : post.socialAccount?.name || null,
+        accountState: post.socialAccount?.state ?? null,
         postedAt: post.postedAt, link: `${appUrl}/drafts/${post.draftId}?view=posted`,
       })),
       recentDeliveriesComplete: rows.length <= 50,
@@ -182,6 +184,7 @@ export function registerAssistantInsights(server: McpServer, deps: ToolDeps, for
         publishAt: time.toISOString(), publishAtLocal: timeZone ? localTime(time.toISOString(), timeZone) : null,
         accounts: places.map((place) => ({
           ...place,
+          ...(place.network === 'x' ? { handle: null, accountName: xAccountLabel(place.id) } : {}),
           conflicts: existing.filter((row) => row.socialAccountId === place.id && row.minute.getTime() === minute)
             .map(({ status, count }) => ({ state: status === 'unconfirmed' ? 'checking' : status, count })),
         })),

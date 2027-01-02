@@ -10,7 +10,7 @@ import { assistantPostsToday, forgetEndedUndoLinks, forgetOldAssistantActions, h
 import { settlePlanPosts } from '../src/billing/billing-job.js';
 import { readBilling } from '../src/billing/plans.js';
 import { createNetworks } from '../src/networks/networks.js';
-import { forgetEveryone, freshDb, reviewedConsent, seedPost, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
+import { forgetEveryone, freshDb, reviewedConsent, testApp, testDatabaseUrl, TEST_MCP_URL, TEST_TOKEN_KEYS, waitFor, type TestApp, type TestPerson } from './helpers.js';
 
 /**
  * An AI assistant schedules, posts and unschedules after the person's yes in the chat (docs/architecture.md, "AI
@@ -142,25 +142,60 @@ describe('the tool list', () => {
 });
 
 describe('schedule_post', () => {
-  it('names the shared X limit and the X-only fix when another network is scheduled', async () => {
+  it('requires signed-in review for X, including all destinations in a mixed request', async () => {
     await api.close();
     const networks = createNetworks({ TOKEN_KEYS: TEST_TOKEN_KEYS, X_POSTING_CLIENT_ID: 'test', X_POSTING_CLIENT_SECRET: 'test', X_POST_CAPS: 'on' });
     api = await testApp(handle, queue, { networks });
     const person = await api.person();
-    const x = await socialAccount(person, 'ada', 'x');
+    const x = await socialAccount(person, 'private-x-profile', 'x');
     const sky = await socialAccount(person);
     const claude = await connect(person, { socialAccountIds: [x, sky] });
-    // Spread the posts across the signup month so the daily cap never applies.
-    for (let day = 1; day <= 25; day++) {
-      await seedPost(handle, { accountId: person.accountId, socialAccountId: x, network: 'x', text: 'See https://builtiz.com', publishAt: new Date(inHours(day * 24)) });
+    const draft = await newDraft(claude.token, [x, sky], 'New release');
+    const publishAt = inHours(3);
+    const args = { ...draft.reviewed, publishAt };
+    for (const [name, request] of [
+      ['schedule_post', args],
+      ['post_now', draft.reviewed],
+      ['schedule_post', { ...args, socialAccountIds: [x] }],
+      ['post_now', { ...draft.reviewed, socialAccountIds: [x] }],
+    ] as const) {
+      const refusal = await tool(claude.token, name, request);
+      expect(refusal.isError, refusal.text).toBe(true);
+      expect(refusal.text).toContain('Review the exact X account, post and time in Builtiz');
+      expect(refusal.text).toContain(`/drafts/${draft.id}`);
+      expect(JSON.stringify(refusal)).not.toContain('private-x-profile');
+      expect(await livePosts(draft.id)).toHaveLength(0);
     }
-    const draft = await newDraft(claude.token, [x, sky], 'New at https://builtiz.com');
-    const done = await tool(claude.token, 'schedule_post', { draftId: draft.id, revision: draft.revision, socialAccountIds: [x, sky], publishAt: inHours(3) });
-    expect(done.isError, done.text).toBe(false);
-    expect(done.data.posts).toMatchObject([{ network: 'Bluesky', state: 'scheduled' }]);
-    expect(done.data.leftOut).toEqual([{ socialAccountId: x, reason: expect.stringContaining('X posts with links or images') }]);
-    expect(done.text).toContain(done.data.leftOut[0].reason);
-    expect(done.text).toContain('Write an X version without the link');
+
+    const reviewInput = { ...args, assistant: claude.id, mode: 'schedule' };
+    const review = await person.agent.post('/api/assistants/review').send(reviewInput).expect(200);
+    expect(review.body).toMatchObject({ ready: true, confirmation: expect.any(String) });
+    expect(review.body.destinations).toMatchObject([
+      { socialAccountId: x, handle: 'private-x-profile', text: 'New release' },
+      { socialAccountId: sky, handle: 'ada.test', text: 'New release' },
+    ]);
+    const confirmed = await person.agent.post('/api/assistants/confirm-review').send({ ...reviewInput, snapshot: review.body.confirmation }).expect(200);
+    expect(confirmed.body.sentence).toContain('Scheduled');
+    const written = await livePosts(draft.id);
+    expect(written).toHaveLength(2);
+    expect(written.map(post => post.socialAccountId).sort()).toEqual([x, sky].sort());
+
+    // Historical schedule receipts may contain a provider handle from before X required browser review.
+    await handle.db.update(assistantActions).set({ answer: sql`jsonb_set(${assistantActions.answer}, '{sentence}', to_jsonb('Scheduled for @private-x-profile'::text))` })
+      .where(eq(assistantActions.tool, 'schedule_post'));
+    const repeated = await tool(claude.token, 'schedule_post', args);
+    expect(repeated.text).toContain('Builtiz received this request.');
+    expect(JSON.stringify(repeated)).not.toContain('private-x-profile');
+    expect(await livePosts(draft.id)).toHaveLength(2);
+
+    const cancel = await tool(claude.token, 'unschedule_post', { id: written.find(post => post.socialAccountId === x)!.id });
+    expect(cancel.isError, cancel.text).toBe(false);
+    expect(cancel.text).toContain('Unscheduled the post on X account');
+    expect(JSON.stringify(cancel)).not.toContain('private-x-profile');
+    expect(await livePosts(draft.id)).toHaveLength(1);
+    const retry = await tool(claude.token, 'schedule_post', args);
+    expect(retry.isError).toBe(true);
+    expect(await livePosts(draft.id)).toHaveLength(1);
   });
 
   it('schedules on an allowed social account, marks the post as Claude\'s, and records it', async () => {
@@ -1975,13 +2010,19 @@ describe('grouped undo through MCP', () => {
     const assistant = await connect(person, { socialAccountIds: targets });
     const draft = await newDraft(assistant.token, targets);
     const args = { ...draft.reviewed, publishAt: inHours(3) };
-    const scheduled = await tool(assistant.token, 'schedule_post', args);
-    expect(scheduled.isError, scheduled.text).toBe(false);
-    expect(scheduled.data.posts).toHaveLength(2);
-    const receipt = { submissionId: scheduled.data.submissionId };
+    const reviewInput = { ...args, assistant: assistant.id, mode: 'schedule' };
+    const review = await person.agent.post('/api/assistants/review').send(reviewInput).expect(200);
+    expect(review.body).toMatchObject({ ready: true, confirmation: expect.any(String) });
+    await person.agent.post('/api/assistants/confirm-review').send({ ...reviewInput, snapshot: review.body.confirmation }).expect(200);
+    const actions = await handle.db.select({ id: assistantActions.id }).from(assistantActions)
+      .where(and(eq(assistantActions.assistantId, assistant.id), eq(assistantActions.draftId, draft.id), eq(assistantActions.tool, 'schedule_post')));
+    expect(actions).toHaveLength(1);
+    const receipt = { submissionId: actions[0]!.id };
     const read = () => tool(assistant.token, 'get_delivery', receipt);
     const undo = () => tool(assistant.token, 'undo_delivery', receipt);
-    expect((await read()).data.posts).toMatchObject([{ canUndo: true }, { canUndo: true }]);
+    const scheduled = await read();
+    expect(scheduled.data.posts).toMatchObject(targets.map(socialAccountId => ({ socialAccountId, canUndo: true })));
+    expect(scheduled.data.posts).toHaveLength(2);
     const ids = scheduled.data.posts.map((post: { id: string }) => post.id) as [string, string];
     return { person, assistant, draft, targets, args, receipt, read, undo, ids };
   }

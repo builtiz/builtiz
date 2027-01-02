@@ -4,6 +4,8 @@ Read this first in every session. Update it last. Public-safe: product state onl
 
 ## Now
 
+- **X in assistants.** Assistants see Builtiz labels for X accounts. A request that includes X waits for the person to review every destination and confirm in Builtiz. The Claude plugin source includes the same guidance.
+
 - **Recent assistants (local preview).** The homepage, guide menus, directory and Settings show “New” for the first 14 UTC days after an assistant launches. The label expires on an open page. Retesting a connection does not restart it.
 
 - **Return journey.** Dashboard gives one next action based on delivery checks, drafts awaiting review, unfinished writing or a scheduled post. First-time writers can compare two versions of an example. Approvals requests the newest drafts first. Choosing an account opens the editor at that step and leads back to the same row. A missing or incomplete scheduling reply asks the writer to check Scheduled and refresh before trying again.

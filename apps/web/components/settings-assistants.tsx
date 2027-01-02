@@ -51,6 +51,8 @@ import {
   savedLine,
   saveEmailsBeforePosts,
   serverAddress,
+  X_ASSISTANT_ACCESS,
+  xAssistantAccountLabel,
 } from '@/lib/assistants';
 import { readOnReturn } from '@/lib/read-on-return';
 import { socialAccountAccessHref } from '@/lib/social-account-access';
@@ -666,7 +668,10 @@ function MayPostTo({ accounts }: { accounts: SocialAccount[] }) {
       {items.map(account => (
         <li key={account.id} className="flex min-w-0 items-center gap-2">
           <AccountPicture network={account.network} avatarUrl={account.avatarUrl} size="avatar" />
-          <span className="min-w-0 [overflow-wrap:anywhere]">{mayPostToName(account)}</span>
+          <span className="min-w-0 [overflow-wrap:anywhere]">
+            {mayPostToName(account)}
+            {account.network === 'x' ? <span className="block text-sm text-muted-foreground">{xAssistantAccountLabel(account.id)}</span> : null}
+          </span>
         </li>
       ))}
     </ul>
@@ -824,6 +829,11 @@ function ChangeDialog({ assistant, account, socialAccounts, onClose, reload, onI
             <p className="text-body text-muted-foreground">Choose at least 1 social account to allow posting.</p>
           ) : null}
           {cannotGrant ? <p className="text-body text-muted-foreground">Schedule TikTok posts in Builtiz.</p> : null}
+          {account?.network === 'x' ? (
+            <p className="text-body text-muted-foreground">
+              {xAssistantAccountLabel(account.id)}. {X_ASSISTANT_ACCESS}
+            </p>
+          ) : null}
           {account && posting && !cannotGrant ? <p className="text-body text-muted-foreground">{choicesFor(original)[0].hint}</p> : null}
           {account && posting && !cannotGrant && !original.canPost ? <p className="text-body text-muted-foreground">{changeLine(original)}</p> : null}
           {account ? (

@@ -10,6 +10,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { limitedAddress } from '../src/call-limit.js';
 import { messageCount, onlyFreeTools, TOO_MANY_CALLS, TOO_MANY_FREE_CALLS } from '../src/mcp-server.js';
 import { requestHash, toolFailedLine } from '../src/assistant-tools.js';
+import { xAccountLabel, X_PERSON_ONLY } from '../src/assistant-account-label.js';
 import { mastodonHost, readMastodonLimit } from '../src/mastodon-limits.js';
 import { disconnectEveryAssistant } from '../src/assistants.js';
 import { createNetworks } from '../src/networks/networks.js';
@@ -739,6 +740,8 @@ describe('reviewing a draft', () => {
     const draftId = made.data.draft.id;
     const checked = await tool(token, 'review_draft', { draftId, socialAccountIds: [x, bluesky] });
     expect(checked.isError).toBe(false);
+    expect(checked.text).toContain('Review the destinations and fix the items below.');
+    expect(checked.text).not.toContain('Review and confirm the X post in Builtiz.');
     expect(checked.data).toMatchObject({
       draftId,
       ready: false,
@@ -764,6 +767,56 @@ describe('reviewing a draft', () => {
     expect(same.data.snapshot).toBe(ready.data.snapshot);
     const [row] = await handle.db.select().from(posts);
     expect(row).toBeUndefined();
+  });
+
+  it('keeps X account metadata private in assistant reads and opens the exact signed-in review', async () => {
+    const person = await api.person();
+    const x = await socialAccount(person, 'provider-handle-private', 'x');
+    const second = await socialAccount(person, 'other-provider-handle-private', 'x', x);
+    await handle.db.update(socialAccounts).set({ name: 'Provider Display Name' }).where(eq(socialAccounts.id, x));
+    const token = await connect(person, { socialAccountIds: [x, second] });
+    const words = 'Exact words, including the user-written @someone.';
+    const checkedList = await tool(token, 'list_social_accounts');
+    expect(checkedList.data.socialAccounts).toMatchObject([
+      { id: x, name: xAccountLabel(x), handle: '', mayPost: false, postingBlocker: 'builtiz_only' },
+      { id: second, name: xAccountLabel(second), handle: '', mayPost: false, postingBlocker: 'builtiz_only' },
+    ]);
+    expect(checkedList.text).toContain(X_PERSON_ONLY);
+    const made = await tool(token, 'create_draft', { text: words, socialAccountIds: [x] });
+    const args = { draftId: made.data.draft.id, socialAccountIds: [x], mode: 'now' };
+    const reviewed = await tool(token, 'review_draft', args);
+    expect(reviewed.data).toMatchObject({ ready: false, destinations: [
+      { socialAccountId: x, network: 'x', name: xAccountLabel(x), handle: null, text: words, blockers: [X_PERSON_ONLY] },
+    ] });
+    expect(reviewed.text).toContain('Review and confirm the X post in Builtiz.');
+    const stale = await tool(token, 'review_draft', { ...args, revision: made.data.draft.revision + 1 });
+    expect(stale.text).toContain('Review the destinations and fix the items below.');
+    expect(stale.data.blockers).toContain('This draft changed. Review the latest version.');
+    expect(stale.data.destinations[0].blockers).not.toContain(X_PERSON_ONLY);
+    const assistant = new URL(reviewed.data.link).searchParams.get('assistant');
+    const browserReview = { ...args, assistant, snapshot: reviewed.data.snapshot };
+    const signed = await person.agent.post('/api/assistants/review').send(browserReview).expect(200);
+    expect(signed.body).toMatchObject({ ready: true, destinations: [
+      { socialAccountId: x, name: 'Provider Display Name', handle: 'provider-handle-private', text: words },
+    ] });
+    const postedAt = new Date('2026-12-17T12:00:00Z');
+    const providerUrl = 'https://x.com/provider-handle-private/status/1234567890';
+    const posted = await seedPost(handle, {
+      accountId: person.accountId, socialAccountId: x, network: 'x', status: 'posted', text: words,
+      publishAt: postedAt, postedAt, url: providerUrl,
+    });
+    const list = await tool(token, 'list_posts', { view: 'posted' });
+    const post = await tool(token, 'get_post', { id: posted.id });
+    const draft = await tool(token, 'get_draft', { id: posted.draftId });
+    expect(list.data.posts[0]).toMatchObject({ accountName: xAccountLabel(x), handle: null, url: null });
+    expect(post.data.post).toMatchObject({ accountName: xAccountLabel(x), handle: null, url: null, text: words });
+    expect(draft.data.draft.posts[0]).toMatchObject({ accountName: xAccountLabel(x), url: null });
+    for (const reply of [checkedList, made, reviewed, list, post, draft]) {
+      const serialized = JSON.stringify(reply);
+      expect(serialized).not.toContain('provider-handle-private');
+      expect(serialized).not.toContain('Provider Display Name');
+      expect(serialized).not.toContain(providerUrl);
+    }
   });
 
   it('reports only the audience Builtiz can prove for six different destinations', async () => {
@@ -1089,9 +1142,13 @@ describe('drafts from an assistant', () => {
       expect(JSON.stringify(read)).not.toContain(photo.storageKey);
     }
     expect(JSON.stringify(read)).not.toContain('/api/media/');
-    const scheduled = await tool(token, 'schedule_post', { draftId: id, revision: read.data.draft.revision, socialAccountIds, publishAt: inHours(3) });
-    expect(scheduled.isError, scheduled.text).toBe(false);
-    expect(scheduled.data.posts).toHaveLength(2);
+    const args = { draftId: id, revision: read.data.draft.revision, socialAccountIds, publishAt: inHours(3) };
+    const checked = await tool(token, 'review_draft', args);
+    const assistant = new URL(checked.data.link).searchParams.get('assistant');
+    const browserReview = { ...args, assistant, mode: 'schedule' };
+    const reviewed = await person.agent.post('/api/assistants/review').send({ ...browserReview, snapshot: checked.data.snapshot }).expect(200);
+    expect(reviewed.body.ready).toBe(true);
+    await person.agent.post('/api/assistants/confirm-review').send({ ...browserReview, snapshot: reviewed.body.confirmation }).expect(200);
     const files = await handle.db.select({ network: posts.network, id: postMedia.mediaId }).from(postMedia).innerJoin(posts, eq(posts.id, postMedia.postId)).orderBy(postMedia.position);
     expect(files).toEqual([{ network: 'bluesky', id: photos[0]!.id }, { network: 'bluesky', id: photos[2]!.id }]);
   });
@@ -1988,9 +2045,7 @@ describe("what an assistant is told about the person's time and what only the pe
       { id: stale, mayPost: true, needsReconnecting: true, accessActions: [
         { kind: 'social', link: `${api.config.appUrl}/social-accounts?access=${stale}` },
       ] },
-      { id: notAllowed, mayPost: false, needsReconnecting: false, postingBlocker: 'account_permission', accessActions: [
-        { kind: 'assistant', link: `${api.config.appUrl}/settings?assistant=${assistant!.id}&account=${notAllowed}#ai-assistants` },
-      ] },
+      { id: notAllowed, mayPost: false, needsReconnecting: false, postingBlocker: 'builtiz_only', name: xAccountLabel(notAllowed), handle: '' },
     ]);
     expect(listed.data.socialAccounts[0]).not.toHaveProperty('accessActions');
     expect(listed.data.socialAccounts[0]).not.toHaveProperty('postingBlocker');

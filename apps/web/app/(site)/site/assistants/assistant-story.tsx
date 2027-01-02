@@ -26,7 +26,7 @@ import { Capabilities, NetworkExplorer, PublishingJourney } from '@/components/s
 import { TextLink } from '@/components/site/text-link';
 import { approvalsHref, isMcpAddress } from '@/lib/site-assistant-pages';
 import { assistantHref, ASSISTANTS_WORDS, type Assistant } from '@/lib/site-assistants';
-import { emailListOpen, liveNetworks, phaseFrom } from '@/lib/site-claims';
+import { emailListOpen, liveNetworks, phaseFrom, X_ASSISTANT_ACCESS } from '@/lib/site-claims';
 import { sampleTopics } from '@/lib/site-draft-examples';
 import { ExtraExamplePanel } from './extra-example';
 import { FirstDraftPreview, firstDraftNetworks } from './first-draft-preview';
@@ -106,7 +106,7 @@ function Permissions({ assistant }: Pick<StoryProps, 'assistant'>) {
         <div className={styles.wrap}>
           <h2>Can {name} post for me?</h2>
           <p>Only if you allow it. Start with drafts, then decide which accounts {name} can post to.</p>
-          <p className={styles.permissionScope}>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts.</p>
+          <p className={styles.permissionScope}>Both choices let your assistant see connected accounts, read posts and drafts in Builtiz and edit drafts. {X_ASSISTANT_ACCESS}</p>
           <div className={styles.modes}>
             <article>
               <div><Image src="/brand/story/approval.svg" alt="" loading="eager" width={78} height={66} unoptimized /><small>Default for new connections</small></div>
